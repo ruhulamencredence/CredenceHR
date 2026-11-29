@@ -90,7 +90,25 @@ export interface MdRow {
   newDeliveryMax?: string | null;
   dispatches: MdDispatch[];
   // Purchase orders put on the row by Reports -> P.O Import (Dispatch Material only).
-  pos?: { poNo: string; poDate: string | null; supplier: string; orderQty: number | null; rate: number | null }[];
+  pos?: {
+    poNo: string;
+    poDate: string | null;
+    supplier: string;
+    orderQty: number | null;
+    rate: number | null;
+    amount?: number | null;
+    receivedQty?: number | null;
+    reqNo?: string;
+    appNo?: string;
+    appQty?: number | null;
+    orderRef?: string;
+    receivedAmount?: number | null;
+    billQty?: number | null;
+    billAmount?: number | null;
+    orderProcess?: string;
+    orderApproved?: string;
+    orderPrint?: string;
+  }[];
 }
 
 export const MD_STATUS: Record<MdStatus, { label: string; cls: string }> = {

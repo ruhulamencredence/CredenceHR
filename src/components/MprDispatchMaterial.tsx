@@ -191,6 +191,29 @@ const DispatchPopup: React.FC<{
 };
 
 // ---------------------------------------------------------------------------
+// Every column the P.O Import saved for a P.O line (hover on its chip).
+const poTip = (p: NonNullable<MdRow['pos']>[number]) =>
+  [
+    `Imported P.O${p.poDate ? ` · ${formatDate(p.poDate)}` : ''}`,
+    p.supplier && `Supplier ${p.supplier}`,
+    p.orderRef && `Order Ref ${p.orderRef}`,
+    p.reqNo && `Req. No ${p.reqNo}`,
+    p.appNo && `Approved No ${p.appNo}`,
+    p.orderQty != null && `Order Qty ${p.orderQty}`,
+    p.appQty != null && `Approve Qty ${p.appQty}`,
+    p.rate != null && `Rate ${p.rate}`,
+    p.amount != null && `Total Amt ${p.amount}`,
+    p.receivedQty != null && `Re. Qty ${p.receivedQty}`,
+    p.receivedAmount != null && `Re. Amount ${p.receivedAmount}`,
+    p.billQty != null && `Bill. Qty ${p.billQty}`,
+    p.billAmount != null && `Bill. Amount ${p.billAmount}`,
+    p.orderProcess && `Order Process ${p.orderProcess}`,
+    p.orderApproved && `Order Approved ${p.orderApproved}`,
+    p.orderPrint && `Order Print ${p.orderPrint}`
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
 export const MprDispatchMaterial: React.FC<{ token: string }> = ({ token }) => {
   const [view, setView] = useState<View>('open');
   const [rows, setRows] = useState<MdRow[] | null>(null);
@@ -563,7 +586,7 @@ export const MprDispatchMaterial: React.FC<{ token: string }> = ({ token }) => {
                         <td className="px-2 py-2 text-slate-600">
                           {lastD ? [lastD.supplier, lastD.poNo].filter(Boolean).join(' · ') || '—' : !r.pos?.length ? '—' : null}
                           {(r.pos || []).map((p) => (
-                            <div key={p.poNo} className="mt-0.5 whitespace-nowrap" title={`Imported P.O${p.poDate ? ` · ${formatDate(p.poDate)}` : ''}${p.orderQty != null ? ` · Qty ${p.orderQty}` : ''}${p.rate != null ? ` · Rate ${p.rate}` : ''}`}>
+                            <div key={p.poNo} className="mt-0.5 whitespace-nowrap" title={poTip(p)}>
                               <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">P.O {p.poNo}</span>
                               {p.supplier && <span className="ml-1 text-[11px] text-slate-500">{p.supplier}</span>}
                             </div>

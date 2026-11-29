@@ -85,6 +85,24 @@ export async function ensurePoImportSchema(dbPool: any): Promise<void> {
       KEY idx_mpr_po_no (po_no)
     ) DEFAULT CHARSET=utf8mb4
   `);
+  // The rest of the ERP's order export (Order Ref, Re. Amount, Bill. Qty,
+  // Bill. Amount, Order Process / Approved / Print) — added later, so each is
+  // an idempotent ALTER.
+  for (const [col, def] of [
+    ["order_ref", "VARCHAR(100) NULL"],
+    ["received_amount", "DECIMAL(16,2) NULL"],
+    ["bill_qty", "DECIMAL(14,2) NULL"],
+    ["bill_amount", "DECIMAL(16,2) NULL"],
+    ["order_process", "VARCHAR(100) NULL"],
+    ["order_approved", "VARCHAR(100) NULL"],
+    ["order_print", "VARCHAR(100) NULL"]
+  ]) {
+    try {
+      await dbPool.query(`ALTER TABLE mpr_po_lines ADD COLUMN ${col} ${def}`);
+    } catch (err: any) {
+      if (err.code !== "ER_DUP_FIELDNAME") console.warn(`⚠️ P.O import schema: mpr_po_lines.${col}: ` + err.message);
+    }
+  }
 }
 
 // ---- Matching ---------------------------------------------------------------
@@ -165,6 +183,13 @@ export interface PoLineIn {
   rate: number | null;
   amount: number | null;
   receivedQty: number | null;
+  orderRef: string;
+  receivedAmount: number | null;
+  billQty: number | null;
+  billAmount: number | null;
+  orderProcess: string;
+  orderApproved: string;
+  orderPrint: string;
 }
 type Status = "matched" | "mpr_not_found" | "material_not_found" | "project_differs" | "spec_differs" | "no_po";
 interface Candidate { id: number; project: string; mprNo: string; item: string; spec: string; qty: number | null; unit: string }
@@ -177,16 +202,18 @@ const num = (v: any) => {
   return Number.isFinite(n) ? (neg ? -n : n) : null;
 };
 const str = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
-// "27-Sep-2026" / "2026-09-27" / Excel day number -> "2026-09-27".
+// "27-Sep-2026" / "29-Nov-26" (the ERP's own form) / "2026-09-27" / Excel day number -> "2026-09-27".
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 export function poDate(v: any): string | null {
   const s = String(v ?? "").trim();
   let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
   if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-  m = /^(\d{1,2})[-\s/]([A-Za-z]{3})[A-Za-z]*[-\s/,]+(\d{4})$/.exec(s);
+  m = /^(\d{1,2})[-\s/]([A-Za-z]{3})[A-Za-z]*[-\s/,]+(\d{2}|\d{4})$/.exec(s);
   if (m) {
     const mo = MONTHS.indexOf(m[2].toLowerCase());
-    if (mo >= 0) return `${m[3]}-${String(mo + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+    // Two digits: 26 = 2026 (a P.O is never from before 2000).
+    const year = m[3].length === 2 ? `20${m[3]}` : m[3];
+    if (mo >= 0) return `${year}-${String(mo + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
   }
   m = /^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$/.exec(s);
   if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
@@ -211,7 +238,14 @@ function cleanLine(r: any, i: number): PoLineIn {
     appQty: num(r?.appQty),
     rate: num(r?.rate),
     amount: num(r?.amount),
-    receivedQty: num(r?.receivedQty)
+    receivedQty: num(r?.receivedQty),
+    orderRef: str(r?.orderRef, 100),
+    receivedAmount: num(r?.receivedAmount),
+    billQty: num(r?.billQty),
+    billAmount: num(r?.billAmount),
+    orderProcess: str(r?.orderProcess, 100),
+    orderApproved: str(r?.orderApproved, 100),
+    orderPrint: str(r?.orderPrint, 100)
   };
 }
 
@@ -319,14 +353,24 @@ export function registerPoImportRoutes(app: Express, deps: Deps) {
       const results = await check(readLines(req));
       const ok = results.filter((r) => r.status === "matched");
       // The same MPR row + P.O on two sheet lines: their quantities add up.
-      const merged = new Map<string, { entryId: number; l: (typeof ok)[number]; orderQty: number | null; appQty: number | null; amount: number | null; receivedQty: number | null }>();
+      type Merged = { entryId: number; l: (typeof ok)[number]; orderQty: number | null; appQty: number | null; amount: number | null; receivedQty: number | null; receivedAmount: number | null; billQty: number | null; billAmount: number | null };
+      const merged = new Map<string, Merged>();
       const add = (a: number | null, b: number | null) => (a === null && b === null ? null : (a || 0) + (b || 0));
       for (const r of ok)
         for (const e of r.entries) {
           const k = `${e.id}|${r.poNo.toLowerCase()}`;
           const m = merged.get(k);
-          if (!m) merged.set(k, { entryId: e.id, l: r, orderQty: r.orderQty, appQty: r.appQty, amount: r.amount, receivedQty: r.receivedQty });
-          else Object.assign(m, { orderQty: add(m.orderQty, r.orderQty), appQty: add(m.appQty, r.appQty), amount: add(m.amount, r.amount), receivedQty: add(m.receivedQty, r.receivedQty) });
+          if (!m) merged.set(k, { entryId: e.id, l: r, orderQty: r.orderQty, appQty: r.appQty, amount: r.amount, receivedQty: r.receivedQty, receivedAmount: r.receivedAmount, billQty: r.billQty, billAmount: r.billAmount });
+          else
+            Object.assign(m, {
+              orderQty: add(m.orderQty, r.orderQty),
+              appQty: add(m.appQty, r.appQty),
+              amount: add(m.amount, r.amount),
+              receivedQty: add(m.receivedQty, r.receivedQty),
+              receivedAmount: add(m.receivedAmount, r.receivedAmount),
+              billQty: add(m.billQty, r.billQty),
+              billAmount: add(m.billAmount, r.billAmount)
+            });
         }
       const already = new Set(ok.flatMap((r) => r.entries.filter((e) => e.already).map((e) => `${e.id}|${r.poNo.toLowerCase()}`)));
       const ins: any = await queryDB(
@@ -337,12 +381,18 @@ export function registerPoImportRoutes(app: Express, deps: Deps) {
       for (const m of merged.values()) {
         const l = m.l;
         await queryDB(
-          `INSERT INTO mpr_po_lines (entry_id, po_no, po_date, req_no, app_no, supplier, brand, unit, order_qty, app_qty, rate, amount, received_qty, import_id, created_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO mpr_po_lines (entry_id, po_no, po_date, req_no, app_no, supplier, brand, unit, order_qty, app_qty, rate, amount, received_qty,
+                                     order_ref, received_amount, bill_qty, bill_amount, order_process, order_approved, order_print, import_id, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON DUPLICATE KEY UPDATE po_date = VALUES(po_date), req_no = VALUES(req_no), app_no = VALUES(app_no), supplier = VALUES(supplier), brand = VALUES(brand),
              unit = VALUES(unit), order_qty = VALUES(order_qty), app_qty = VALUES(app_qty), rate = VALUES(rate), amount = VALUES(amount),
-             received_qty = VALUES(received_qty), import_id = VALUES(import_id)`,
-          [m.entryId, l.poNo, poDate(l.poDate), l.reqNo || null, l.appNo || null, l.supplier || null, l.brand || null, l.unit || null, m.orderQty, m.appQty, l.rate, m.amount, m.receivedQty, importId, req.user.id]
+             received_qty = VALUES(received_qty), order_ref = VALUES(order_ref), received_amount = VALUES(received_amount), bill_qty = VALUES(bill_qty),
+             bill_amount = VALUES(bill_amount), order_process = VALUES(order_process), order_approved = VALUES(order_approved), order_print = VALUES(order_print),
+             import_id = VALUES(import_id)`,
+          [
+            m.entryId, l.poNo, poDate(l.poDate), l.reqNo || null, l.appNo || null, l.supplier || null, l.brand || null, l.unit || null, m.orderQty, m.appQty, l.rate, m.amount, m.receivedQty,
+            l.orderRef || null, m.receivedAmount, m.billQty, m.billAmount, l.orderProcess || null, l.orderApproved || null, l.orderPrint || null, importId, req.user.id
+          ]
         );
       }
       res.json({
@@ -384,7 +434,8 @@ export async function poLinesFor(queryDB: QueryDB, entryIds: number[]): Promise<
     if (!part.length) continue;
     const rows: any[] =
       (await queryDB(
-        `SELECT entry_id, po_no, po_date, supplier, order_qty, rate, amount, received_qty FROM mpr_po_lines WHERE entry_id IN (${part.map(() => "?").join(",")}) ORDER BY po_date ASC, id ASC`,
+        `SELECT entry_id, po_no, po_date, supplier, order_qty, rate, amount, received_qty, req_no, app_no, app_qty, order_ref, received_amount, bill_qty, bill_amount,
+                order_process, order_approved, order_print FROM mpr_po_lines WHERE entry_id IN (${part.map(() => "?").join(",")}) ORDER BY po_date ASC, id ASC`,
         part
       ).catch(() => [])) || [];
     for (const r of rows) {
@@ -396,7 +447,17 @@ export async function poLinesFor(queryDB: QueryDB, entryIds: number[]): Promise<
         orderQty: r.order_qty === null ? null : Number(r.order_qty),
         rate: r.rate === null ? null : Number(r.rate),
         amount: r.amount === null ? null : Number(r.amount),
-        receivedQty: r.received_qty === null ? null : Number(r.received_qty)
+        receivedQty: r.received_qty === null ? null : Number(r.received_qty),
+        reqNo: r.req_no || "",
+        appNo: r.app_no || "",
+        appQty: r.app_qty === null || r.app_qty === undefined ? null : Number(r.app_qty),
+        orderRef: r.order_ref || "",
+        receivedAmount: r.received_amount === null || r.received_amount === undefined ? null : Number(r.received_amount),
+        billQty: r.bill_qty === null || r.bill_qty === undefined ? null : Number(r.bill_qty),
+        billAmount: r.bill_amount === null || r.bill_amount === undefined ? null : Number(r.bill_amount),
+        orderProcess: r.order_process || "",
+        orderApproved: r.order_approved || "",
+        orderPrint: r.order_print || ""
       });
       out.set(Number(r.entry_id), list);
     }

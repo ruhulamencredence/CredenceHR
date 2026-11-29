@@ -27,10 +27,10 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   const wb = XLSX.readFile(file);
   ok(JSON.stringify(wb.SheetNames) === JSON.stringify(['P.O', 'How to fill']), 'two sheets: ' + wb.SheetNames.join(' / '));
   const rows = XLSX.utils.sheet_to_json(wb.Sheets['P.O'], { header: 1, defval: '' });
-  ok(rows[0].join('|') === 'Project Name|Order No|Order Date|Req No|Mrf No|App No|Supplier Name|Material Name|Brand Name|Unit|Order Qty|App Qty|App Rate|Amount|Re Qty', 'row 1 = the ERP export column titles');
-  ok(rows.length === 3 && rows[2][0] === '' && rows[2][1] === '', 'two example items; the second leaves Project and Order No empty (carried down)');
+  ok(rows[0].join('|') === 'Sl #|Project Name|Order No|Suppliers Name|Order Ref|Order Date|Req. No|MRF No|Appoved No|Description of Materials|Brand Name|Unit|Order Qty|Approve Qty|Rate|Total Amt|Re. Qty|Re. Amount|Bill. Qty|Bill. Amount|Order Process|Order Approved|Order Print', 'row 1 = the ERP export\'s own 23 column titles');
+  ok(rows.length === 3 && rows[2][1] === '' && rows[2][2] === '', 'two example items; the second leaves Project and Order No empty (carried down)');
   const notes = XLSX.utils.sheet_to_json(wb.Sheets['How to fill'], { header: 1 }).map((r) => r[0]);
-  ok(notes.length >= 8 && /Mrf No/.test(notes.join(' ')) && /Brand Name/.test(notes.join(' ')), 'the "How to fill" sheet explains the columns (' + notes.length + ' lines)');
+  ok(notes.length >= 8 && /MRF No/.test(notes.join(' ')) && /Brand Name/.test(notes.join(' ')), 'the "How to fill" sheet explains the columns (' + notes.length + ' lines)');
 
   // The page reads its own template.
   await p.locator('input[type="file"]').setInputFiles(file);

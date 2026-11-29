@@ -20,10 +20,15 @@ import { saveWorkbookCrossPlatform } from '../lib/saveFile';
 import { mdFetch } from './MprDispatchShared';
 
 type Status = 'matched' | 'mpr_not_found' | 'material_not_found' | 'project_differs' | 'spec_differs' | 'no_po';
-interface Result extends Omit<PoSheetLine, 'orderQty' | 'appQty' | 'rate' | 'amount' | 'receivedQty'> {
+interface Result extends Omit<PoSheetLine, 'orderQty' | 'appQty' | 'rate' | 'amount' | 'receivedQty' | 'receivedAmount' | 'billQty' | 'billAmount'> {
   orderQty: number | null;
+  appQty: number | null;
   rate: number | null;
   amount: number | null;
+  receivedQty: number | null;
+  receivedAmount: number | null;
+  billQty: number | null;
+  billAmount: number | null;
   status: Status;
   note: string;
   entries: { id: number; project: string; mprNo: string; item: string; spec: string; qty: number | null; unit: string; already: boolean }[];
@@ -262,7 +267,7 @@ export const MprPoImport: React.FC<{ token: string; onImported?: () => void }> =
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
-                  {['Line', 'P.O No', 'Date', 'Project', 'MPR No', 'Material', 'Specification (Brand)', 'Order Qty', 'Rate', 'Result'].map((h) => (
+                  {['Line', 'Result', 'P.O No', 'Date', 'Project', 'MPR No', 'Material', 'Specification (Brand)', 'Supplier', 'Req. No', 'Order Ref', 'Approved No', 'Order Qty', 'Approve Qty', 'Rate', 'Total Amt', 'Re. Qty', 'Re. Amount', 'Bill. Qty', 'Bill. Amount', 'Order Process', 'Order Approved', 'Order Print'].map((h) => (
                     <th key={h} className="px-2.5 py-2 text-left font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -271,16 +276,6 @@ export const MprPoImport: React.FC<{ token: string; onImported?: () => void }> =
                 {visible.slice(0, shown).map((r) => (
                   <tr key={r.line} className="align-top">
                     <td className="px-2.5 py-2 text-slate-400">{r.line}</td>
-                    <td className="px-2.5 py-2 font-semibold whitespace-nowrap">{r.poNo || '—'}</td>
-                    <td className="px-2.5 py-2 whitespace-nowrap">{r.poDate}</td>
-                    <td className="px-2.5 py-2 max-w-[220px]">{r.project}</td>
-                    <td className="px-2.5 py-2 whitespace-nowrap">{r.mrfNo}</td>
-                    <td className="px-2.5 py-2 max-w-[200px]">{r.material}</td>
-                    <td className="px-2.5 py-2 max-w-[180px]">{r.brand}</td>
-                    <td className="px-2.5 py-2 text-right whitespace-nowrap">
-                      {money(r.orderQty)} {r.unit}
-                    </td>
-                    <td className="px-2.5 py-2 text-right">{money(r.rate)}</td>
                     <td className="px-2.5 py-2 min-w-[200px]">
                       <span className={`inline-block text-[10.5px] font-semibold px-2 py-0.5 rounded-full border ${STATUS[r.status].cls}`}>{STATUS[r.status].label}</span>
                       {r.note && <div className="text-[11px] text-slate-500 mt-1">{r.note}</div>}
@@ -292,11 +287,34 @@ export const MprPoImport: React.FC<{ token: string; onImported?: () => void }> =
                         </div>
                       ))}
                     </td>
+                    <td className="px-2.5 py-2 font-semibold whitespace-nowrap">{r.poNo || '—'}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.poDate}</td>
+                    <td className="px-2.5 py-2 max-w-[220px]">{r.project}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.mrfNo}</td>
+                    <td className="px-2.5 py-2 max-w-[200px]">{r.material}</td>
+                    <td className="px-2.5 py-2 max-w-[180px]">{r.brand}</td>
+                    <td className="px-2.5 py-2 max-w-[200px]">{r.supplier}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.reqNo}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.orderRef}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.appNo}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">
+                      {money(r.orderQty)} {r.unit}
+                    </td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.appQty)}</td>
+                    <td className="px-2.5 py-2 text-right">{money(r.rate)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.amount)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.receivedQty)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.receivedAmount)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.billQty)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.billAmount)}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.orderProcess}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.orderApproved}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.orderPrint}</td>
                   </tr>
                 ))}
                 {!visible.length && (
                   <tr>
-                    <td colSpan={10} className="px-3 py-6 text-center text-slate-500">No lines here.</td>
+                    <td colSpan={23} className="px-3 py-6 text-center text-slate-500">No lines here.</td>
                   </tr>
                 )}
               </tbody>
