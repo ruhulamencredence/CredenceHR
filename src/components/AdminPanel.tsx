@@ -1751,9 +1751,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     original_filename: string | null;
     imported_at: string | null;
   } | null>(null);
-  // Why the Rate File summary didn't load (a 403 / server error), so the page
-  // says so instead of "No Rate File imported yet".
-  const [rateFileSummaryError, setRateFileSummaryError] = useState<string | null>(null);
   const rateFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Rate File "View" modal
@@ -1883,9 +1880,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   // "Loading…" (or "Could not load") instead of looking empty.
   const [sharedBusy, setSharedBusy] = useState<Set<SharedKey>>(new Set());
   const [sharedFailed, setSharedFailed] = useState<Set<SharedKey>>(new Set());
-  // The server's message for a list that failed (e.g. "You don't have access
-  // to Budget/Jobs…"), shown where the list would be.
-  const [sharedError, setSharedError] = useState<Partial<Record<SharedKey, string>>>({});
   const markShared = (setter: typeof setSharedBusy, k: SharedKey, on: boolean) =>
     setter((cur) => {
       if (cur.has(k) === on) return cur;
@@ -1902,17 +1896,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
         markShared(setSharedBusy, k, true);
         try {
           const res = await fetch(apiUrl(SHARED_URL[k]), { headers: { Authorization: `Bearer ${token}` } });
-          if (!res.ok) {
-            const body = await res.json().catch(() => null);
-            throw new Error(body?.error || `HTTP ${res.status}`);
-          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
           SHARED_SET[k](await res.json());
           markShared(setSharedFailed, k, false);
-          setSharedError((cur) => (cur[k] ? { ...cur, [k]: undefined } : cur));
-        } catch (err: any) {
+        } catch (err) {
           console.error('Failed to load admin data: ' + k, err);
           markShared(setSharedFailed, k, true);
-          setSharedError((cur) => ({ ...cur, [k]: String(err?.message || err) }));
         } finally {
           markShared(setSharedBusy, k, false);
         }
@@ -1961,16 +1950,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   const fetchRateFileSummary = async () => {
     try {
       const res = await fetch(apiUrl('/api/rate-file/summary'), { headers: { Authorization: `Bearer ${token}` } });
-      if (res.ok) {
-        setRateFileSummary(await res.json());
-        setRateFileSummaryError(null);
-      } else {
-        const body = await res.json().catch(() => null);
-        setRateFileSummaryError(body?.error || `HTTP ${res.status}`);
-      }
-    } catch (err: any) {
+      if (res.ok) setRateFileSummary(await res.json());
+    } catch (err) {
       console.error('Failed to load Rate File summary', err);
-      setRateFileSummaryError(String(err?.message || err));
     }
   };
 
@@ -6652,10 +6634,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   </span>
                 )}
               </div>
-            ) : rateFileSummaryError ? (
-              <div className="text-center text-xs text-rose-700 bg-rose-50 border border-dashed border-rose-200 rounded-xl py-6 px-4" data-testid="rate-file-summary-error">
-                Could not load the Rate File: {rateFileSummaryError}
-              </div>
             ) : (
               <div className="text-center text-xs text-slate-400 bg-slate-50 border border-dashed border-slate-200 rounded-xl py-6 px-4">
                 No Rate File imported yet.
@@ -6908,13 +6886,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
               </div>
             ) : (
               !showNewBudgetForm && !activeBudgetId && (
-                sharedError.budgets ? (
-                  <p className="text-xs text-rose-700" data-testid="budgets-load-error">Could not load the Budgets: {sharedError.budgets}</p>
-                ) : sharedBusy.has('budgets') ? (
-                  <p className="text-xs text-slate-400">Loading Budgets…</p>
-                ) : (
-                  <p className="text-xs text-slate-400">No budgets yet. Click "New Budget" to import your first Excel sheet.</p>
-                )
+                <p className="text-xs text-slate-400">No budgets yet. Click "New Budget" to import your first Excel sheet.</p>
               )
             )}
           </div>
