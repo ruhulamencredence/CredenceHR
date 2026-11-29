@@ -23,6 +23,10 @@
 // once) and nobody else's: GET /api/my-team/:employeeId refuses anyone not in
 // the caller's team. Nothing here changes data.
 //
+// The team's Check In/Out history (GET /api/my-team/checkinout, 29 Nov 2026)
+// is the exception: it also needs the per-account switch
+// users.can_view_team_checkinout (Module Access, off by default).
+//
 // Today's status comes from Employee 360's day-by-day attendance
 // (HrOps360Routes.ts computeAttendanceDays: office machine, Check In / Out,
 // Site Attendance, approved Leave, holidays, Duty Roster, late policy), so it
@@ -180,6 +184,67 @@ export function registerMyTeamRoutes(app: Express, deps: Deps) {
       res.json({ has_team: true, date, summary, people });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || "Couldn't load your team." });
+    }
+  });
+
+  // Check In/Out history of the team (Check In/Out page's `claims` rows),
+  // read-only. Needs the per-account switch users.can_view_team_checkinout
+  // (off by default; a Superadmin always may) AND only ever the people under
+  // the caller right now (myTeamOf, worked out again on every request).
+  //   ?from=&to= (YYYY-MM-DD, at most 92 days, default this month)
+  //   ?status=open|completed  ?employee_id=  ?q= (name / ID / purpose / remarks)
+  // -> { from, to, people: [person…], rows: [claim + employee_ref] } (max 2,000)
+  app.get("/api/my-team/checkinout", authenticateToken, async (req: any, res) => {
+    try {
+      const uid = Number(req.user.id);
+      if (req.user.role !== "superadmin") {
+        const me: any[] = (await queryDB("SELECT can_view_team_checkinout, is_onboarding FROM users WHERE id = ?", [uid]).catch(() => [])) || [];
+        if (!me[0] || Number(me[0].can_view_team_checkinout) !== 1 || Number(me[0].is_onboarding) === 1) {
+          return res.status(403).json({ error: "Team Check In/Out isn't turned on for your account." });
+        }
+      }
+      const today = dhakaToday();
+      const ok = (s: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
+      let from = ok(req.query.from) ? String(req.query.from) : `${today.slice(0, 7)}-01`;
+      let to = ok(req.query.to) ? String(req.query.to) : today;
+      if (from > to) [from, to] = [to, from];
+      if ((Date.parse(to) - Date.parse(from)) / 86400000 > 92) return res.status(400).json({ error: "Pick at most 3 months." });
+
+      const team = await myTeamOf(queryDB, uid);
+      let members = [...team.values()].filter(({ emp }) => emp.user_id != null);
+      const people = members.map(({ emp, via }) => person(emp, via)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      if (req.query.employee_id) members = members.filter(({ emp }) => Number(emp.id) === Number(req.query.employee_id));
+      if (!members.length) return res.json({ from, to, people, rows: [] });
+
+      const byUser = new Map<number, { emp: any; via: TeamVia[] }>(members.map((m) => [Number(m.emp.user_id), m]));
+      const ids = [...byUser.keys()];
+      const params: any[] = [...ids, from, to];
+      let extra = "";
+      if (req.query.status === "open" || req.query.status === "completed") {
+        extra += " AND status = ?";
+        params.push(String(req.query.status));
+      }
+      const rows: any[] =
+        (await queryDB(
+          `SELECT id, user_id, purpose, status, check_in_at, check_in_lat, check_in_lng, check_in_remarks, check_out_at, check_out_lat, check_out_lng, check_out_remarks, distance_km
+             FROM claims WHERE user_id IN (${ids.map(() => "?").join(",")}) AND DATE(check_in_at) BETWEEN ? AND ?${extra}
+            ORDER BY check_in_at DESC LIMIT 2000`,
+          params
+        )) || [];
+      const q = String(req.query.q || "").trim().toLowerCase();
+      const out = rows
+        .map((r) => {
+          const m = byUser.get(Number(r.user_id))!;
+          return { ...r, person: person(m.emp, m.via) };
+        })
+        .filter((r) => {
+          if (!q) return true;
+          const p = r.person;
+          return [p.name, p.employee_id, p.designation, p.department, r.purpose, r.check_in_remarks, r.check_out_remarks].some((v) => String(v || "").toLowerCase().includes(q));
+        });
+      res.json({ from, to, people, rows: out });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || "Couldn't load the team's Check In/Out." });
     }
   });
 

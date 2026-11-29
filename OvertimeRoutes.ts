@@ -99,6 +99,8 @@ export async function ensureOvertimeSchema(dbPool: any): Promise<void> {
   await run("all_employees.gets_ot", "ALTER TABLE all_employees ADD COLUMN gets_ot TINYINT(1) NOT NULL DEFAULT 0", dup);
   await run("users.can_view_my_ot", "ALTER TABLE users ADD COLUMN can_view_my_ot TINYINT(1) NOT NULL DEFAULT 0", dup);
   await run("users.can_approve_team_ot", "ALTER TABLE users ADD COLUMN can_approve_team_ot TINYINT(1) NOT NULL DEFAULT 0", dup);
+  // My Team -> Check In/Out (MyTeamRoutes.ts) — OFF by default, per account.
+  await run("users.can_view_team_checkinout", "ALTER TABLE users ADD COLUMN can_view_team_checkinout TINYINT(1) NOT NULL DEFAULT 0", dup);
   await run("duty_shifts.normal_minutes", "ALTER TABLE duty_shifts ADD COLUMN normal_minutes INT NULL", dup);
   await run("duty_shifts.extra_mode", "ALTER TABLE duty_shifts ADD COLUMN extra_mode VARCHAR(10) NOT NULL DEFAULT 'ot'", dup);
   await run("duty_roster.planned_ot_minutes", "ALTER TABLE duty_roster ADD COLUMN planned_ot_minutes INT NOT NULL DEFAULT 0", dup);
