@@ -1455,3 +1455,9 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 
 ## ফাইল খোলা: সব জায়গায় অ্যাপের নিজের viewer (২৯ নভেম্বর)
 কয়েকটা জায়গায় ফাইল খোলা হতো নতুন tab-এ (`window.open` একটা blob) — phone app-এ তাতে কিছু খুলত না, শুধু download-এর পথ থাকত। এখন সেগুলো `openAttachment()` (`src/lib/openAttachment.tsx`) দিয়ে অ্যাপের নিজের `AttachmentViewer`-এ খোলে: ছবি ও PDF সেখানেই দেখা যায় (pdf.js), সেখান থেকে Download / Share; Word, Excel-এর মতো ফাইলে Download। বদলানো জায়গা: Chat-এর ফাইল, Document Vault, HR 360-এর record ও document, HR tools, Onboarding ফর্ম ও checklist-এর attachment, Site Attendance-এর sheet photo। প্রতিটা ফাইল আগের মতোই সেই API থেকে আসে, অনুমতি একই — নতুন API নেই।
+
+## Leave → Under Review: কার কাছে আছে সবসময় দেখায় (২৯ নভেম্বর)
+নিজের Leave তালিকায় (`GET /api/leave-applications/mine`, `LeaveReviewPage.tsx`, `LeavePhone.tsx`) "Under Review"-এ কোনো কোনো ধাপে approver ফাঁকা দেখাত। তিনটা কারণ, তিনটাই ঠিক করা:
+- **Reliever-এর ধাপ** (approval request তখনো তৈরি হয়নি): এখন "<নাম> (Reliever)" দেখায়, Leave admin তালিকার মতো।
+- **HR-এর হয়ে দেওয়া বা import করা leave**: approval request খোঁজা হতো `requested_by` = নিজে দিয়ে, তাই অন্য কেউ দিলে পাওয়া যেত না। এখন leave-এর id দিয়ে খোঁজে — approver, Layer ও "No approver set" ঠিক আসে।
+- **Layer-এ কেউ সক্রিয় নেই**: ফাঁকার বদলে "No active approver on this layer — tell HR" (`stuck`)।
