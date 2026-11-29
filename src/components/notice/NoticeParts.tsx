@@ -8,7 +8,9 @@
 // behind the sign-in), the cover picture, the attachments.
 
 import React, { useEffect, useRef, useState } from 'react';
-import { FileText, Download, Pin, AlertTriangle, Megaphone } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { FileText, Download, Pin, AlertTriangle, Megaphone, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { sanitizeNoticeHtml, withLineBreaks, deferNoticeImages } from '../../lib/noticeHtml';
 import { noticeFileObjectUrl, downloadNoticeFile, fileSize } from '../../lib/noticeFilesClient';
 import type { NoticeFile, NoticePriority } from '../../types';
@@ -32,7 +34,56 @@ export const NoticeContent: React.FC<{ html: string; token: string; className?: 
         });
     });
   }, [clean, token]);
-  return <div ref={ref} className={`${NOTICE_CONTENT_CLASS} ${className}`} dangerouslySetInnerHTML={{ __html: clean }} />;
+  // A picture in the text opens full screen with zoom (29 Nov 2026: a
+  // scanned schedule was too small to read in the reader).
+  const [zoomed, setZoomed] = useState<{ src: string; alt: string } | null>(null);
+  const onClick = (e: React.MouseEvent) => {
+    const img = (e.target as HTMLElement).closest('img') as HTMLImageElement | null;
+    if (!img || !img.src || img.closest('a')) return;
+    e.preventDefault();
+    setZoomed({ src: img.src, alt: img.alt || '' });
+  };
+  return (
+    <>
+      <div ref={ref} onClick={onClick} className={`${NOTICE_CONTENT_CLASS} [&_img]:cursor-zoom-in ${className}`} dangerouslySetInnerHTML={{ __html: clean }} />
+      {zoomed && <NoticeImageZoom src={zoomed.src} alt={zoomed.alt} onClose={() => setZoomed(null)} />}
+    </>
+  );
+};
+
+// Full-screen picture: fits the screen first; + / − (or a click / double-tap)
+// to enlarge and scroll around; pinch-zoom works on phones. Liquid-glass chips.
+export const NoticeImageZoom: React.FC<{ src: string; alt?: string; onClose: () => void }> = ({ src, alt, onClose }) => {
+  const [scale, setScale] = useState(1);
+  useBackButtonClose(true, onClose);
+  const step = (d: number) => setScale((v) => Math.min(4, Math.max(1, Math.round((v + d) * 4) / 4)));
+  return createPortal(
+    <div className="fixed inset-0 z-[140] liquid-glass-backdrop flex flex-col" role="dialog" aria-modal="true" aria-label="Picture" data-testid="notice-image-zoom">
+      <div className="flex items-center justify-end gap-2 p-3 shrink-0" style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}>
+        <button type="button" onClick={() => step(-0.5)} disabled={scale <= 1} aria-label="Zoom out" className="liquid-glass-chip w-10 h-10 rounded-full flex items-center justify-center text-slate-700 disabled:opacity-40">
+          <ZoomOut className="w-5 h-5" />
+        </button>
+        <span className="liquid-glass-chip rounded-full px-3 h-10 flex items-center text-xs font-bold text-slate-700 tabular-nums">{Math.round(scale * 100)}%</span>
+        <button type="button" onClick={() => step(0.5)} disabled={scale >= 4} aria-label="Zoom in" className="liquid-glass-chip w-10 h-10 rounded-full flex items-center justify-center text-slate-700 disabled:opacity-40">
+          <ZoomIn className="w-5 h-5" />
+        </button>
+        <button type="button" onClick={onClose} aria-label="Close" className="liquid-glass-chip w-10 h-10 rounded-full flex items-center justify-center text-slate-700 ml-2">
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+      <div className="flex-1 overflow-auto overscroll-contain px-3 pb-3" onClick={(e) => e.target === e.currentTarget && onClose()}>
+        <img
+          src={src}
+          alt={alt}
+          onClick={() => setScale((v) => (v > 1 ? 1 : 2))}
+          className={`block mx-auto rounded-2xl bg-white shadow-xl select-none ${scale > 1 ? 'cursor-zoom-out max-w-none' : 'cursor-zoom-in max-w-full max-h-full object-contain'}`}
+          style={scale > 1 ? { width: `${scale * 100}%` } : undefined}
+          draggable={false}
+        />
+      </div>
+    </div>,
+    document.body
+  );
 };
 
 // fit 'contain': the whole picture, never cropped (a designed cover often has
