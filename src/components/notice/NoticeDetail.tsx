@@ -157,13 +157,13 @@ export const NoticeDetail: React.FC<{
   useBackButtonClose(true, onClose);
   const needsAck = !!n.require_ack && !n.acknowledged_at;
   const hero = !!n.cover;
-  // A notice with a picture or a table in its text reads in a wider sheet on
-  // a computer (29 Nov 2026 — a scanned schedule was too small); plain text
-  // keeps the narrow, easy-to-read column.
+  // On a computer every notice reads in a wider sheet (2xl, 29 Nov 2026 — the
+  // old lg column looked cramped), and one with a picture or a table in its
+  // text wider still (4xl) so a scanned schedule can be read.
   const wide = /<(img|table)\b/i.test(n.content_html || '');
   return createPortal(
     <div className="liquid-glass-backdrop fixed inset-0 z-[95] flex items-end md:items-center justify-center md:p-6" onClick={onClose}>
-      <div className={`w-full h-full md:h-auto md:max-h-[90vh] ${wide ? 'md:max-w-2xl lg:max-w-4xl' : 'md:max-w-lg'}`} onClick={(e) => e.stopPropagation()}>
+      <div className={`w-full h-full md:h-auto md:max-h-[90vh] md:max-w-2xl ${wide ? 'lg:max-w-4xl' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div role="dialog" aria-label={n.title} className="liquid-glass liquid-glass-in rounded-none md:rounded-[32px] h-full md:max-h-[90vh] flex flex-col overflow-hidden">
           <div className="flex-1 overflow-y-auto overscroll-contain bg-[#fbfaff]/90">
             <NoticeArticle notice={n} token={token} />
