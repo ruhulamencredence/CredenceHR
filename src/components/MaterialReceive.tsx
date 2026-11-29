@@ -39,47 +39,78 @@ const nowTimeDhaka = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'A
 interface Delivery {
   date: string;
   time: string;
+  timeEdited: boolean; // the time was typed over (the server: a time more than 10 min before now needs a remark)
   supplier: string;
   challanNo: string;
-  truckNo: string;
+  vehicleType: '' | 'van' | 'truck';
+  truckNo: string; // a truck's number; a van has none
   poStatus: string;
   receivedBy: string;
 }
+// The same rule the server keeps: a receiving date other than today, or an
+// edited time more than 10 minutes before now, needs a remark.
+const TIME_GRACE_MIN = 10;
+const minutesOf = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const dateChanged = (v: Delivery) => v.date !== todayDhaka();
+const timeChanged = (v: Delivery) => !dateChanged(v) && v.timeEdited && /^\d\d:\d\d$/.test(v.time) && minutesOf(nowTimeDhaka()) - minutesOf(v.time) > TIME_GRACE_MIN;
+const deliveryChanged = (v: Delivery) => dateChanged(v) || timeChanged(v);
 // challanNo / vehicleNo: only rows sent before this change carry them already.
-const newDelivery = (supplier: string, vehicleNo: string, challanNo = ''): Delivery => ({
-  date: todayDhaka(),
-  time: nowTimeDhaka(),
-  supplier,
-  challanNo,
-  truckNo: truckDigits(vehicleNo).replace(/-$/, ''),
-  poStatus: '',
-  receivedBy: ''
-});
-const deliveryReady = (v: Delivery) => !!v.date && !!v.time && !!v.supplier.trim() && !!v.challanNo.trim() && !!v.truckNo && !!v.poStatus && !!v.receivedBy.trim();
+const newDelivery = (supplier: string, vehicleNo: string, challanNo = ''): Delivery => {
+  const truckNo = truckDigits(vehicleNo).replace(/-$/, '');
+  return {
+    date: todayDhaka(),
+    time: nowTimeDhaka(),
+    timeEdited: false,
+    supplier,
+    challanNo,
+    // an older row Purchase gave a vehicle number to: that is a truck
+    vehicleType: truckNo ? 'truck' : '',
+    truckNo,
+    poStatus: '',
+    receivedBy: ''
+  };
+};
+const deliveryReady = (v: Delivery) =>
+  !!v.date && !!v.time && !!v.supplier.trim() && !!v.challanNo.trim() && (v.vehicleType === 'van' || (v.vehicleType === 'truck' && !!v.truckNo)) && !!v.poStatus && !!v.receivedBy.trim();
 const deliveryBody = (v: Delivery) => ({
   receivedDate: v.date,
   receivedTime: v.time,
+  timeEdited: v.timeEdited,
   supplier: v.supplier,
   challanNo: v.challanNo.trim(),
-  truckNo: v.truckNo.replace(/-$/, ''),
+  vehicleType: v.vehicleType,
+  truckNo: v.vehicleType === 'truck' ? v.truckNo.replace(/-$/, '') : '',
   poStatus: v.poStatus,
   receivedBy: v.receivedBy
 });
+const AMBER = 'ring-2 ring-amber-400 bg-amber-50';
+const choiceCls = (on: boolean) => `px-2 py-2.5 rounded-xl text-xs font-semibold border ${on ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white/80 border-slate-200 text-slate-700'}`;
 
-// Receiving Date / Time, Supplier (only when Purchase gave none), Challan No,
-// Vehicle No, PO Status and Received By. `extra` goes under them (the single
-// form's Qty received).
-const DeliveryFields: React.FC<{ v: Delivery; set: (v: Delivery) => void; askSupplier: boolean; minDate?: string | null; extra?: React.ReactNode }> = ({ v, set, askSupplier, minDate, extra }) => {
+// P.O No (from the dispatch, read only), Receiving Date / Time (may be changed,
+// but then a remark is needed), Supplier (only when Purchase gave none),
+// Challan No, Vehicle (Van, or Truck with its number), PO Status and Received
+// By. `extra` goes under them (the single form's Qty received).
+const DeliveryFields: React.FC<{ v: Delivery; set: (v: Delivery) => void; askSupplier: boolean; poNo?: string; minDate?: string | null; extra?: React.ReactNode }> = ({ v, set, askSupplier, poNo, minDate, extra }) => {
   const put = (k: keyof Delivery) => (val: string) => set({ ...v, [k]: val });
+  const dc = dateChanged(v);
+  const tc = timeChanged(v);
   return (
     <div className="grid grid-cols-2 gap-2">
+      <div className="col-span-2">
+        <label className={labelCls}>
+          P.O No <span className="ml-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-100 text-teal-700">automatic · from the dispatch</span>
+        </label>
+        <input className={`${fieldCls} font-semibold`} value={poNo || '—'} readOnly tabIndex={-1} aria-label="P.O No" style={{ background: 'rgba(226,232,240,.55)' }} />
+      </div>
       <div>
         <label className={labelCls}>Receiving Date</label>
-        <input type="date" className={fieldCls} value={v.date} max={todayDhaka()} min={minDate || undefined} onChange={(e) => put('date')(e.target.value)} />
+        <input type="date" className={`${fieldCls} ${dc ? AMBER : ''}`} value={v.date} max={todayDhaka()} min={minDate || undefined} onChange={(e) => put('date')(e.target.value)} />
+        <div className={`mt-0.5 text-[10.5px] ${dc ? 'text-amber-700 font-semibold' : 'text-slate-500'}`}>{dc ? 'Changed from today — a remark is needed' : 'Today. If you change it, say why in Remarks'}</div>
       </div>
       <div>
         <label className={labelCls}>Receiving Time</label>
-        <input type="time" className={fieldCls} value={v.time} onChange={(e) => put('time')(e.target.value)} />
+        <input type="time" className={`${fieldCls} ${tc ? AMBER : ''}`} value={v.time} onChange={(e) => set({ ...v, time: e.target.value, timeEdited: true })} />
+        <div className={`mt-0.5 text-[10.5px] ${tc ? 'text-amber-700 font-semibold' : 'text-slate-500'}`}>{tc ? 'Changed from now — a remark is needed' : dc ? 'The time it arrived' : 'Now. If you change it, say why in Remarks'}</div>
       </div>
       {askSupplier && (
         <div className="col-span-2">
@@ -92,9 +123,19 @@ const DeliveryFields: React.FC<{ v: Delivery; set: (v: Delivery) => void; askSup
         <input className={fieldCls} value={v.challanNo} onChange={(e) => put('challanNo')(e.target.value)} placeholder="e.g. 4821" maxLength={100} />
       </div>
       <div>
-        <label className={labelCls}>Vehicle No *</label>
-        <input className={fieldCls} inputMode="numeric" value={v.truckNo} onChange={(e) => put('truckNo')(truckDigits(e.target.value))} placeholder="e.g. 11-2345" />
+        <label className={labelCls}>Vehicle *</label>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button type="button" className={choiceCls(v.vehicleType === 'van')} onClick={() => set({ ...v, vehicleType: 'van', truckNo: '' })}>Van</button>
+          <button type="button" className={choiceCls(v.vehicleType === 'truck')} onClick={() => set({ ...v, vehicleType: 'truck' })}>Truck</button>
+        </div>
+        {v.vehicleType === 'van' && <div className="mt-0.5 text-[10.5px] text-slate-500">A van needs no number</div>}
       </div>
+      {v.vehicleType === 'truck' && (
+        <div className="col-span-2">
+          <label className={labelCls}>Truck No *</label>
+          <input className={fieldCls} inputMode="numeric" value={v.truckNo} onChange={(e) => put('truckNo')(truckDigits(e.target.value))} placeholder="e.g. 11-2345" />
+        </div>
+      )}
       {extra && <div className="col-span-2">{extra}</div>}
       <div className="col-span-2">
         <label className={labelCls}>PO Status</label>
@@ -104,7 +145,7 @@ const DeliveryFields: React.FC<{ v: Delivery; set: (v: Delivery) => void; askSup
               key={p}
               type="button"
               onClick={() => put('poStatus')(p)}
-              className={`px-2 py-2.5 rounded-xl text-xs font-semibold border ${v.poStatus === p ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white/80 border-slate-200 text-slate-700'}`}
+              className={choiceCls(v.poStatus === p)}
             >
               {p}
             </button>
@@ -129,7 +170,8 @@ const ReceivePopup: React.FC<{ token: string; row: MdRow; d: MdDispatch; onClose
   const [error, setError] = useState('');
   const n = Number(qty);
   const short = Number.isFinite(n) && qty !== '' && n < d.qty;
-  const ready = qty !== '' && deliveryReady(dl) && !(short && !note.trim());
+  const changed = deliveryChanged(dl);
+  const ready = qty !== '' && deliveryReady(dl) && !((short || changed) && !note.trim());
   const go = async () => {
     setBusy(true);
     setError('');
@@ -170,6 +212,7 @@ const ReceivePopup: React.FC<{ token: string; row: MdRow; d: MdDispatch; onClose
           v={dl}
           set={setDl}
           askSupplier={!d.supplier}
+          poNo={d.poNo}
           minDate={d.dispatchDate}
           extra={
             <div>
@@ -179,8 +222,15 @@ const ReceivePopup: React.FC<{ token: string; row: MdRow; d: MdDispatch; onClose
           }
         />
         <div>
-          <label className={labelCls}>{short ? 'Why less? (needed)' : 'Note (optional)'}</label>
-          <input className={fieldCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder={short ? 'e.g. 20 cft short on the truck, 5 bags damaged' : ''} />
+          <label className={labelCls}>
+            {short && changed ? 'Remarks * (needed — why less, and why the receiving date / time is different)' : short ? 'Why less? (needed)' : changed ? 'Remarks * (needed — why the receiving date / time is different)' : 'Remarks (optional)'}
+          </label>
+          <input
+            className={`${fieldCls} ${(short || changed) && !note.trim() ? AMBER : ''}`}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder={short ? 'e.g. 20 cft short on the truck, 5 bags damaged' : changed ? 'e.g. truck came last night, entered the next morning' : ''}
+          />
           {short && <p className="mt-1 text-[11px] text-amber-700">Purchase is told; what didn't arrive can be sent again.</p>}
         </div>
         {error && <div className="text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
@@ -218,6 +268,7 @@ const BulkReceivePopup: React.FC<{ token: string; group: DeliveryGroup; onClose:
   const first = group.items[0].d;
   const [dl, setDl] = useState(() => newDelivery(group.supplier, first.vehicleNo, group.challanNo));
   const [lines, setLines] = useState(() => group.items.map((it) => ({ on: true, qty: String(it.d.qty), note: '' })));
+  const [remarks, setRemarks] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [itemErrors, setItemErrors] = useState<Record<number, string>>({});
@@ -228,6 +279,7 @@ const BulkReceivePopup: React.FC<{ token: string; group: DeliveryGroup; onClose:
   };
   const picked = lines.filter((l) => l.on).length;
   const linesOk = lines.every((l, i) => !l.on || (l.qty !== '' && !(isShort(i) && !l.note.trim())));
+  const changed = deliveryChanged(dl);
   const askSupplier = group.items.some((it) => !it.d.supplier);
   const minDate = group.items.reduce<string | null>((m, it) => (it.d.dispatchDate && (!m || it.d.dispatchDate > m) ? it.d.dispatchDate : m), null);
   const go = async () => {
@@ -236,7 +288,7 @@ const BulkReceivePopup: React.FC<{ token: string; group: DeliveryGroup; onClose:
     setItemErrors({});
     try {
       const items = group.items.flatMap((it, i) => (lines[i].on ? [{ dispatchId: it.d.id, receivedQty: lines[i].qty, note: lines[i].note }] : []));
-      const r = await mdFetch<{ received: number; complete: number }>(token, '/api/material-receive/bulk', 'POST', { ...deliveryBody(dl), items });
+      const r = await mdFetch<{ received: number; complete: number }>(token, '/api/material-receive/bulk', 'POST', { ...deliveryBody(dl), remarks, items });
       onDone(`${r.received} item${r.received === 1 ? '' : 's'} received${r.complete ? ` — ${r.complete} MPR row${r.complete === 1 ? '' : 's'} complete` : ''}.`);
     } catch (e: any) {
       const errs: { dispatchId: number; error: string }[] = e.data?.errors || [];
@@ -254,7 +306,7 @@ const BulkReceivePopup: React.FC<{ token: string; group: DeliveryGroup; onClose:
       footer={
         <>
           <button type="button" className={ghostBtn} onClick={onClose} disabled={busy}>Cancel</button>
-          <button type="button" className={primaryBtn} onClick={() => void go()} disabled={busy || !picked || !linesOk || !deliveryReady(dl)}>
+          <button type="button" className={primaryBtn} onClick={() => void go()} disabled={busy || !picked || !linesOk || !deliveryReady(dl) || (changed && !remarks.trim())}>
             {busy && <Loader2 className="w-4 h-4 animate-spin" />} Receive {picked} item{picked === 1 ? '' : 's'}
           </button>
         </>
@@ -266,7 +318,7 @@ const BulkReceivePopup: React.FC<{ token: string; group: DeliveryGroup; onClose:
           <div className="text-sm font-semibold text-slate-900">P.O. {group.poNo}</div>
           <div className="text-slate-600">{group.items.length} items{group.supplier ? <> · Supplier: <b>{group.supplier}</b></> : null}</div>
         </div>
-        <DeliveryFields v={dl} set={setDl} askSupplier={askSupplier} minDate={minDate} />
+        <DeliveryFields v={dl} set={setDl} askSupplier={askSupplier} poNo={group.poNo} minDate={minDate} />
         <div>
           <div className="flex items-center justify-between mb-1">
             <span className={labelCls}>Items — Qty received</span>
@@ -305,6 +357,15 @@ const BulkReceivePopup: React.FC<{ token: string; group: DeliveryGroup; onClose:
             })}
           </div>
           <p className="mt-1 text-[11px] text-slate-500">Untick an item that didn't come on this truck — it stays on the way.</p>
+        </div>
+        <div>
+          <label className={labelCls}>{changed ? 'Remarks * (needed — why the receiving date / time is different)' : 'Remarks (optional)'}</label>
+          <input
+            className={`${fieldCls} ${changed && !remarks.trim() ? AMBER : ''}`}
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            placeholder={changed ? 'e.g. truck came last night, entered the next morning' : ''}
+          />
         </div>
         {error && <div className="text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
       </div>

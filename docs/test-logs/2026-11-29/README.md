@@ -116,3 +116,44 @@ ALL PASS
 Screens: `dispatch-popup-new.png`, `receive-popup-new.png`.
 The test also caught a bug in the first version of the change: the downloaded Excel sheet's rows
 had one empty cell too many, so "Row ID" sat one column away from its heading.
+
+## Material received: P.O No, Van / Truck, Remarks when the date / time is changed
+
+`scripts/receive-vehicle-date-remarks.cjs` (dev server :3200, Superadmin; rows made and removed;
+the time checks are skipped in the first 20 minutes after midnight):
+
+```
+PASS P.O No is there, filled from the dispatch (POR-X), and read only
+PASS it is marked "automatic · from the dispatch"
+PASS Van or Truck not chosen: Confirm stays off
+PASS Truck chosen: "Truck No *" appears
+PASS …and Confirm stays off until the number is typed
+PASS with the truck number Confirm turns on (date and time untouched: no remark needed)
+PASS a receiving date other than today: "Changed from today — a remark is needed"
+PASS …Remarks becomes (needed) and Confirm stays off
+PASS with a remark Confirm turns on
+PASS X is saved: received|2026-11-28|truck|11-2345|Truck came last night
+PASS Van chosen: no Truck No field ("A van needs no number")
+PASS …and Confirm is on without a number
+PASS a time edited to 20 minutes ago: remark needed, Confirm off
+PASS a time within 10 minutes of now: no remark needed
+PASS Y is saved as a Van with no truck number: received|van|-|Entered later
+PASS the whole-delivery form has the P.O No too (POR-G)
+PASS Van, nothing changed: Receive is on
+PASS a changed date: a shared Remarks is needed, Receive is off
+PASS with the remark Receive turns on
+PASS both items are saved with the date, the Van and the remark: received|2026-11-28|van|Came last night ; received|2026-11-28|van|Came last night
+PASS no Van / Truck: refused — Pick Van or Truck.
+PASS Truck without a number: refused — Enter the truck number.
+PASS a date other than today without a remark: refused — The receiving date / time was changed — say why in Remarks.
+PASS an edited time 30 minutes ago without a remark: refused — The receiving date / time was changed — say why in Remarks.
+PASS a Van with nothing changed is accepted (200)
+PASS a number sent with a Van is not kept
+PASS X's history: Truck 11-2345 and "Date / time changed"
+PASS Y's history: Van
+PASS no page errors []
+ALL PASS
+```
+
+`scripts/dispatch-challan-at-receive.cjs` was adapted to the Van / Truck buttons and passes again.
+Screens: `receive-date-changed.png`, `receive-van.png`.

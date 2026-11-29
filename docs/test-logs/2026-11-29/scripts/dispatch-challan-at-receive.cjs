@@ -4,8 +4,9 @@
 //   - Qty sent starts from the imported P.O's Order Qty (less what was already
 //     sent on that P.O, never more than what is left on the MPR row); no
 //     imported P.O: what is left;
-//   - the project writes Challan No and Vehicle No when it receives — one
-//     truck for two items of a P.O, or a single item — and they are saved;
+//   - the project writes Challan No and the vehicle (Truck + its number) when
+//     it receives — one truck for two items of a P.O, or a single item — and
+//     they are saved;
 //   - the Excel sheet has no Challan No / Vehicle No columns, and its blank
 //     Dispatch Qty follows the same rule for the P.O typed on the sheet.
 // Dev server :3200, Superadmin. Test rows are made and removed.
@@ -130,10 +131,11 @@ const cleanup = () => {
       ok(/Receive a whole P\.O\./.test(t0) && !/Receive a whole P\.O\. \/ Challan/.test(t0), 'On the way: "Receive a whole P.O." (grouped by P.O only, no challan yet)');
       await p.getByRole('button', { name: /Receive 2 items/ }).first().click(); await p.waitForTimeout(1000);
       const bp = popup('Receive the whole delivery'); await bp.waitFor();
-      ok((await bp.locator('label').allInnerTexts()).some((l) => l.includes('Challan No')) && (await bp.locator('label').allInnerTexts()).some((l) => l.includes('Vehicle No')) && !(await bp.locator('label').allInnerTexts()).some((l) => l.includes('Truck No')), 'the delivery form has Challan No * and Vehicle No * (no "Truck No")');
+      ok((await bp.locator('label').allInnerTexts()).some((l) => l.includes('Challan No')) && (await bp.locator('label').allInnerTexts()).some((l) => l.includes('Vehicle')) && !(await bp.locator('label').allInnerTexts()).some((l) => l.includes('Truck No')), 'the delivery form has Challan No * and Vehicle * (Van / Truck); Truck No only once Truck is chosen');
       const go = bp.getByRole('button', { name: /Receive 2 items/ });
       await bp.getByRole('button', { name: 'PO Received' }).click();
       await bp.getByPlaceholder('Name of the person who took the material').fill('Karim');
+      await bp.getByRole('button', { name: 'Truck', exact: true }).click();
       await bp.getByPlaceholder('e.g. 11-2345').fill('11-2345');
       ok(await go.isDisabled(), 'without a Challan No the button stays off');
       await bp.getByPlaceholder('e.g. 4821').fill('CH-4821');
@@ -141,8 +143,8 @@ const cleanup = () => {
       await p.screenshot({ path: `${OUT}/receive-popup-new.png` });
       await go.click(); await p.waitForTimeout(2500);
       const A1 = ROWS.find((r) => r.key === 'A');
-      const got = sql(`SELECT GROUP_CONCAT(CONCAT(entry_id,':',status,':',IFNULL(challan_no,'-'),':',IFNULL(truck_no,'-')) ORDER BY entry_id SEPARATOR ' ') FROM mpr_dispatches WHERE entry_id IN (${A1.id},${B1.id})`);
-      ok(got === `${A1.id}:received:CH-4821:11-2345 ${B1.id}:received:CH-4821:11-2345`, 'both items of the truck are received with the same Challan No and Vehicle No: ' + got);
+      const got = sql(`SELECT GROUP_CONCAT(CONCAT(entry_id,':',status,':',IFNULL(challan_no,'-'),':',IFNULL(truck_no,'-'),':',IFNULL(vehicle_type,'-')) ORDER BY entry_id SEPARATOR ' ') FROM mpr_dispatches WHERE entry_id IN (${A1.id},${B1.id})`);
+      ok(got === `${A1.id}:received:CH-4821:11-2345:truck ${B1.id}:received:CH-4821:11-2345:truck`, 'both items of the truck are received with the same Challan No and Vehicle No: ' + got);
 
       // ---- a single item ----
       await p.getByRole('button', { name: 'Receive', exact: true }).first().click(); await p.waitForTimeout(1000);
@@ -151,19 +153,20 @@ const cleanup = () => {
       await sp.getByRole('button', { name: 'PO Received' }).click().catch(() => {});
       await sp.getByRole('button', { name: 'Without PO' }).click().catch(() => {});
       await sp.getByPlaceholder('Name of the person who took the material').fill('Rahim');
+      await sp.getByRole('button', { name: 'Truck', exact: true }).click();
       await sp.getByPlaceholder('e.g. 11-2345').fill('22-3456');
       ok(await sgo.isDisabled(), 'single item: without a Challan No Confirm stays off');
       await sp.getByPlaceholder('e.g. 4821').fill('CH-9001');
       await sgo.click(); await p.waitForTimeout(2200);
       ok(sql(`SELECT CONCAT(status,':',challan_no,':',truck_no,':',po_status) FROM mpr_dispatches WHERE entry_id=${C1.id}`) === 'received:CH-9001:22-3456:Without PO', 'the single item is received with its Challan No and Vehicle No');
       // the server insists on a Challan No, and on a numeric Vehicle No
-      const noCh = await api(`/api/material-receive/${preDispatchId}`, { receivedQty: 150, receivedDate: new Date().toISOString().slice(0, 10), receivedTime: '00:00', truckNo: '11-22', poStatus: 'PO Received', receivedBy: 'X' });
+      const noCh = await api(`/api/material-receive/${preDispatchId}`, { receivedQty: 150, receivedDate: new Date().toISOString().slice(0, 10), receivedTime: '00:00', vehicleType: 'truck', truckNo: '11-22', poStatus: 'PO Received', receivedBy: 'X' });
       ok(noCh.status === 400 && /challan/i.test(noCh.body.error || ''), 'the server refuses a receipt without a Challan No: ' + (noCh.body.error || noCh.status));
-      const badVeh = await api(`/api/material-receive/${preDispatchId}`, { receivedQty: 150, receivedDate: new Date().toISOString().slice(0, 10), receivedTime: '00:00', challanNo: 'CH-1', truckNo: 'DHA-11', poStatus: 'PO Received', receivedBy: 'X' });
-      ok(badVeh.status === 400 && /Vehicle No/.test(badVeh.body.error || ''), 'and a Vehicle No with letters: ' + (badVeh.body.error || badVeh.status));
+      const badVeh = await api(`/api/material-receive/${preDispatchId}`, { receivedQty: 150, receivedDate: new Date().toISOString().slice(0, 10), receivedTime: '00:00', challanNo: 'CH-1', vehicleType: 'truck', truckNo: 'DHA-11', poStatus: 'PO Received', receivedBy: 'X' });
+      ok(badVeh.status === 400 && /Truck No/.test(badVeh.body.error || ''), 'and a Truck No with letters: ' + (badVeh.body.error || badVeh.status));
       // Purchase sees them in the row's history
       const tl = await (await fetch(B + `/api/mpr-dispatch/entries/${A1.id}/timeline`, { headers: H })).text();
-      ok(/Challan CH-4821/.test(tl) && /Vehicle 11-2345/.test(tl), 'the row\'s history (Purchase) shows Challan CH-4821 and Vehicle 11-2345');
+      ok(/Challan CH-4821/.test(tl) && /Truck 11-2345/.test(tl), 'the row\'s history (Purchase) shows Challan CH-4821 and Truck 11-2345');
       ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
     } finally {
       await b.close();

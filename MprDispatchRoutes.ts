@@ -120,6 +120,8 @@ export async function ensureMprDispatchSchema(dbPool: any): Promise<void> {
     ["received_time", "TIME NULL"],
     ["received_supplier", "VARCHAR(255) NULL"],
     ["truck_no", "VARCHAR(40) NULL"],
+    // 'van' | 'truck' — what brought the material (a truck has a number, a van none).
+    ["vehicle_type", "VARCHAR(10) NULL"],
     ["po_status", "VARCHAR(40) NULL"],
     ["received_by_text", "VARCHAR(255) NULL"]
   ];
@@ -330,6 +332,7 @@ export function registerMprDispatchRoutes(app: Express, deps: Deps) {
     receivedTime: d.received_time ? String(d.received_time).slice(0, 5) : "",
     receivedSupplier: d.received_supplier || "",
     truckNo: d.truck_no || "",
+    vehicleType: d.vehicle_type || "",
     poStatus: d.po_status || "",
     receivedByText: d.received_by_text || "",
     cancelReason: d.cancel_reason || ""
@@ -806,11 +809,18 @@ export function registerMprDispatchRoutes(app: Express, deps: Deps) {
 
   // ---- Receiving -------------------------------------------------------------
   // What the project fills in once per delivery (one truck / challan):
-  // { receivedDate, receivedTime, supplier, challanNo, truckNo (the Vehicle No),
-  // poStatus, receivedBy }. Project, MPR No, material and Qty come from each
-  // dispatch; Supplier too when Purchase gave one, else the project types it.
-  // Challan No is required; Vehicle No is numbers only (11-2345). Per item:
-  // { receivedQty, note } — less than was sent needs a note.
+  // { receivedDate, receivedTime, timeEdited, supplier, challanNo, vehicleType,
+  // truckNo, poStatus, receivedBy, remarks }. Project, MPR No, material and Qty
+  // come from each dispatch; Supplier too when Purchase gave one, else the
+  // project types it. Challan No is required. Vehicle: "van" (no number) or
+  // "truck" (Truck No required, numbers only: 11-2345).
+  // A receiving date other than today needs a remark; so does a time the page
+  // says was edited when it is more than TIME_GRACE_MIN minutes before now
+  // (the date is checked here for certain; that the time was edited is the
+  // page's word). The remark is the item's note, or `remarks` for the delivery.
+  // Per item: { receivedQty, note } — less than was sent needs a note.
+  const TIME_GRACE_MIN = 10;
+  const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
   function deliveryOf(body: any) {
     const date = body?.receivedDate ? dateOf(body.receivedDate) : todayInDhaka();
     if (!date) throw bad("Received date isn't a date.");
@@ -821,14 +831,21 @@ export function registerMprDispatchRoutes(app: Express, deps: Deps) {
     if (date === todayInDhaka() && time > nowTime) throw bad("Receiving time can't be in the future.");
     const challanNo = str(body?.challanNo, 100);
     if (!challanNo) throw bad("Enter the challan number.");
-    const truckNo = str(body?.truckNo, 40).replace(/^-+|-+$/g, "");
-    if (!truckNo) throw bad("Enter the vehicle number.");
-    if (!/^[0-9]+(-[0-9]+)*$/.test(truckNo)) throw bad("Vehicle No can only have numbers (e.g. 11-2345).");
+    const vehicleType = str(body?.vehicleType, 10).toLowerCase();
+    if (vehicleType !== "van" && vehicleType !== "truck") throw bad("Pick Van or Truck.");
+    let truckNo = "";
+    if (vehicleType === "truck") {
+      truckNo = str(body?.truckNo, 40).replace(/^-+|-+$/g, "");
+      if (!truckNo) throw bad("Enter the truck number.");
+      if (!/^[0-9]+(-[0-9]+)*$/.test(truckNo)) throw bad("Truck No can only have numbers (e.g. 11-2345).");
+    }
     const poStatus = str(body?.poStatus, 40);
     if (!PO_STATUSES.includes(poStatus)) throw bad("Pick the PO status.");
     const receivedBy = str(body?.receivedBy);
     if (!receivedBy) throw bad("Enter who received it.");
-    return { date, time, challanNo, truckNo, poStatus, receivedBy, supplier: str(body?.supplier) };
+    const minutesAgo = date === todayInDhaka() ? toMinutes(nowTime) - toMinutes(time) : 0;
+    const changed = date !== todayInDhaka() || (body?.timeEdited === true && minutesAgo > TIME_GRACE_MIN);
+    return { date, time, challanNo, vehicleType, truckNo, poStatus, receivedBy, supplier: str(body?.supplier), changed, remarks: str(body?.remarks, 1000) };
   }
   type Delivery = ReturnType<typeof deliveryOf>;
 
@@ -851,7 +868,10 @@ export function registerMprDispatchRoutes(app: Express, deps: Deps) {
     const note = str(line?.note, 1000);
     const short = qty < Number(d.qty) - EPS;
     if (short && !note) throw bad("Less than was sent — say why (short, damaged…).");
-    return { d, entry, qty: r2(qty), note, short, supplier };
+    // The date / time was changed: a remark says why (this item's note, or the delivery's).
+    const remark = note || (dl.changed ? dl.remarks : "");
+    if (dl.changed && !remark) throw bad("The receiving date / time was changed — say why in Remarks.");
+    return { d, entry, qty: r2(qty), note: remark, short, supplier };
   }
   type Receipt = Awaited<ReturnType<typeof checkReceipt>>;
 
@@ -859,12 +879,12 @@ export function registerMprDispatchRoutes(app: Express, deps: Deps) {
   async function saveReceipt(userId: number, c: Receipt, dl: Delivery): Promise<boolean> {
     const { d, qty, note, short, supplier } = c;
     const done: any = await queryDB(
-      `UPDATE mpr_dispatches SET status = 'received', received_qty = ?, received_date = ?, received_time = ?, received_supplier = ?, challan_no = ?, truck_no = ?, po_status = ?,
+      `UPDATE mpr_dispatches SET status = 'received', received_qty = ?, received_date = ?, received_time = ?, received_supplier = ?, challan_no = ?, vehicle_type = ?, truck_no = ?, po_status = ?,
          received_by_text = ?, received_note = ?, received_by = ?, received_at = NOW() WHERE id = ? AND status = 'sent'`,
-      [qty, dl.date, dl.time, str(d.supplier) ? null : supplier, dl.challanNo, dl.truckNo, dl.poStatus, dl.receivedBy, note || null, userId, Number(d.id)]
+      [qty, dl.date, dl.time, str(d.supplier) ? null : supplier, dl.challanNo, dl.vehicleType, dl.truckNo || null, dl.poStatus, dl.receivedBy, note || null, userId, Number(d.id)]
     );
     if (!Number(done?.affectedRows)) return false;
-    const recvDetail = [dl.time, `Challan ${dl.challanNo}`, `Vehicle ${dl.truckNo}`, dl.poStatus, `Received by ${dl.receivedBy}`, !str(d.supplier) && `Supplier ${supplier}`].filter(Boolean).join(" · ");
+    const recvDetail = [dl.time, dl.changed && "Date / time changed", `Challan ${dl.challanNo}`, dl.vehicleType === "van" ? "Van" : `Truck ${dl.truckNo}`, dl.poStatus, `Received by ${dl.receivedBy}`, !str(d.supplier) && `Supplier ${supplier}`].filter(Boolean).join(" · ");
     await log(Number(d.entry_id), Number(d.id), "receive", qty, short ? `${recvDetail} · Short by ${r2(Number(d.qty) - qty)} — ${note}` : [recvDetail, note].filter(Boolean).join(" · "), userId);
     return true;
   }
