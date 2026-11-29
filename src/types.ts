@@ -955,6 +955,7 @@ export interface User {
   // "New accounts get the Mobile App" — AppAccess.ts). Users list only.
   app_on?: boolean;
   can_approve_team_ot?: boolean;
+  can_view_team_checkinout?: boolean;
   // Self Service -> Break Time (BreakRoutes.ts) — off by default.
   can_take_break?: boolean;
   // Book a Ride -> save places (Home / Work…) with a note for the driver — off by default.

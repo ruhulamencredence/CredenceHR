@@ -95,7 +95,8 @@ type FlagKey =
   | 'can_request_items'
   | 'can_email_reports'
   | 'can_view_my_ot'
-  | 'can_approve_team_ot';
+  | 'can_approve_team_ot'
+  | 'can_view_team_checkinout';
 
 // The Head of a Department, or the Supervisor of one of its teams
 // (DepartmentTeams.ts) — their Department is pre-ticked the first time.
@@ -144,6 +145,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_view_roster', label: 'My Duty Roster', desc: 'Their own shifts and Off days.', section: 'attendance', endpoint: 'roster-access' },
   { key: 'can_view_my_ot', label: 'My OT', desc: 'Their own overtime: hours worked out, approved, waiting.', section: 'attendance', endpoint: 'my-ot-access' },
   { key: 'can_approve_team_ot', label: 'Team OT (approve)', desc: 'Approve the overtime of the people they supervise (Direct Supervisor or Site Attendance team), when OT Rules says the Team Supervisor approves.', section: 'attendance', endpoint: 'team-ot-access' },
+  { key: 'can_view_team_checkinout', label: 'My Team — Check In/Out', desc: 'See the Check In/Out history of the people currently under them (Head of Department, team Supervisor or Direct Supervisor), in My Team. Read-only.', section: 'attendance', endpoint: 'team-checkinout-access' },
   { key: 'can_update_check_out', label: 'Remote Attendance — update Out Time', desc: 'Give the Out Time again later the same day (e.g. after tapping it too early); the new time goes for approval again.', section: 'attendance', endpoint: 'check-out-update-access' },
   { key: 'can_take_break', label: 'Break Time', desc: 'Start and end their breaks in the app.', section: 'attendance', endpoint: 'break-access' },
   { key: 'can_save_ride_places', label: 'Book a Ride — saved places', desc: 'Save pickup / drop places (Home, Work…) with a note for the driver, and pick them first next time.', section: 'general', endpoint: 'ride-places-access' },
