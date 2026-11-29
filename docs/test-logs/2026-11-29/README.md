@@ -77,3 +77,42 @@ ALL PASS
 
 Screen: `po-import-real-preview.png`.
 
+
+## Dispatch popup, Qty from the P.O's Order Qty, Challan / Vehicle at receipt
+
+`scripts/dispatch-challan-at-receive.cjs` (dev server :3200, Superadmin; rows made and removed):
+
+```
+PASS E: 150 sent on its P.O earlier (201)
+PASS the popup has no P.O-Number (all lines), Challan No, Vehicle No or shared Supplier
+PASS Dispatch date and Note (optional) are there
+PASS Dispatch date and Note sit on one row
+PASS the popup says the project fills Challan No and Vehicle No
+PASS Supplier, Rate and P.O-Number of the line still come from the imported P.O
+PASS Sylhet Sand: Qty sent 200 — P.O Order Qty (200), not what is left (600)
+PASS A is dispatched from the popup: 200.00|ABC Star International|POR-A|-|- (no challan / vehicle)
+PASS Cement Bag: Qty sent 80 — a second item: its own P.O Order Qty (80)
+PASS No-PO Item: Qty sent 50 — no imported P.O: what is left (50)
+PASS Capped Item: Qty sent 300 — P.O Order Qty 500 is more than what is left: capped at 300
+PASS Partly Sent Item: Qty sent 50 — P.O Order Qty 200 less 150 already sent on it: 50
+PASS B and C are dispatched (201)
+PASS a challan / vehicle sent along with a dispatch is not saved
+PASS the sheet has no Challan No / Vehicle No columns: SL | M-Date | Project Name | Items | Specification | Qty | Unit | MRF | Suppliers Name | Rate | Delivery Date | P.O-Number | Dispatch Qty | Dispatch Date | Row ID
+PASS the sheet: Dispatch Qty left blank with P.O POR-F typed gives that P.O's Order Qty (120), not what is left (400)
+PASS On the way: "Receive a whole P.O." (grouped by P.O only, no challan yet)
+PASS the delivery form has Challan No * and Vehicle No * (no "Truck No")
+PASS without a Challan No the button stays off
+PASS with Challan No and Vehicle No it turns on
+PASS both items of the truck are received with the same Challan No and Vehicle No: 86:received:CH-4821:11-2345 87:received:CH-4821:11-2345
+PASS single item: without a Challan No Confirm stays off
+PASS the single item is received with its Challan No and Vehicle No
+PASS the server refuses a receipt without a Challan No: Enter the challan number.
+PASS and a Vehicle No with letters: Vehicle No can only have numbers (e.g. 11-2345).
+PASS the row's history (Purchase) shows Challan CH-4821 and Vehicle 11-2345
+PASS no page errors []
+ALL PASS
+```
+
+Screens: `dispatch-popup-new.png`, `receive-popup-new.png`.
+The test also caught a bug in the first version of the change: the downloaded Excel sheet's rows
+had one empty cell too many, so "Row ID" sat one column away from its heading.

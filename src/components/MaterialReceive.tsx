@@ -15,8 +15,10 @@
 //   On the way          material Purchase sent to this account's projects
 //                       (user_project_permissions): confirm each dispatch when
 //                       it arrives — all of it, or less with a reason.
-//                       Items under one P.O. / challan can be received
-//                       together (one truck: its details once, a Qty each).
+//                       Items under one P.O. can be received together (one
+//                       truck: challan and vehicle once, a Qty each). The
+//                       Challan No and Vehicle No are written here, when the
+//                       material arrives — not by Purchase when it sends it.
 // When an MPR row's whole Qty has arrived, its cycle is complete.
 
 import React, { useEffect, useState } from 'react';
@@ -29,7 +31,7 @@ import { MdDispatch, MdRow, MdStatusChip, MdTimelinePopup, PO_STATUSES, isOverdu
 
 // 16px text on phones so iOS doesn't zoom in when a field is tapped.
 const fieldCls = inputCls.replace('text-sm', 'text-base sm:text-sm');
-// Truck No: numbers, with single dashes between them (11-2345).
+// Vehicle No: numbers, with single dashes between them (11-2345).
 const truckDigits = (v: string) => v.replace(/[^0-9-]/g, '').replace(/-+/g, '-').replace(/^-/, '');
 const nowTimeDhaka = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', hour12: false });
 
@@ -38,30 +40,35 @@ interface Delivery {
   date: string;
   time: string;
   supplier: string;
+  challanNo: string;
   truckNo: string;
   poStatus: string;
   receivedBy: string;
 }
-const newDelivery = (supplier: string, vehicleNo: string): Delivery => ({
+// challanNo / vehicleNo: only rows sent before this change carry them already.
+const newDelivery = (supplier: string, vehicleNo: string, challanNo = ''): Delivery => ({
   date: todayDhaka(),
   time: nowTimeDhaka(),
   supplier,
+  challanNo,
   truckNo: truckDigits(vehicleNo).replace(/-$/, ''),
   poStatus: '',
   receivedBy: ''
 });
-const deliveryReady = (v: Delivery) => !!v.date && !!v.time && !!v.supplier.trim() && !!v.truckNo && !!v.poStatus && !!v.receivedBy.trim();
+const deliveryReady = (v: Delivery) => !!v.date && !!v.time && !!v.supplier.trim() && !!v.challanNo.trim() && !!v.truckNo && !!v.poStatus && !!v.receivedBy.trim();
 const deliveryBody = (v: Delivery) => ({
   receivedDate: v.date,
   receivedTime: v.time,
   supplier: v.supplier,
+  challanNo: v.challanNo.trim(),
   truckNo: v.truckNo.replace(/-$/, ''),
   poStatus: v.poStatus,
   receivedBy: v.receivedBy
 });
 
-// Receiving Date / Time, Supplier (only when Purchase gave none), Truck No,
-// PO Status and Received By. `extra` goes beside Truck No (the single form's Qty).
+// Receiving Date / Time, Supplier (only when Purchase gave none), Challan No,
+// Vehicle No, PO Status and Received By. `extra` goes under them (the single
+// form's Qty received).
 const DeliveryFields: React.FC<{ v: Delivery; set: (v: Delivery) => void; askSupplier: boolean; minDate?: string | null; extra?: React.ReactNode }> = ({ v, set, askSupplier, minDate, extra }) => {
   const put = (k: keyof Delivery) => (val: string) => set({ ...v, [k]: val });
   return (
@@ -80,11 +87,15 @@ const DeliveryFields: React.FC<{ v: Delivery; set: (v: Delivery) => void; askSup
           <input className={fieldCls} value={v.supplier} onChange={(e) => put('supplier')(e.target.value)} placeholder="Purchase didn't give one — type it" />
         </div>
       )}
-      {extra}
-      <div className={extra ? '' : 'col-span-2'}>
-        <label className={labelCls}>Truck No</label>
+      <div>
+        <label className={labelCls}>Challan No *</label>
+        <input className={fieldCls} value={v.challanNo} onChange={(e) => put('challanNo')(e.target.value)} placeholder="e.g. 4821" maxLength={100} />
+      </div>
+      <div>
+        <label className={labelCls}>Vehicle No *</label>
         <input className={fieldCls} inputMode="numeric" value={v.truckNo} onChange={(e) => put('truckNo')(truckDigits(e.target.value))} placeholder="e.g. 11-2345" />
       </div>
+      {extra && <div className="col-span-2">{extra}</div>}
       <div className="col-span-2">
         <label className={labelCls}>PO Status</label>
         <div className="grid grid-cols-3 gap-1.5">
@@ -112,7 +123,7 @@ const DeliveryFields: React.FC<{ v: Delivery; set: (v: Delivery) => void; askSup
 // come from the dispatch; Supplier too when Purchase gave one.
 const ReceivePopup: React.FC<{ token: string; row: MdRow; d: MdDispatch; onClose: () => void; onDone: (complete: boolean) => void }> = ({ token, row, d, onClose, onDone }) => {
   const [qty, setQty] = useState(String(d.qty));
-  const [dl, setDl] = useState(() => newDelivery(d.supplier, d.vehicleNo));
+  const [dl, setDl] = useState(() => newDelivery(d.supplier, d.vehicleNo, d.challanNo));
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -179,13 +190,13 @@ const ReceivePopup: React.FC<{ token: string; row: MdRow; d: MdDispatch; onClose
 };
 
 // One delivery = the dispatches on the way to one project under the same
-// P.O. / challan. Received together: the delivery fields once, then each
-// item's Qty (all of what was sent unless changed).
+// P.O. Received together: the delivery fields once (challan, vehicle…), then
+// each item's Qty (all of what was sent unless changed).
 interface DeliveryGroup {
   key: string;
   projectName: string;
   poNo: string;
-  challanNo: string;
+  challanNo: string; // only from rows sent before the project wrote it itself
   supplier: string;
   items: { row: MdRow; d: MdDispatch }[];
 }
@@ -193,8 +204,8 @@ function deliveryGroups(rows: MdRow[]): DeliveryGroup[] {
   const map = new Map<string, DeliveryGroup>();
   for (const row of rows)
     for (const d of row.dispatches) {
-      if (d.status !== 'sent' || (!d.poNo && !d.challanNo)) continue;
-      const key = `${row.projectId}|${d.poNo.trim().toLowerCase()}|${d.challanNo.trim().toLowerCase()}`;
+      if (d.status !== 'sent' || !d.poNo.trim()) continue;
+      const key = `${row.projectId}|${d.poNo.trim().toLowerCase()}`;
       const g = map.get(key) || { key, projectName: row.projectName, poNo: d.poNo, challanNo: d.challanNo, supplier: '', items: [] };
       if (!g.supplier && d.supplier) g.supplier = d.supplier;
       g.items.push({ row, d });
@@ -205,7 +216,7 @@ function deliveryGroups(rows: MdRow[]): DeliveryGroup[] {
 
 const BulkReceivePopup: React.FC<{ token: string; group: DeliveryGroup; onClose: () => void; onDone: (text: string) => void }> = ({ token, group, onClose, onDone }) => {
   const first = group.items[0].d;
-  const [dl, setDl] = useState(() => newDelivery(group.supplier, first.vehicleNo));
+  const [dl, setDl] = useState(() => newDelivery(group.supplier, first.vehicleNo, group.challanNo));
   const [lines, setLines] = useState(() => group.items.map((it) => ({ on: true, qty: String(it.d.qty), note: '' })));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -252,7 +263,7 @@ const BulkReceivePopup: React.FC<{ token: string; group: DeliveryGroup; onClose:
       <div className="space-y-3 text-left">
         <div className="liquid-glass-inset rounded-[24px] p-3 text-xs space-y-0.5">
           <div className="font-semibold text-slate-800">{group.projectName}</div>
-          <div className="text-sm font-semibold text-slate-900">{[group.poNo && `P.O. ${group.poNo}`, group.challanNo && `Challan ${group.challanNo}`].filter(Boolean).join(' · ')}</div>
+          <div className="text-sm font-semibold text-slate-900">P.O. {group.poNo}</div>
           <div className="text-slate-600">{group.items.length} items{group.supplier ? <> · Supplier: <b>{group.supplier}</b></> : null}</div>
         </div>
         <DeliveryFields v={dl} set={setDl} askSupplier={askSupplier} minDate={minDate} />
@@ -439,8 +450,8 @@ export const MaterialReceive: React.FC<{ token: string; canTakeBack?: boolean }>
 
       {groups.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 space-y-2">
-          <div className="text-sm font-semibold text-slate-900">Receive a whole P.O. / Challan</div>
-          <p className="text-xs text-slate-500">Several items came on one truck? Receive them together — fill the truck details once, check each Qty.</p>
+          <div className="text-sm font-semibold text-slate-900">Receive a whole P.O.</div>
+          <p className="text-xs text-slate-500">Several items of one P.O. came on one truck? Receive them together — fill the challan and vehicle once, check each Qty.</p>
           {groups.map((g) => (
             <button
               key={g.key}
@@ -449,7 +460,7 @@ export const MaterialReceive: React.FC<{ token: string; canTakeBack?: boolean }>
               className="w-full text-left flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50 px-3 py-2.5"
             >
               <div className="min-w-0 text-xs">
-                <div className="font-semibold text-slate-900 break-words">{[g.poNo && `P.O. ${g.poNo}`, g.challanNo && `Challan ${g.challanNo}`].filter(Boolean).join(' · ')}</div>
+                <div className="font-semibold text-slate-900 break-words">P.O. {g.poNo}</div>
                 <div className="text-slate-600 break-words">{g.projectName}{g.supplier ? ` · ${g.supplier}` : ''}</div>
               </div>
               <span className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold bg-emerald-600 text-white">

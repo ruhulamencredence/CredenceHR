@@ -421,9 +421,9 @@ flowchart TD
 flowchart LR
   P["প্রজেক্ট ব্যবহারকারী<br/>MPR সারি (entries) তোলে<br/>Job ও Budget-এর মধ্যে"] --> SB["Budget Submission<br/>'শেষ' চিহ্ন"]
   SB --> RPT["Purchase: MPR Entries রিপোর্ট<br/>ফিল্টার → টিক → 'Send to Dispatch'"]
-  RPT --> DM["Dispatch Material<br/>সরবরাহকারী, রেট, P.O., challan<br/>(স্ক্রিনে বা Excel আপলোডে)"]
+  RPT --> DM["Dispatch Material<br/>সরবরাহকারী, রেট, P.O. (P.O Import থেকে বসে)<br/>(স্ক্রিনে বা Excel আপলোডে)"]
   DM --> OW["On the way"]
-  OW --> RC["Project: Material Receive<br/>পুরো/আংশিক গ্রহণ"]
+  OW --> RC["Project: Material Receive<br/>Challan No, Vehicle No লিখে পুরো/আংশিক গ্রহণ"]
   RC -. ফেরত নেওয়া .-> P
   BI["Budget Excel import<br/>→ খসড়া notice"] --> P
 ```
@@ -1449,3 +1449,12 @@ Module Access → Notices-এ এখন আলাদা টিক: View notices 
 ## Bill Claim: অনুমোদনের সময় প্রতিটা bill-এর Note (২৯ নভেম্বর)
 
 অনুমোদনের ছোট bill-টেবিলে (`ClaimBillLines.tsx` compact — Approve Applications, Dashboard-এর Pending Approvals, Admin-এর Bill Claim review) আগে প্রতিটা bill-এর Note-এর কলাম ছিল না, শুধু Category-র ওপর মাউস রাখলে দেখা যেত (ফোনে একেবারেই না)। এখন সব জায়গায় "Note" কলাম; ফোনের মতো সরু পর্দায় কলামের বদলে Category-র নিচে ছোট লাইনে। পুরো claim-এর "Description" আগের মতোই তথ্যের ঘরে দেখায়। অনুমতি বদলায়নি।
+
+## Dispatch আর Material Receive: Qty P.O-র Order Qty থেকে, Challan/Vehicle গ্রহণের সময় (২৯ নভেম্বর)
+
+**Dispatch popup (Purchase):** আগে ছিল Dispatch date, P.O-Number (all lines), Challan No, Vehicle No, Supplier (for lines left blank), Note। এখন শুধু **Dispatch date** আর **Note** (এক সারিতে); P.O-Number, Supplier, Rate প্রতিটা লাইনে থাকে (P.O Import-এর সবশেষ P.O থেকে আগে থেকে বসে)। Challan No আর Vehicle No Purchase আর দেয় না — সার্ভারও পাঠানো হলে সংরক্ষণ করে না।
+
+**Qty sent-এর শুরুর মান:** আগে ছিল MPR সারির বাকি পরিমাণ। এখন ওই সারির সবশেষ imported P.O-র **Order Qty**, তা থেকে ওই P.O-তে আগেই পাঠানো (বাতিল বাদে) পরিমাণ বাদ, আর MPR সারির বাকির বেশি কখনো না। যেমন P.O-র Order Qty ২০০, MPR-এ বাকি ৬০০ → ২০০; Order Qty ৫০০ আর বাকি ৩০০ → ৩০০; P.O-র ২০০-র মধ্যে ১৫০ আগেই গেছে → ৫০; P.O-র সবটাই পাঠানো হয়ে গেলে ঘর ফাঁকা; imported P.O না থাকলে আগের মতোই বাকি পরিমাণ। "Left" কলাম আগের মতোই MPR-এর বাকি। Excel শিটে Dispatch Qty ফাঁকা রাখলে একই নিয়ম, শিটে লেখা P.O-নম্বরের জন্য। শিট থেকে "Challan No" ও "Vehicle No" কলাম বাদ গেছে; পুরনো শিটে ওই কলাম থাকলে আপলোড চলে, মান উপেক্ষা হয়।
+
+**Material Receive (প্রজেক্ট):** "Material received" ফর্মে এখন **Challan No \*** (নতুন, বাধ্যতামূলক) আর **Vehicle No \*** (আগের "Truck No", একই নিয়ম: শুধু সংখ্যা আর ড্যাশ, যেমন 11-2345)। সার্ভার Challan No ছাড়া গ্রহণ নেয় না ("Enter the challan number."), Vehicle No-তে অক্ষর থাকলে ফেরত দেয়। দুটো `mpr_dispatches.challan_no` আর `truck_no`-তে সংরক্ষণ হয় (নতুন কলাম লাগেনি), ইতিহাসে "Challan … · Vehicle …" আসে, আর Purchase-এর Dispatch Material ইতিহাসে দেখায়। পুরনো পাঠানো সারিতে Purchase যে Challan/Vehicle দিয়েছিল, তা ফর্মে আগে থেকে বসে; প্রজেক্ট বদলাতে পারে। **একসাথে গ্রহণ:** "Receive a whole P.O." — একই প্রজেক্টের একই P.O-র একাধিক item (আগে P.O + Challan দিয়ে গোছানো ছিল, Challan এখন গ্রহণের সময় লেখা হয় বলে শুধু P.O দিয়ে); Challan আর Vehicle একবার লিখলে সব item-এ বসে। কোনো নতুন অনুমতি লাগেনি: দুটো পর্দাই আগের অনুমতির (Reports layer `dispatch_material`, সুইচ `can_receive_material`) পেছনে।
+

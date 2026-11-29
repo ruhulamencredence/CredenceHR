@@ -45,12 +45,12 @@ export interface MdDispatch {
 // PO Status choices on the Material Receive form (PO_STATUSES in MprDispatchRoutes.ts).
 export const PO_STATUSES = ['PO Received', 'PO Pending', 'Without PO'] as const;
 
-// "Received 200 Cft on 24-Oct-2026 10:30 · Truck 11-2345 · PO Received · by Karim"
+// "Received 200 Cft on 24-Oct-2026 10:30 · Vehicle 11-2345 · PO Received · by Karim" (the Challan No sits on the line above it)
 export const receiptText = (d: MdDispatch, unit: string) =>
   [
     `Received ${qtyText(d.receivedQty, unit)} on ${d.receivedDate ? formatDate(d.receivedDate) : '—'}${d.receivedTime ? ` ${d.receivedTime}` : ''}`,
     d.receivedSupplier && `Supplier ${d.receivedSupplier}`,
-    d.truckNo && `Truck ${d.truckNo}`,
+    d.truckNo && `Vehicle ${d.truckNo}`,
     d.poStatus,
     (d.receivedByText || d.receivedBy) && `by ${d.receivedByText || d.receivedBy}`
   ]
