@@ -58,7 +58,7 @@ interface PayrollRouteDeps {
   // Same requireModule(moduleKey) factory every other Admin Panel module
   // uses (server.ts) — a Superadmin always passes; an Admin/User needs the
   // 'payroll' key granted via Admin Panel -> Users -> Module Access.
-  requireModule: (moduleKey: "payroll") => any;
+  requireModule: (moduleKey: "payroll" | "attendance_reports") => any;
   // Payroll's permission layers (server.ts PAYROLL_LAYER_KEYS) — used for
   // the salary month setting, which needs "salary_month" ticked.
   requireModuleLayer: (moduleKey: "payroll", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log") => any;
@@ -2494,13 +2494,15 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   const hmOf = (m: number | null) => (m == null || !Number.isFinite(m) ? null : `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(Math.round(m) % 60).padStart(2, "0")}`);
   const timeOf = (v: any) => /(\d{2}:\d{2})/.exec(String(v || ""))?.[1] || null;
 
-  async function attendanceCustomRows(user: any, from: string, to: string, officeEnd: string) {
+  // filters: the Monthly Attendance Report's own (departments, branch_ids,
+  // project_ids, branch_type, user_id, status) — passed to computeMonthlyReport.
+  async function attendanceCustomRows(user: any, from: string, to: string, officeEnd: string, filters: Record<string, any> = {}) {
     const months: string[] = [];
     for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = shiftMonthYear(m, 1)) months.push(m);
     const people = new Map<number, any>();
     const days: { uid: number; d: any }[] = [];
     for (const m of months) {
-      const rep = await computeMonthlyReport(user, { year: Number(m.slice(0, 4)), month: Number(m.slice(5, 7)), status: "active" });
+      const rep = await computeMonthlyReport(user, { status: "active", ...filters, year: Number(m.slice(0, 4)), month: Number(m.slice(5, 7)) });
       for (const u of rep.users || []) {
         people.set(Number(u.user_id), u);
         for (const d of u.days || []) if (d.date >= from && d.date <= to && !d.future && !d.before_joining) days.push({ uid: Number(u.user_id), d });
@@ -2584,7 +2586,8 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         source: d.source || "",
         project: d.project_name || "",
         leave_type: d.leave_type || "",
-        holiday: d.holiday_title || ""
+        holiday: d.holiday_title || "",
+        remarks: [d.check_in_remarks, d.check_out_remarks].filter(Boolean).join(" · ")
       };
     });
   }
@@ -2671,6 +2674,33 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
     res.status(403).json({ error: "You don't have access to the Attendance Report Builder. Ask your Superadmin to grant it." });
     return false;
   };
+
+  // Monthly Attendance Report -> Date Wise: every person's day (one date or a
+  // range up to 31 days) in one list — In / Out, hours, Delay, status, place,
+  // remarks — the same rows as the Report Builder (so the numbers agree), with
+  // the Month Wise filters. Grouped by Department on the page and in the PDF /
+  // Excel. Same access as the old Date Wise (the attendance_reports module and
+  // the account's Department scope, applied inside computeMonthlyReport).
+  app.get("/api/attendance/report/date-wise", authenticateToken, requireAdmin, requireModule("attendance_reports"), async (req: any, res) => {
+    try {
+      const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
+      let from = DATE_RE.test(String(req.query.from || "")) ? String(req.query.from) : today;
+      let to = DATE_RE.test(String(req.query.to || "")) ? String(req.query.to) : from;
+      if (from > to) [from, to] = [to, from];
+      if (to > today) to = today;
+      if (from > to) from = to;
+      if ((Date.parse(to) - Date.parse(from)) / 864e5 + 1 > 31) return res.status(400).json({ error: "Pick at most 31 days." });
+      const pick = (k: string) => (req.query[k] !== undefined && req.query[k] !== "" ? String(req.query[k]) : undefined);
+      const filters: Record<string, any> = {};
+      for (const k of ["departments", "department", "branch_ids", "project_ids", "branch_type", "user_id", "status"]) if (pick(k) !== undefined) filters[k] = pick(k);
+      const rows = await attendanceCustomRows(req.user, from, to, "18:00", filters);
+      rows.sort((a, c) => a.department.localeCompare(c.department) || a.date.localeCompare(c.date) || a.employee_name.localeCompare(c.employee_name));
+      res.json({ from, to, rows });
+    } catch (err: any) {
+      res.status(err?.statusCode || 500).json({ error: err.message });
+    }
+  });
 
   app.post("/api/attendance/report/custom", authenticateToken, requireAdmin, async (req: any, res) => {
     try {
