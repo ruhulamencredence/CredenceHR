@@ -9,13 +9,7 @@
 // per-account switch users.can_view_team_checkinout (Module Access, off by
 // default) — the server checks the switch and the team on every request.
 
-import React, {
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileSpreadsheet, MapPin, Search } from "lucide-react";
 import { apiUrl } from "../lib/api";
 import { UserAvatar } from "./UserAvatar";
@@ -24,9 +18,15 @@ import { retryImport } from "../lib/chunkReload";
 import { saveWorkbookCrossPlatform } from "../lib/saveFile";
 import type { ClaimRecord } from "../types";
 
-const ClaimLocationMap = React.lazy(
-  retryImport(() => import("./ClaimLocationMap"))
-);
+const ApprovalLocationMap = React.lazy(retryImport(() => import("./ApprovalLocationMap")));
+const PAGE = 30;
+interface Stats {
+  total: number;
+  open: number;
+  completed: number;
+  km: number;
+  people: number;
+}
 
 type Via = { kind: "head" | "team" | "direct"; label: string };
 interface Person {
@@ -75,143 +75,127 @@ export const MyTeamCheckInOut: React.FC<{
   const [to, setTo] = useState(today);
   const [status, setStatus] = useState<"all" | "open" | "completed">("all");
   const [q, setQ] = useState("");
+  const [qx, setQx] = useState(""); // the search sent to the server (debounced)
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [stats, setStats] = useState<Stats>({ total: 0, open: 0, completed: 0, km: 0, people: 0 });
+  const [groupCounts, setGroupCounts] = useState<Record<string, number>>({});
+  const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mapOf, setMapOf] = useState<Row | null>(null);
+  const reqId = useRef(0);
+  const sentinel = useRef<HTMLDivElement | null>(null);
 
-  const load = useCallback(async () => {
-    setRows(null);
-    try {
-      const r = await fetch(
-        apiUrl(`/api/my-team/checkinout?from=${from}&to=${to}`),
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      const j = await r.json().catch(() => null);
-      if (!r.ok)
-        throw new Error(j?.error || "Couldn't load the team's Check In/Out.");
-      setRows(j.rows || []);
-      setError(null);
-    } catch (e: any) {
-      setError(e?.message || "Couldn't load the team's Check In/Out.");
-      setRows([]);
-    }
-  }, [from, to, token]);
   useEffect(() => {
-    void load();
-  }, [load]);
+    const t = setTimeout(() => setQx(q.trim()), 350);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const query = useCallback(
+    (extra: string) =>
+      `/api/my-team/checkinout?${new URLSearchParams({ from, to, q: qx, ...(status === "all" ? {} : { status }) })}${extra}`,
+    [from, to, qx, status]
+  );
+
+  // First page whenever the dates, search or chip change; more on scroll.
+  useEffect(() => {
+    const id = ++reqId.current;
+    setRows(null);
+    setError(null);
+    fetch(apiUrl(query(`&offset=0&limit=${PAGE}`)), { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (r) => {
+        const j = await r.json().catch(() => null);
+        if (!r.ok) throw new Error(j?.error || "Couldn't load the team's Check In/Out.");
+        if (id !== reqId.current) return;
+        setRows(j.rows || []);
+        setTotal(Number(j.total) || 0);
+        setStats(j.stats || { total: 0, open: 0, completed: 0, km: 0, people: 0 });
+        setGroupCounts(j.groups || {});
+      })
+      .catch((e) => {
+        if (id !== reqId.current) return;
+        setError(e?.message || "Couldn't load the team's Check In/Out.");
+        setRows([]);
+      });
+  }, [query, token]);
+
+  const loadMore = useCallback(async () => {
+    if (more || !rows || rows.length >= total) return;
+    const id = reqId.current;
+    setMore(true);
+    try {
+      const r = await fetch(apiUrl(query(`&offset=${rows.length}&limit=${PAGE}`)), { headers: { Authorization: `Bearer ${token}` } });
+      const j = await r.json().catch(() => null);
+      if (r.ok && id === reqId.current) setRows((cur) => [...(cur || []), ...((j?.rows as Row[]) || [])]);
+    } finally {
+      setMore(false);
+    }
+  }, [more, rows, total, query, token]);
+
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el) return;
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && void loadMore(), { rootMargin: "300px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [loadMore]);
+
   // The map takes the phone's Back button while it is open (not My Team).
   useEffect(() => {
     onOverlay?.(!!mapOf);
   }, [mapOf, onOverlay]);
 
-  const searched = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return (rows || []).filter(
-      (r) =>
-        !t ||
-        [
-          r.person.name,
-          r.person.employee_id,
-          r.person.designation,
-          r.person.department,
-          r.purpose,
-          r.check_in_remarks,
-          r.check_out_remarks,
-        ].some((v) =>
-          String(v || "")
-            .toLowerCase()
-            .includes(t)
-        )
-    );
-  }, [rows, q]);
-  const shown = useMemo(
-    () => searched.filter((r) => status === "all" || r.status === status),
-    [searched, status]
-  );
-
-  const stats = useMemo(
-    () => ({
-      total: shown.length,
-      open: shown.filter((r) => r.status === "open").length,
-      km: shown.reduce((s, r) => s + (km(r.distance_km) || 0), 0),
-      people: new Set(shown.map((r) => r.person.id)).size,
-    }),
-    [shown]
-  );
-
   const groups = useMemo(() => {
-    const map = new Map<string, { via: Via; rows: Row[] }>();
-    for (const r of shown) {
+    const map = new Map<string, { key: string; via: Via; rows: Row[] }>();
+    for (const r of rows || []) {
       const v = firstVia(r.person);
       const key = `${v.kind}|${v.label}`;
-      if (!map.has(key)) map.set(key, { via: v, rows: [] });
+      if (!map.has(key)) map.set(key, { key, via: v, rows: [] });
       map.get(key)!.rows.push(r);
     }
-    return [...map.values()].sort(
-      (a, b) =>
-        order[a.via.kind] - order[b.via.kind] ||
-        a.via.label.localeCompare(b.via.label)
-    );
-  }, [shown]);
+    return [...map.values()].sort((a, b) => order[a.via.kind] - order[b.via.kind] || a.via.label.localeCompare(b.via.label));
+  }, [rows]);
 
+  // Excel: every row of the current dates / search / chip, not just the pages on screen.
   const exportExcel = async () => {
+    const r = await fetch(apiUrl(query("&all=1")), { headers: { Authorization: `Bearer ${token}` } });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) return;
+    const all: Row[] = j.rows || [];
     const XLSX = await import("xlsx");
     const aoa: any[][] = [
       [`Team Check In/Out — ${from} to ${to}`],
       [],
-      [
-        "Under you as",
-        "Name",
-        "Employee ID",
-        "Designation",
-        "Department",
-        "Purpose",
-        "Check In",
-        "In location",
-        "In remarks",
-        "Check Out",
-        "Out location",
-        "Out remarks",
-        "Distance (km)",
-        "Status",
-      ],
+      ["Under you as", "Name", "Employee ID", "Designation", "Department", "Purpose", "Check In", "In location", "In remarks", "Check Out", "Out location", "Out remarks", "Distance (km)", "Status"]
     ];
-    const loc = (lat: any, lng: any) =>
-      lat != null && lng != null
-        ? `${Number(lat).toFixed(6)}, ${Number(lng).toFixed(6)}`
-        : "";
-    for (const g of groups)
-      for (const r of g.rows)
-        aoa.push([
-          viaText(g.via),
-          r.person.name,
-          r.person.employee_id || "",
-          r.person.designation || "",
-          r.person.department || "",
-          r.purpose,
-          r.check_in_at
-            ? `${fmtDay(r.check_in_at)} ${fmtTime(r.check_in_at)}`
-            : "",
-          loc(r.check_in_lat, r.check_in_lng),
-          r.check_in_remarks || "",
-          r.check_out_at
-            ? `${fmtDay(r.check_out_at)} ${fmtTime(r.check_out_at)}`
-            : "",
-          loc(r.check_out_lat, r.check_out_lng),
-          r.check_out_remarks || "",
-          km(r.distance_km) ?? "",
-          r.status === "open" ? "Out now" : "Completed",
-        ]);
+    const loc = (lat: any, lng: any) => (lat != null && lng != null ? `${Number(lat).toFixed(6)}, ${Number(lng).toFixed(6)}` : "");
+    const sorted = [...all].sort((a, b) => {
+      const va = firstVia(a.person);
+      const vb = firstVia(b.person);
+      return order[va.kind] - order[vb.kind] || va.label.localeCompare(vb.label);
+    });
+    for (const r of sorted)
+      aoa.push([
+        viaText(firstVia(r.person)),
+        r.person.name,
+        r.person.employee_id || "",
+        r.person.designation || "",
+        r.person.department || "",
+        r.purpose,
+        r.check_in_at ? `${fmtDay(r.check_in_at)} ${fmtTime(r.check_in_at)}` : "",
+        loc(r.check_in_lat, r.check_in_lng),
+        r.check_in_remarks || "",
+        r.check_out_at ? `${fmtDay(r.check_out_at)} ${fmtTime(r.check_out_at)}` : "",
+        loc(r.check_out_lat, r.check_out_lng),
+        r.check_out_remarks || "",
+        km(r.distance_km) ?? "",
+        r.status === "open" ? "Out now" : "Completed"
+      ]);
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = [22, 24, 12, 20, 18, 28, 18, 22, 24, 18, 22, 24, 10, 11].map(
-      (w) => ({ wch: w })
-    );
+    ws["!cols"] = [22, 24, 12, 20, 18, 28, 18, 22, 24, 18, 22, 24, 10, 11].map((w) => ({ wch: w }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Team Check In-Out");
-    await saveWorkbookCrossPlatform(
-      wb,
-      `Team_CheckInOut_${from}_to_${to}.xlsx`
-    );
+    await saveWorkbookCrossPlatform(wb, `Team_CheckInOut_${from}_to_${to}.xlsx`);
   };
 
   const chip = (k: typeof status, label: string, n: number) => (
@@ -265,24 +249,16 @@ export const MyTeamCheckInOut: React.FC<{
           <button
             type="button"
             onClick={() => void exportExcel()}
-            disabled={!shown.length}
+            disabled={!total}
             className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/80 text-emerald-700 text-xs font-bold disabled:opacity-40"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
           </button>
         </div>
         <div className="mt-2.5 flex gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1">
-          {chip("all", "All", searched.length)}
-          {chip(
-            "open",
-            "Out now",
-            searched.filter((r) => r.status === "open").length
-          )}
-          {chip(
-            "completed",
-            "Completed",
-            searched.filter((r) => r.status === "completed").length
-          )}
+          {chip("all", "All", stats.total)}
+          {chip("open", "Out now", stats.open)}
+          {chip("completed", "Completed", stats.completed)}
         </div>
         <div className="grid grid-cols-4 gap-1.5 mt-3">
           {(
@@ -317,13 +293,13 @@ export const MyTeamCheckInOut: React.FC<{
           <p className="text-sm text-rose-600 text-center py-10">{error}</p>
         ) : groups.length === 0 ? (
           <p className="text-sm text-slate-500 text-center py-10">
-            {q ? `Nothing matches "${q}".` : "No Check In/Out in these dates."}
+            {qx ? `Nothing matches "${qx}".` : "No Check In/Out in these dates."}
           </p>
         ) : (
           groups.map((g) => (
-            <section key={`${g.via.kind}|${g.via.label}`} className="mb-3">
+            <section key={g.key} className="mb-3">
               <h4 className="px-2 pt-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                {viaText(g.via)} ({g.rows.length})
+                {viaText(g.via)} ({groupCounts[g.key] ?? g.rows.length})
               </h4>
               <div className="space-y-1.5">
                 {g.rows.map((r) => {
@@ -434,11 +410,29 @@ export const MyTeamCheckInOut: React.FC<{
             </section>
           ))
         )}
+        {rows && rows.length < total && (
+          <div ref={sentinel} className="py-3 flex justify-center">
+            <button type="button" onClick={() => void loadMore()} disabled={more} className="px-4 py-1.5 rounded-full bg-white/80 text-xs font-bold text-slate-600 inline-flex items-center gap-2">
+              {more && <Spinner />} Showing {rows.length} of {total} — load more
+            </button>
+          </div>
+        )}
       </div>
 
+      {/* In and Out on the map with every Project's circle and the distance to
+          the nearest ones (the same map approvers use, ApprovalLocationMap). */}
       {mapOf && (
         <Suspense fallback={null}>
-          <ClaimLocationMap claim={mapOf} onClose={() => setMapOf(null)} />
+          <ApprovalLocationMap
+            token={token}
+            points={[
+              { label: `In · ${fmtDay(mapOf.check_in_at)} ${fmtTime(mapOf.check_in_at)}`, lat: Number(mapOf.check_in_lat), lng: Number(mapOf.check_in_lng), place: [mapOf.person.name, mapOf.purpose].filter(Boolean).join(" · ") },
+              ...(mapOf.check_out_lat != null && mapOf.check_out_lng != null
+                ? [{ label: `Out · ${fmtDay(mapOf.check_out_at)} ${fmtTime(mapOf.check_out_at)}`, lat: Number(mapOf.check_out_lat), lng: Number(mapOf.check_out_lng), place: [mapOf.person.name, mapOf.check_out_remarks].filter(Boolean).join(" · ") }]
+                : [])
+            ]}
+            onClose={() => setMapOf(null)}
+          />
         </Suspense>
       )}
     </div>
