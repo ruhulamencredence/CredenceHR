@@ -1432,3 +1432,10 @@ Module Access → Notices-এ এখন আলাদা টিক: View notices 
 - **কত নিখুঁত ছিল তা সংরক্ষণ:** প্রতিটা punch-এর সাথে `attendance.check_in_accuracy_m` / `check_out_accuracy_m`, off-site অনুরোধে `attendance_corrections.in_accuracy_m` / `out_accuracy_m`, Check In/Out-এ `claims.check_in_accuracy_m` / `check_out_accuracy_m` (মিটারে, ফোনের নিজের হিসাব)। Approve Application / Pending Approvals-এর বিস্তারিতে "Check in GPS accuracy ±N m" দেখায়, যাতে ভুল-দেখানো জায়গা আর ভালো GPS আলাদা করা যায়। সংরক্ষণ আলাদা ছোট UPDATE-এ হয়, ব্যর্থ হলেও punch আটকায় না।
 - **অন্যান্য:** Check In/Out-এর "শেষ জানা জায়গা" (map খোলার সময়ের কেন্দ্র) এখন শুধু ১০০ m-এর মধ্যের fix মনে রাখে; "আগের ৩০ সেকেন্ডের মধ্যের fix চলবে" কমে ৫ সেকেন্ড; Check In/Out-এ fake GPS ধরা পড়লে Remote Attendance-এর মতোই আটকায় (app-এর দিকে)।
 
+## Monthly Attendance Report: Department অনুযায়ী ভাগ (২৯ নভেম্বর)
+
+তিনটা ট্যাবেই টেবিল আর PDF / Excel Department-এর শিরোনাম-সারি দিয়ে ভাগ ("No department" সবার শেষে):
+
+- **Date Wise** (`AttendanceDateWise.tsx`, `GET /api/attendance/report/date-wise` — `PayrollRoutes.ts`): Present / Absent / Leave এক টেবিলে — ID, নাম, Designation, In, Out, কাজের ঘণ্টা, Delay (মিনিট), Status, Source / Project, Remarks; উপরে মোট-সংখ্যার ঘর। একটা তারিখ বা ৩১ দিন পর্যন্ত সময়সীমা; সাজানো "Date › Department" বা "Department › Date"। সারিগুলো Report Builder-এর একই দৈনিক সারি (`attendanceCustomRows`, এখন উপরের ফিল্টারও মানে) — তাই সংখ্যা মেলে। অনুমতি আগের মতোই: `attendance_reports` মডিউল আর অ্যাকাউন্টের Department সীমা। PDF (landscape), Excel ও Email।
+- **Month Wise**: সার্ভার এখন পাতা কাটার আগেই Department ধরে সাজায় (আগে নাম ধরে, ফলে একটা Department কয়েক পাতায় ছড়াত), প্রতিজনের `employee_code` / `designation` আর মোট `dept_counts` দেয়। টেবিলে Department শিরোনাম + "total" সারি (Department পাতা ছাড়িয়ে গেলে "this page (x of N)"), PDF-এ একই, নতুন Excel।
+- **Custom Report** (`AttendanceReportBuilder.tsx`): বিস্তারিত ফলাফলে "Department অনুযায়ী ভাগ করে" (শুরুতে চালু) — টেবিল, PDF ও Excel-এ।
