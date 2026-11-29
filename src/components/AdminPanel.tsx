@@ -1625,6 +1625,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     original_filename: string | null;
     imported_at: string | null;
   } | null>(null);
+  // Why the Rate File summary didn't load (a 403 / server error), so the page
+  // says so instead of "No Rate File imported yet".
+  const [rateFileSummaryError, setRateFileSummaryError] = useState<string | null>(null);
   const rateFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Rate File "View" modal
@@ -1744,6 +1747,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     permissions: setPermissions,
     departments: setDepartments
   };
+  // The server's message for a list that failed (e.g. "You don't have access
+  // to Budget/Jobs…"), shown where the list would be.
+  const [sharedError, setSharedError] = useState<Partial<Record<SharedKey, string>>>({});
   const loadShared = async (keys: SharedKey[]) => {
     if (!keys.length) return;
     keys.forEach((k) => loadedShared.current.add(k));
@@ -1751,7 +1757,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       await Promise.all(
         keys.map(async (k) => {
           const res = await fetch(apiUrl(SHARED_URL[k]), { headers: { Authorization: `Bearer ${token}` } });
-          if (res.ok) SHARED_SET[k](await res.json());
+          if (!res.ok) {
+            const body = await res.json().catch(() => null);
+            setSharedError((cur) => ({ ...cur, [k]: body?.error || `HTTP ${res.status}` }));
+            return;
+          }
+          SHARED_SET[k](await res.json());
+          setSharedError((cur) => (cur[k] ? { ...cur, [k]: undefined } : cur));
         })
       );
     } catch (err) {
@@ -1800,9 +1812,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   const fetchRateFileSummary = async () => {
     try {
       const res = await fetch(apiUrl('/api/rate-file/summary'), { headers: { Authorization: `Bearer ${token}` } });
-      if (res.ok) setRateFileSummary(await res.json());
-    } catch (err) {
+      if (res.ok) {
+        setRateFileSummary(await res.json());
+        setRateFileSummaryError(null);
+      } else {
+        const body = await res.json().catch(() => null);
+        setRateFileSummaryError(body?.error || `HTTP ${res.status}`);
+      }
+    } catch (err: any) {
       console.error('Failed to load Rate File summary', err);
+      setRateFileSummaryError(String(err?.message || err));
     }
   };
 
@@ -6002,6 +6021,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   </span>
                 )}
               </div>
+            ) : rateFileSummaryError ? (
+              <div className="text-center text-xs text-rose-700 bg-rose-50 border border-dashed border-rose-200 rounded-xl py-6 px-4" data-testid="rate-file-summary-error">
+                Could not load the Rate File: {rateFileSummaryError}
+              </div>
             ) : (
               <div className="text-center text-xs text-slate-400 bg-slate-50 border border-dashed border-slate-200 rounded-xl py-6 px-4">
                 No Rate File imported yet.
@@ -6254,7 +6277,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
               </div>
             ) : (
               !showNewBudgetForm && !activeBudgetId && (
-                <p className="text-xs text-slate-400">No budgets yet. Click "New Budget" to import your first Excel sheet.</p>
+                sharedError.budgets ? (
+                  <p className="text-xs text-rose-700" data-testid="budgets-load-error">Could not load the Budgets: {sharedError.budgets}</p>
+                ) : (
+                  <p className="text-xs text-slate-400">No budgets yet. Click "New Budget" to import your first Excel sheet.</p>
+                )
               )
             )}
           </div>
