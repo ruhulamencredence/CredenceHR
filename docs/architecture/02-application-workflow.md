@@ -1436,3 +1436,14 @@ Module Access → Notices-এ এখন আলাদা টিক: View notices 
 
 PEPM Management → Reports → P.O Import পাতায় এখন "Download template" বোতাম আছে (Upload P.O sheet-এর পাশে)। চাপলে `PO-Import-Template.xlsx` নামে Excel নামে: প্রথম শিট `P.O`-তে ERP-র export-এর হুবহু কলাম-নাম (Project Name, Order No, Order Date, Req No, Mrf No, App No, Supplier Name, Material Name, Brand Name, Unit, Order Qty, App Qty, App Rate, Amount, Re Qty), একটা দুই-item-এর উদাহরণ P.O (project আর Order No শুধু প্রথম সারিতে, নিচের সারি খালি — ERP-র export-এর মতো), আর দ্বিতীয় শিট `How to fill`-এ কোন কলাম বাধ্যতামূলক আর কেন (Mrf No, Material Name, Order No লাগবেই; Brand Name খালি বা NONE হলে মেলানো হয় না)। কলামের নাম আসে ওই পাতার নিজের পড়ার কোড থেকে (`src/lib/poSheet.ts`), তাই টেমপ্লেট আর ইমপোর্ট আলাদা হয়ে যেতে পারে না; টেমপ্লেটটা আবার upload করলে ইমপোর্ট ওটা পড়ে, উদাহরণ দুই সারি "MPR not in PEPM" হিসেবে দেখায়, কিছু সংরক্ষণ হয় না। বোতামটা আলাদা API বা আলাদা অনুমতি নেয় না: এটা কোনো ডেটা রাখে না (শুধু কলামের নাম), আর পুরো পাতাটাই আগে থেকে Reports layer "po_import"-এর পেছনে — যাঁর সেই layer নেই তিনি পাতা, বোতাম, ইমপোর্ট কিছুই পান না।
 
+## Monthly Attendance Report: Department অনুযায়ী ভাগ (২৯ নভেম্বর)
+
+তিনটা ট্যাবেই টেবিল আর PDF / Excel Department-এর শিরোনাম-সারি দিয়ে ভাগ ("No department" সবার শেষে):
+
+- **Date Wise** (`AttendanceDateWise.tsx`, `GET /api/attendance/report/date-wise` — `PayrollRoutes.ts`): Present / Absent / Leave এক টেবিলে — ID, নাম, Designation, In, Out, কাজের ঘণ্টা, Delay (মিনিট), Status, Source / Project, Remarks; উপরে মোট-সংখ্যার ঘর। একটা তারিখ বা ৩১ দিন পর্যন্ত সময়সীমা; সাজানো "Date › Department" বা "Department › Date"। সারিগুলো Report Builder-এর একই দৈনিক সারি (`attendanceCustomRows`, এখন উপরের ফিল্টারও মানে) — তাই সংখ্যা মেলে। অনুমতি আগের মতোই: `attendance_reports` মডিউল আর অ্যাকাউন্টের Department সীমা। PDF (landscape), Excel ও Email।
+- **Month Wise**: সার্ভার এখন পাতা কাটার আগেই Department ধরে সাজায় (আগে নাম ধরে, ফলে একটা Department কয়েক পাতায় ছড়াত), প্রতিজনের `employee_code` / `designation` আর মোট `dept_counts` দেয়। টেবিলে Department শিরোনাম + "total" সারি (Department পাতা ছাড়িয়ে গেলে "this page (x of N)"), PDF-এ একই, নতুন Excel।
+- **Custom Report** (`AttendanceReportBuilder.tsx`): বিস্তারিত ফলাফলে "Department অনুযায়ী ভাগ করে" (শুরুতে চালু) — টেবিল, PDF ও Excel-এ।
+
+## Bill Claim: অনুমোদনের সময় প্রতিটা bill-এর Note (২৯ নভেম্বর)
+
+অনুমোদনের ছোট bill-টেবিলে (`ClaimBillLines.tsx` compact — Approve Applications, Dashboard-এর Pending Approvals, Admin-এর Bill Claim review) আগে প্রতিটা bill-এর Note-এর কলাম ছিল না, শুধু Category-র ওপর মাউস রাখলে দেখা যেত (ফোনে একেবারেই না)। এখন সব জায়গায় "Note" কলাম; ফোনের মতো সরু পর্দায় কলামের বদলে Category-র নিচে ছোট লাইনে। পুরো claim-এর "Description" আগের মতোই তথ্যের ঘরে দেখায়। অনুমতি বদলায়নি।

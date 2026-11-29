@@ -1,0 +1,376 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+// Monthly Attendance Report -> Date Wise: everyone's day — one date or a range
+// (up to 31 days) — in one table grouped by Department (a header row per
+// Department with how many people and Present / Absent / Leave / Delay), the
+// way the owner asked on 29 Nov 2026. "Date › Department" puts each date
+// first; "Department › Date" each Department first. PDF and Excel keep the
+// same groups. Rows come from GET /api/attendance/report/date-wise — the same
+// day rows as the Report Builder, so the numbers agree — with the report's
+// filters (Office / Project, Branch, Project, Employee, Department, Status)
+// from the bar above. Access: the attendance_reports module, as before.
+
+import React, { useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, FileDown, FileSpreadsheet, Filter, Calendar } from 'lucide-react';
+import credenceLogo from '../assets/credence-logo.png';
+import { apiUrl } from '../lib/api';
+import { drawPdfLetterhead, finalizePdfPageNumbers, loadImageElement } from '../lib/pdfLetterhead';
+import { savePdfCrossPlatform, saveWorkbookCrossPlatform } from '../lib/saveFile';
+import { EmailReportButton, emailReport } from '../lib/reportEmail';
+import { STD_STYLES, STD_HEAD } from '../lib/pdfStandard';
+
+interface Row {
+  date: string;
+  weekday: string;
+  user_id: number;
+  employee_name: string;
+  employee_code: string;
+  designation: string;
+  department: string;
+  status: 'present' | 'absent' | 'leave' | 'holiday' | 'weekend' | 'off';
+  in_time: string | null;
+  out_time: string | null;
+  work_hours: number | null;
+  late: 'none' | 'delay' | 'extreme';
+  late_minutes: number;
+  source: string;
+  project: string;
+  leave_type: string;
+  holiday: string;
+  remarks?: string;
+}
+
+// Names in order, "No department" last.
+const byDeptName = (a: string, b: string) => (a === 'No department' ? 1 : b === 'No department' ? -1 : a.localeCompare(b));
+const dhakaToday = () => new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+const dmy = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
+const t12 = (t: string | null) => {
+  if (!t) return '—';
+  const [h, m] = t.split(':').map(Number);
+  return `${String(((h + 11) % 12) + 1).padStart(2, '0')}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
+const hours = (h: number | null) => (h == null ? '—' : `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`);
+const sourceLabel = (r: Row) => {
+  const s = r.source === 'office' ? 'ZKT' : r.source === 'site' ? 'Team' : r.source ? 'GPS' : '';
+  return [s, r.source !== 'office' && r.source !== 'site' ? r.project : ''].filter(Boolean).join(' · ') || '—';
+};
+// What a row is, for the chip, the PDF and Excel.
+const statusOf = (r: Row): { label: string; cls: string } => {
+  if (r.status === 'present') {
+    if (r.late === 'extreme') return { label: 'Extreme Delay', cls: 'bg-rose-50 text-rose-700' };
+    if (r.late === 'delay') return { label: 'Delay', cls: 'bg-amber-50 text-amber-700' };
+    return { label: 'Present', cls: 'bg-emerald-50 text-emerald-700' };
+  }
+  if (r.status === 'absent') return { label: 'Absent', cls: 'bg-rose-50 text-rose-700' };
+  if (r.status === 'leave') return { label: r.leave_type ? `Leave · ${r.leave_type}` : 'Leave', cls: 'bg-cyan-50 text-cyan-700' };
+  if (r.status === 'weekend') return { label: 'Weekend', cls: 'bg-violet-50 text-violet-700' };
+  if (r.status === 'off') return { label: 'Off (roster)', cls: 'bg-slate-100 text-slate-600' };
+  return { label: r.holiday ? `Holiday · ${r.holiday}` : 'Holiday', cls: 'bg-orange-50 text-orange-700' };
+};
+const delayOf = (r: Row) => (r.status === 'present' && r.late !== 'none' && r.late_minutes > 0 ? String(r.late_minutes) : '—');
+
+interface Counts { people: number; present: number; absent: number; leave: number; delay: number }
+const countsOf = (rows: Row[]): Counts => ({
+  people: new Set(rows.map((r) => r.user_id)).size,
+  present: rows.filter((r) => r.status === 'present').length,
+  absent: rows.filter((r) => r.status === 'absent').length,
+  leave: rows.filter((r) => r.status === 'leave').length,
+  delay: rows.filter((r) => r.status === 'present' && r.late !== 'none').length
+});
+const countsText = (c: Counts) => `${c.people} ${c.people === 1 ? 'person' : 'people'} · Present ${c.present} · Absent ${c.absent} · Leave ${c.leave} · Delay ${c.delay}`;
+
+// The groups to draw: outer header, inner header (range only), rows.
+type Block = { outer: string; outerCounts: Counts; inner: { title: string | null; counts: Counts | null; rows: Row[] }[] };
+const groupRows = (rows: Row[], arrange: 'date_dept' | 'dept_date', range: boolean): Block[] => {
+  const by = (xs: Row[], key: (r: Row) => string) => {
+    const m = new Map<string, Row[]>();
+    for (const r of xs) {
+      const k = key(r);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k)!.push(r);
+    }
+    return m;
+  };
+  const byName = (a: Row, b: Row) => a.employee_name.localeCompare(b.employee_name);
+  const outerKey = (r: Row) => (range && arrange === 'date_dept' ? r.date : r.department);
+  const innerKey = (r: Row) => (arrange === 'date_dept' ? r.department : r.date);
+  const outers = [...by(rows, outerKey).entries()].sort((a, b) => byDeptName(a[0], b[0]));
+  return outers.map(([k, rs]) => ({
+    outer: range && arrange === 'date_dept' ? `${dmy(k)} (${rs[0].weekday})` : k,
+    outerCounts: countsOf(rs),
+    inner: range
+      ? [...by(rs, innerKey).entries()]
+          .sort((a, b) => byDeptName(a[0], b[0]))
+          .map(([ik, irs]) => ({ title: arrange === 'date_dept' ? ik : `${dmy(ik)} (${irs[0].weekday})`, counts: countsOf(irs), rows: irs.sort(byName) }))
+      : [{ title: null, counts: null, rows: rs.sort(byName) }]
+  }));
+};
+
+export const AttendanceDateWise: React.FC<{
+  token: string;
+  // Adds the report's filters (Office / Project, Branch, Project, Employee,
+  // Department, Status) to a request.
+  applyFilters: (params: URLSearchParams) => void;
+  // The same filters as words, for the PDF letterhead.
+  filterLabels: () => [string, string][];
+  canEmail: boolean;
+}> = ({ token, applyFilters, filterLabels, canEmail }) => {
+  const [range, setRange] = useState(false);
+  const [from, setFrom] = useState(dhakaToday());
+  const [to, setTo] = useState(dhakaToday());
+  const [arrange, setArrange] = useState<'date_dept' | 'dept_date'>('date_dept');
+  const [data, setData] = useState<{ from: string; to: string; rows: Row[] } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = async (f = from, t = range ? to : from) => {
+    setLoading(true);
+    setError('');
+    try {
+      const params = new URLSearchParams();
+      applyFilters(params);
+      params.set('from', f);
+      params.set('to', t);
+      const res = await fetch(apiUrl(`/api/attendance/report/date-wise?${params.toString()}`), { headers: { Authorization: `Bearer ${token}` } });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not load the report.');
+      setData(d);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+  const step = (n: number) => {
+    const d = addDays(from, n);
+    if (d > dhakaToday()) return;
+    setFrom(d);
+    void load(d, d);
+  };
+
+  const isRange = !!data && data.from !== data.to;
+  const blocks = useMemo(() => (data ? groupRows(data.rows, arrange, isRange) : []), [data, arrange, isRange]);
+  const totals = useMemo(() => countsOf(data?.rows || []), [data]);
+  const title = data ? (isRange ? `${dmy(data.from)} to ${dmy(data.to)}` : dmy(data.from)) : '';
+
+  const HEAD = ['Emp. ID', 'Employee', 'Designation', 'In', 'Out', 'Work hours', 'Delay (min)', 'Status', 'Source / Project', 'Remarks'];
+  const cells = (r: Row) => [r.employee_code || '—', r.employee_name, r.designation || '—', t12(r.in_time), t12(r.out_time), hours(r.work_hours), delayOf(r), statusOf(r).label, sourceLabel(r), r.remarks || ''];
+
+  const exportPdf = async (mode: 'save' | 'email' = 'save') => {
+    if (!data) return;
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('../lib/jspdf'), import('jspdf-autotable')]);
+    const logoImg = await loadImageElement(credenceLogo);
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const letterheadOptions = {
+      reportTitle: 'Monthly Attendance Report — Date Wise',
+      filters: [['Date', title], ...filterLabels()] as [string, string][]
+    };
+    const startY = drawPdfLetterhead(doc, logoImg, letterheadOptions);
+    const body: any[] = [];
+    for (const b of blocks) {
+      body.push([{ content: `${b.outer}    —    ${countsText(b.outerCounts)}`, colSpan: HEAD.length, styles: { fillColor: [255, 233, 214], textColor: [154, 52, 18], fontStyle: 'bold' } }]);
+      for (const g of b.inner) {
+        if (g.title) body.push([{ content: `${g.title}    —    ${countsText(g.counts!)}`, colSpan: HEAD.length, styles: { fillColor: [248, 245, 241], textColor: [60, 40, 20], fontStyle: 'bold' } }]);
+        for (const r of g.rows) body.push(cells(r));
+      }
+    }
+    autoTable(doc, {
+      theme: 'grid',
+      startY,
+      margin: { top: startY, left: 8, right: 8 },
+      head: [HEAD],
+      body,
+      showHead: 'everyPage',
+      styles: { ...STD_STYLES, fontSize: 7.2, cellPadding: 1.3, overflow: 'linebreak' },
+      headStyles: { ...STD_HEAD, fontSize: 7.2 },
+      columnStyles: { 9: { cellWidth: 46 } },
+      didParseCell: (d: any) => {
+        if (d.section !== 'body' || d.column.index !== 7) return;
+        const v = String(d.cell.raw || '');
+        if (v.startsWith('Present')) d.cell.styles.textColor = [5, 150, 105];
+        else if (v.startsWith('Absent') || v.startsWith('Extreme')) d.cell.styles.textColor = [225, 29, 72];
+        else if (v.startsWith('Delay')) d.cell.styles.textColor = [180, 110, 0];
+        else if (v.startsWith('Leave')) d.cell.styles.textColor = [14, 116, 144];
+      },
+      didDrawPage: () => {
+        drawPdfLetterhead(doc, logoImg, letterheadOptions);
+      }
+    });
+    const y = (doc as any).lastAutoTable.finalY + 7;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Total — ${countsText(totals)}`, 8, y);
+    finalizePdfPageNumbers(doc);
+    const fileName = `Date_Wise_Attendance_${data.from}${isRange ? `_to_${data.to}` : ''}.pdf`;
+    if (mode === 'email') return emailReport(doc, { fileName, title: letterheadOptions.reportTitle });
+    await savePdfCrossPlatform(doc, fileName);
+  };
+
+  const exportExcel = async () => {
+    if (!data) return;
+    const XLSX = await import('xlsx');
+    const aoa: any[][] = [[`Date Wise Attendance — ${title}`], ...filterLabels().map(([k, v]) => [k, v]), [], HEAD];
+    const merges: any[] = [];
+    const header = (text: string) => {
+      merges.push({ s: { r: aoa.length, c: 0 }, e: { r: aoa.length, c: HEAD.length - 1 } });
+      aoa.push([text]);
+    };
+    for (const b of blocks) {
+      header(`${b.outer} — ${countsText(b.outerCounts)}`);
+      for (const g of b.inner) {
+        if (g.title) header(`   ${g.title} — ${countsText(g.counts!)}`);
+        for (const r of g.rows) aoa.push(cells(r));
+      }
+    }
+    aoa.push([], [`Total — ${countsText(totals)}`]);
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = merges;
+    ws['!cols'] = [12, 26, 24, 10, 10, 11, 11, 18, 26, 36].map((w) => ({ wch: w }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Date Wise');
+    await saveWorkbookCrossPlatform(wb, `Date_Wise_Attendance_${data.from}${isRange ? `_to_${data.to}` : ''}.xlsx`);
+  };
+
+  const seg = (on: boolean) => `px-3 py-1.5 text-xs font-semibold transition-colors ${on ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`;
+  const field = 'text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none';
+
+  return (
+    <div className="p-4 sm:p-5 space-y-4">
+      <div className="flex flex-wrap items-end gap-2.5">
+        <div>
+          <label className="block text-[10px] font-semibold text-slate-500 mb-1">Range</label>
+          <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
+            <button type="button" className={seg(!range)} onClick={() => setRange(false)}>Single date</button>
+            <button type="button" className={seg(range)} onClick={() => setRange(true)}>Date range</button>
+          </div>
+        </div>
+        {range ? (
+          <>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-500 mb-1">From</label>
+              <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className={field} />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-500 mb-1">To</label>
+              <input type="date" value={to} min={from} max={dhakaToday()} onChange={(e) => setTo(e.target.value)} className={field} />
+            </div>
+          </>
+        ) : (
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-500 mb-1">Date</label>
+            <div className="flex items-center gap-1">
+              <button type="button" aria-label="Previous day" onClick={() => step(-1)} className="p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><ChevronLeft className="w-3.5 h-3.5" /></button>
+              <input type="date" value={from} max={dhakaToday()} onChange={(e) => setFrom(e.target.value)} className={field} />
+              <button type="button" aria-label="Next day" onClick={() => step(1)} disabled={from >= dhakaToday()} className="p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"><ChevronRight className="w-3.5 h-3.5" /></button>
+            </div>
+          </div>
+        )}
+        {range && (
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-500 mb-1">Arrange</label>
+            <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
+              <button type="button" className={seg(arrange === 'date_dept')} onClick={() => setArrange('date_dept')}>Date › Department</button>
+              <button type="button" className={seg(arrange === 'dept_date')} onClick={() => setArrange('dept_date')}>Department › Date</button>
+            </div>
+          </div>
+        )}
+        <button type="button" onClick={() => void load()} className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium whitespace-nowrap">
+          <Filter className="w-3.5 h-3.5" /> Apply
+        </button>
+        <span className="flex-1" />
+        <button type="button" onClick={() => void exportPdf()} disabled={!data || !data.rows.length} className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium whitespace-nowrap disabled:opacity-50">
+          <FileDown className="w-3.5 h-3.5" /> Export PDF
+        </button>
+        <button type="button" onClick={() => void exportExcel()} disabled={!data || !data.rows.length} className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-700 font-medium whitespace-nowrap disabled:opacity-50">
+          <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
+        </button>
+        {canEmail && <EmailReportButton onClick={() => void exportPdf('email')} disabled={!data || !data.rows.length} className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-700 font-medium whitespace-nowrap disabled:opacity-50" />}
+      </div>
+
+      {error && <p className="text-xs text-rose-600">{error}</p>}
+      {loading ? (
+        <p className="text-xs text-slate-400 text-center py-12">Loading report...</p>
+      ) : !data ? (
+        <div className="text-center text-xs text-slate-400 py-12 flex flex-col items-center gap-2">
+          <Calendar className="w-6 h-6 text-slate-300" />
+          Pick a date (or a range) and click Apply.
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            {([
+              ['Employees', totals.people, 'bg-white'],
+              ['Present', totals.present, 'bg-emerald-50 text-emerald-800'],
+              ['Absent', totals.absent, 'bg-rose-50 text-rose-800'],
+              ['On leave', totals.leave, 'bg-cyan-50 text-cyan-800'],
+              ['Delay', totals.delay, 'bg-amber-50 text-amber-800']
+            ] as [string, number, string][]).map(([l, v, c]) => (
+              <div key={l} className={`rounded-xl border border-slate-200 px-3.5 py-2.5 ${c}`}>
+                <p className="text-[11px] font-medium opacity-80">{l}</p>
+                <p className="text-xl font-bold">{v}</p>
+              </div>
+            ))}
+          </div>
+          <h4 className="text-sm font-bold text-slate-900">Attendance · {title}</h4>
+          {data.rows.length === 0 ? (
+            <p className="text-xs text-slate-400 text-center py-8">Nobody matches these filters.</p>
+          ) : (
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="min-w-full text-xs">
+                <thead className="bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wider">
+                  <tr>{HEAD.map((h) => <th key={h} className="px-3 py-2.5 text-left whitespace-nowrap">{h}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {blocks.map((b) => (
+                    <React.Fragment key={b.outer}>
+                      <tr className="bg-orange-50">
+                        <td colSpan={HEAD.length} className="px-3 py-2 border-l-4 border-orange-500">
+                          <span className="font-bold text-orange-700 text-[13px]">{b.outer}</span>
+                          <span className="float-right text-[11.5px] text-slate-700">{countsText(b.outerCounts)}</span>
+                        </td>
+                      </tr>
+                      {b.inner.map((g, gi) => (
+                        <React.Fragment key={`${b.outer}-${gi}`}>
+                          {g.title && (
+                            <tr className="bg-slate-50">
+                              <td colSpan={HEAD.length} className="px-3 py-1.5 pl-6">
+                                <span className="font-semibold text-slate-800">{g.title}</span>
+                                <span className="float-right text-[11px] text-slate-500">{countsText(g.counts!)}</span>
+                              </td>
+                            </tr>
+                          )}
+                          {g.rows.map((r) => {
+                            const st = statusOf(r);
+                            return (
+                              <tr key={`${r.user_id}-${r.date}`} className="border-t border-slate-100 hover:bg-slate-50/70">
+                                <td className="px-3 py-2 whitespace-nowrap text-slate-600">{r.employee_code || '—'}</td>
+                                <td className="px-3 py-2 whitespace-nowrap font-semibold text-slate-900">{r.employee_name}</td>
+                                <td className="px-3 py-2 text-slate-600">{r.designation || '—'}</td>
+                                <td className="px-3 py-2 whitespace-nowrap">{t12(r.in_time)}</td>
+                                <td className="px-3 py-2 whitespace-nowrap">{t12(r.out_time)}</td>
+                                <td className="px-3 py-2 whitespace-nowrap">{hours(r.work_hours)}</td>
+                                <td className="px-3 py-2 whitespace-nowrap">{delayOf(r)}</td>
+                                <td className="px-3 py-2 whitespace-nowrap"><span className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${st.cls}`}>{st.label}</span></td>
+                                <td className="px-3 py-2 whitespace-nowrap text-slate-600">{sourceLabel(r)}</td>
+                                <td className="px-3 py-2 text-slate-500 max-w-[260px] truncate" title={r.remarks || ''}>{r.remarks || ''}</td>
+                              </tr>
+                            );
+                          })}
+                        </React.Fragment>
+                      ))}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};

@@ -168,6 +168,8 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
   const [q, setQ] = useState<Query>(blank());
   const [people, setPeople] = useState<{ user_id: number; name: string; employee_code: string; designation: string; department: string }[]>([]);
   const [result, setResult] = useState<any>(null);
+  // Detail rows under a header row per Department (screen, PDF, Excel).
+  const [byDept, setByDept] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showCols, setShowCols] = useState(false);
@@ -235,9 +237,38 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
       ? (result.groups || []).map((g: any) => [g.key, ...(result.group_by === 'employee' ? [g.department || ''] : []), ...sumCols.map((m) => g[m.v] ?? '')])
       : (result.rows || []).map((r: any) => (result.query.columns as string[]).map((c) => fmtVal(c, r[c])));
   const fileBase = `Attendance-Report-${from}${to !== from ? `-to-${to}` : ''}`;
+  // Detail, grouped: a header per Department ("Name — N rows · M people"),
+  // Departments in name order, the rows in the order the server gave.
+  type Line = { head: string } | { cells: (string | number)[] };
+  const lines: Line[] = useMemo(() => {
+    if (!result || isSummary || !byDept) return tableRows.map((cells) => ({ cells }));
+    const groups = new Map<string, { rows: (string | number)[][]; people: Set<number> }>();
+    (result.rows || []).forEach((r: any, i: number) => {
+      const d = r.department || 'No department';
+      if (!groups.has(d)) groups.set(d, { rows: [], people: new Set() });
+      groups.get(d)!.rows.push(tableRows[i]);
+      groups.get(d)!.people.add(Number(r.user_id));
+    });
+    const out: Line[] = [];
+    for (const [d, g] of [...groups.entries()].sort((a, b) => (a[0] === 'No department' ? 1 : b[0] === 'No department' ? -1 : a[0].localeCompare(b[0])))) {
+      out.push({ head: `${d} — ${g.rows.length} ${g.rows.length === 1 ? 'row' : 'rows'} · ${g.people.size} ${g.people.size === 1 ? 'person' : 'people'}` });
+      for (const cells of g.rows) out.push({ cells });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result, byDept, isSummary]);
 
   const exportExcel = () => {
-    const ws = XLSX.utils.aoa_to_sheet([[`Attendance report — ${result.description}`], [], tableHead, ...tableRows]);
+    const aoa: any[][] = [[`Attendance report — ${result.description}`], [], tableHead];
+    const merges: any[] = [];
+    for (const l of lines) {
+      if ('head' in l) {
+        merges.push({ s: { r: aoa.length, c: 0 }, e: { r: aoa.length, c: tableHead.length - 1 } });
+        aoa.push([l.head]);
+      } else aoa.push(l.cells);
+    }
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = merges;
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, isSummary ? 'Summary' : 'Detail');
     void saveWorkbookCrossPlatform(wb, `${fileBase}.xlsx`);
@@ -246,7 +277,16 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
     const co = await loadPdfCompany(token);
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     const y = drawStandardHeader(doc, co, 'Attendance Report', [['Report', result.description], ['Rows', String(tableRows.length)]]);
-    autoTable(doc, { ...standardTable(y + 4), head: [tableHead], body: tableRows.map((r) => r.map((v) => String(v))) });
+    autoTable(doc, {
+      ...standardTable(y + 4),
+      head: [tableHead],
+      showHead: 'everyPage',
+      body: lines.map((l) =>
+        'head' in l
+          ? [{ content: l.head, colSpan: tableHead.length, styles: { fillColor: [255, 233, 214], textColor: [154, 52, 18], fontStyle: 'bold' } }]
+          : l.cells.map((v) => String(v))
+      )
+    } as any);
     finalizePdfPageNumbers(doc);
     await savePdfCrossPlatform(doc, `${fileBase}.pdf`);
   };
@@ -383,6 +423,12 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
             ))}
           </div>
         </div>
+        {q.view === 'detail' && (
+          <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer pb-2">
+            <input type="checkbox" checked={byDept} onChange={(e) => setByDept(e.target.checked)} className="accent-blue-600" />
+            Department অনুযায়ী ভাগ করে
+          </label>
+        )}
         {q.view === 'summary' ? (
           <>
             <div>
@@ -494,13 +540,19 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
                     <td colSpan={tableHead.length} className="px-3 py-8 text-center text-slate-400">এই শর্তে কেউ নেই।</td>
                   </tr>
                 ) : (
-                  tableRows.slice(0, 2000).map((r, i) => (
-                    <tr key={i} className="hover:bg-slate-50">
-                      {r.map((v, j) => (
-                        <td key={j} className="px-2.5 py-1.5 whitespace-nowrap text-slate-700 tabular-nums">{String(v)}</td>
-                      ))}
-                    </tr>
-                  ))
+                  lines.slice(0, 2100).map((l, i) =>
+                    'head' in l ? (
+                      <tr key={i} className="bg-orange-50">
+                        <td colSpan={tableHead.length} className="px-2.5 py-1.5 border-l-4 border-orange-500 font-bold text-orange-700">{l.head}</td>
+                      </tr>
+                    ) : (
+                      <tr key={i} className="hover:bg-slate-50">
+                        {l.cells.map((v, j) => (
+                          <td key={j} className="px-2.5 py-1.5 whitespace-nowrap text-slate-700 tabular-nums">{String(v)}</td>
+                        ))}
+                      </tr>
+                    )
+                  )
                 )}
               </tbody>
             </table>

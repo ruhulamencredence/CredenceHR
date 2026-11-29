@@ -1449,7 +1449,9 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
     // Department (Admin Panel -> Departments) by resolveEmployeeDepartment,
     // so it stays correct whether that row was set via the Department
     // dropdown or (on an older row) never migrated off free text.
-    const allEmployeesForDept = await queryDB("SELECT user_id, department, is_active FROM all_employees WHERE user_id IS NOT NULL");
+    const allEmployeesForDept = await queryDB("SELECT user_id, department, is_active, employee_id, designation FROM all_employees WHERE user_id IS NOT NULL");
+    // Employee ID and Designation (the active record) for the grouped Month Wise view.
+    const idByUserId = new Map<number, { code: string | null; designation: string | null }>();
     const departmentByUserId = new Map<number, string>();
     const inactiveUserIds = new Set<number>();
     // Logins that are a real employee (an Employee record is linked) — a
@@ -1468,6 +1470,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       const live = Number(e.is_active) !== 0;
       employeeUserIds.add(id);
       if (e.department && (live || !activeUserIds.has(id))) departmentByUserId.set(id, e.department);
+      if (live || !activeUserIds.has(id)) idByUserId.set(id, { code: e.employee_id || null, designation: e.designation || null });
       if (!live && !activeUserIds.has(id)) inactiveUserIds.add(id);
     }
     // A blocked login (Users -> Block) can't work: it counts like a left employee,
@@ -1498,7 +1501,16 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
     // person's 31 days were worked out on each open. Without limit (the
     // PDF export, the Admin Dashboard, the Assistant) it is everyone, as
     // before.
-    filteredUsers.sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
+    // Department by department (no Department last), then by name — before the
+    // page is cut, so a Department isn't spread over pages out of order.
+    const deptKey = (u: any) => departmentByUserId.get(Number(u.id)) || "";
+    filteredUsers.sort((a: any, b: any) => (!deptKey(a) !== !deptKey(b) ? (deptKey(a) ? -1 : 1) : deptKey(a).localeCompare(deptKey(b)) || String(a.name).localeCompare(String(b.name))));
+    // How many people each Department has in the whole report (all pages).
+    const deptCounts: Record<string, number> = {};
+    for (const u of filteredUsers) {
+      const k = deptKey(u) || "No department";
+      deptCounts[k] = (deptCounts[k] || 0) + 1;
+    }
     const limit = query.limit !== undefined ? Math.min(200, Math.max(1, Math.floor(Number(query.limit)) || 50)) : 0;
     const total = filteredUsers.length;
     const page = limit ? Math.min(Math.max(1, Math.floor(Number(query.page)) || 1), Math.max(1, Math.ceil(total / limit))) : 1;
@@ -1749,6 +1761,8 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         user_name: u.name,
         user_role: u.role,
         department: departmentByUserId.get(u.id) || null,
+        employee_code: idByUserId.get(Number(u.id))?.code || null,
+        designation: idByUserId.get(Number(u.id))?.designation || null,
         present_days: presentDays,
         complete_days: completeDays,
         holiday_days: holidayDays,
@@ -1789,7 +1803,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         users: result.map((u: any) => ({ ...u, days: (u.days || []).map((d: any, i: number) => (keep.has(i + 1) ? d : null)) }))
       };
     }
-    return { year, month, days_in_month: daysInMonth, users: result, ...(limit ? { total, page, limit } : {}) } as any;
+    return { year, month, days_in_month: daysInMonth, users: result, dept_counts: deptCounts, ...(limit ? { total, page, limit } : {}) } as any;
   };
 
   app.get("/api/attendance/report/monthly", authenticateToken, requireAdmin, requireModule("attendance_reports"), async (req: any, res) => {
