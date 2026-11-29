@@ -50,6 +50,45 @@ const TITLES: Record<keyof Omit<PoSheetLine, 'line'>, string[]> = {
   receivedQty: ['reqty', 'receivedqty', 'recqty']
 };
 
+// The template people can download from the P.O Import page: the column
+// titles above, in the ERP export's own wording (each one is read by
+// readPoSheet), with a two-item P.O as the example (project and order number
+// only on its first line, like the ERP's export) and a "How to fill" sheet.
+export const PO_TEMPLATE_HEAD = [
+  'Project Name',
+  'Order No',
+  'Order Date',
+  'Req No',
+  'Mrf No',
+  'App No',
+  'Supplier Name',
+  'Material Name',
+  'Brand Name',
+  'Unit',
+  'Order Qty',
+  'App Qty',
+  'App Rate',
+  'Amount',
+  'Re Qty'
+];
+export const PO_TEMPLATE_EXAMPLE: (string | number)[][] = [
+  ['Example Project', 'PO-0001', '27-Nov-2026', 'REQ-001', 'MPR-EXAMPLE-1', 'APP-001', 'Example Supplier Ltd', 'Cement', 'Example Brand', 'Bag', 100, 100, 520, 52000, 0],
+  ['', '', '27-Nov-2026', 'REQ-001', 'MPR-EXAMPLE-1', 'APP-001', 'Example Supplier Ltd', 'MS Rod 10mm', 'NONE', 'Kg', 500, 500, 85, 42500, 0]
+];
+export const PO_TEMPLATE_NOTES: string[] = [
+  'How to fill the P.O Import sheet',
+  'It takes the same columns as the ERP\'s purchase order export, so you can also upload that export as it is.',
+  'Row 1 holds the column titles (keep them as they are). One row per item of a P.O.',
+  'Project Name — the MPR\'s project (the ERP\'s "WIP-CHL-68_" prefix and "(address)" are ignored). Needed on the first row of each P.O; the rows under it may leave it empty.',
+  'Order No — the P.O No. Needed on the first row of each P.O; the rows under it may leave it empty. Importing the same P.O again updates it.',
+  'Mrf No (or MPR No) — required; must be the MPR No entered in PEPM. A row with no Mrf No (carrying, loading, discount) is counted and left out.',
+  'Material Name — required; the item as it is in the MPR (case, spaces and word order don\'t matter).',
+  'Brand Name — the Specification of the MPR row; it is checked when given. Leave it empty or write NONE to skip the check.',
+  'Order Date — e.g. 27-Nov-2026, 2026-11-27 or 27/11/2026.',
+  'Req No, App No, Supplier Name, Unit, Order Qty, App Qty, App Rate, Amount, Re Qty — saved with the P.O line; any of them may be empty.',
+  'Delete the two example rows before importing. The page shows what matched and why the rest didn\'t before anything is saved.'
+];
+
 export function readPoSheet(rows: any[][]): { lines: PoSheetLine[]; chargeLines: number; error?: string } {
   const headerAt = rows.findIndex((r) => {
     const t = (r || []).map(norm);
