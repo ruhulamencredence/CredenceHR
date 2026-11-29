@@ -11,7 +11,8 @@
 
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckCircle2, ChevronLeft, Download } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, Download, Eye } from 'lucide-react';
+import { AttachmentViewer } from '../AttachmentViewer';
 import type { ActiveNotice, NoticeFile } from '../../types';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { downloadNoticeFile, fileSize } from '../../lib/noticeFilesClient';
@@ -30,16 +31,26 @@ const extOf = (f: NoticeFile) => (f.name.split('.').pop() || 'file').slice(0, 4)
 export const AttachmentCards: React.FC<{ files: NoticeFile[]; token: string }> = ({ files, token }) => {
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // PDFs and pictures open inside the app (AttachmentViewer — pdf.js, so the
+  // phone app shows them too, with Download / Share there); anything else
+  // (Word, Excel…) still downloads, as nothing in the app can show it.
+  const [viewing, setViewing] = useState<NoticeFile | null>(null);
   if (!files.length) return null;
+  const viewable = (f: NoticeFile) => /pdf|^image\//i.test(f.mimetype) || /\.(pdf|png|jpe?g|gif|webp)$/i.test(f.name);
   return (
     <div className="space-y-2">
       {files.map((f) => {
         const pdf = /pdf/i.test(f.mimetype);
+        const canView = viewable(f);
         return (
           <button
             key={f.id}
             type="button"
             onClick={async () => {
+              if (canView) {
+                setViewing(f);
+                return;
+              }
               setBusy(f.id);
               setErr(null);
               try {
@@ -61,15 +72,16 @@ export const AttachmentCards: React.FC<{ files: NoticeFile[]; token: string }> =
             </span>
             <span className="flex-1 min-w-0">
               <span className="block text-sm font-semibold text-slate-800 truncate">{f.name}</span>
-              <span className="block text-[11px] text-slate-500">{fileSize(f.size)} · tap to open</span>
+              <span className="block text-[11px] text-slate-500">{fileSize(f.size)} · {canView ? 'tap to view' : 'tap to download'}</span>
             </span>
             <span className="liquid-glass-chip w-9 h-9 rounded-full flex items-center justify-center text-[color:var(--g-accent,#7F00FF)] shrink-0">
-              <Download className={`w-4 h-4 ${busy === f.id ? 'animate-bounce' : ''}`} />
+              {canView ? <Eye className="w-4 h-4" /> : <Download className={`w-4 h-4 ${busy === f.id ? 'animate-bounce' : ''}`} />}
             </span>
           </button>
         );
       })}
       {err && <p className="text-[11px] text-rose-600">{err}</p>}
+      {viewing && <AttachmentViewer token={token} src={viewing.url} name={viewing.name} type={viewing.mimetype} onClose={() => setViewing(null)} />}
     </div>
   );
 };

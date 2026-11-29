@@ -1469,3 +1469,4 @@ Module Access → Notices-এ এখন আলাদা টিক: View notices 
 
 ## Notice পড়া: ছবি / টেবিলওয়ালা notice PC-তে চওড়া, ছবিতে ক্লিক করলে zoom (২৯ নভেম্বর)
 Notice-এর লেখায় ছবি বা টেবিল থাকলে PC-তে পড়ার পাতা চওড়া হয় (`NoticeDetail.tsx`: md-তে 2xl, বড় পর্দায় 4xl); শুধু লেখা হলে আগের মতো সরু, যাতে পড়তে সহজ। লেখার যেকোনো ছবিতে ক্লিক / tap করলে পুরো পর্দায় খোলে (`NoticeImageZoom`, `NoticeParts.tsx`): প্রথমে পর্দায় পুরোটা, তারপর + / − (১০০%–৪০০%) বা ছবিতে ক্লিক করে বড়, সরিয়ে দেখা যায়; ফোনে pinch-zoom। Back বা ✕ দিয়ে বন্ধ। নতুন অনুমতি বা API নেই।
+- **Attachment অ্যাপেই দেখা (২৯ নভেম্বর)**: Notice-এর PDF ও ছবির attachment tap করলে আর download হয় না, অ্যাপের ভেতরেই খোলে (`AttachmentCards` → `AttachmentViewer`, pdf.js — phone app-এও চলে); সেখান থেকে চাইলে Download / Share। Word, Excel-এর মতো যা অ্যাপে দেখানো যায় না, সেগুলো আগের মতো download হয়।
