@@ -39,6 +39,7 @@ import { ModulePath } from './ModulePath';
 import { useHrApi, Notice, fmtDate, inputCls, btnPrimary, btnGhost } from './HrOpsShared';
 import { confirmDialog } from '../lib/confirmDialog';
 import { LoadingBlock } from './LoadingBlock';
+import { openAttachment } from '../lib/openAttachment';
 
 export type SiteStatus = 'present' | 'late' | 'absent' | 'leave';
 export interface SiteTeam {
@@ -506,8 +507,7 @@ export const SheetEditor: React.FC<{
             href="#"
             onClick={async (e) => {
               e.preventDefault();
-              const res = await fetch(apiUrl(`/api/site-attendance/sheets/${data.sheet!.id}/photo`), { headers: { Authorization: `Bearer ${token}` } });
-              if (res.ok) window.open(URL.createObjectURL(await res.blob()), '_blank');
+              openAttachment(token, `/api/site-attendance/sheets/${data.sheet!.id}/photo`, 'Sheet photo');
             }}
             className="inline-flex items-center gap-1 text-blue-600 font-semibold"
           >

@@ -89,6 +89,7 @@ import {
   type RecordKind
 } from './HrOps360Parts';
 import { confirmDialog } from '../lib/confirmDialog';
+import { openAttachment } from '../lib/openAttachment';
 
 type TabKey = 'overview' | 'personal' | 'career' | 'documents' | 'attendance' | 'leave' | 'claims' | 'salary' | 'loans' | 'discipline' | 'other' | 'more' | 'access';
 
@@ -130,12 +131,10 @@ const initials = (name: string) =>
     .map((w) => w[0]!.toUpperCase())
     .join('');
 
-// Opens a protected file (Authorization header) in a new tab.
-async function openFile(token: string, path: string) {
-  const res = await fetch(apiUrl(path), { headers: { Authorization: `Bearer ${token}` } });
-  if (!res.ok) return;
-  const url = URL.createObjectURL(await res.blob());
-  window.open(url, '_blank');
+// Opens a protected file (Authorization header) in the app's own viewer —
+// works in the phone app too, where a new tab did nothing.
+function openFile(token: string, path: string) {
+  openAttachment(token, path);
 }
 
 // Loads one section when its tab opens (and again when `deps` change).

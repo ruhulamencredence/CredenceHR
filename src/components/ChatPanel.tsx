@@ -37,6 +37,7 @@ import { confirmDialog } from '../lib/confirmDialog';
 import { CallSetupSheet, callSetupMissing, useCallSetup } from './CallSetupCard';
 import { enableWebPush, webPushPermission } from '../lib/webPush';
 import { isIOSDevice, isStandalone } from './AddToHomeScreen';
+import { openAttachment } from '../lib/openAttachment';
 
 interface ChatPanelProps {
   token: string;
@@ -322,10 +323,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const patchMessage = useCallback((id: number, patch: Partial<ChatMessage>) => setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m))), []);
   const unsentPatch: Partial<ChatMessage> = { unsent_at: new Date().toISOString(), content: null, has_attachment: false, attachment_filename: null, reactions: [] };
-  const openAttachment = async (id: number) => {
-    const res = await fetch(apiUrl(`/api/chat/messages/${id}/attachment`), { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) return;
-    window.open(URL.createObjectURL(await res.blob()), '_blank');
+  // In the app's own viewer (pictures / PDFs shown, Download / Share there) —
+  // window.open of a blob did nothing inside the phone app.
+  const openChatAttachment = (id: number) => {
+    const m = messages.find((x) => x.id === id);
+    openAttachment(token, `/api/chat/messages/${id}/attachment`, m?.attachment_filename || null);
   };
   // Brings a quoted message into view (tapping a reply's quote) and flashes it.
   const jumpToMessage = async (id: number) => {
@@ -1878,7 +1880,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 href="#"
                                 onClick={async (e) => {
                                   e.preventDefault();
-                                  await openAttachment(msg.id);
+                                  openChatAttachment(msg.id);
                                 }}
                                 className="flex items-center gap-2 text-blue-700 underline"
                               >
@@ -2173,7 +2175,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       })
                     }
                   />
-                )} onOpenFile={(id) => void openAttachment(id)} />}
+                )} onOpenFile={(id) => openChatAttachment(id)} />}
             {activeRoom.type === 'direct' && profile && (
               <CommonGroups
                 groups={profile.commonGroups}
