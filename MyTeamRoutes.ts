@@ -193,7 +193,9 @@ export function registerMyTeamRoutes(app: Express, deps: Deps) {
   // the caller right now (myTeamOf, worked out again on every request).
   //   ?from=&to= (YYYY-MM-DD, at most 92 days, default this month)
   //   ?status=open|completed  ?employee_id=  ?q= (name / ID / purpose / remarks)
-  // -> { from, to, people: [person…], rows: [claim + employee_ref] } (max 2,000)
+  //   ?offset=&limit= (a page, default 30) or ?all=1 (Excel)
+  // -> { from, to, people, stats: {total, open, completed, km, people}, total,
+  //      offset, rows: [claim + person] } (newest first, at most 2,000 looked at)
   app.get("/api/my-team/checkinout", authenticateToken, async (req: any, res) => {
     try {
       const uid = Number(req.user.id);
@@ -219,15 +221,10 @@ export function registerMyTeamRoutes(app: Express, deps: Deps) {
       const byUser = new Map<number, { emp: any; via: TeamVia[] }>(members.map((m) => [Number(m.emp.user_id), m]));
       const ids = [...byUser.keys()];
       const params: any[] = [...ids, from, to];
-      let extra = "";
-      if (req.query.status === "open" || req.query.status === "completed") {
-        extra += " AND status = ?";
-        params.push(String(req.query.status));
-      }
       const rows: any[] =
         (await queryDB(
           `SELECT id, user_id, purpose, status, check_in_at, check_in_lat, check_in_lng, check_in_remarks, check_out_at, check_out_lat, check_out_lng, check_out_remarks, distance_km
-             FROM claims WHERE user_id IN (${ids.map(() => "?").join(",")}) AND DATE(check_in_at) BETWEEN ? AND ?${extra}
+             FROM claims WHERE user_id IN (${ids.map(() => "?").join(",")}) AND DATE(check_in_at) BETWEEN ? AND ?
             ORDER BY check_in_at DESC LIMIT 2000`,
           params
         )) || [];
@@ -242,7 +239,31 @@ export function registerMyTeamRoutes(app: Express, deps: Deps) {
           const p = r.person;
           return [p.name, p.employee_id, p.designation, p.department, r.purpose, r.check_in_remarks, r.check_out_remarks].some((v) => String(v || "").toLowerCase().includes(q));
         });
-      res.json({ from, to, people, rows: out });
+      // Totals for the tiles and chips (of the search, before the status chip).
+      const stats = {
+        total: out.length,
+        open: out.filter((r) => r.status === "open").length,
+        completed: out.filter((r) => r.status === "completed").length,
+        km: Math.round(out.reduce((s, r) => s + (Number(r.distance_km) || 0), 0) * 100) / 100,
+        people: new Set(out.map((r) => r.person.id)).size
+      };
+      const st = req.query.status === "open" || req.query.status === "completed" ? String(req.query.status) : null;
+      const list = st ? out.filter((r) => r.status === st) : out;
+      // A page at a time (?offset=&limit=, default 30, max 200); ?all=1 for Excel.
+      const all = String(req.query.all || "") === "1";
+      const offset = Math.max(0, Math.floor(Number(req.query.offset)) || 0);
+      const limit = all ? list.length : Math.min(200, Math.max(1, Math.floor(Number(req.query.limit)) || 30));
+      // How many in each "how they're under me" group (the first way, Head ->
+      // team -> direct, as the page groups them), so a group's header shows its
+      // full count while its rows arrive a page at a time.
+      const rank = { head: 0, team: 1, direct: 2 } as const;
+      const groups: Record<string, number> = {};
+      for (const r of list) {
+        const v = [...r.person.via].sort((a: TeamVia, b: TeamVia) => rank[a.kind] - rank[b.kind])[0];
+        const key = v ? `${v.kind}|${v.label}` : "direct|";
+        groups[key] = (groups[key] || 0) + 1;
+      }
+      res.json({ from, to, people, stats, groups, total: list.length, offset, rows: list.slice(offset, offset + limit) });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || "Couldn't load the team's Check In/Out." });
     }
