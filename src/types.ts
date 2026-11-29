@@ -1193,6 +1193,8 @@ export interface LeaveApplication {
   total_steps?: number | null;
   // Pending with nobody: no Supervisor and no Approval Template set yet.
   no_approver?: boolean;
+  // On an Approval Layer with nobody active on it (HR must add someone).
+  stuck?: boolean;
   // Reliever workflow — picked by the applicant at submission (ANY account,
   // required); the request sits waiting on the Reliever's own Approve/Reject
   // BEFORE it ever reaches the Dynamic Approval Engine. See POST
