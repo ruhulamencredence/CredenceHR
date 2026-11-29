@@ -1179,7 +1179,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             <button type="button" onClick={() => setHeadMenuOpen((v) => !v)} aria-label="New chat" aria-expanded={headMenuOpen} className="relative z-20 p-2 text-slate-600 hover:bg-slate-100 rounded-full">
               <Plus className="w-5 h-5" />
             </button>
-            <div className={`${headMenuOpen ? 'block' : 'hidden'} group-hover:block group-focus-within:block absolute right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg py-1 w-44 z-20`}>
+            <div className={`${headMenuOpen ? 'block' : 'hidden'} group-hover:block group-focus-within:block absolute right-0 top-full mt-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg py-1 w-44 z-20`}>
               <button type="button" onClick={() => { setHeadMenuOpen(false); setShowNewChatModal('direct'); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2">
                 <MessageSquare className="w-4 h-4 text-slate-400" /> New Chat
               </button>
@@ -1691,7 +1691,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   </button>
                 </div>
                 {msgResults && (
-                  <div className="absolute left-3 right-3 top-full mt-1 z-20 bg-white border border-slate-200 rounded-xl shadow-lg max-h-72 overflow-y-auto divide-y divide-slate-100">
+                  <div className="absolute left-3 right-3 top-full mt-1 z-20 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-72 overflow-y-auto divide-y divide-slate-100">
                     {msgResults.length === 0 ? (
                       <div className="px-3 py-3 text-xs text-slate-400">No messages found.</div>
                     ) : (
@@ -1962,7 +1962,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             )}
             <div className={`relative p-3 bg-white/85 border-t border-violet-100/70 items-center gap-2 ${cannotSend ? 'hidden' : 'flex'}`}>
               {mentionQuery !== null && activeRoom.type !== 'direct' && mentionCandidates.length > 0 && (
-                <div className="absolute bottom-full left-3 right-3 mb-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-10">
+                <div className="absolute bottom-full left-3 right-3 mb-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-10">
                   {mentionCandidates.map((m) => (
                     <button
                       key={m.user_id}
@@ -2066,7 +2066,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {showInfoPanel && activeRoom && (
         // Phone: covers the conversation, but inside .chat-shell's safe-area
         // padding — `inset-0` would put its header under the status bar.
-        <div className="w-full md:w-[340px] border-l border-slate-200 bg-white flex flex-col absolute md:relative inset-x-0 top-[var(--native-safe-area-inset-top,env(safe-area-inset-top,0px))] bottom-[var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px))] md:inset-auto z-10">
+        // solid-pop: in Liquid glass a white box inside another is 55%
+        // see-through, so the messages showed through the info (index.css).
+        <div className="w-full md:w-[340px] border-l border-slate-200 bg-white solid-pop flex flex-col absolute md:relative inset-x-0 top-[var(--native-safe-area-inset-top,env(safe-area-inset-top,0px))] bottom-[var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px))] md:inset-auto z-10">
           <div className="p-4 border-b border-slate-200 flex items-center gap-2">
             <button type="button" onClick={() => setShowInfoPanel(false)} className="p-1.5 -ml-1.5 text-slate-500 hover:bg-slate-100 rounded-lg">
               <ArrowLeft className="w-5 h-5" />
