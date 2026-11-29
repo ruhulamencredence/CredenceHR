@@ -19,6 +19,7 @@ import { HrOpsJoinerOnboarding, type OnboardingAccess } from './HrOpsJoinerOnboa
 import { useHrApi, Notice, Badge, fmtDate, inputCls, btnPrimary, btnGhost, type HrOpsEmployee, type HrOpsMeta } from './HrOpsShared';
 import { LoadingBlock } from './LoadingBlock';
 import { FirstDayAction, useFirstDay } from './FirstDayActions';
+import { openAttachment } from '../lib/openAttachment';
 
 interface Joiner {
   employee_id: number;
@@ -196,12 +197,8 @@ const OnboardingChecklist: React.FC<{ token: string; meta: HrOpsMeta; employees:
     };
     reader.readAsDataURL(file);
   };
-  const openAttachment = async (it: Item) => {
-    const res = await fetch(apiUrl(`/api/hr-ops/onboarding/items/${it.id}/attachment`), { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) return;
-    const url = URL.createObjectURL(await res.blob());
-    window.open(url, '_blank');
-  };
+  // In the app's own viewer (works in the phone app too).
+  const openItemAttachment = (it: Item) => openAttachment(token, `/api/hr-ops/onboarding/items/${it.id}/attachment`, it.attachment_name || null);
 
   if (current) {
     const j = joiners.find((x) => x.employee_id === current);
@@ -309,7 +306,7 @@ const OnboardingChecklist: React.FC<{ token: string; meta: HrOpsMeta; employees:
                             </button>
                           )}
                           {it.has_attachment ? (
-                            <button type="button" className={btnGhost} onClick={() => openAttachment(it)} title={it.attachment_name || ''}>
+                            <button type="button" className={btnGhost} onClick={() => openItemAttachment(it)} title={it.attachment_name || ''}>
                               <Paperclip className="w-3.5 h-3.5" /> {String(it.attachment_name || 'File').slice(0, 18)}
                             </button>
                           ) : (
