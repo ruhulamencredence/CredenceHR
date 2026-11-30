@@ -16,7 +16,7 @@ import { AttachmentViewer } from '../AttachmentViewer';
 import type { ActiveNotice, NoticeFile } from '../../types';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { downloadNoticeFile, fileSize } from '../../lib/noticeFilesClient';
-import { NoticeBadges, NoticeContent, NoticeCover, PRIORITY_TILE, noticeWhenFull, readMinutes } from './NoticeParts';
+import { NoticeBadges, NoticeContent, NoticeCover, LinkPreviewCards, PRIORITY_TILE, noticeWhenFull, readMinutes } from './NoticeParts';
 
 const initials = (name?: string | null) =>
   String(name || 'HR')
@@ -127,6 +127,7 @@ export const NoticeArticle: React.FC<{ notice: ActiveNotice; token: string; cove
                 </span>
               </div>
               <NoticeContent html={n.content_html} token={token} className="notice-content-reading mt-4 text-[15px] leading-relaxed text-slate-700" />
+              <LinkPreviewCards previews={n.link_previews} className="mt-4 max-w-xl" />
               {(n.attachments || []).length > 0 && (
                 <>
                   <p className="text-[11px] font-extrabold tracking-[0.09em] text-slate-400 mt-5 mb-2">ATTACHMENT{(n.attachments || []).length > 1 ? 'S' : ''}</p>

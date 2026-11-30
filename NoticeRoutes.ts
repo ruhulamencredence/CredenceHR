@@ -34,6 +34,7 @@ import {
   type NoticeFileKind
 } from "./noticeFiles";
 import { sendMail } from "./mailer";
+import { cleanLinkPreviews, fetchLinkPreview, parseLinkPreviews } from "./NoticeLinkPreview";
 import { sendPushToUserIds } from "./PushNotificationService";
 import { loadBranchIndex, norm as normText, placeOf } from "./EmployeeFilters";
 
@@ -77,7 +78,9 @@ export async function ensureNoticeV2Schema(dbPool: any): Promise<void> {
     "cover_file_id INT NULL",
     // When it went out (push / email). Notices already out count as sent.
     "announced_at DATETIME NULL",
-    "reminded_at DATETIME NULL"
+    "reminded_at DATETIME NULL",
+    // YouTube / website cards for the links in the message (NoticeLinkPreview.ts).
+    "link_previews TEXT NULL"
   ]) {
     await run(`ALTER TABLE notices ADD COLUMN ${col}`);
   }
@@ -298,6 +301,7 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
     publish_at: short(n.publish_at),
     cover: files.filter((f) => f.role === "cover").map(fileOut)[0] || null,
     attachments: files.filter((f) => f.role === "attachment").map(fileOut),
+    link_previews: parseLinkPreviews(n.link_previews),
     created_at: n.publish_at || n.created_at,
     opened_at: read?.opened_at || null,
     acknowledged_at: read?.acknowledged_at || null,
@@ -469,6 +473,17 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
     if ((await hasModuleLayer(req.user, "notices", "notice_create")) || (await hasModuleLayer(req.user, "notices", "notice_edit"))) return next();
     res.status(403).json({ error: "You don't have permission to write notices. Ask your Superadmin to grant it." });
   };
+  // A card for a link pasted into a notice (YouTube thumbnail / a page's own
+  // picture and title) — only for people who may write notices; the fetch is
+  // fenced in NoticeLinkPreview.ts (public addresses only, timeouts, size cap).
+  app.get("/api/notices/link-preview", authenticateToken, requireAdmin, requireModule("notices"), canWriteNotices, async (req: any, res) => {
+    try {
+      res.json(await fetchLinkPreview(String(req.query.url || "")));
+    } catch (err: any) {
+      res.status(422).json({ error: String(err?.message || "No preview for that link.").slice(0, 200) });
+    }
+  });
+
   app.post("/api/notices/files", authenticateToken, requireAdmin, requireModule("notices"), canWriteNotices, rawUpload, async (req: any, res) => {
     try {
       const kind: NoticeFileKind = req.query.kind === "image" ? "image" : "file";
@@ -573,6 +588,7 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
             new_joiners: !!Number(n.new_joiners),
             cover: nf.filter((f) => f.role === "cover").map(fileOut)[0] || null,
             files: nf.map(fileOut),
+            link_previews: parseLinkPreviews(n.link_previews),
             created_by: n.created_by,
             created_by_name: nameOf.get(Number(n.created_by)) || null,
             created_at: n.created_at,
@@ -644,7 +660,8 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
       remind_unread: b.remind_unread ? 1 : 0,
       new_joiners: b.new_joiners ? 1 : 0,
       cover_file_id: Number(b.cover_file_id) || null,
-      attachment_ids: ids(b.attachment_ids)
+      attachment_ids: ids(b.attachment_ids),
+      link_previews: cleanLinkPreviews(b.link_previews)
     };
   };
 
@@ -666,7 +683,7 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
       await removeNoticeFile(r.file_path);
     }
     const cover = v.cover_file_id && rows.some((r) => Number(r.id) === v.cover_file_id) ? v.cover_file_id : null;
-    await queryDB("UPDATE notices SET cover_file_id = ? WHERE id = ?", [cover, noticeId]);
+    await queryDB("UPDATE notices SET cover_file_id = ?, link_previews = ? WHERE id = ?", [cover, v.link_previews ?? null, noticeId]);
   };
 
   const saveTargets = async (noticeId: number, v: any) => {
