@@ -5,7 +5,7 @@ import { ActiveNotice, User } from '../types';
 import { apiUrl } from '../lib/api';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { NOTICES_CHANGED_EVENT } from '../lib/noticesLive';
-import { NoticeContent, NoticeCover, NoticeBadges, PRIORITY_TILE, PRIORITY_STYLE, noticeWhen, readMinutes } from './notice/NoticeParts';
+import { NoticeContent, NoticeCover, LinkPreviewCards, NoticeBadges, PRIORITY_TILE, PRIORITY_STYLE, noticeWhen, readMinutes } from './notice/NoticeParts';
 import { NoticeDetail } from './notice/NoticeDetail';
 import { Paperclip } from 'lucide-react';
 // Loaded only when a tracking notice is shown (it carries the tracking
@@ -306,6 +306,8 @@ export const NoticeSheet: React.FC<{
         >
           <NoticeContent html={current.content_html} token={token} className={`mt-2 text-[14.5px] text-slate-600 ${centred ? 'text-center' : 'text-left'}`} />
         </div>
+        {/* Link cards stay whole, under the (clipped) text. */}
+        <LinkPreviewCards previews={(current.link_previews || []).slice(0, 1)} className="mt-3" />
         {files.length > 0 && (
           <div className={`flex mt-3 ${centred ? 'justify-center' : ''}`}>
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-800 bg-violet-50 rounded-[10px] px-2.5 py-1.5">

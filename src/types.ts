@@ -2013,6 +2013,19 @@ export interface Notice {
   new_joiners?: boolean;
   cover?: NoticeFile | null;
   files?: NoticeFile[];
+  link_previews?: NoticeLinkPreview[];
+}
+
+// A card for a link in a notice's message (NoticeLinkPreview.ts): a YouTube
+// video's thumbnail + title, or a web page's own picture, title and description.
+export interface NoticeLinkPreview {
+  kind: 'youtube' | 'web';
+  url: string;
+  title: string | null;
+  description: string | null;
+  image: string | null;
+  site: string | null;
+  video_id?: string;
 }
 
 export type NoticePriority = 'normal' | 'important' | 'urgent';
@@ -2155,6 +2168,7 @@ export interface ActiveNotice {
   pinned?: boolean;
   cover?: NoticeFile | null;
   attachments?: NoticeFile[];
+  link_previews?: NoticeLinkPreview[];
   opened_at?: string | null;
   acknowledged_at?: string | null;
   // Who posted it.
