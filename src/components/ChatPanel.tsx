@@ -23,7 +23,7 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import {
   ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck,
-  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin
+  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinInvitePopup } from './chat/GroupInfo';
@@ -1171,6 +1171,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           <button type="button" onClick={() => setShowMyAbout(true)} className="p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="My chat profile (About)" aria-label="My chat profile">
             <UserRound className="w-5 h-5" />
           </button>
+          {/* Popup on a computer: move Chat into its own browser tab (/chat,
+              ChatStandalone.tsx), on the conversation open here. Not on a
+              phone or in the Android app — no tabs there. */}
+          {variant === 'modal' && !Capacitor.isNativePlatform() && (
+            <button
+              type="button"
+              onClick={() => {
+                window.open(activeRoomId ? `/chat?room=${activeRoomId}` : '/chat', '_blank', 'noopener');
+                onBack();
+              }}
+              className="max-md:hidden p-2 text-slate-600 hover:bg-slate-100 rounded-full"
+              title="Open in a new tab"
+              aria-label="Open chat in a new tab"
+            >
+              <ExternalLink className="w-5 h-5" />
+            </button>
+          )}
           <div className={`relative group ${variant === 'fullscreen' ? 'max-md:hidden' : ''}`}>
             {/* Opens on hover / focus on a computer, and on a tap too: Safari on
                 iPhone doesn't focus a tapped button, so focus-within alone
