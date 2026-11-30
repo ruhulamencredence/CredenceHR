@@ -235,7 +235,13 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
     ? []
     : isSummary
       ? (result.groups || []).map((g: any) => [g.key, ...(result.group_by === 'employee' ? [g.department || ''] : []), ...sumCols.map((m) => g[m.v] ?? '')])
-      : (result.rows || []).map((r: any) => (result.query.columns as string[]).map((c) => fmtVal(c, r[c])));
+      : (result.rows || []).map((r: any) => {
+          const cs = result.query.columns as string[];
+          // Name with the Designation under it (a second line) unless
+          // Designation is a column of its own.
+          const withDesig = !cs.includes('designation') && !!r.designation;
+          return cs.map((c) => (c === 'employee_name' && withDesig ? `${fmtVal(c, r[c])}\n${r.designation}` : fmtVal(c, r[c])));
+        });
   const fileBase = `Attendance-Report-${from}${to !== from ? `-to-${to}` : ''}`;
   // Detail, grouped: a header per Department ("Name — N rows · M people"),
   // Departments in name order, the rows in the order the server gave.
@@ -265,7 +271,7 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
       if ('head' in l) {
         merges.push({ s: { r: aoa.length, c: 0 }, e: { r: aoa.length, c: tableHead.length - 1 } });
         aoa.push([l.head]);
-      } else aoa.push(l.cells);
+      } else aoa.push(l.cells.map((v) => (typeof v === 'string' ? v.replace(/\n/g, ' — ') : v)));
     }
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!merges'] = merges;
@@ -548,7 +554,16 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
                     ) : (
                       <tr key={i} className="hover:bg-slate-50">
                         {l.cells.map((v, j) => (
-                          <td key={j} className="px-2.5 py-1.5 whitespace-nowrap text-slate-700 tabular-nums">{String(v)}</td>
+                          <td key={j} className="px-2.5 py-1.5 whitespace-nowrap text-slate-700 tabular-nums">
+                            {String(v).includes('\n') ? (
+                              <>
+                                {String(v).split('\n')[0]}
+                                <span className="block text-[11px] text-slate-500">{String(v).split('\n').slice(1).join(' ')}</span>
+                              </>
+                            ) : (
+                              String(v)
+                            )}
+                          </td>
                         ))}
                       </tr>
                     )
