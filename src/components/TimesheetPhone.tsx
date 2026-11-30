@@ -75,6 +75,14 @@ export interface TimesheetPeriod {
   to: string;
 }
 
+// A month view follows the salary month (e.g. January = 26 Dec .. 25 Jan,
+// GET /api/salary-periods): its dates, and the latest month to show — the
+// salary month today falls in, which can already be next calendar month.
+export interface SalaryMonths {
+  latest: { y: number; m: number };
+  span: (year: number, month: number) => { start: string; end: string } | null;
+}
+
 // What the period button and the sheet's apply button say.
 export function periodLabel(p: TimesheetPeriod): string {
   if (p.mode === 'month') return `${MONTH_LONG[p.month - 1]} ${p.year}`;
@@ -98,8 +106,10 @@ export const PeriodPill: React.FC<{
   minYear: number;
   onOpen: () => void;
   onChange: (p: TimesheetPeriod) => void;
-}> = ({ period: p, today, minYear, onOpen, onChange }) => {
+  salary?: SalaryMonths | null;
+}> = ({ period: p, today, minYear, onOpen, onChange, salary }) => {
   const t = parts(today);
+  const mx = salary?.latest || { y: t.y, m: t.m };
   let prev: TimesheetPeriod | null = null;
   let next: TimesheetPeriod | null = null;
   let sub = MODE_LABEL[p.mode];
@@ -107,9 +117,16 @@ export const PeriodPill: React.FC<{
     const pm = p.month === 1 ? { year: p.year - 1, month: 12 } : { year: p.year, month: p.month - 1 };
     const nm = p.month === 12 ? { year: p.year + 1, month: 1 } : { year: p.year, month: p.month + 1 };
     if (pm.year >= minYear) prev = { ...p, ...pm };
-    if (nm.year < t.y || (nm.year === t.y && nm.month <= t.m)) next = { ...p, ...nm };
-    const last = p.year === t.y && p.month === t.m ? t.d : daysIn(p.year, p.month);
-    sub = `1 – ${last} ${MONTH_SHORT[p.month - 1]}`;
+    if (nm.year < mx.y || (nm.year === mx.y && nm.month <= mx.m)) next = { ...p, ...nm };
+    const span = salary?.span(p.year, p.month);
+    if (span) {
+      const a = parts(span.start);
+      const b = parts(span.end < today ? span.end : today);
+      sub = a.m === b.m ? `${a.d} – ${b.d} ${MONTH_SHORT[b.m - 1]}` : `${a.d} ${MONTH_SHORT[a.m - 1]} – ${b.d} ${MONTH_SHORT[b.m - 1]}`;
+    } else {
+      const last = p.year === t.y && p.month === t.m ? t.d : daysIn(p.year, p.month);
+      sub = `1 – ${last} ${MONTH_SHORT[p.month - 1]}`;
+    }
   } else if (p.mode === 'day') {
     const pd = shiftDays(p.day, -1);
     const nd = shiftDays(p.day, 1);
@@ -174,7 +191,8 @@ export const PeriodSheet: React.FC<{
   minYear: number;
   onClose: () => void;
   onApply: (p: TimesheetPeriod) => void;
-}> = ({ open, value, today, minYear, onClose, onApply }) => {
+  latestMonth?: { y: number; m: number } | null;
+}> = ({ open, value, today, minYear, onClose, onApply, latestMonth }) => {
   const [draft, setDraft] = useState<TimesheetPeriod>(value);
   // The month the Day calendar is showing ("YYYY-MM").
   const [calMonth, setCalMonth] = useState(value.day.slice(0, 7));
@@ -189,6 +207,8 @@ export const PeriodSheet: React.FC<{
   if (!open) return null;
 
   const t = parts(today);
+  // The newest month that can be picked (the salary month today is in).
+  const mx = latestMonth || { y: t.y, m: t.m };
   const set = (patch: Partial<TimesheetPeriod>) => setDraft((d) => ({ ...d, ...patch }));
   const rangeValid = !!draft.from && !!draft.to && draft.from <= draft.to;
 
@@ -266,8 +286,8 @@ export const PeriodSheet: React.FC<{
                 <button
                   type="button"
                   aria-label="Next year"
-                  disabled={draft.year >= t.y}
-                  onClick={() => set({ year: draft.year + 1, month: draft.year + 1 === t.y ? Math.min(draft.month, t.m) : draft.month })}
+                  disabled={draft.year >= mx.y}
+                  onClick={() => set({ year: draft.year + 1, month: draft.year + 1 === mx.y ? Math.min(draft.month, mx.m) : draft.month })}
                   className="liquid-glass-chip w-10 h-10 rounded-full flex items-center justify-center disabled:opacity-40"
                 >
                   <ChevronRight className="w-5 h-5" />
@@ -275,7 +295,7 @@ export const PeriodSheet: React.FC<{
               </div>
               <div className="grid grid-cols-4 gap-2">
                 {MONTH_SHORT.map((label, i) => {
-                  const future = draft.year === t.y && i + 1 > t.m;
+                  const future = draft.year > mx.y || (draft.year === mx.y && i + 1 > mx.m);
                   const sel = draft.month === i + 1;
                   return (
                     <button

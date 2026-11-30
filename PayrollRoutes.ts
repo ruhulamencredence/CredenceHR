@@ -2256,6 +2256,27 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   // payroll wizard uses (getHolidayMap / getLatePolicyForMonth /
   // computeLateDatesByEmployee), because a number here that disagreed with the
   // eventual deduction would be worse than showing nothing at all.
+  // The salary month's dates (e.g. January = 26 Dec .. 25 Jan with a 26th
+  // start; salary_month_settings) for the Timesheet's month view, and the
+  // salary month today falls in. Only these dates: the same calendar every
+  // account's own Dashboard card already shows, nothing about anyone's pay.
+  // ?months=YYYY-MM,YYYY-MM (up to 24).
+  app.get("/api/salary-periods", authenticateToken, async (req: any, res) => {
+    try {
+      const current = await salaryMonthOf(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" }));
+      const months = [...new Set(String(req.query.months || "").split(",").map((m) => m.trim()).filter((m) => MONTH_YEAR_RE.test(m)))].slice(0, 24);
+      if (!months.includes(current)) months.push(current);
+      const periods: Record<string, { start: string; end: string }> = {};
+      for (const m of months) {
+        const p = await getSalaryPeriod(m);
+        periods[m] = { start: p.start, end: p.end };
+      }
+      res.json({ current, periods });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get("/api/my-attendance-summary", authenticateToken, async (req: any, res) => {
     try {
       const requested = req.query.month_year ? String(req.query.month_year) : "";
