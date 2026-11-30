@@ -543,7 +543,7 @@ export const NewBillClaimModal: React.FC<NewBillClaimModalProps> = ({ token, onC
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2 items-start">
           <div className="relative">
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">৳</span>
             <input
@@ -566,6 +566,7 @@ export const NewBillClaimModal: React.FC<NewBillClaimModalProps> = ({ token, onC
             />
           </div>
           {/* A longer note (up to 1000 characters) shows on two lines. */}
+          <div className="min-w-0">
           <textarea
             value={b.description}
             onChange={(e) => updateBill(b.key, { description: e.target.value })}
@@ -577,7 +578,8 @@ export const NewBillClaimModal: React.FC<NewBillClaimModalProps> = ({ token, onC
             aria-label={`Bill ${n} note`}
             className="w-full text-xs px-2.5 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none resize-none"
           />
-          {b.description.length > 800 && <p className="text-[10px] text-slate-400 text-right">{b.description.length}/1000</p>}
+          {b.description.length > 800 && <p className="text-[10px] text-slate-400 text-right mt-0.5">{b.description.length}/1000</p>}
+          </div>
         </div>
         {cat && policy?.values.enforce_category_limits && (cat.max_per_bill != null || cat.daily_limit != null || cat.monthly_limit != null) && (
           <p className="text-[10px] text-slate-500">
