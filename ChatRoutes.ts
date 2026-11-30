@@ -56,6 +56,7 @@ import fs from "fs";
 import crypto from "crypto";
 import { runsBackgroundJobs } from "./jobRunner";
 import { currentAppMask } from "./AppAccess";
+import { loadBranchIndex, placeOf } from "./EmployeeFilters";
 
 interface ChatRouteDeps {
   authenticateToken: any;
@@ -641,7 +642,21 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
          FROM users u WHERE u.id != ? AND ${CHAT_ON_SQL("u")} AND ${CHAT_PERSON_SQL("u")} ORDER BY u.name ASC`,
         [req.user.id]
       );
-      res.json(rows);
+      // Head Office / Project, by the type of each person's Branch (Admin
+      // Panel -> Branches) — the same rule as a Notice's audience — for the
+      // Head Office / Project filter in Chat.
+      const [emps, branchIdx] = await Promise.all([
+        queryDB("SELECT user_id, branch_id, branch, division FROM all_employees WHERE user_id IS NOT NULL ORDER BY id").catch(() => []),
+        loadBranchIndex(queryDB)
+      ]);
+      const placeOfUser = new Map<number, "head_office" | "project" | null>();
+      for (const e of (emps as any[]) || []) {
+        const uid = Number(e.user_id);
+        if (placeOfUser.has(uid)) continue;
+        const kind = placeOf(e, branchIdx).kind;
+        placeOfUser.set(uid, kind === "Project" ? "project" : kind === "Head Office" ? "head_office" : null);
+      }
+      res.json(((rows as any[]) || []).map((r) => ({ ...r, place: placeOfUser.get(Number(r.id)) ?? null })));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

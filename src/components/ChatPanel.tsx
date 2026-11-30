@@ -215,6 +215,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [roomSearch, setRoomSearch] = useState('');
   // Chat list: only one-to-one chats with people of these Departments (empty = all).
   const [roomDepts, setRoomDepts] = useState<string[]>([]);
+  // …and of Head Office / Project (by their Branch's type; empty = all).
+  const [roomPlaces, setRoomPlaces] = useState<ChatPlace[]>([]);
   // Phone bottom bar: which list the room column shows, and the "+" menu.
   const [listTab, setListTab] = useState<'chats' | 'groups' | 'calls'>('chats');
   // The chat list, each account's own (chat/ChatListActions.tsx): the
@@ -1143,17 +1145,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const byTab = rooms.filter((r) =>
       listTab === 'groups' ? r.type !== 'direct' : listTab === 'calls' ? r.type === 'direct' && !!r.other_participant : true
     );
-    const deptOf = new Map(directory.map((d) => [d.id, (d.department || '').trim()]));
-    const byDept = roomDepts.length
-      ? byTab.filter((r) => r.type === 'direct' && !!r.other_participant && roomDepts.includes(deptOf.get(r.other_participant.id) || ''))
-      : byTab;
+    const personOf = new Map(directory.map((d) => [d.id, d]));
+    const byDept =
+      roomDepts.length || roomPlaces.length
+        ? byTab.filter((r) => {
+            const p = r.type === 'direct' && r.other_participant ? personOf.get(r.other_participant.id) : undefined;
+            return !!p && inPlaces(p, roomPlaces) && (!roomDepts.length || roomDepts.includes((p.department || '').trim()));
+          })
+        : byTab;
     // Archived chats only in the Archived view (a search finds them too);
     // the filter chip; pinned chats on top (first pinned first).
     const byArchive = byDept.filter((r) => (q ? true : showArchived ? !!r.archived : !r.archived));
     const byChip = showArchived ? byArchive : byArchive.filter((r) => chipMatches(r, chip));
     const found = q ? byChip.filter((r) => roomDisplayName(r, user.id).toLowerCase().includes(q)) : byChip;
     return showArchived ? found : [...found.filter((r) => r.pinned), ...found.filter((r) => !r.pinned)];
-  }, [rooms, roomSearch, user.id, listTab, roomDepts, directory, showArchived, chip]);
+  }, [rooms, roomSearch, user.id, listTab, roomDepts, roomPlaces, directory, showArchived, chip]);
   const archivedRooms = rooms.filter((r) => r.archived);
   const archivedUnread = archivedRooms.filter(isUnread).length;
   const pinnedCount = rooms.filter((r) => r.pinned).length;
@@ -1276,11 +1282,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
             />
           </div>
+          {listTab !== 'groups' && <PlaceChips people={directory} selected={roomPlaces} onChange={setRoomPlaces} />}
           {listTab !== 'groups' && directory.some((d) => d.department) && (
             <div className="mt-2 flex items-center gap-2">
-              <MultiSelectFilter label="Department" options={deptOptionsOf(directory)} selected={roomDepts} onChange={setRoomDepts} width={260} />
-              {roomDepts.length > 0 && (
-                <button type="button" onClick={() => setRoomDepts([])} className="text-xs font-semibold text-slate-500 hover:underline">
+              <MultiSelectFilter label="Department" options={deptOptionsOf(directory.filter((d) => inPlaces(d, roomPlaces)))} selected={roomDepts} onChange={setRoomDepts} width={260} />
+              {(roomDepts.length > 0 || roomPlaces.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoomDepts([]);
+                    setRoomPlaces([]);
+                  }}
+                  className="text-xs font-semibold text-slate-500 hover:underline"
+                >
                   Clear
                 </button>
               )}
@@ -1336,8 +1350,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           {filteredRooms.length === 0 && showArchived && <div className="p-8 text-center text-sm text-slate-400">No archived chats.</div>}
           {filteredRooms.length === 0 && !showArchived && (
             <div className="p-8 text-center text-sm text-slate-400">
-              {roomDepts.length > 0
-                ? 'No chat with anyone in these departments yet — tap + to start one.'
+              {roomDepts.length > 0 || roomPlaces.length > 0
+                ? `No chat with anyone in ${roomDepts.length ? 'these departments' : roomPlaces.map((k) => PLACE_NAME[k]).join(' / ')} yet — tap + to start one.`
                 : chip !== 'all' && listTab !== 'calls'
                   ? chip === 'unread' ? 'No unread chats.' : chip === 'favorites' ? 'No favourites yet — open a chat\'s menu (⌄, or hold it on a phone) and Add to Favorites.' : 'No chats in this list yet — open a chat\'s menu and Add to list.'
                   : listTab === 'groups' ? 'No groups yet.' : listTab === 'calls' ? 'No one-to-one chats to call yet.' : 'No chats yet — tap + to start one.'}
@@ -2568,6 +2582,39 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   );
 };
 
+// Head Office / Project — the same choice a Notice's audience has: each
+// person by the type of their Branch (Admin Panel -> Branches; server:
+// /api/chat/directory's place). Shown before the Department filter, which
+// then lists only the departments of the place(s) picked.
+type ChatPlace = 'head_office' | 'project';
+const PLACE_NAME: Record<ChatPlace, string> = { head_office: 'All Head Office', project: 'All Projects' };
+const inPlaces = (d: ChatDirectoryUser, places: ChatPlace[]) => !places.length || (!!d.place && places.includes(d.place));
+const PlaceChips: React.FC<{ people: ChatDirectoryUser[]; selected: ChatPlace[]; onChange: (v: ChatPlace[]) => void }> = ({ people, selected, onChange }) => {
+  if (!people.some((d) => d.place)) return null;
+  return (
+    <div className="mt-2">
+      <p className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase mb-1">Head Office / Project</p>
+      <div className="flex flex-wrap gap-1.5">
+        {(['head_office', 'project'] as const).map((k) => {
+          const on = selected.includes(k);
+          return (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onChange(on ? selected.filter((x) => x !== k) : [...selected, k])}
+              className={`shrink-0 px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${on ? 'border-transparent text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+              style={on ? { background: 'var(--g-accent, #7f00ff)' } : undefined}
+            >
+              {PLACE_NAME[k]} · {people.filter((d) => d.place === k).length}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 // Departments in the chat directory, with how many people each — the options
 // of the Department filters below.
 const deptOptionsOf = (people: ChatDirectoryUser[]) => {
@@ -2594,6 +2641,7 @@ const MemberPickerModal: React.FC<{
 }> = ({ directory, title, confirmLabel = 'Add', single = false, loaded = true, onClose, onConfirm }) => {
   const [search, setSearch] = useState('');
   const [depts, setDepts] = useState<string[]>([]);
+  const [places, setPlaces] = useState<ChatPlace[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   useBackButtonClose(true, onClose);
   // Phone keyboard: lift the sheet above it (the fixed backdrop doesn't
@@ -2603,6 +2651,7 @@ const MemberPickerModal: React.FC<{
   const q = search.trim().toLowerCase();
   const filtered = directory.filter(
     (d) =>
+      inPlaces(d, places) &&
       (!depts.length || depts.includes((d.department || '').trim())) &&
       `${d.name} ${d.employee_code || ''} ${d.department || ''} ${d.designation || ''}`.toLowerCase().includes(q)
   );
@@ -2610,7 +2659,7 @@ const MemberPickerModal: React.FC<{
   // and each row asks the server for that person's photo — drawing them all
   // at once made "New chat" hang. Typing narrows the list; "Show more" adds.
   const [shown, setShown] = useState(PICKER_BATCH);
-  useEffect(() => setShown(PICKER_BATCH), [search, depts]);
+  useEffect(() => setShown(PICKER_BATCH), [search, depts, places]);
   const visible = filtered.slice(0, shown);
   const allShownOn = filtered.length > 0 && filtered.every((d) => selected.has(d.id));
   const toggleAllShown = () =>
@@ -2658,9 +2707,10 @@ const MemberPickerModal: React.FC<{
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
             />
           </div>
+          <PlaceChips people={directory} selected={places} onChange={setPlaces} />
           <div className="mt-2 flex items-center gap-2">
             {directory.some((d) => d.department) && (
-              <MultiSelectFilter label="Department" options={deptOptionsOf(directory)} selected={depts} onChange={setDepts} width={260} />
+              <MultiSelectFilter label="Department" options={deptOptionsOf(directory.filter((d) => inPlaces(d, places)))} selected={depts} onChange={setDepts} width={260} />
             )}
             {!single && filtered.length > 0 && (
               <button type="button" onClick={toggleAllShown} className="ml-auto text-xs font-semibold text-emerald-700 hover:underline">
