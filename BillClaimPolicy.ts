@@ -658,7 +658,7 @@ export async function claimedDates(
   const oneClaim = !!policy.one_claim_per_date;
   if (!oneClaim && !policy.lock_dates_after_day) return out;
   const claims: any[] =
-    (await queryDB("SELECT id, status, created_at, from_date, to_date FROM bill_claims WHERE user_id = ?", [userId])) || [];
+    (await queryDB("SELECT id, status, created_at, from_date, to_date, admin_remarks FROM bill_claims WHERE user_id = ?", [userId])) || [];
   const others = claims.filter((c) => Number(c.id) !== Number(excludeClaimId));
   const holding = oneClaim
     ? others
@@ -674,10 +674,14 @@ export async function claimedDates(
   }
   // Claims filed before bill lines existed — and, with "a claim holds every
   // date from its From Date to its To Date", every claim — hold their whole
-  // From–To range.
+  // From–To range. Not claims imported from Excel (PiHR): their "Bills From /
+  // To" is often the whole month while only the bill's own date was claimed,
+  // so they hold just their bill dates — otherwise one imported claim closes
+  // every day of its month.
   const wholeRange = oneClaim && !!policy.lock_whole_range;
   for (const c of holding) {
-    if (withItems.has(Number(c.id)) && !wholeRange) continue;
+    const imported = /^Imported from Excel/.test(String(c.admin_remarks || ""));
+    if (withItems.has(Number(c.id)) && (!wholeRange || imported)) continue;
     const f = dhakaDate(c.from_date);
     const t = dhakaDate(c.to_date) || f;
     if (!f || t < from || f > to) continue;
