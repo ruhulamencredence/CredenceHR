@@ -73,7 +73,10 @@ export async function exportEmployees(
   source: 'employees' | 'hr',
   status: 'active' | 'inactive' | 'all' = 'all',
   dept: string | string[] = '',
-  extra: Record<string, string> = {}
+  extra: Record<string, string> = {},
+  // Also a "By Department" sheet: a header line per Department, then its
+  // people (the list's Group by: Department). "Data" stays import-ready.
+  byDepartment = false
 ): Promise<number> {
   const params = new URLSearchParams({ status, ...extra });
   const depts = ([] as string[]).concat(dept).filter(Boolean);
@@ -89,6 +92,30 @@ export async function exportEmployees(
   const ws = XLSX.utils.aoa_to_sheet([d.columns, ...d.rows]);
   ws['!cols'] = d.columns.map((c: string) => ({ wch: Math.max(12, Math.min(36, c.length + 4)) }));
   XLSX.utils.book_append_sheet(wb, ws, 'Data');
+  const deptCol = (d.columns as string[]).findIndex((c) => /^department$/i.test(String(c).trim()));
+  if (byDepartment && deptCol >= 0) {
+    const nameCol = (d.columns as string[]).findIndex((c) => /^(employee )?name$/i.test(String(c).trim()));
+    const by = new Map<string, any[][]>();
+    for (const r of d.rows as any[][]) {
+      const k = String(r[deptCol] ?? '').trim();
+      if (!by.has(k)) by.set(k, []);
+      by.get(k)!.push(r);
+    }
+    const keys = [...by.keys()].sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1) || a.localeCompare(b));
+    const aoa: any[][] = [d.columns];
+    const heads: number[] = [];
+    for (const k of keys) {
+      const rows = by.get(k)!;
+      if (nameCol >= 0) rows.sort((a, b) => String(a[nameCol] ?? '').localeCompare(String(b[nameCol] ?? '')));
+      heads.push(aoa.length);
+      aoa.push([`${k || 'No department'} — ${rows.length} ${rows.length === 1 ? 'person' : 'people'}`]);
+      aoa.push(...rows);
+    }
+    const g = XLSX.utils.aoa_to_sheet(aoa);
+    g['!cols'] = ws['!cols'];
+    g['!merges'] = heads.map((r) => ({ s: { r, c: 0 }, e: { r, c: Math.min(d.columns.length - 1, 8) } }));
+    XLSX.utils.book_append_sheet(wb, g, 'By Department');
+  }
   const info = XLSX.utils.aoa_to_sheet([
     ['Employee export'],
     [''],
