@@ -23,9 +23,10 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import {
   ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck,
-  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin
+  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
+import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
@@ -93,6 +94,9 @@ function initialsOf(name: string): string {
   if (parts.length === 0) return '?';
   return (parts[0][0] + (parts[1]?.[0] || '')).toUpperCase();
 }
+
+// What the 📎 picker offers (a paste or a drop can bring any file).
+const CHAT_ATTACH_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.zip';
 
 const AVATAR_PALETTE = ['var(--g-avatar-1, #7F00FF)', '#059669', '#0891b2', '#d97706', '#dc2626', '#4f46e5', '#be185d', '#0d9488'];
 function avatarColor(seed: string): string {
@@ -211,6 +215,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [roomSearch, setRoomSearch] = useState('');
   // Chat list: only one-to-one chats with people of these Departments (empty = all).
   const [roomDepts, setRoomDepts] = useState<string[]>([]);
+  // …and of Head Office / Project (by their Branch's type; empty = all).
+  const [roomPlaces, setRoomPlaces] = useState<ChatPlace[]>([]);
   // Phone bottom bar: which list the room column shows, and the "+" menu.
   const [listTab, setListTab] = useState<'chats' | 'groups' | 'calls'>('chats');
   // The chat list, each account's own (chat/ChatListActions.tsx): the
@@ -913,16 +919,20 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // same REST endpoint (see the module comment's text-over-socket /
   // attachment-over-REST split).
   const uploadAttachmentMessage = useCallback(
-    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio'; filename: string; mimetype: string }) => {
-      if (!activeRoomId) return;
+    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number }) => {
+      const roomId = params.roomId ?? activeRoomId;
+      if (!roomId) return false;
       if (params.blob.size > 50 * 1024 * 1024) {
         alert('Attachment must be 50 MB or less.');
-        return;
+        return false;
       }
       try {
-        // The file itself is the body (no base64) — up to 50 MB.
+        // The file itself is the body (no base64) — up to 50 MB. Its caption
+        // (attach preview) rides in the query string.
         const qs = new URLSearchParams({ messageType: params.messageType, filename: params.filename, mimetype: params.mimetype || 'application/octet-stream' });
-        const res = await fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/messages?${qs}`), {
+        if (params.caption?.trim()) qs.set('caption', params.caption.trim());
+        if (params.replyToId) qs.set('replyToId', String(params.replyToId));
+        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?${qs}`), {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream', Authorization: `Bearer ${token}` },
           body: params.blob
@@ -933,7 +943,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           // 'receive_message' event (see the onReceive handler above) to
           // every room member, sender included — whichever of the two
           // arrives second needs to no-op instead of adding a duplicate.
-          setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+          if (Number(message.room_id) === Number(activeRoomIdRef.current)) setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+          return true;
         } else {
           const d = await res.json().catch(() => ({}));
           alert(d.error || (res.status === 413 ? 'Attachment must be 50 MB or less.' : 'Could not send the attachment.'));
@@ -941,19 +952,44 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       } catch {
         alert('Could not send — check your connection and try again.');
       }
+      return false;
     },
     [activeRoomId, token]
   );
 
-  const sendAttachment = useCallback(
-    (file: File) =>
-      uploadAttachmentMessage({
-        blob: file,
-        messageType: file.type.startsWith('image/') ? 'image' : 'file',
-        filename: file.name,
-        mimetype: file.type
-      }),
-    [uploadAttachmentMessage]
+  // Attach preview (ChatAttachPreview.tsx): files from 📎, Ctrl+V or a drop
+  // wait here with their captions until Send.
+  const [attachDrafts, setAttachDrafts] = useState<AttachDraft[] | null>(null);
+  const openAttach = useCallback((files: FileList | File[] | null | undefined) => {
+    if (!files || !files.length) return;
+    // Read the files now: the picker's FileList empties once its value is reset.
+    const drafts = toDrafts(files);
+    setAttachDrafts((prev) => [...(prev || []), ...drafts].slice(0, MAX_ATTACH_FILES));
+  }, []);
+  // One message per file, in order, each with its own caption; the first
+  // one carries the reply (if a message was being replied to).
+  const sendDrafts = useCallback(
+    async (drafts: AttachDraft[]) => {
+      const roomId = activeRoomId;
+      if (!roomId) return;
+      const reply = replyTo?.id || null;
+      setAttachDrafts(null);
+      setReplyTo(null);
+      for (let i = 0; i < drafts.length; i++) {
+        const { file, caption } = drafts[i];
+        const ok = await uploadAttachmentMessage({
+          blob: file,
+          messageType: file.type.startsWith('image/') ? 'image' : 'file',
+          filename: file.name,
+          mimetype: file.type,
+          caption,
+          replyToId: i === 0 ? reply : null,
+          roomId
+        });
+        if (!ok) break;
+      }
+    },
+    [activeRoomId, replyTo, uploadAttachmentMessage]
   );
 
   const sendAudioMessage = useCallback(
@@ -1109,17 +1145,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const byTab = rooms.filter((r) =>
       listTab === 'groups' ? r.type !== 'direct' : listTab === 'calls' ? r.type === 'direct' && !!r.other_participant : true
     );
-    const deptOf = new Map(directory.map((d) => [d.id, (d.department || '').trim()]));
-    const byDept = roomDepts.length
-      ? byTab.filter((r) => r.type === 'direct' && !!r.other_participant && roomDepts.includes(deptOf.get(r.other_participant.id) || ''))
-      : byTab;
+    const personOf = new Map(directory.map((d) => [d.id, d]));
+    const byDept =
+      roomDepts.length || roomPlaces.length
+        ? byTab.filter((r) => {
+            const p = r.type === 'direct' && r.other_participant ? personOf.get(r.other_participant.id) : undefined;
+            return !!p && inPlaces(p, roomPlaces) && (!roomDepts.length || roomDepts.includes((p.department || '').trim()));
+          })
+        : byTab;
     // Archived chats only in the Archived view (a search finds them too);
     // the filter chip; pinned chats on top (first pinned first).
     const byArchive = byDept.filter((r) => (q ? true : showArchived ? !!r.archived : !r.archived));
     const byChip = showArchived ? byArchive : byArchive.filter((r) => chipMatches(r, chip));
     const found = q ? byChip.filter((r) => roomDisplayName(r, user.id).toLowerCase().includes(q)) : byChip;
     return showArchived ? found : [...found.filter((r) => r.pinned), ...found.filter((r) => !r.pinned)];
-  }, [rooms, roomSearch, user.id, listTab, roomDepts, directory, showArchived, chip]);
+  }, [rooms, roomSearch, user.id, listTab, roomDepts, roomPlaces, directory, showArchived, chip]);
   const archivedRooms = rooms.filter((r) => r.archived);
   const archivedUnread = archivedRooms.filter(isUnread).length;
   const pinnedCount = rooms.filter((r) => r.pinned).length;
@@ -1133,6 +1173,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const isRoomAdmin = activeRoom?.my_role === 'admin';
   // "Only admins can send messages" (group setting) — the server refuses it too.
   const cannotSend = !!activeRoom && activeRoom.type !== 'direct' && !!Number(activeRoom.send_admins_only) && !isRoomAdmin && user.role !== 'superadmin';
+
+  // Files waiting in the attach preview belong to the chat they were picked in.
+  useEffect(() => setAttachDrafts(null), [activeRoomId]);
+
+  // Ctrl+V of a screenshot or of files copied in Explorer / Finder, while a
+  // chat is open (and not typing in some other box) -> the attach preview.
+  useEffect(() => {
+    if (!activeRoomId || cannotSend || attachDrafts) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const files = e.clipboardData?.files;
+      if (!files?.length) return;
+      const t = e.target as HTMLElement | null;
+      if (t && t !== messageInputRef.current && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      e.preventDefault();
+      openAttach(files);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [activeRoomId, cannotSend, attachDrafts, openAttach]);
   const canEditGroupInfo = !!activeRoom && activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin' || !Number(activeRoom.info_admins_only));
   const typingNamesInActiveRoom = activeRoomId ? [...(typingByRoom[activeRoomId] || [])] : [];
   const isTypingInActiveRoom = typingNamesInActiveRoom.length > 0;
@@ -1171,6 +1230,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           <button type="button" onClick={() => setShowMyAbout(true)} className="p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="My chat profile (About)" aria-label="My chat profile">
             <UserRound className="w-5 h-5" />
           </button>
+          {/* Popup on a computer: move Chat into its own browser tab (/chat,
+              ChatStandalone.tsx), on the conversation open here. Not on a
+              phone or in the Android app — no tabs there. */}
+          {variant === 'modal' && !Capacitor.isNativePlatform() && (
+            <button
+              type="button"
+              onClick={() => {
+                window.open(activeRoomId ? `/chat?room=${activeRoomId}` : '/chat', '_blank', 'noopener');
+                onBack();
+              }}
+              className="max-md:hidden p-2 text-slate-600 hover:bg-slate-100 rounded-full"
+              title="Open in a new tab"
+              aria-label="Open chat in a new tab"
+            >
+              <ExternalLink className="w-5 h-5" />
+            </button>
+          )}
           <div className={`relative group ${variant === 'fullscreen' ? 'max-md:hidden' : ''}`}>
             {/* Opens on hover / focus on a computer, and on a tap too: Safari on
                 iPhone doesn't focus a tapped button, so focus-within alone
@@ -1206,11 +1282,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
             />
           </div>
+          {listTab !== 'groups' && <PlaceChips people={directory} selected={roomPlaces} onChange={setRoomPlaces} />}
           {listTab !== 'groups' && directory.some((d) => d.department) && (
             <div className="mt-2 flex items-center gap-2">
-              <MultiSelectFilter label="Department" options={deptOptionsOf(directory)} selected={roomDepts} onChange={setRoomDepts} width={260} />
-              {roomDepts.length > 0 && (
-                <button type="button" onClick={() => setRoomDepts([])} className="text-xs font-semibold text-slate-500 hover:underline">
+              <MultiSelectFilter label="Department" options={deptOptionsOf(directory.filter((d) => inPlaces(d, roomPlaces)))} selected={roomDepts} onChange={setRoomDepts} width={260} />
+              {(roomDepts.length > 0 || roomPlaces.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoomDepts([]);
+                    setRoomPlaces([]);
+                  }}
+                  className="text-xs font-semibold text-slate-500 hover:underline"
+                >
                   Clear
                 </button>
               )}
@@ -1266,8 +1350,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           {filteredRooms.length === 0 && showArchived && <div className="p-8 text-center text-sm text-slate-400">No archived chats.</div>}
           {filteredRooms.length === 0 && !showArchived && (
             <div className="p-8 text-center text-sm text-slate-400">
-              {roomDepts.length > 0
-                ? 'No chat with anyone in these departments yet — tap + to start one.'
+              {roomDepts.length > 0 || roomPlaces.length > 0
+                ? `No chat with anyone in ${roomDepts.length ? 'these departments' : roomPlaces.map((k) => PLACE_NAME[k]).join(' / ')} yet — tap + to start one.`
                 : chip !== 'all' && listTab !== 'calls'
                   ? chip === 'unread' ? 'No unread chats.' : chip === 'favorites' ? 'No favourites yet — open a chat\'s menu (⌄, or hold it on a phone) and Add to Favorites.' : 'No chats in this list yet — open a chat\'s menu and Add to list.'
                   : listTab === 'groups' ? 'No groups yet.' : listTab === 'calls' ? 'No one-to-one chats to call yet.' : 'No chats yet — tap + to start one.'}
@@ -1735,6 +1819,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               ref={messagesContainerRef}
               className="chat-thread flex-1 overflow-y-auto p-4 space-y-2"
               style={{ background: wallpaperCss(activeRoom.wallpaper) }}
+              onDragOver={(e) => {
+                if (!cannotSend && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                if (cannotSend || !e.dataTransfer?.files?.length) return;
+                e.preventDefault();
+                openAttach(e.dataTransfer.files);
+              }}
             >
               {loadingMessages && <div className="text-center text-xs text-slate-400 py-4">Loading...</div>}
               {messages.map((msg) => {
@@ -2004,11 +2096,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/*,.pdf,.doc,.docx,.xlsx"
+                    accept={CHAT_ATTACH_ACCEPT}
+                    multiple
                     className="hidden"
                     onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) sendAttachment(file);
+                      openAttach(e.target.files);
                       e.target.value = '';
                     }}
                   />
@@ -2407,6 +2499,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           }}
         />
       )}
+      {attachDrafts && attachDrafts.length > 0 && activeRoom && (
+        <ChatAttachPreview
+          drafts={attachDrafts}
+          roomName={roomDisplayName(activeRoom, user.id)}
+          accept={CHAT_ATTACH_ACCEPT}
+          onChange={setAttachDrafts}
+          onCancel={() => setAttachDrafts(null)}
+          onSend={(d) => void sendDrafts(d)}
+        />
+      )}
       {forwardMsg && (
         <ForwardPopup
           token={token}
@@ -2480,6 +2582,39 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   );
 };
 
+// Head Office / Project — the same choice a Notice's audience has: each
+// person by the type of their Branch (Admin Panel -> Branches; server:
+// /api/chat/directory's place). Shown before the Department filter, which
+// then lists only the departments of the place(s) picked.
+type ChatPlace = 'head_office' | 'project';
+const PLACE_NAME: Record<ChatPlace, string> = { head_office: 'All Head Office', project: 'All Projects' };
+const inPlaces = (d: ChatDirectoryUser, places: ChatPlace[]) => !places.length || (!!d.place && places.includes(d.place));
+const PlaceChips: React.FC<{ people: ChatDirectoryUser[]; selected: ChatPlace[]; onChange: (v: ChatPlace[]) => void }> = ({ people, selected, onChange }) => {
+  if (!people.some((d) => d.place)) return null;
+  return (
+    <div className="mt-2">
+      <p className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase mb-1">Head Office / Project</p>
+      <div className="flex flex-wrap gap-1.5">
+        {(['head_office', 'project'] as const).map((k) => {
+          const on = selected.includes(k);
+          return (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onChange(on ? selected.filter((x) => x !== k) : [...selected, k])}
+              className={`shrink-0 px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${on ? 'border-transparent text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+              style={on ? { background: 'var(--g-accent, #7f00ff)' } : undefined}
+            >
+              {PLACE_NAME[k]} · {people.filter((d) => d.place === k).length}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 // Departments in the chat directory, with how many people each — the options
 // of the Department filters below.
 const deptOptionsOf = (people: ChatDirectoryUser[]) => {
@@ -2506,6 +2641,7 @@ const MemberPickerModal: React.FC<{
 }> = ({ directory, title, confirmLabel = 'Add', single = false, loaded = true, onClose, onConfirm }) => {
   const [search, setSearch] = useState('');
   const [depts, setDepts] = useState<string[]>([]);
+  const [places, setPlaces] = useState<ChatPlace[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   useBackButtonClose(true, onClose);
   // Phone keyboard: lift the sheet above it (the fixed backdrop doesn't
@@ -2515,6 +2651,7 @@ const MemberPickerModal: React.FC<{
   const q = search.trim().toLowerCase();
   const filtered = directory.filter(
     (d) =>
+      inPlaces(d, places) &&
       (!depts.length || depts.includes((d.department || '').trim())) &&
       `${d.name} ${d.employee_code || ''} ${d.department || ''} ${d.designation || ''}`.toLowerCase().includes(q)
   );
@@ -2522,7 +2659,7 @@ const MemberPickerModal: React.FC<{
   // and each row asks the server for that person's photo — drawing them all
   // at once made "New chat" hang. Typing narrows the list; "Show more" adds.
   const [shown, setShown] = useState(PICKER_BATCH);
-  useEffect(() => setShown(PICKER_BATCH), [search, depts]);
+  useEffect(() => setShown(PICKER_BATCH), [search, depts, places]);
   const visible = filtered.slice(0, shown);
   const allShownOn = filtered.length > 0 && filtered.every((d) => selected.has(d.id));
   const toggleAllShown = () =>
@@ -2570,9 +2707,10 @@ const MemberPickerModal: React.FC<{
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
             />
           </div>
+          <PlaceChips people={directory} selected={places} onChange={setPlaces} />
           <div className="mt-2 flex items-center gap-2">
             {directory.some((d) => d.department) && (
-              <MultiSelectFilter label="Department" options={deptOptionsOf(directory)} selected={depts} onChange={setDepts} width={260} />
+              <MultiSelectFilter label="Department" options={deptOptionsOf(directory.filter((d) => inPlaces(d, places)))} selected={depts} onChange={setDepts} width={260} />
             )}
             {!single && filtered.length > 0 && (
               <button type="button" onClick={toggleAllShown} className="ml-auto text-xs font-semibold text-emerald-700 hover:underline">

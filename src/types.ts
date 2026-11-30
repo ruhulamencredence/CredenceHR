@@ -2340,6 +2340,8 @@ export interface ChatDirectoryUser {
   department?: string | null;
   designation?: string | null;
   employee_code?: string | null;
+  // Head Office / Project, by the type of their Branch (blank when not set).
+  place?: 'head_office' | 'project' | null;
 }
 
 export interface ChatRoom {
