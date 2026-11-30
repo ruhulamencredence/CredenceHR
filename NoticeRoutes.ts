@@ -908,7 +908,17 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
       const visible = notices.filter((n: any) => Number(n.created_by) === me || recipientsOf(n, ctx).includes(me));
       visible.sort((a: any, b: any) => Number(b.pinned || 0) - Number(a.pinned || 0) || Number(b.id) - Number(a.id));
       const [files, posters] = await Promise.all([filesByNotice(visible.map((n) => Number(n.id))), posterNames(visible)]);
-      res.json(visible.map((n: any) => noticeOut(n, files.get(Number(n.id)) || [], readOf.get(Number(n.id)), posters.get(Number(n.created_by)))));
+      // A notice this account posted itself is not "unread" for it, nor does
+      // it wait for its own "I have read this" (the poster is never one of
+      // its recipients, so /seen and /ack would not record anything).
+      res.json(
+        visible.map((n: any) => {
+          const out = noticeOut(n, files.get(Number(n.id)) || [], readOf.get(Number(n.id)), posters.get(Number(n.created_by)));
+          if (Number(n.created_by) !== me) return out;
+          const at = out.created_at || null;
+          return { ...out, mine: true, opened_at: out.opened_at || at, acknowledged_at: out.acknowledged_at || at };
+        })
+      );
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -918,7 +928,8 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
     const id = Number(req.params.id);
     const n: any = ((await queryDB(NOTICE_SELECT + " WHERE id = ?", [id])) || [])[0];
     if (!n) return void res.status(404).json({ error: "Notice not found." });
-    if (!isLive(n) || !recipientsOf(n, await loadAudienceCtx(queryDB)).includes(Number(req.user.id))) return void res.status(403).json({ error: "This notice isn't for you." });
+    // The poster may mark their own notice too (the board already shows it as read).
+  if (!isLive(n) || (Number(n.created_by) !== Number(req.user.id) && !recipientsOf(n, await loadAudienceCtx(queryDB)).includes(Number(req.user.id)))) return void res.status(403).json({ error: "This notice isn't for you." });
     return n;
   };
 

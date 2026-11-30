@@ -2171,6 +2171,8 @@ export interface ActiveNotice {
   link_previews?: NoticeLinkPreview[];
   opened_at?: string | null;
   acknowledged_at?: string | null;
+  /** Posted by this account (Notice Board): already counts as read. */
+  mine?: boolean;
   // Who posted it.
   from_name?: string | null;
 }
