@@ -1,8 +1,8 @@
 import { activePeople } from '../lib/activePeople';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import jsPDF from '../lib/jspdf';
 import autoTable from 'jspdf-autotable';
-import { Wallet, Plus, Trash2, X, Route, Filter, FileDown, Pencil, Check, Paperclip, MapPin, Clock, Save } from 'lucide-react';
+import { Wallet, Plus, Trash2, X, Route, Filter, FileDown, Pencil, Check, Paperclip, MapPin, Clock, Save, Search } from 'lucide-react';
 import {
   ConveyanceBill,
   ConveyanceBillItem,
@@ -32,6 +32,8 @@ import { STD_STYLES, STD_HEAD } from '../lib/pdfStandard';
 import { SearchSelect } from './Combobox';
 import { AttachmentViewer } from './AttachmentViewer';
 import { personLabel } from '../lib/personLabel';
+import { PhoneSheet } from './PhoneSheet';
+import { PeriodField, periodRange, periodText, type PeriodKey } from './PeriodField';
 interface ConveyanceBillPanelProps {
   token: string;
   users: User[];
@@ -67,9 +69,64 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
   const [billItems, setBillItems] = useState<Record<number, ConveyanceBillItem[]>>({});
   const [billClaims, setBillClaims] = useState<BillClaim[]>([]);
   const [loading, setLoading] = useState(false);
+  // Filters (the same set as Bill Disbursement, for Claims): all applied on
+  // the server, the list follows as they change (GET /api/conveyance-bills/combined/list).
   const [userFilter, setUserFilter] = useState('');
-  const [fromFilter, setFromFilter] = useState('');
-  const [toFilter, setToFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'returned'>('all');
+  const [typeFilter, setTypeFilter] = useState<'both' | 'claim' | 'bill'>('both');
+  const [department, setDepartment] = useState('');
+  const [designation, setDesignation] = useState('');
+  const [place, setPlace] = useState<'' | 'head_office' | 'project'>('');
+  const [branch, setBranch] = useState('');
+  const [category, setCategory] = useState('');
+  const [claimPeriod, setClaimPeriod] = useState<PeriodKey>('any');
+  const [claimRange, setClaimRange] = useState({ from: '', to: '' });
+  const [subPeriod, setSubPeriod] = useState<PeriodKey>('any');
+  const [subRange, setSubRange] = useState({ from: '', to: '' });
+  const [apprPeriod, setApprPeriod] = useState<PeriodKey>('any');
+  const [apprRange, setApprRange] = useState({ from: '', to: '' });
+  const [waitingOn, setWaitingOn] = useState('');
+  const [approvedBy, setApprovedBy] = useState('');
+  const [minAmt, setMinAmt] = useState('');
+  const [maxAmt, setMaxAmt] = useState('');
+  const [summary, setSummary] = useState<{ count: number; amount: number } | null>(null);
+  const [options, setOptions] = useState<{
+    departments: string[];
+    designations: string[];
+    branches: string[];
+    branch_place?: Record<string, string>;
+    categories: string[];
+    approvers: { id: number; name: string }[];
+    waiting_on: { id: number; name: string }[];
+  }>({ departments: [], designations: [], branches: [], categories: [], approvers: [], waiting_on: [] });
+  const claimDates = periodRange(claimPeriod, claimRange);
+  const subDates = periodRange(subPeriod, subRange);
+  const apprDates = periodRange(apprPeriod, apprRange);
+  const filterParams = useMemo(() => {
+    const p = new URLSearchParams();
+    if (userFilter) p.set('user_id', userFilter);
+    if (q) p.set('q', q);
+    if (statusFilter !== 'all') p.set('status', statusFilter);
+    if (typeFilter !== 'both') p.set('type', typeFilter);
+    if (department) p.set('department', department);
+    if (designation) p.set('designation', designation);
+    if (place) p.set('place', place);
+    if (branch) p.set('branch', branch);
+    if (category) p.set('category', category);
+    if (claimDates.from) p.set('from', claimDates.from);
+    if (claimDates.to) p.set('to', claimDates.to);
+    if (subDates.from) p.set('sfrom', subDates.from);
+    if (subDates.to) p.set('sto', subDates.to);
+    if (apprDates.from) p.set('afrom', apprDates.from);
+    if (apprDates.to) p.set('ato', apprDates.to);
+    if (waitingOn) p.set('waiting_on', waitingOn);
+    if (approvedBy) p.set('approved_by', approvedBy);
+    if (minAmt !== '') p.set('min', minAmt);
+    if (maxAmt !== '') p.set('max', maxAmt);
+    return p.toString();
+  }, [userFilter, q, statusFilter, typeFilter, department, designation, place, branch, category, claimDates.from, claimDates.to, subDates.from, subDates.to, apprDates.from, apprDates.to, waitingOn, approvedBy, minAmt, maxAmt]);
   const [deletingBillId, setDeletingBillId] = useState<number | null>(null);
   // The table is one page of the server's combined list (Bills + Claims not yet in a Bill).
   const [page, setPage] = useState(1);
@@ -83,14 +140,14 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
     const req = ++listReq.current;
     setLoading(true);
     try {
-      const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
-      if (userFilter) params.set('user_id', userFilter);
-      if (fromFilter) params.set('from', fromFilter);
-      if (toFilter) params.set('to', toFilter);
+      const params = new URLSearchParams(filterParams);
+      params.set('page', String(page));
+      params.set('limit', String(pageSize));
       const res = await fetch(apiUrl(`/api/conveyance-bills/combined/list?${params.toString()}`), { headers: authHeaders });
       if (res.ok) {
-        const data: { total: number; bills: ConveyanceBill[]; claims: BillClaim[] } = await res.json();
+        const data: { total: number; summary?: { count: number; amount: number }; bills: ConveyanceBill[]; claims: BillClaim[] } = await res.json();
         if (req !== listReq.current) return; // a newer request is on its way
+        setSummary(data.summary || null);
         setBills(data.bills);
         setBillClaims(data.claims);
         setBillItems(Object.fromEntries(data.bills.map((b) => [b.id, (b.items || []) as ConveyanceBillItem[]])));
@@ -108,13 +165,75 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, pageSize]);
 
-  // Applying a filter always starts again from page 1.
-  const applyFilters = () => {
+  // A changed filter starts again from page 1 (the search waits for typing to stop).
+  const firstFilterRun = useRef(true);
+  useEffect(() => {
+    if (firstFilterRun.current) {
+      firstFilterRun.current = false;
+      return;
+    }
     if (page !== 1) setPage(1);
     else fetchAll();
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterParams]);
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+  useEffect(() => {
+    fetch(apiUrl('/api/conveyance-bills/combined/filter-options'), { headers: authHeaders })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setOptions(d))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
 
-  const hasFilters = userFilter || fromFilter || toFilter;
+  // The Employee list follows Department / Designation / Branch.
+  const pickableUsers = plainUsers.filter(
+    (u: any) => (!department || u.department === department) && (!designation || u.designation === designation) && (!branch || u.branch === branch)
+  );
+  useEffect(() => {
+    if (userFilter && !pickableUsers.some((u) => String(u.id) === userFilter)) setUserFilter('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [department, designation, branch]);
+  const PLACE_LABEL: Record<string, string> = { head_office: 'Head Office', project: 'Project' };
+  const STATUS_LABEL: Record<string, string> = { all: 'All', pending: 'Pending', approved: 'Approved', rejected: 'Rejected', returned: 'Returned' };
+  const userName = plainUsers.find((u) => String(u.id) === userFilter)?.name;
+  const chips: { label: string; clear: () => void }[] = [
+    ...(search.trim() ? [{ label: `Search: ${search.trim()}`, clear: () => setSearch('') }] : []),
+    ...(statusFilter !== 'all' ? [{ label: `Status: ${STATUS_LABEL[statusFilter]}`, clear: () => setStatusFilter('all') }] : []),
+    ...(typeFilter !== 'both' ? [{ label: typeFilter === 'claim' ? 'User Claims only' : 'Bills only', clear: () => setTypeFilter('both') }] : []),
+    ...(department ? [{ label: `Department: ${department}`, clear: () => setDepartment('') }] : []),
+    ...(userFilter ? [{ label: `Employee: ${userName || userFilter}`, clear: () => setUserFilter('') }] : []),
+    ...(designation ? [{ label: `Designation: ${designation}`, clear: () => setDesignation('') }] : []),
+    ...(place ? [{ label: PLACE_LABEL[place], clear: () => setPlace('') }] : []),
+    ...(branch ? [{ label: `Branch: ${branch}`, clear: () => setBranch('') }] : []),
+    ...(category ? [{ label: `Category: ${category}`, clear: () => setCategory('') }] : []),
+    ...(claimPeriod !== 'any' && (claimDates.from || claimDates.to) ? [{ label: `Claim date: ${periodText(claimPeriod, claimDates)}`, clear: () => setClaimPeriod('any') }] : []),
+    ...(subPeriod !== 'any' && (subDates.from || subDates.to) ? [{ label: `Submitted: ${periodText(subPeriod, subDates)}`, clear: () => setSubPeriod('any') }] : []),
+    ...(apprPeriod !== 'any' && (apprDates.from || apprDates.to) ? [{ label: `Approved: ${periodText(apprPeriod, apprDates)}`, clear: () => setApprPeriod('any') }] : []),
+    ...(waitingOn ? [{ label: `Waiting on: ${options.waiting_on.find((x) => String(x.id) === waitingOn)?.name || waitingOn}`, clear: () => setWaitingOn('') }] : []),
+    ...(approvedBy ? [{ label: `Approved by: ${options.approvers.find((x) => String(x.id) === approvedBy)?.name || approvedBy}`, clear: () => setApprovedBy('') }] : []),
+    ...(minAmt !== '' || maxAmt !== '' ? [{ label: `Amount: ${minAmt || '0'} – ${maxAmt || '…'}`, clear: () => { setMinAmt(''); setMaxAmt(''); } }] : [])
+  ];
+  const clearAll = () => {
+    setSearch('');
+    setStatusFilter('all');
+    setTypeFilter('both');
+    setDepartment('');
+    setUserFilter('');
+    setDesignation('');
+    setPlace('');
+    setBranch('');
+    setCategory('');
+    setClaimPeriod('any');
+    setSubPeriod('any');
+    setApprPeriod('any');
+    setWaitingOn('');
+    setApprovedBy('');
+    setMinAmt('');
+    setMaxAmt('');
+  };
 
   const handleDeleteBill = async (id: number) => {
     if (!(await confirmDialog('Delete this bill and all its items? This cannot be undone. (Any check in/out records used in it become billable again.)'))) return;
@@ -477,6 +596,12 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
       }))
   ].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 
+  // Employee ID · Designation · Department under the name.
+  const whoLine = (row: CombinedRow) => {
+    const r: any = row.kind === 'bill' ? row.bill : row.claim;
+    return [r.employee_code, r.designation, r.department].filter(Boolean).join(' · ');
+  };
+
   return (
     <div className="space-y-4">
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
@@ -500,54 +625,162 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
               </button>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end">
-            <div className="min-w-0">
-              <label className="block text-[10px] font-semibold text-slate-500 mb-1">User</label>
-              <SearchSelect
-                value={userFilter}
-                onChange={(e) => setUserFilter(e.target.value)}
-                className="w-full sm:w-auto text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
-              >
-                <option value="">All Users</option>
-                {plainUsers.map((u) => (
-                  <option key={u.id} value={u.id}>{personLabel(u)}</option>
-                ))}
-              </SearchSelect>
+          {/* Search and Status on top; the rest in one row (a Filters sheet on a
+              phone) — the same set as Bill Disbursement. Chips show what is on. */}
+          <div className="flex flex-col gap-3" data-testid="bc-toolbar">
+            <div className="flex flex-col lg:flex-row gap-2 lg:items-end">
+              <div className="min-w-0 flex-1">
+                <label htmlFor="bc-search" className="block text-[10px] font-semibold text-slate-500 mb-1">Search</label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="bc-search"
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Name, Employee ID, Claim No. or bill description"
+                    className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none pl-8"
+                  />
+                </div>
+              </div>
+              <div className="min-w-0 lg:w-[22rem]">
+                <span className="block text-[10px] font-semibold text-slate-500 mb-1">Status</span>
+                <div className="flex bg-slate-100 rounded-lg p-0.5" role="group" aria-label="Status">
+                  {(['all', 'pending', 'approved', 'rejected', 'returned'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      aria-pressed={statusFilter === st}
+                      onClick={() => setStatusFilter(st)}
+                      className={`flex-1 whitespace-nowrap px-2 py-1.5 rounded-md text-[11px] font-semibold transition-colors ${statusFilter === st ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                    >
+                      {STATUS_LABEL[st]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="min-w-0 lg:w-64">
+                <span className="block text-[10px] font-semibold text-slate-500 mb-1">Type</span>
+                <div className="flex bg-slate-100 rounded-lg p-0.5" role="group" aria-label="Type">
+                  {([['both', 'Both'], ['claim', 'User Claim'], ['bill', 'Bill']] as const).map(([k, l]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={typeFilter === k}
+                      onClick={() => setTypeFilter(k)}
+                      className={`flex-1 whitespace-nowrap px-2 py-1.5 rounded-md text-[11px] font-semibold transition-colors ${typeFilter === k ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-            <div className="min-w-0">
-              <label className="block text-[10px] font-semibold text-slate-500 mb-1">From</label>
-              <input
-                type="date"
-                value={fromFilter}
-                onChange={(e) => setFromFilter(e.target.value)}
-                className="w-full sm:w-auto text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
-              />
+
+            <PhoneSheet label="Filters" kind="filter" title="Filter claims" activeCount={chips.filter((c) => !c.label.startsWith('Search:') && !c.label.startsWith('Status:')).length}>
+              <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-2 items-end">
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Department</span>
+                  <SearchSelect value={department} onChange={(e) => setDepartment(e.target.value)} aria-label="Department" className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none">
+                    <option value="">All departments</option>
+                    {options.departments.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </SearchSelect>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Employee</span>
+                  <SearchSelect value={userFilter} onChange={(e) => setUserFilter(e.target.value)} aria-label="Employee" className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none">
+                    <option value="">{department ? `All in ${department} (${pickableUsers.length})` : 'All employees'}</option>
+                    {pickableUsers.map((u) => <option key={u.id} value={u.id}>{personLabel(u)}</option>)}
+                  </SearchSelect>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Designation</span>
+                  <SearchSelect value={designation} onChange={(e) => setDesignation(e.target.value)} aria-label="Designation" className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none">
+                    <option value="">All designations</option>
+                    {options.designations.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </SearchSelect>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Head Office / Project</span>
+                  <select
+                    value={place}
+                    onChange={(e) => {
+                      const v = e.target.value as '' | 'head_office' | 'project';
+                      setPlace(v);
+                      // A Branch of the other kind is let go.
+                      if (v && branch && options.branch_place?.[branch] && options.branch_place[branch] !== v) setBranch('');
+                    }}
+                    aria-label="Head Office / Project"
+                    className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                  >
+                    <option value="">Both</option>
+                    <option value="head_office">Head Office</option>
+                    <option value="project">Project</option>
+                  </select>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Branch</span>
+                  <SearchSelect value={branch} onChange={(e) => setBranch(e.target.value)} aria-label="Branch" className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none">
+                    <option value="">{place ? `All ${PLACE_LABEL[place]} branches` : 'All branches'}</option>
+                    {options.branches
+                      .filter((d) => !place || !options.branch_place?.[d] || options.branch_place[d] === place)
+                      .map((d) => <option key={d} value={d}>{d}</option>)}
+                  </SearchSelect>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Category</span>
+                  <SearchSelect value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category" className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none">
+                    <option value="">Any category</option>
+                    {options.categories.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </SearchSelect>
+                </div>
+                <PeriodField id="bc-claim" label="Claim date" value={claimPeriod} onChange={setClaimPeriod} range={claimRange} onRange={setClaimRange} inputClass="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none" />
+                <PeriodField id="bc-sub" label="Submitted date" value={subPeriod} onChange={setSubPeriod} range={subRange} onRange={setSubRange} inputClass="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none" />
+                <PeriodField id="bc-appr" label="Approved date" value={apprPeriod} onChange={setApprPeriod} range={apprRange} onRange={setApprRange} inputClass="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none" />
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Waiting on (approver)</span>
+                  <SearchSelect value={waitingOn} onChange={(e) => setWaitingOn(e.target.value)} aria-label="Waiting on" className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none">
+                    <option value="">Anyone</option>
+                    {options.waiting_on.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </SearchSelect>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Approved by</span>
+                  <SearchSelect value={approvedBy} onChange={(e) => setApprovedBy(e.target.value)} aria-label="Approved by" className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none">
+                    <option value="">Anyone</option>
+                    {options.approvers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </SearchSelect>
+                </div>
+                <div className="min-w-0 col-span-2 sm:col-span-1">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Amount (৳)</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input type="number" min={0} inputMode="decimal" aria-label="Amount from" placeholder="from" value={minAmt} onChange={(e) => setMinAmt(e.target.value)} className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none" />
+                    <input type="number" min={0} inputMode="decimal" aria-label="Amount to" placeholder="to" value={maxAmt} onChange={(e) => setMaxAmt(e.target.value)} className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none" />
+                  </div>
+                </div>
+              </div>
+            </PhoneSheet>
+
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="bc-chips">
+              {chips.map((c) => (
+                <span key={c.label} className="inline-flex items-center gap-1 text-[11px] font-semibold pl-2.5 pr-1 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
+                  {c.label}
+                  <button type="button" onClick={c.clear} aria-label={`Remove ${c.label}`} className="w-4 h-4 rounded-full grid place-items-center hover:bg-blue-100">
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+              {chips.length > 1 && (
+                <button type="button" onClick={clearAll} className="text-[11px] font-semibold text-slate-500 underline hover:text-slate-800 px-1">
+                  Clear all
+                </button>
+              )}
+              {summary && (
+                <span className="ml-auto text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
+                  <b className="text-slate-900">{summary.count}</b> {summary.count === 1 ? 'row' : 'rows'} · <b className="text-slate-900">৳{summary.amount.toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>
+                </span>
+              )}
             </div>
-            <div className="min-w-0">
-              <label className="block text-[10px] font-semibold text-slate-500 mb-1">To</label>
-              <input
-                type="date"
-                value={toFilter}
-                onChange={(e) => setToFilter(e.target.value)}
-                className="w-full sm:w-auto text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={applyFilters}
-              className="col-span-1 flex items-center justify-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium whitespace-nowrap transition-colors"
-            >
-              <Filter className="w-3.5 h-3.5" /> Apply
-            </button>
-            {hasFilters && (
-              <button
-                type="button"
-                onClick={() => { setUserFilter(''); setFromFilter(''); setToFilter(''); }}
-                className="col-span-1 text-xs px-3 py-2 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50 font-medium whitespace-nowrap transition-colors"
-              >
-                Clear
-              </button>
-            )}
           </div>
         </div>
 
@@ -556,7 +789,16 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
         ) : combinedRows.length === 0 ? (
           <div className="text-center text-xs text-slate-400 py-12 flex flex-col items-center gap-2">
             <Wallet className="w-6 h-6 text-slate-300" />
-            No User Claims or Bills yet.
+            {chips.length ? (
+              <>
+                Nothing matches these filters.
+                <button type="button" onClick={clearAll} className="text-blue-600 font-semibold underline">
+                  Clear all
+                </button>
+              </>
+            ) : (
+              'No User Claims or Bills yet.'
+            )}
           </div>
         ) : (
           <>
@@ -582,7 +824,8 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
                           {row.kind === 'bill' ? `CB-${row.bill.id}` : row.claim.category}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500 mt-1 truncate">{row.user_name || '—'}</p>
+                      <p className="text-xs text-slate-700 font-semibold mt-1 truncate">{row.user_name || '—'}</p>
+                      {whoLine(row) && <p className="text-[11px] text-slate-500 truncate">{whoLine(row)}</p>}
                     </div>
                     <span className="shrink-0 text-xs font-semibold text-slate-900">{row.amount.toFixed(2)}</span>
                   </div>
@@ -632,7 +875,10 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
                       <td className="px-4 py-3 whitespace-nowrap font-semibold text-slate-900 text-xs">
                         {row.kind === 'bill' ? `CB-${row.bill.id}` : row.claim.category}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-slate-700 text-xs">{row.user_name || '—'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap text-slate-700 text-xs">
+                        <span className="block font-semibold text-slate-800">{row.user_name || '—'}</span>
+                        {whoLine(row) && <span className="block text-[11px] text-slate-500 mt-0.5">{whoLine(row)}</span>}
+                      </td>
                       <td className="px-4 py-3 whitespace-nowrap text-slate-600 text-xs">{formatDate(row.date)}</td>
                       <td className="px-4 py-3 text-slate-600 text-xs">
                         {row.kind === 'bill' ? (
