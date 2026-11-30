@@ -973,9 +973,11 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return res.status(403).json({ error: SEND_ADMINS_ONLY });
       const raw = Buffer.isBuffer(req.body);
+      // A file sent as the raw body may carry its caption in ?caption= (the
+      // attach preview, ChatAttachPreview.tsx) — shown under the photo / file.
       const q = req.query || {};
       const { content, messageType, attachment_base64, attachment_mimetype, attachment_filename, replyToId } = raw
-        ? { content: null, messageType: q.messageType, attachment_base64: null, attachment_mimetype: q.mimetype || req.headers["content-type"], attachment_filename: q.filename, replyToId: q.replyToId }
+        ? { content: typeof q.caption === "string" && q.caption.trim() ? q.caption.slice(0, 4000) : null, messageType: q.messageType, attachment_base64: null, attachment_mimetype: q.mimetype || req.headers["content-type"], attachment_filename: q.filename, replyToId: q.replyToId }
         : req.body || {};
       const type = ["text", "image", "file", "audio"].includes(messageType) ? messageType : "text";
       let attachmentBuffer: Buffer | null = raw && req.body.length ? req.body : null;

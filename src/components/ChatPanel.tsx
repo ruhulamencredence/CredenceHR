@@ -26,6 +26,7 @@ import {
   Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
+import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
@@ -93,6 +94,9 @@ function initialsOf(name: string): string {
   if (parts.length === 0) return '?';
   return (parts[0][0] + (parts[1]?.[0] || '')).toUpperCase();
 }
+
+// What the 📎 picker offers (a paste or a drop can bring any file).
+const CHAT_ATTACH_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.zip';
 
 const AVATAR_PALETTE = ['var(--g-avatar-1, #7F00FF)', '#059669', '#0891b2', '#d97706', '#dc2626', '#4f46e5', '#be185d', '#0d9488'];
 function avatarColor(seed: string): string {
@@ -913,16 +917,20 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // same REST endpoint (see the module comment's text-over-socket /
   // attachment-over-REST split).
   const uploadAttachmentMessage = useCallback(
-    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio'; filename: string; mimetype: string }) => {
-      if (!activeRoomId) return;
+    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number }) => {
+      const roomId = params.roomId ?? activeRoomId;
+      if (!roomId) return false;
       if (params.blob.size > 50 * 1024 * 1024) {
         alert('Attachment must be 50 MB or less.');
-        return;
+        return false;
       }
       try {
-        // The file itself is the body (no base64) — up to 50 MB.
+        // The file itself is the body (no base64) — up to 50 MB. Its caption
+        // (attach preview) rides in the query string.
         const qs = new URLSearchParams({ messageType: params.messageType, filename: params.filename, mimetype: params.mimetype || 'application/octet-stream' });
-        const res = await fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/messages?${qs}`), {
+        if (params.caption?.trim()) qs.set('caption', params.caption.trim());
+        if (params.replyToId) qs.set('replyToId', String(params.replyToId));
+        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?${qs}`), {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream', Authorization: `Bearer ${token}` },
           body: params.blob
@@ -933,7 +941,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           // 'receive_message' event (see the onReceive handler above) to
           // every room member, sender included — whichever of the two
           // arrives second needs to no-op instead of adding a duplicate.
-          setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+          if (Number(message.room_id) === Number(activeRoomIdRef.current)) setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+          return true;
         } else {
           const d = await res.json().catch(() => ({}));
           alert(d.error || (res.status === 413 ? 'Attachment must be 50 MB or less.' : 'Could not send the attachment.'));
@@ -941,19 +950,44 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       } catch {
         alert('Could not send — check your connection and try again.');
       }
+      return false;
     },
     [activeRoomId, token]
   );
 
-  const sendAttachment = useCallback(
-    (file: File) =>
-      uploadAttachmentMessage({
-        blob: file,
-        messageType: file.type.startsWith('image/') ? 'image' : 'file',
-        filename: file.name,
-        mimetype: file.type
-      }),
-    [uploadAttachmentMessage]
+  // Attach preview (ChatAttachPreview.tsx): files from 📎, Ctrl+V or a drop
+  // wait here with their captions until Send.
+  const [attachDrafts, setAttachDrafts] = useState<AttachDraft[] | null>(null);
+  const openAttach = useCallback((files: FileList | File[] | null | undefined) => {
+    if (!files || !files.length) return;
+    // Read the files now: the picker's FileList empties once its value is reset.
+    const drafts = toDrafts(files);
+    setAttachDrafts((prev) => [...(prev || []), ...drafts].slice(0, MAX_ATTACH_FILES));
+  }, []);
+  // One message per file, in order, each with its own caption; the first
+  // one carries the reply (if a message was being replied to).
+  const sendDrafts = useCallback(
+    async (drafts: AttachDraft[]) => {
+      const roomId = activeRoomId;
+      if (!roomId) return;
+      const reply = replyTo?.id || null;
+      setAttachDrafts(null);
+      setReplyTo(null);
+      for (let i = 0; i < drafts.length; i++) {
+        const { file, caption } = drafts[i];
+        const ok = await uploadAttachmentMessage({
+          blob: file,
+          messageType: file.type.startsWith('image/') ? 'image' : 'file',
+          filename: file.name,
+          mimetype: file.type,
+          caption,
+          replyToId: i === 0 ? reply : null,
+          roomId
+        });
+        if (!ok) break;
+      }
+    },
+    [activeRoomId, replyTo, uploadAttachmentMessage]
   );
 
   const sendAudioMessage = useCallback(
@@ -1133,6 +1167,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const isRoomAdmin = activeRoom?.my_role === 'admin';
   // "Only admins can send messages" (group setting) — the server refuses it too.
   const cannotSend = !!activeRoom && activeRoom.type !== 'direct' && !!Number(activeRoom.send_admins_only) && !isRoomAdmin && user.role !== 'superadmin';
+
+  // Files waiting in the attach preview belong to the chat they were picked in.
+  useEffect(() => setAttachDrafts(null), [activeRoomId]);
+
+  // Ctrl+V of a screenshot or of files copied in Explorer / Finder, while a
+  // chat is open (and not typing in some other box) -> the attach preview.
+  useEffect(() => {
+    if (!activeRoomId || cannotSend || attachDrafts) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const files = e.clipboardData?.files;
+      if (!files?.length) return;
+      const t = e.target as HTMLElement | null;
+      if (t && t !== messageInputRef.current && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      e.preventDefault();
+      openAttach(files);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [activeRoomId, cannotSend, attachDrafts, openAttach]);
   const canEditGroupInfo = !!activeRoom && activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin' || !Number(activeRoom.info_admins_only));
   const typingNamesInActiveRoom = activeRoomId ? [...(typingByRoom[activeRoomId] || [])] : [];
   const isTypingInActiveRoom = typingNamesInActiveRoom.length > 0;
@@ -1752,6 +1805,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               ref={messagesContainerRef}
               className="chat-thread flex-1 overflow-y-auto p-4 space-y-2"
               style={{ background: wallpaperCss(activeRoom.wallpaper) }}
+              onDragOver={(e) => {
+                if (!cannotSend && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                if (cannotSend || !e.dataTransfer?.files?.length) return;
+                e.preventDefault();
+                openAttach(e.dataTransfer.files);
+              }}
             >
               {loadingMessages && <div className="text-center text-xs text-slate-400 py-4">Loading...</div>}
               {messages.map((msg) => {
@@ -2021,11 +2082,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/*,.pdf,.doc,.docx,.xlsx"
+                    accept={CHAT_ATTACH_ACCEPT}
+                    multiple
                     className="hidden"
                     onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) sendAttachment(file);
+                      openAttach(e.target.files);
                       e.target.value = '';
                     }}
                   />
@@ -2422,6 +2483,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             setToast(text);
             setTimeout(() => setToast(''), 2500);
           }}
+        />
+      )}
+      {attachDrafts && attachDrafts.length > 0 && activeRoom && (
+        <ChatAttachPreview
+          drafts={attachDrafts}
+          roomName={roomDisplayName(activeRoom, user.id)}
+          accept={CHAT_ATTACH_ACCEPT}
+          onChange={setAttachDrafts}
+          onCancel={() => setAttachDrafts(null)}
+          onSend={(d) => void sendDrafts(d)}
         />
       )}
       {forwardMsg && (

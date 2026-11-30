@@ -536,6 +536,8 @@ Admin Panel → **HR Data Import** নিজস্ব মডিউল (`data_imp
 
 **Chat popup থেকে নতুন tab-এ (৩০ নভেম্বর):** কম্পিউটারে Chat-এর popup-এ (নিচে ডানের বাবল, Dashboard-এর chat head) "Chats"-এর পাশে ↗ **Open in a new tab** — চাপলে Chat নিজের browser tab-এ (`/chat`) খোলে আর popup বন্ধ হয়; কোনো কথোপকথন খোলা থাকলে নতুন tab-এ সেটাই খোলে (`/chat?room=<id>`, `ChatStandalone.tsx`; শুধু নিজের room হলে খোলে, তারপর ঠিকানা থেকে `?room` সরে যায়)। ফোন আর Android app-এ বোতামটা নেই (সেখানে tab নেই)। নতুন permission নেই — Chat module যাঁর আছে তাঁরই popup।
 
+**ফাইল পাঠানোর আগে preview ও caption (৩০ নভেম্বর, WhatsApp-এর মতো):** 📎 দিয়ে বাছা (একসাথে কয়েকটা), Ctrl+V-তে paste করা (screenshot, বা Explorer / Finder-এ Ctrl+C করা ফাইল) বা chat-এ টেনে ফেলা ফাইল আর সাথে সাথে চলে যায় না — liquid-glass popup খোলে (`src/components/chat/ChatAttachPreview.tsx`): বড় করে preview (ছবি; অন্য ফাইলের নাম, আকার, ধরন), **প্রতিটা ফাইলের আলাদা caption**, নিচে সব ফাইলের ছোট ছবি (বাছলে সেটার caption, × দিয়ে বাদ, + দিয়ে আরও; সর্বোচ্চ ৩০টা), Send-এ সংখ্যা। Send (বা Enter) চাপলে ফাইলগুলো ক্রমানুসারে একটা একটা message হয়ে যায়, প্রতিটার নিচে তার caption (`POST /api/chat/rooms/:id/messages?caption=…`, ৪০০০ অক্ষর পর্যন্ত — message-এর `content`); কোনো message-এ Reply করা থাকলে প্রথম ফাইলটা সেই reply। ৫০ MB-র বেশি ফাইল লাল দেখায়, সেটা বাদ না দিলে Send হয় না। Esc / ✕ / বাইরে চাপলে কিছু যায় না; অন্য chat খুললে popup বন্ধ। "Only admins can send" group-এ যিনি পাঠাতে পারেন না তাঁর জন্য paste / drop খোলে না। নতুন permission নেই — Chat module আর room-এর সদস্য হওয়া (আগের মতো)।
+
 ---
 
 ## ১৪. Background jobs (একটি worker-এ)
