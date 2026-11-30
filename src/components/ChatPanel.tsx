@@ -2112,16 +2112,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     value={messageInput}
                     onChange={(e) => handleTyping(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                     onKeyDown={(e) => {
-                      // Plain Enter (and the mobile keyboard's return key,
-                      // which fires the same event) inserts a newline —
-                      // its default <textarea> behavior, left alone here.
-                      // Only an explicit Ctrl/Cmd+Enter sends, as a desktop
-                      // power-user shortcut; the Send button below is the
-                      // primary way to send on every platform.
-                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                      if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                      // A computer: Enter sends, Ctrl/Cmd+Enter (or Shift+Enter)
+                      // starts a new line. A phone / the app keeps its
+                      // keyboard's return key as a new line (Send button sends).
+                      const touch = Capacitor.isNativePlatform() || !!window.matchMedia?.('(pointer: coarse)').matches;
+                      if (e.ctrlKey || e.metaKey) {
                         e.preventDefault();
-                        sendTextMessage();
+                        const el = e.currentTarget;
+                        const a = el.selectionStart ?? messageInput.length;
+                        const b = el.selectionEnd ?? a;
+                        const next = `${messageInput.slice(0, a)}\n${messageInput.slice(b)}`;
+                        handleTyping(next, a + 1);
+                        requestAnimationFrame(() => el.setSelectionRange(a + 1, a + 1));
+                        return;
                       }
+                      if (e.shiftKey || e.altKey || touch) return;
+                      e.preventDefault();
+                      sendTextMessage();
                     }}
                     placeholder={activeRoom.type !== 'direct' ? 'Type a message, @ to mention' : 'Type a message'}
                     rows={1}
