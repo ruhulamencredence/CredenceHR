@@ -2668,7 +2668,7 @@ Unique: `unique_user_department`(user_id,department)
 | `category_name` | varchar(100) | না |  | |
 | `bill_date` | date | না |  | |
 | `amount` | decimal(12,2) | না |  | |
-| `description` | varchar(500) | হ্যাঁ |  | |
+| `description` | text | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
 ### `bill_claim_policy_history`
