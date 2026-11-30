@@ -492,6 +492,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Notice-এ link দিলে server কি যেকোনো ঠিকানায় যেতে পারে (SSRF)?</td>
+<td>না। Link-এর preview আনতে server শুধু public website-এ যায় — অফিসের ভেতরের network, localhost, cloud metadata (169.254.x) ইত্যাদি সব আটকানো, যাচাই DNS lookup-এর ভেতরেই (rebinding নেই), redirect ৩টা, ৬ সেকেন্ড, ৫১২ KB; শুধু notice লেখার অনুমতি যাঁর আছে তিনিই preview চাইতে পারেন (<code>NoticeLinkPreview.ts</code>, 04-security.md)। Card-এর ছবি কর্মীর ফোন সরাসরি সেই সাইট থেকে আনে, তাই সেই সাইট কর্মীর IP দেখতে পায়।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>থার্ড-পার্টি লাইব্রেরির তালিকা ও লাইসেন্স?</td>
 <td><code>dependency-sbom.csv</code> (৭২৬ প্যাকেজ, লাইসেন্সসহ) ও <code>03-technology-and-libraries.md</code>। অব্যবহৃত GPL-3.0 লাইব্রেরিটি (<code>@mlightcad/libredwg-web</code>) ২৫ অক্টোবর ২০২৬-এ বাদ দেওয়া হয়েছে।</td>
 <td>✅</td>

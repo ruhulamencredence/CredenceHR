@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৭৯টি টেবিল, ৩০৪১টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৭৯টি টেবিল, ৩০৪২টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -597,6 +597,7 @@ Unique: `unique_notice_user`(notice_id,user_id)
 | `cover_file_id` | int(11) | হ্যাঁ |  | |
 | `announced_at` | datetime | হ্যাঁ |  | |
 | `reminded_at` | datetime | হ্যাঁ |  | |
+| `link_previews` | text | হ্যাঁ |  | |
 
 ### `report_email_log`
 
