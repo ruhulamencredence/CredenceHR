@@ -57,6 +57,7 @@ import { registerEmployeeTransferRoutes, ensureEmployeeTransferSchema, applyDueE
 import { registerAiAssistantRoutes } from "./AiAssistantRoutes";
 import { registerAssistantSupportRoutes } from "./AssistantSupportRoutes";
 import { registerAdminDashboardRoutes } from "./AdminDashboardRoutes";
+import { registerSidebarCountRoutes } from "./SidebarCounts";
 import { registerDeviceRoutes, ensureDeviceSchema, checkAppDevice, deviceStillAllowed } from "./DeviceRoutes";
 import { startTrackingWakeJob } from "./TrackingWake";
 import { appAccessFor, appMaskStore, maskRowsForApp, registerAppAccessRoutes } from "./AppAccess";
@@ -3817,6 +3818,8 @@ async function startServer() {
   // directory-safe columns.
   // Admin Dashboard figures with no screen of their own (AdminDashboardRoutes.ts).
   registerAdminDashboardRoutes(app, { authenticateToken, queryDB, getAdminModules, todayInDhaka, getCurrentStepApprovers });
+  // Sidebar: what is waiting per menu item, only items this account can open (SidebarCounts.ts).
+  registerSidebarCountRoutes(app, { authenticateToken, queryDB, hasModuleLayer, getBillClaimDeptScope });
   // AI Assistant — floating chat helper for every account (AiAssistantRoutes.ts).
   registerAiAssistantRoutes(app, { authenticateToken, queryDB, getAdminModules, todayInDhaka, hasModuleLayer });
   registerDeviceRoutes(app, { authenticateToken, requireSuperAdmin, queryDB });

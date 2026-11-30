@@ -20,6 +20,8 @@ import { useProfilePhoto } from '../lib/useProfilePhoto';
 import { useSiteSupervisor } from '../lib/siteSupervisor';
 import { adminTabToPath, adminUrlEnabled, ADMIN_TAB_KEYS } from '../lib/adminUrl';
 import { selfViewToPath, selfPathToView } from '../lib/selfUrl';
+import { apiUrl } from '../lib/api';
+import { useLiveRefresh } from '../lib/liveRefresh';
 
 // Address of a Self Service page / an Admin Panel tab, when it has one (not
 // inside the phone app, which has no addresses).
@@ -969,6 +971,53 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
     if (!collapsed) setTip(null);
   }, [collapsed]);
 
+  // What is waiting, per item (GET /api/sidebar/counts — only items this
+  // account can open). A group shows the sum of its items while closed.
+  const [pending, setPending] = useState<Record<string, number>>({});
+  const freshNext = useRef(false);
+  const loadPending = async () => {
+    const fresh = freshNext.current;
+    freshNext.current = true;
+    try {
+      const r = await fetch(apiUrl(`/api/sidebar/counts${fresh ? '?fresh=1' : ''}`), { headers: { Authorization: `Bearer ${token}` } });
+      if (r.ok) setPending(await r.json());
+    } catch {
+      /* keeps the last numbers */
+    }
+  };
+  useLiveRefresh(loadPending, undefined, 60_000);
+  useEffect(() => {
+    freshNext.current = false;
+    void loadPending();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+  // Back from a page (approved something, read the mail…): a fresh count.
+  useEffect(() => {
+    if (!activeKey) return;
+    const t = setTimeout(() => void loadPending(), 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeKey]);
+  const countOf = (key: string) => pending[key] || 0;
+  const groupCount = (g: MenuGroup) => g.entries.filter(isItem).reduce((n, e) => n + countOf(e.key), 0);
+  const badgeText = (n: number) => (n > 99 ? '99+' : String(n));
+  const Badge = ({ n }: { n: number }) =>
+    n > 0 ? (
+      <span
+        className="ml-auto shrink-0 min-w-[20px] h-5 px-1.5 rounded-full text-[10.5px] font-bold leading-5 text-center text-white bg-gradient-to-br from-rose-500 to-rose-600 shadow-[0_4px_10px_-4px_rgba(225,29,72,0.8)]"
+        aria-label={`${n} waiting`}
+      >
+        {badgeText(n)}
+      </span>
+    ) : null;
+  // Minimized column: a small number on the icon's corner.
+  const Dot = ({ n }: { n: number }) =>
+    n > 0 ? (
+      <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold leading-4 text-center text-white bg-rose-600 ring-2 ring-white/70" aria-label={`${n} waiting`}>
+        {badgeText(n)}
+      </span>
+    ) : null;
+
   const renderItem = (item: NavItem) => {
     const active = item.key === activeKey;
     const NavTag: any = item.href ? 'a' : 'button';
@@ -981,8 +1030,12 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
           collapsed ? 'justify-center px-0 py-2.5' : 'gap-2.5 px-2.5 py-2.5'
         } ${active ? 'bg-white/15 text-white shadow-sm' : 'text-white/85 hover:bg-white/10'}`}
       >
-        <item.icon className="w-[18px] h-[18px] shrink-0" />
+        <span className="relative shrink-0 flex">
+          <item.icon className="w-[18px] h-[18px] shrink-0" />
+          {collapsed && <Dot n={countOf(item.key)} />}
+        </span>
         {!collapsed && <span className={`text-[13px] truncate ${active ? 'font-medium' : 'font-normal'}`}>{item.label}</span>}
+        {!collapsed && <Badge n={countOf(item.key)} />}
       </NavTag>
     );
   };
@@ -1013,7 +1066,10 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
             groupActive || flyout?.key === g.key ? 'bg-white/15 text-white shadow-sm' : 'text-white/85 hover:bg-white/10'
           }`}
         >
-          <GroupIcon className="w-[18px] h-[18px] shrink-0" />
+          <span className="relative flex">
+            <GroupIcon className="w-[18px] h-[18px] shrink-0" />
+            <Dot n={groupCount(g)} />
+          </span>
         </button>
       );
     }
@@ -1033,7 +1089,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
           {isOpen ? (
             <ChevronDown className="w-3.5 h-3.5 shrink-0 rotate-180 transition-transform duration-200" />
           ) : (
-            <span className="text-[10.5px] font-semibold px-1.5 rounded-full bg-white/15 text-white/80">{items.length}</span>
+            <Badge n={groupCount(g)} />
           )}
         </button>
         {isOpen && (
@@ -1068,6 +1124,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
         >
           <e.icon className="w-3.5 h-3.5 shrink-0" />
           <span className="text-[12.5px] truncate">{e.label}</span>
+          <Badge n={countOf(e.key)} />
         </NavTag>
       );
     });
