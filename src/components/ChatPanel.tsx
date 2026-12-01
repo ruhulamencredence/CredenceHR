@@ -23,7 +23,7 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import {
   ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck,
-  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink
+  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -2661,7 +2661,7 @@ const MemberPickerModal: React.FC<{
     (d) =>
       inPlaces(d, places) &&
       (!depts.length || depts.includes((d.department || '').trim())) &&
-      `${d.name} ${d.employee_code || ''} ${d.department || ''} ${d.designation || ''}`.toLowerCase().includes(q)
+      `${d.name} ${d.employee_code || ''} ${d.department || ''} ${d.designation || ''} ${d.location || ''}`.toLowerCase().includes(q)
   );
   // Only the first batch is drawn: a company-wide list is hundreds of rows,
   // and each row asks the server for that person's photo — drawing them all
@@ -2711,7 +2711,7 @@ const MemberPickerModal: React.FC<{
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, ID, designation or department..."
+              placeholder="Search name, ID, project, designation or department..."
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
             />
           </div>
@@ -2751,6 +2751,13 @@ const MemberPickerModal: React.FC<{
                   <span className="block text-sm text-slate-900 truncate">{d.name}</span>
                   {(d.employee_code || d.designation || d.department) && (
                     <span className="block text-[11px] text-slate-500 truncate">{[d.employee_code, d.designation, d.department].filter(Boolean).join(' · ')}</span>
+                  )}
+                  {/* Found by where they work: show it, so it's clear why they're listed. */}
+                  {q && d.location && d.location.toLowerCase().includes(q) && (
+                    <span className="flex items-center gap-1 text-[11px] text-slate-500 truncate">
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{d.location}</span>
+                    </span>
                   )}
                 </span>
                 <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${isSelected ? 'bg-emerald-500 border-emerald-500' : 'border-slate-300'}`}>
