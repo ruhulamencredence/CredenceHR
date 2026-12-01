@@ -4100,7 +4100,7 @@ Unique: `ucompany_unique_grade_name`(company_id,grade_name)
 | `id` | int(11) | না | PK auto_increment | |
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
 | `month_year` | varchar(7) | না |  | |
-| `status` | enum('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid') | না | default 'draft' | |
+| `status` | enum('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid','accounts_check') | না | default 'draft' | |
 | `submitted_by` | int(11) | হ্যাঁ |  | |
 | `submitted_at` | timestamp | হ্যাঁ |  | |
 | `audited_by` | int(11) | হ্যাঁ |  | |
