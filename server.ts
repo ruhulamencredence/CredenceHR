@@ -34,6 +34,7 @@ import { registerApkDownload } from "./AndroidApkRoute";
 import { registerPayrollRoutes, ensurePayrollSchema, arrearForLateLeave, closedPayMonthFor, closedPayMonthMessage } from "./PayrollRoutes";
 import { registerPayrollApprovalRoutes, ensurePayrollApprovalSchema } from "./PayrollApprovalRoutes";
 import { registerPayrollItemsRoutes, ensurePayrollItemsSchema } from "./PayrollItemsRoutes";
+import { registerPayrollRunDraftRoutes } from "./PayrollRunDrafts";
 import { registerAssetManagementRoutes, ensureAssetManagementSchema, logAssetRequisitionEvent } from "./AssetManagementRoutes";
 import { registerVehicleManagementRoutes, ensureVehicleManagementSchema } from "./VehicleManagementRoutes";
 import { registerEntriesRoutes } from "./EntriesRoutes";
@@ -482,7 +483,14 @@ const TRACKING_DEFAULT_LAYERS = ["read", "stay_report"] as const;
 // "ot_rules" = Payroll -> OT Rules: how overtime is paid (rate, who approves,
 // a designation's / person's own rate) and who gets OT (OvertimeRoutes.ts).
 // Explicit-only.
-const PAYROLL_LAYER_KEYS = ["read", "payroll_view", "salary_month", "salary_hold", "audit_approve", "accounts_pay", "access_log", "salary_bulk_upload", "approval_sheet", "month_compare", "top_sheet", "hrd_review", "salary_amounts", "ot_rules"] as const;
+// HR / Accounts split (explicit-only, never in the no-saved-layers default):
+// "salary_adjust" = Salary Adjustment (Arrear / Recovery) add / change /
+// cancel; "loans_manage" = Loans & Advances — new loan, plan, decide a
+// request; "bonus_manage" = Bonus — stage one, or set it on a generated run;
+// "payroll_calculate" = Run Payroll steps 3–5 (Adjustments, Preview &
+// Calculate, Submit) on the month HR submitted (PayrollRunDrafts.ts). HR's
+// "read" keeps steps 1–2 and only sees these.
+const PAYROLL_LAYER_KEYS = ["read", "payroll_view", "salary_month", "salary_hold", "audit_approve", "accounts_pay", "access_log", "salary_bulk_upload", "approval_sheet", "month_compare", "top_sheet", "hrd_review", "salary_amounts", "ot_rules", "salary_adjust", "loans_manage", "bonus_manage", "payroll_calculate"] as const;
 // Mobile Bill's layers: "read" = the module as it was; "limit_history" =
 // Reports -> Limit changes (who changed which SIM's limit, when). Both are
 // reading, so an account with Mobile Bill and no saved layers has both.
@@ -3253,7 +3261,7 @@ async function startServer() {
   // on for a module is never a silent regression; a Superadmin only actually
   // restricts anything once they explicitly save a narrower set in the
   // Module Access modal.
-  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access") =>
+  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate") =>
     async (req: any, res: any, next: any) => {
       if (!req.user) return res.status(401).json({ error: "Access token required" });
       if (req.user.onb) return res.status(403).json({ error: "Admin access required" });
@@ -3641,6 +3649,8 @@ async function startServer() {
   const requirePayroll = (k: "payroll") => async (req: any, res: any, next: any) => {
     const reading = req.method === "GET" || (req.method === "POST" && String(req.originalUrl || "").split("?")[0] === "/api/payroll/access-log");
     if (reading && (await hasModuleLayer(req.user, k, "payroll_view").catch(() => false))) return next();
+    // Accounts' Run Payroll layer reads what its steps 3–5 show.
+    if (reading && (await hasModuleLayer(req.user, k, "payroll_calculate").catch(() => false))) return next();
     return requireModuleLayer(k, "read")(req, res, next);
   };
   // "See salary amounts": without it every Payroll answer is masked and no
@@ -3657,7 +3667,10 @@ async function startServer() {
   });
   // Registered first: its /api/payroll/pay-items and /api/payroll/adjustments
   // would otherwise be caught by PayrollRoutes' GET /api/payroll/:id.
-  registerPayrollItemsRoutes(app, { authenticateToken, requireAdmin, requireModule: requirePayroll, queryDB });
+  registerPayrollItemsRoutes(app, { authenticateToken, requireAdmin, requireModule: requirePayroll, requireModuleLayer, queryDB });
+  // Run Payroll split: HR submits the month's days, Accounts calculates
+  // (PayrollRunDrafts.ts). Before PayrollRoutes' GET /api/payroll/:id.
+  registerPayrollRunDraftRoutes(app, { authenticateToken, requireAdmin, requireModule: requirePayroll, requireModuleLayer, hasModuleLayer, queryDB, createAlert });
   // Every existing payroll route needs the module's "read" layer (on by
   // default; "payroll_view" is enough to read); the salary month setting
   // needs "salary_month" (ticked only).

@@ -30,8 +30,37 @@ import { SearchSelect } from './Combobox';
 interface RunPayrollWizardProps {
   token: string;
   initialMonthYear: string;
+  // HR / Accounts split (PayrollRunDrafts.ts): canPrepare = HR's "Payroll"
+  // layer (steps 1–2, then Submit to Accounts); canCalculate = Accounts'
+  // "Run Payroll — Adjustments, Calculate & Submit" (steps 3–5 on the month
+  // HR submitted). Both (Superadmin) = the whole wizard as before.
+  canPrepare?: boolean;
+  canCalculate?: boolean;
   onClose: () => void;
   onCompleted: () => void;
+}
+
+// The month as HR submitted it (GET /api/payroll/run-drafts/:month).
+interface RunDraft {
+  month_year: string;
+  status: 'submitted' | 'returned' | 'done';
+  employee_count: number;
+  submitted_by_name: string | null;
+  submitted_at: string | null;
+  returned_by_name: string | null;
+  return_note: string | null;
+  employees: {
+    employee_id: number;
+    total_working_days: number;
+    present_days: number;
+    absent_days: number;
+    leave_days: number;
+    lwp_days: number;
+    late_count: number;
+    late_deduction_days: number;
+    extreme_late_count: number;
+    extreme_late_deduction_days: number;
+  }[];
 }
 
 interface WizardRow {
@@ -147,8 +176,20 @@ const dateLabel = (iso: string) => {
   return d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
 };
 
-export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initialMonthYear, onClose, onCompleted }) => {
+export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initialMonthYear, canPrepare = true, canCalculate = true, onClose, onCompleted }) => {
   const authHeaders = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
+  // HR only: steps 1–2 then Submit to Accounts. Accounts only: steps 3–5.
+  const prepOnly = canPrepare && !canCalculate;
+  const calcOnly = canCalculate && !canPrepare;
+  const split = prepOnly || calcOnly;
+  const [draft, setDraft] = useState<RunDraft | null>(null);
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [sendingDraft, setSendingDraft] = useState(false);
+  const [draftError, setDraftError] = useState('');
+  const [draftSent, setDraftSent] = useState(false);
+  const [showReturn, setShowReturn] = useState(false);
+  const [returnNote, setReturnNote] = useState('');
+  const [returned, setReturned] = useState(false);
 
   const [step, setStep] = useState(1);
   const [monthYear, setMonthYear] = useState(initialMonthYear);
@@ -179,7 +220,45 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
   const [submitResults, setSubmitResults] = useState<SubmitResult[] | null>(null);
   const [submitError, setSubmitError] = useState('');
 
-  const fetchSummary = async () => {
+  const loadDraft = async (month: string): Promise<RunDraft | null> => {
+    try {
+      const res = await fetch(apiUrl(`/api/payroll/run-drafts/${month}`), { headers: authHeaders });
+      const d = res.ok ? await res.json() : null;
+      setDraft(d || null);
+      return d || null;
+    } catch {
+      setDraft(null);
+      return null;
+    } finally {
+      setDraftLoaded(true);
+    }
+  };
+
+  // HR's submitted days over the freshly loaded month: only the people HR
+  // included, with HR's numbers (Accounts sees them read-only).
+  const withDraft = (list: WizardRow[], d: RunDraft | null): WizardRow[] => {
+    if (!d || !Array.isArray(d.employees) || d.employees.length === 0) return list;
+    const byId = new Map(d.employees.map((e) => [Number(e.employee_id), e]));
+    return list.map((r) => {
+      const e = byId.get(r.employee_id);
+      if (!e) return { ...r, included: false };
+      return {
+        ...r,
+        included: selectable(r),
+        total_working_days: e.total_working_days,
+        present_days: e.present_days,
+        absent_days: e.absent_days,
+        leave_days: e.leave_days,
+        lwp_days: e.lwp_days,
+        late_count: e.late_count,
+        late_deduction_days: e.late_deduction_days,
+        extreme_late_count: e.extreme_late_count,
+        extreme_late_deduction_days: e.extreme_late_deduction_days
+      };
+    });
+  };
+
+  const fetchSummary = async (overlay?: RunDraft | null) => {
     setLoadingSummary(true);
     setSummaryError('');
     try {
@@ -192,8 +271,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
       setLatePolicy(data.late_policy || null);
       setOtPendingTotal(Number(data.ot_pending_total) || 0);
       setPeriod(data.period_start && data.period_end ? { start: data.period_start, end: data.period_end } : null);
-      setRows(
-        (data.employees || []).map((e: any) => ({
+      const loaded: WizardRow[] = (data.employees || []).map((e: any) => ({
           ...e,
           overtime_hours: Number(e.overtime_hours) || 0,
           overtime_rate: Number(e.overtime_rate) || 0,
@@ -210,8 +288,8 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
           other_deduction: 0,
           remarks: '',
           included: e.has_salary_structure && !e.already_generated
-        }))
-      );
+        }));
+      setRows(overlay ? withDraft(loaded, overlay) : loaded);
     } catch {
       setSummaryError('Failed to load attendance summary.');
     } finally {
@@ -221,7 +299,89 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
 
   const goToStep2 = async () => {
     setStep(2);
-    await fetchSummary();
+    // HR sees what they submitted before (or what Accounts returned).
+    const d = split ? await loadDraft(monthYear) : null;
+    await fetchSummary(d && d.status !== 'done' ? d : null);
+  };
+
+  // Accounts: open the month HR submitted at step 3.
+  const openSubmitted = async () => {
+    const d = await loadDraft(monthYear);
+    if (!d || d.status !== 'submitted') return;
+    setStep(3);
+    await fetchSummary(d);
+  };
+  useEffect(() => {
+    if (calcOnly) void openSubmitted();
+    // HR: a month Accounts returned opens on its days, with Accounts' note.
+    if (prepOnly)
+      void loadDraft(monthYear).then((d) => {
+        if (d?.status === 'returned') void goToStep2();
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // HR: Submit to Accounts (steps 1–2 done).
+  const sendToAccounts = async () => {
+    setSendingDraft(true);
+    setDraftError('');
+    try {
+      const res = await fetch(apiUrl('/api/payroll/run-drafts'), {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          month_year: monthYear,
+          employees: includedRows.map((r) => ({
+            employee_id: r.employee_id,
+            total_working_days: r.total_working_days,
+            present_days: r.present_days,
+            absent_days: r.absent_days,
+            leave_days: r.leave_days,
+            lwp_days: r.lwp_days,
+            late_count: r.late_count,
+            late_deduction_days: r.late_deduction_days,
+            extreme_late_count: r.extreme_late_count,
+            extreme_late_deduction_days: r.extreme_late_deduction_days
+          }))
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDraftError(data.error || 'Could not submit to Accounts.');
+        return;
+      }
+      setDraftSent(true);
+      onCompleted();
+    } catch {
+      setDraftError('Could not submit to Accounts.');
+    } finally {
+      setSendingDraft(false);
+    }
+  };
+
+  // Accounts: send the month back to HR with a note.
+  const returnToHr = async () => {
+    setSendingDraft(true);
+    setDraftError('');
+    try {
+      const res = await fetch(apiUrl(`/api/payroll/run-drafts/${monthYear}/return`), {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: returnNote })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDraftError(data.error || 'Could not return it to HR.');
+        return;
+      }
+      setShowReturn(false);
+      setReturned(true);
+      onCompleted();
+    } catch {
+      setDraftError('Could not return it to HR.');
+    } finally {
+      setSendingDraft(false);
+    }
   };
 
   const updateRow = (employeeId: number, patch: Partial<WizardRow>) => {
@@ -462,6 +622,11 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                     {done ? <CheckCircle2 className="w-3 h-3" /> : num}
                   </div>
                   <span className={`text-[11px] font-medium whitespace-nowrap ${active ? 'text-slate-800' : 'text-slate-400'}`}>{label}</span>
+                  {split && (
+                    <span className={`text-[9px] font-bold rounded px-1 py-px ${num <= 2 ? 'bg-violet-100 text-violet-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                      {num <= 2 ? 'HR' : 'Accounts'}
+                    </span>
+                  )}
                 </div>
                 {num < STEPS.length && <div className="w-6 h-px bg-slate-200 shrink-0" />}
               </React.Fragment>
@@ -471,20 +636,72 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5">
-          {step === 1 && (
+          {(draftSent || returned) && (
+            <div className="max-w-md mx-auto py-14 text-center space-y-3">
+              <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
+              <p className="text-sm font-semibold text-slate-800">
+                {draftSent ? `${monthLabel(monthYear)} was submitted to Accounts` : `${monthLabel(monthYear)} was returned to HR`}
+              </p>
+              <p className="text-xs text-slate-500">
+                {draftSent
+                  ? `Accounts was told. They add OT, Bonus and Fine, calculate and submit it. You can still change the days and submit again until they do.`
+                  : 'HR was told, with your note. When they submit it again it comes back to you.'}
+              </p>
+              <button type="button" onClick={onClose} className="mt-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg">
+                Close
+              </button>
+            </div>
+          )}
+          {!draftSent && !returned && step === 1 && (
             <div className="max-w-sm mx-auto py-10 text-center space-y-4">
-              <p className="text-sm text-slate-600">Select the month you want to run Payroll for.</p>
+              <p className="text-sm text-slate-600">
+                {calcOnly ? 'Select the month HR submitted for calculation.' : 'Select the month you want to run Payroll for.'}
+              </p>
               <input
                 type="month"
                 value={monthYear}
-                onChange={(e) => setMonthYear(e.target.value)}
+                onChange={(e) => {
+                  setMonthYear(e.target.value);
+                  setDraftLoaded(false);
+                  setDraft(null);
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg text-center focus:outline-none focus:ring-2 focus:ring-blue-400"
               />
+              {calcOnly && draftLoaded && (!draft || draft.status !== 'submitted') && (
+                <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
+                  {draft?.status === 'done'
+                    ? `${monthLabel(monthYear)} has already been calculated and submitted.`
+                    : draft?.status === 'returned'
+                      ? `${monthLabel(monthYear)} was returned to HR — it comes back when HR submits it again.`
+                      : `HR hasn't submitted ${monthLabel(monthYear)}'s attendance & leave yet.`}
+                </p>
+              )}
+              {prepOnly && (
+                <p className="text-[11px] text-slate-500">You check the attendance & leave days and submit them to Accounts; Accounts adds OT, Bonus and Fine, calculates and submits.</p>
+              )}
             </div>
           )}
 
-          {step === 2 && (
+          {!draftSent && !returned && step === 2 && (
             <div>
+              {prepOnly && draft && draft.status !== 'done' && (
+                <div
+                  className={`mb-3 text-xs px-3 py-2 rounded-xl ${draft.status === 'returned' ? 'bg-amber-50 text-amber-900 border border-amber-200' : 'bg-emerald-50 text-emerald-900 border border-emerald-200'}`}
+                >
+                  {draft.status === 'returned' ? (
+                    <>
+                      <b>Returned by {draft.returned_by_name || 'Accounts'}:</b> {draft.return_note} — fix it below and submit again.
+                    </>
+                  ) : (
+                    <>Already submitted to Accounts by {draft.submitted_by_name || 'HR'}. These are the days you sent; submitting again replaces them.</>
+                  )}
+                </div>
+              )}
+              {prepOnly && draft?.status === 'done' && (
+                <div className="mb-3 text-xs px-3 py-2 rounded-xl bg-slate-50 text-slate-700 border border-slate-200">
+                  Accounts has already calculated and submitted {monthLabel(monthYear)} — it can't be submitted again.
+                </div>
+              )}
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <p className="text-xs text-slate-500">
@@ -514,7 +731,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                   )}
                 </div>
                 <button
-                  onClick={fetchSummary}
+                  onClick={() => fetchSummary()}
                   className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-500 hover:text-blue-600 border border-slate-200 rounded-lg shrink-0"
                 >
                   <RefreshCw className="w-3.5 h-3.5" /> Re-sync
@@ -663,11 +880,11 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
             </div>
           )}
 
-          {step === 3 && (
+          {!draftSent && !returned && step === 3 && (
             <div>
               <p className="text-xs text-slate-500 mb-3">
                 Add any manual Bonus/Incentive, Overtime, or Fine for this run — only for the {includedRows.length} employee
-                {includedRows.length === 1 ? '' : 's'} included from Step 2.
+                {includedRows.length === 1 ? '' : 's'} included from Step 2{split && draft?.submitted_by_name ? ` (submitted by ${draft.submitted_by_name})` : ''}.
               </p>
               {otPendingTotal > 0 && (
                 <div className="mb-3 text-xs px-3 py-2 rounded-xl bg-amber-50 text-amber-800">
@@ -688,6 +905,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                   <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase tracking-wider">
                     <tr>
                       <th className="px-3 py-2 text-left">Employee</th>
+                      {split && <th className="px-3 py-2 text-right">Days P / A / L (HR)</th>}
                       <th className="px-3 py-2 text-right">OT Hours</th>
                       <th className="px-3 py-2 text-right">OT Amount (per hour)</th>
                       <th className="px-3 py-2 text-right">Total OT Amount</th>
@@ -703,6 +921,12 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                           <p className="font-medium text-slate-800">{r.employee_name}</p>
                           <p className="text-[10px] text-slate-400">{[r.employee_code || '—', r.department || '—'].join(' · ')}</p>
                         </td>
+                        {split && (
+                          <td className="px-3 py-2 text-right whitespace-nowrap text-slate-600" title="Submitted by HR — only HR changes the days">
+                            {r.present_days} / {r.absent_days} / {r.leave_days}
+                            {r.lwp_days > 0 ? ` · LWP ${r.lwp_days}` : ''}
+                          </td>
+                        )}
                         <td className="px-3 py-2 text-right">
                           {numInput(r, 'overtime_hours')}
                           {r.ot_from_approval && <p className="text-[9px] text-emerald-700 mt-0.5">From OT Approval{r.ot_off_minutes ? ` · ${Math.round((r.ot_off_minutes / 60) * 100) / 100} h Off day` : ''}</p>}
@@ -761,7 +985,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
             </div>
           )}
 
-          {step === 4 && (
+          {!draftSent && !returned && step === 4 && (
             <div>
               <div className="flex items-center justify-between mb-3">
                 <p className="text-xs text-slate-500">Final calculation before submitting — nothing is saved yet.</p>
@@ -886,7 +1110,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
             </div>
           )}
 
-          {step === 5 && (
+          {!draftSent && !returned && step === 5 && (
             <div className="max-w-lg mx-auto py-6 space-y-4">
               {!submitResults ? (
                 <>
@@ -943,16 +1167,46 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
         </div>
 
         {/* Footer nav */}
-        {!(step === 5 && submitResults) && (
-          <div className="flex items-center justify-between px-5 py-4 border-t border-slate-200 shrink-0">
-            <button
-              onClick={() => setStep((s) => Math.max(1, s - 1))}
-              disabled={step === 1}
-              className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 disabled:opacity-30"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" /> Back
-            </button>
-            {step < 5 ? (
+        {!(step === 5 && submitResults) && !draftSent && !returned && (
+          <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-slate-200 shrink-0">
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setStep((s) => Math.max(1, s - 1))}
+                disabled={step === 1 || (calcOnly && step === 3)}
+                className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 disabled:opacity-30"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Back
+              </button>
+              {calcOnly && (step === 3 || step === 4) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftError('');
+                    setShowReturn(true);
+                  }}
+                  className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100"
+                >
+                  <Undo2 className="w-3.5 h-3.5" /> Return to HR
+                </button>
+              )}
+            </div>
+            {draftError && <span className="text-[11px] text-rose-600 flex-1 text-right">{draftError}</span>}
+            {prepOnly && step === 2 ? (
+              <button
+                onClick={sendToAccounts}
+                disabled={sendingDraft || loadingSummary || includedRows.length === 0 || draft?.status === 'done'}
+                className="flex items-center gap-1.5 px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg disabled:opacity-50"
+              >
+                {sendingDraft ? <Spinner size={14} /> : <CheckCircle2 className="w-3.5 h-3.5" />} Submit to Accounts
+              </button>
+            ) : calcOnly && step === 1 ? (
+              <button
+                onClick={openSubmitted}
+                className="flex items-center gap-1 px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg disabled:opacity-50"
+              >
+                Open <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            ) : step < 5 ? (
               <button
                 onClick={() => {
                   if (step === 1) goToStep2();
@@ -970,6 +1224,41 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
         )}
       </div>
     </div>
+    {showReturn && (
+      <div className="fixed inset-0 z-[80] liquid-glass-backdrop flex items-center justify-center p-4" onClick={() => !sendingDraft && setShowReturn(false)}>
+        <div className="liquid-glass liquid-glass-in rounded-[32px] w-full max-w-md p-5" role="dialog" aria-label="Return to HR" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Return {monthLabel(monthYear)} to HR</h3>
+              <p className="text-xs text-slate-600 mt-1">HR gets this note, fixes the days and submits again. Nothing is calculated or saved for the month now.</p>
+            </div>
+            <button type="button" aria-label="Close" onClick={() => setShowReturn(false)} className="liquid-glass-chip w-8 h-8 rounded-full flex items-center justify-center text-slate-600 shrink-0">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <label className="block mt-4 text-xs font-semibold text-slate-700">
+            What should HR check?
+            <textarea
+              value={returnNote}
+              onChange={(e) => setReturnNote(e.target.value)}
+              rows={3}
+              maxLength={1000}
+              placeholder="e.g. Durjoy Barai's leave on 12 Dec looks wrong"
+              className="liquid-glass-inset mt-1.5 w-full rounded-2xl px-3 py-2 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-blue-400"
+            />
+          </label>
+          {draftError && <p className="text-xs text-rose-600 mt-2">{draftError}</p>}
+          <button
+            type="button"
+            onClick={returnToHr}
+            disabled={sendingDraft || returnNote.trim().length < 3}
+            className="liquid-glass-button rounded-full w-full mt-4 py-2.5 bg-rose-600 text-white text-sm font-semibold disabled:opacity-40"
+          >
+            {sendingDraft ? 'Returning…' : 'Return to HR'}
+          </button>
+        </div>
+      </div>
+    )}
     {viewingLateFor && (
       <LateDaysModal
         authHeaders={authHeaders}

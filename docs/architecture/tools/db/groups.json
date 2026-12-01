@@ -271,6 +271,7 @@
   "payroll_line_items",
   "payroll_payment_splits",
   "payroll_review_files",
+  "payroll_run_drafts",
   "payrolls",
   "pending_bonuses",
   "salary_adjustments",

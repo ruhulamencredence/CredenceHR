@@ -282,7 +282,7 @@ export function registerLoanPlanRoutes(app: Express, deps: Deps) {
   });
 
   // Payroll: how it is paid back.
-  app.put("/api/payroll/advances/:id(\\d+)/plan", ...payrollGate, async (req: any, res: any) => {
+  app.put("/api/payroll/advances/:id(\\d+)/plan", authenticateToken, requireAdmin, requireModuleLayer("payroll", "loans_manage"), async (req: any, res: any) => {
     try {
       const adv = await loadAdvance(req.params.id);
       if (!adv) return res.status(404).json({ error: "Loan not found." });

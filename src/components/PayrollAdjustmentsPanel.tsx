@@ -16,7 +16,7 @@
 
 import { maskMoney } from '../lib/payrollAmounts';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowDownCircle, ArrowUpCircle, Ban, Pencil, Plus, RefreshCw, Scale, Search, Trash2, X } from 'lucide-react';
+import { ArrowDownCircle, ArrowUpCircle, Ban, Lock, Pencil, Plus, RefreshCw, Scale, Search, Trash2, X } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { confirmDialog } from '../lib/confirmDialog';
 import { LoadingBlock } from './LoadingBlock';
@@ -127,7 +127,9 @@ const Modal: React.FC<{ title: string; onClose: () => void; children: React.Reac
   </div>
 );
 
-export const PayrollAdjustmentsPanel: React.FC<{ token: string }> = ({ token }) => {
+// canItems = HR's "Payroll" layer (Monthly Allowance / Deduction); canAdjust
+// = Accounts' "Salary Adjustment" layer. Without one, that part is read-only.
+export const PayrollAdjustmentsPanel: React.FC<{ token: string; canAdjust?: boolean; canItems?: boolean }> = ({ token, canAdjust = true, canItems = true }) => {
   const authHeaders = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
   const [subTab, setSubTab] = useState<'items' | 'adjustments'>('items');
   const [employees, setEmployees] = useState<EmployeeLite[]>([]);
@@ -237,15 +239,34 @@ export const PayrollAdjustmentsPanel: React.FC<{ token: string }> = ({ token }) 
           </div>
           <div className="flex-1" />
           {subTab === 'items' ? (
-            <button type="button" className={btnPrimary} onClick={() => setItemForm('new')}>
-              <Plus className="w-3.5 h-3.5" /> Add allowance / deduction
-            </button>
+            canItems && (
+              <button type="button" className={btnPrimary} onClick={() => setItemForm('new')}>
+                <Plus className="w-3.5 h-3.5" /> Add allowance / deduction
+              </button>
+            )
           ) : (
-            <button type="button" className={btnPrimary} onClick={() => setAdjForm(true)}>
-              <Plus className="w-3.5 h-3.5" /> New adjustment
-            </button>
+            canAdjust && (
+              <button type="button" className={btnPrimary} onClick={() => setAdjForm(true)}>
+                <Plus className="w-3.5 h-3.5" /> New adjustment
+              </button>
+            )
           )}
         </div>
+        {((subTab === 'adjustments' && !canAdjust) || (subTab === 'items' && !canItems)) && (
+          <div className="mt-3 flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+            <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+            {subTab === 'adjustments' ? (
+              <span>
+                <b className="text-slate-800">Salary Adjustment is done by Accounts.</b> You can see every adjustment here; adding, changing or cancelling one needs the
+                "Salary Adjustment — add / change" permission.
+              </span>
+            ) : (
+              <span>
+                <b className="text-slate-800">Monthly Allowance / Deduction is set by HR.</b> You can see them here; changing one needs Payroll's "Payroll" permission.
+              </span>
+            )}
+          </div>
+        )}
 
         {msg && (
           <div
@@ -321,6 +342,7 @@ export const PayrollAdjustmentsPanel: React.FC<{ token: string }> = ({ token }) 
                             {it.runs > 0 && <div className="text-[10px] text-slate-400 mt-0.5">on {it.runs} payroll run{it.runs === 1 ? '' : 's'}</div>}
                           </td>
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            {canItems && (<>
                             <button
                               type="button"
                               className="p-1.5 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50"
@@ -346,6 +368,7 @@ export const PayrollAdjustmentsPanel: React.FC<{ token: string }> = ({ token }) 
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
+                            </>)}
                           </td>
                         </tr>
                       );
@@ -425,7 +448,7 @@ export const PayrollAdjustmentsPanel: React.FC<{ token: string }> = ({ token }) 
                           })()}
                         </td>
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          {a.status === 'active' && a.applied_amount > 0 && (
+                          {canAdjust && a.status === 'active' && a.applied_amount > 0 && (
                             <button
                               type="button"
                               className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50"
@@ -439,7 +462,7 @@ export const PayrollAdjustmentsPanel: React.FC<{ token: string }> = ({ token }) 
                               <Ban className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {a.applied_amount === 0 && a.status !== 'cancelled' && (
+                          {canAdjust && a.applied_amount === 0 && a.status !== 'cancelled' && (
                             <button
                               type="button"
                               className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50"

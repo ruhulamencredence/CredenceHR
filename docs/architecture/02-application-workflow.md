@@ -306,6 +306,14 @@ flowchart TD
   GEN -. প্রতিটি লেখা .-> LOG[(payroll_access_log)]
 ```
 
+**HR আর Accounts-এর ভাগ (১ ডিসেম্বর, `PayrollRunDrafts.ts`):** Run Payroll দুই ভাগে —
+- **HR** ("Payroll", `read`): ধাপ ১ Select Month, ধাপ ২ Attendance & Leave → **Submit to Accounts**। দিনগুলো `payroll_run_drafts`-এ মাস ধরে জমা থাকে (কোম্পানি-প্রতি এক সারি; status submitted / returned / done); Accounts Submit না করা পর্যন্ত HR বদলে আবার পাঠাতে পারে। `POST /api/payroll/run-drafts`।
+- **Accounts** (নতুন layer **"Run Payroll — Adjustments, Calculate & Submit"**, `payroll_calculate`): Payroll Dashboard-এ "… is ready to calculate" দেখে খোলে — ধাপ ৩ Adjustments (OT, Bonus, Fine; HR-এর দিন শুধু দেখা), ধাপ ৪ Preview & Calculate, ধাপ ৫ Submit। ভুল থাকলে **Return to HR** (কারণ লিখতে হয়, `POST /api/payroll/run-drafts/:month/return`) — HR Dashboard-এ "… was returned to HR" আর Run Payroll খুললে note সহ ধাপ ২। Submit-এর পর মাস done, তারপর আগের মতো HR Director → MD → Accounts Pay।
+- HR-এর layer ছাড়া কেউ হিসাব করলে server সবসময় HR-এর পাঠানো দিন আর শুধু HR-এর বাছা মানুষ নেয় (`applySubmittedDays` — generate-preview, generate-bulk, generate), browser যা পাঠাক না কেন; HR না পাঠালে হিসাব হয় না।
+- আরও তিনটা কাজ Accounts-এর নিজের layer-এ: **Salary Adjustment — add / change** (`salary_adjust`: Arrear / Recovery যোগ, বাতিল, মোছা), **Loans & Advances — add / change** (`loans_manage`: নতুন loan, edit, Plan, Settle, মোছা, কর্মীর আবেদন Approve / Reject; Pay out / Repaid আগের মতো Accounts Pay), **Bonus — add / change** (`bonus_manage`: Stage / Apply)। HR-এর "Payroll" থাকলে এগুলো শুধু দেখা যায় (পাতায় 🔒 লেখা)। Monthly Allowance / Deduction, Salary Setup, Payslips আগের মতো HR-এর।
+- তৈরি হওয়া বেতন বদলাতে (`PUT /api/payroll/:id`): দিন শুধু HR; OT / Fine / payment method HR বা Accounts (Run Payroll layer); bonus শুধু Accounts (Bonus বা Run Payroll layer)।
+- চারটা layer-ই explicit-only (ডিফল্টে কারো নেই, Superadmin সব পারেন) — চালুর দিন থেকে HR এগুলো করতে পারে না, তাই আগে Accounts-এর account-এ টিক দিতে হয়। Sidebar-এ Payroll-এর সংখ্যায় Accounts-এর জন্য অপেক্ষার মাস, HR-এর জন্য ফেরত আসা মাস যোগ হয়।
+
 **ধাপগুলো (Payroll → Approval):** `payroll_batches.status` = draft → hrd_review → md_review → (corrections) → approved → paid; ফেরত দিলে returned।
 - **HR Director:** layer `hrd_review` থাকলে অ্যাপেই "Reviewed — send to MD" (যে মাস পাঠিয়েছে বা কোনো বেতন চালিয়েছে/বদলেছে সে নয়), বা Return to HR। কাগজে দেখলে HR তাঁর সই করা কপি attach করে "HR Director signed on paper" দেয় — কপি ছাড়া হয় না।
 - **MD (অ্যাপ ব্যবহার করেন না):** HR "Print sheet (PDF)" থেকে MD-র কপি বের করে (প্রতি print-এ নতুন version, পাতায় ছাপা — পুরোনো কপি চেনা যায়; বিভাগ-প্রতি পাতা, Fine কলাম, MD-র জন্য ফাঁকা Remarks, Prepared / Checked / Approved / Received সই-ঘর)। কপি ফিরলে scan/photo attach করে "MD's copy came back": বদল না থাকলে সোজা Accounts-এ, থাকলে Corrections।

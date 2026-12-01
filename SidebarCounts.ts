@@ -123,7 +123,7 @@ export function registerSidebarCountRoutes(app: Express, deps: Deps) {
           }
         ],
         ["disbursement", "disbursement", "read", () => num("SELECT COUNT(*) AS n FROM conveyance_bills WHERE COALESCE(is_disbursed, 0) = 0")],
-        ["payroll", "payroll", "read", () => num("SELECT COUNT(*) AS n FROM advance_requests WHERE status = 'pending'")],
+
         ["asset_management", "asset_management", "read", () => num("SELECT COUNT(*) AS n FROM asset_requisitions WHERE status IN ('pending', 'manager_approved')")],
         ["vehicle_management", "vehicle_management", "read", () => num("SELECT COUNT(*) AS n FROM vehicle_requisitions WHERE status = 'pending'")],
         ["exit_offboarding", "exit_offboarding", "read", () => num("SELECT COUNT(*) AS n FROM exit_requests WHERE status IN ('pending', 'clearance')")],
@@ -152,6 +152,18 @@ export function registerSidebarCountRoutes(app: Express, deps: Deps) {
         ["user_feedback", "user_feedback", "read", () => num("SELECT COUNT(*) AS n FROM app_feedback WHERE status = 'pending'")]
       ];
       for (const [key, mod, layer, count] of admin) tasks[key] = may(mod, layer).then((ok) => (ok ? count() : 0));
+      // Payroll: loan / advance requests (HR or Accounts' Loans layer), a
+      // month HR submitted (Accounts' Run Payroll layer) and a month Accounts
+      // returned (HR's "Payroll").
+      tasks.payroll = (async () => {
+        const [prep, loans, calc] = await Promise.all([may("payroll", "read"), may("payroll", "loans_manage"), may("payroll", "payroll_calculate")]);
+        const [adv, sub, ret] = await Promise.all([
+          prep || loans ? num("SELECT COUNT(*) AS n FROM advance_requests WHERE status = 'pending'") : Promise.resolve(0),
+          calc ? num("SELECT COUNT(*) AS n FROM payroll_run_drafts WHERE status = 'submitted'") : Promise.resolve(0),
+          prep ? num("SELECT COUNT(*) AS n FROM payroll_run_drafts WHERE status = 'returned'") : Promise.resolve(0)
+        ]);
+        return adv + sub + ret;
+      })();
       // Users: password requests (layer) + photo approvals (Superadmin only).
       tasks.users = (async () => {
         const [pw, photo] = await Promise.all([

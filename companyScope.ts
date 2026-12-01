@@ -144,6 +144,7 @@ export const OWN_TABLES = new Set([
   "mobile_limit_policies",
   "mobile_limit_requests",
   "payroll_batches",
+  "payroll_run_drafts",
   "payroll_batch_events",
   "payroll_access_log",
   "duty_shifts",
