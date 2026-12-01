@@ -26,6 +26,7 @@ import { apiUrl } from '../lib/api';
 import { Spinner } from './Spinner';
 import { LoadingBlock } from './LoadingBlock';
 import { SearchSelect } from './Combobox';
+import { DeptHeaderRow, GroupByBar, NO_DEPARTMENT, statsText, useDeptGrouping } from './DeptGroupRows';
 
 interface RunPayrollWizardProps {
   token: string;
@@ -407,6 +408,15 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
   const selectable = (r: WizardRow) => r.has_salary_structure && !r.already_generated;
   const shownSelectable = shownRows.filter(selectable);
   const shownSelected = shownSelectable.filter((r) => r.included).length;
+  // Step 2 Department by Department, like Admin Panel -> Users: an orange
+  // header per Department (its counts, a checkbox for its people), foldable.
+  const attGrouping = useDeptGrouping('run-payroll-attendance');
+  const deptKey = (r: WizardRow) => (r.department || '').trim();
+  const attRows = attGrouping.grouped
+    ? [...shownRows].sort((a, b) => (deptKey(a) ? 0 : 1) - (deptKey(b) ? 0 : 1) || deptKey(a).localeCompare(deptKey(b)))
+    : shownRows;
+  const attDeptKeys = [...new Set(attRows.map(deptKey))];
+  const allAttDeptsFolded = attDeptKeys.length > 0 && attDeptKeys.every((k) => attGrouping.folded.has(k));
   const setIncludedFor = (list: WizardRow[], on: boolean) => {
     const ids = new Set(list.filter(selectable).map((r) => r.employee_id));
     setRows((prev) => prev.map((r) => (ids.has(r.employee_id) ? { ...r, included: on } : r)));
@@ -761,6 +771,17 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                     </button>
                   </span>
                 )}
+              {!loadingSummary && !summaryError && rows.length > 0 && (
+                <div className="mb-2">
+                  <GroupByBar
+                    mode={attGrouping.mode}
+                    onMode={attGrouping.setMode}
+                    allFolded={allAttDeptsFolded}
+                    onFoldAll={() => attGrouping.foldAll(attDeptKeys)}
+                    onUnfoldAll={attGrouping.unfoldAll}
+                  />
+                </div>
+              )}
               {!loadingSummary && !summaryError && (
                 <p className="text-[11px] text-slate-500 -mt-1 mb-2">
                   <span className="font-semibold text-slate-700">{includedRows.length}</span> of {rows.filter(selectable).length} employees included in this run
@@ -809,70 +830,108 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                           </td>
                         </tr>
                       )}
-                      {shownRows.map((r) => (
-                        <tr key={r.employee_id} className={!r.included ? 'bg-slate-50/60' : ''}>
-                          <td className="px-3 py-2">
-                            <input
-                              type="checkbox"
-                              checked={r.included}
-                              disabled={!r.has_salary_structure || r.already_generated}
-                              onChange={(e) => updateRow(r.employee_id, { included: e.target.checked })}
-                            />
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            <p className="font-medium text-slate-800">{r.employee_name}</p>
-                            <p className="text-[10px] text-slate-400">{[r.employee_code || '—', r.designation, r.department || '—'].filter(Boolean).join(' · ')}</p>
-                          </td>
-                          <td className="px-3 py-2 text-right">{numInput(r, 'total_working_days')}</td>
-                          <td className="px-3 py-2 text-right">{numInput(r, 'present_days')}</td>
-                          <td className="px-3 py-2 text-right">{numInput(r, 'absent_days')}</td>
-                          <td className="px-3 py-2 text-right">{numInput(r, 'leave_days')}</td>
-                          <td className="px-3 py-2 text-right">{numInput(r, 'lwp_days')}</td>
-                          <td className="px-3 py-2 text-right whitespace-nowrap">
-                            <button
-                              onClick={() => setViewingLateFor(r)}
-                              disabled={!r.late_count && !r.extreme_late_count}
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold ${
-                                r.late_count > 0
-                                  ? 'text-amber-700 bg-amber-50 hover:bg-amber-100'
-                                  : 'text-slate-300 cursor-default'
-                              }`}
-                              title={r.late_count ? 'View / waive late days' : 'No late days this month'}
-                            >
-                              <Clock className="w-3 h-3" /> {r.late_count || 0}
-                            </button>
-                            {r.extreme_late_count > 0 && (
-                              <button
-                                onClick={() => setViewingLateFor(r)}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 ml-1 rounded-md text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100"
-                                title="View / waive Extreme Delay days"
-                              >
-                                <Clock className="w-3 h-3" /> {r.extreme_late_count}
-                              </button>
+                      {attRows.map((r, i) => {
+                        const dk = deptKey(r);
+                        const head = attGrouping.grouped && (i === 0 || deptKey(attRows[i - 1]) !== dk);
+                        const folded = attGrouping.grouped && attGrouping.folded.has(dk);
+                        const members = head ? attRows.filter((x) => deptKey(x) === dk) : [];
+                        const mSel = members.filter(selectable);
+                        const mOn = mSel.filter((x) => x.included).length;
+                        return (
+                          <React.Fragment key={r.employee_id}>
+                            {head && (
+                              <DeptHeaderRow
+                                colSpan={9}
+                                department={dk}
+                                stats={statsText(`${members.length} employee${members.length === 1 ? '' : 's'}`, [
+                                  ['Included', mOn],
+                                  ['Absent', members.filter((x) => x.absent_days > 0).length],
+                                  ['Late', members.filter((x) => x.late_count + x.extreme_late_count > 0).length],
+                                  ['No salary setup', members.filter((x) => !x.has_salary_structure).length]
+                                ])}
+                                folded={folded}
+                                onToggle={() => attGrouping.toggle(dk)}
+                                lead={
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`Include everyone in ${dk || NO_DEPARTMENT}`}
+                                    checked={mSel.length > 0 && mOn === mSel.length}
+                                    ref={(el) => {
+                                      if (el) el.indeterminate = mOn > 0 && mOn < mSel.length;
+                                    }}
+                                    disabled={mSel.length === 0}
+                                    onChange={(e) => setIncludedFor(members, e.target.checked)}
+                                  />
+                                }
+                              />
                             )}
-                            {latesCombined(latePolicy) && r.extreme_late_count > 0 && (
-                              <p className="text-[9px] text-slate-500 mt-0.5">{r.late_count + r.extreme_late_count} lates together</p>
+                            {!folded && (
+                              <tr className={!r.included ? 'bg-slate-50/60' : ''}>
+                                <td className="px-3 py-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={r.included}
+                                    disabled={!r.has_salary_structure || r.already_generated}
+                                    onChange={(e) => updateRow(r.employee_id, { included: e.target.checked })}
+                                  />
+                                </td>
+                                <td className="px-3 py-2 whitespace-nowrap">
+                                  <p className="font-medium text-slate-800">{r.employee_name}</p>
+                                  <p className="text-[10px] text-slate-400">{[r.employee_code || '—', r.designation, r.department || '—'].filter(Boolean).join(' · ')}</p>
+                                </td>
+                                <td className="px-3 py-2 text-right">{numInput(r, 'total_working_days')}</td>
+                                <td className="px-3 py-2 text-right">{numInput(r, 'present_days')}</td>
+                                <td className="px-3 py-2 text-right">{numInput(r, 'absent_days')}</td>
+                                <td className="px-3 py-2 text-right">{numInput(r, 'leave_days')}</td>
+                                <td className="px-3 py-2 text-right">{numInput(r, 'lwp_days')}</td>
+                                <td className="px-3 py-2 text-right whitespace-nowrap">
+                                  <button
+                                    onClick={() => setViewingLateFor(r)}
+                                    disabled={!r.late_count && !r.extreme_late_count}
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold ${
+                                      r.late_count > 0
+                                        ? 'text-amber-700 bg-amber-50 hover:bg-amber-100'
+                                        : 'text-slate-300 cursor-default'
+                                    }`}
+                                    title={r.late_count ? 'View / waive late days' : 'No late days this month'}
+                                  >
+                                    <Clock className="w-3 h-3" /> {r.late_count || 0}
+                                  </button>
+                                  {r.extreme_late_count > 0 && (
+                                    <button
+                                      onClick={() => setViewingLateFor(r)}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 ml-1 rounded-md text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100"
+                                      title="View / waive Extreme Delay days"
+                                    >
+                                      <Clock className="w-3 h-3" /> {r.extreme_late_count}
+                                    </button>
+                                  )}
+                                  {latesCombined(latePolicy) && r.extreme_late_count > 0 && (
+                                    <p className="text-[9px] text-slate-500 mt-0.5">{r.late_count + r.extreme_late_count} lates together</p>
+                                  )}
+                                  {(r.late_deduction_days > 0 || r.extreme_late_deduction_days > 0) && (
+                                    <p className="text-[9px] text-rose-500 mt-0.5">
+                                      −{r.late_deduction_days + r.extreme_late_deduction_days} day
+                                      {r.late_deduction_days + r.extreme_late_deduction_days === 1 ? '' : 's'} pay
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2 whitespace-nowrap">
+                                  {r.already_generated ? (
+                                    <span className="text-[10px] font-semibold text-amber-600">Already generated</span>
+                                  ) : !r.has_salary_structure ? (
+                                    <span className="text-[10px] font-semibold text-rose-600">No Salary Structure</span>
+                                  ) : !r.has_attendance_data ? (
+                                    <span className="text-[10px] text-slate-400">No attendance source — defaulted full present</span>
+                                  ) : (
+                                    <span className="text-[10px] text-emerald-600">Synced</span>
+                                  )}
+                                </td>
+                              </tr>
                             )}
-                            {(r.late_deduction_days > 0 || r.extreme_late_deduction_days > 0) && (
-                              <p className="text-[9px] text-rose-500 mt-0.5">
-                                −{r.late_deduction_days + r.extreme_late_deduction_days} day
-                                {r.late_deduction_days + r.extreme_late_deduction_days === 1 ? '' : 's'} pay
-                              </p>
-                            )}
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            {r.already_generated ? (
-                              <span className="text-[10px] font-semibold text-amber-600">Already generated</span>
-                            ) : !r.has_salary_structure ? (
-                              <span className="text-[10px] font-semibold text-rose-600">No Salary Structure</span>
-                            ) : !r.has_attendance_data ? (
-                              <span className="text-[10px] text-slate-400">No attendance source — defaulted full present</span>
-                            ) : (
-                              <span className="text-[10px] text-emerald-600">Synced</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                          </React.Fragment>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
