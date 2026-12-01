@@ -560,6 +560,8 @@ Admin Panel → **HR Data Import** নিজস্ব মডিউল (`data_imp
 
 **Chat-এ Head Office / Project filter (৩০ নভেম্বর):** Notice-এর audience-এর মতো — Chat তালিকায় আর লোক বাছার popup-এ (New Chat / Group / Community / Add Members) Department-এর আগে **All Head Office · N** আর **All Projects · N** chip; প্রত্যেকে তাঁর Branch-এর ধরন দিয়ে (Admin Panel -> Branches: Head office / Project site; Branch না থাকলে Division-এর লেখা — `placeOf`, EmployeeFilters.ts), `/api/chat/directory` এখন প্রত্যেকের `place` দেয়। একটা বা দুটোই বাছা যায়; বাছলে তালিকায় শুধু সেই জায়গার মানুষের one-to-one chat (group নয়, Department filter-এর মতো), popup-এ শুধু তাঁরা, আর Department-এর তালিকাতেও শুধু সেই জায়গার department ও তার সংখ্যা। Clear দুটোই মোছে। Branch-এ ধরন দেওয়া না থাকলে chip দেখায় না। নতুন permission নেই — Chat module যাঁর আছে তাঁর, আর directory-তে আগের মতোই শুধু Chat-চালু সক্রিয় account।
 
+**New Chat-এ project দিয়ে খোঁজা (১ ডিসেম্বর):** লোক বাছার popup-এর খোঁজে (New Chat / Group / Community / Add Members) নাম, ID, designation, department-এর সাথে এখন কোথায় কাজ করেন সেটাও মেলে — Branch / Project · Division · Unit, Employee Directory-র মতো (`/api/chat/directory` প্রত্যেকের `location` দেয়)। Project-এর নাম লিখলে তার মানুষ আসে, আর মিল জায়গা থেকে হলে নামের নিচে 📍 দিয়ে জায়গাটা দেখায়। নতুন permission নেই — Chat module যাঁর আছে তাঁর।
+
 **Enter-এ Send (৩০ নভেম্বর):** কম্পিউটারে Chat-এর লেখার ঘরে **Enter** চাপলে message চলে যায়, **Ctrl+Enter** (Mac-এ ⌘+Enter) বা Shift+Enter-এ নতুন লাইন — আগে উল্টো ছিল (Enter-এ নতুন লাইন, Ctrl+Enter-এ Send)। ফোন ও Android app-এ keyboard-এর return আগের মতো নতুন লাইন দেয়, Send বোতামে পাঠানো হয় (WhatsApp-এর মতো)। বাংলা লেখার IME-তে অক্ষর বাছার সময়ের Enter-এ পাঠায় না।
 
 ---

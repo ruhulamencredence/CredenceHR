@@ -646,17 +646,28 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       // Panel -> Branches) — the same rule as a Notice's audience — for the
       // Head Office / Project filter in Chat.
       const [emps, branchIdx] = await Promise.all([
-        queryDB("SELECT user_id, branch_id, branch, division FROM all_employees WHERE user_id IS NOT NULL ORDER BY id").catch(() => []),
+        queryDB("SELECT user_id, branch_id, branch, division, unit FROM all_employees WHERE user_id IS NOT NULL ORDER BY id").catch(() => []),
         loadBranchIndex(queryDB)
       ]);
       const placeOfUser = new Map<number, "head_office" | "project" | null>();
+      // Where they work (Branch / Project · Division · Unit), as the Employee
+      // Directory shows it, so typing a project's name in New Chat finds its people.
+      const locationOfUser = new Map<number, string>();
       for (const e of (emps as any[]) || []) {
         const uid = Number(e.user_id);
         if (placeOfUser.has(uid)) continue;
         const kind = placeOf(e, branchIdx).kind;
         placeOfUser.set(uid, kind === "Project" ? "project" : kind === "Head Office" ? "head_office" : null);
+        const parts = [e.branch, e.division, e.unit].map((v) => String(v || "").trim()).filter(Boolean);
+        locationOfUser.set(uid, [...new Set(parts)].join(" · "));
       }
-      res.json(((rows as any[]) || []).map((r) => ({ ...r, place: placeOfUser.get(Number(r.id)) ?? null })));
+      res.json(
+        ((rows as any[]) || []).map((r) => ({
+          ...r,
+          place: placeOfUser.get(Number(r.id)) ?? null,
+          location: locationOfUser.get(Number(r.id)) || null
+        }))
+      );
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

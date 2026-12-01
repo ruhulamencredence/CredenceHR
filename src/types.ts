@@ -2358,6 +2358,8 @@ export interface ChatDirectoryUser {
   employee_code?: string | null;
   // Head Office / Project, by the type of their Branch (blank when not set).
   place?: 'head_office' | 'project' | null;
+  // Branch / Project · Division · Unit (blank when not set) — searchable in New Chat.
+  location?: string | null;
 }
 
 export interface ChatRoom {
