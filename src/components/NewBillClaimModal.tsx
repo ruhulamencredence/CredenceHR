@@ -543,7 +543,7 @@ export const NewBillClaimModal: React.FC<NewBillClaimModalProps> = ({ token, onC
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2 items-start">
           <div className="relative">
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">৳</span>
             <input
@@ -565,16 +565,21 @@ export const NewBillClaimModal: React.FC<NewBillClaimModalProps> = ({ token, onC
               }`}
             />
           </div>
-          <input
+          {/* A longer note (up to 1000 characters) shows on two lines. */}
+          <div className="min-w-0">
+          <textarea
             value={b.description}
             onChange={(e) => updateBill(b.key, { description: e.target.value })}
-            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), finishEdit())}
+            onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), finishEdit())}
             enterKeyHint="done"
-            maxLength={200}
+            rows={2}
+            maxLength={1000}
             placeholder="Note (optional)"
             aria-label={`Bill ${n} note`}
-            className="w-full text-xs px-2.5 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
+            className="w-full text-xs px-2.5 py-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none resize-none"
           />
+          {b.description.length > 800 && <p className="text-[10px] text-slate-400 text-right mt-0.5">{b.description.length}/1000</p>}
+          </div>
         </div>
         {cat && policy?.values.enforce_category_limits && (cat.max_per_bill != null || cat.daily_limit != null || cat.monthly_limit != null) && (
           <p className="text-[10px] text-slate-500">
@@ -788,7 +793,7 @@ export const NewBillClaimModal: React.FC<NewBillClaimModalProps> = ({ token, onC
     const maxTotal = Number(policy.values.max_claim_total) || 0;
     if (maxTotal > 0 && claimTotal > maxTotal) return `A claim can add up to at most ${money(maxTotal)}.`;
     if (!beforeReview && needsReceipt && !file && !keepsOldFile) return 'Attach the receipt \u2014 this claim needs one.';
-    if (description.length > 500) return 'Description is too long.';
+    if (description.length > 2000) return 'Description is too long (up to 2000 characters).';
     return null;
   };
 
@@ -1199,10 +1204,11 @@ export const NewBillClaimModal: React.FC<NewBillClaimModalProps> = ({ token, onC
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   rows={3}
-                  maxLength={500}
+                  maxLength={2000}
                   placeholder="e.g. CNG fare — site visit to Purbachal project"
                   className="w-full text-sm px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-600 focus:outline-none resize-none"
                 />
+                {description.length > 1800 && <p className="text-[10px] text-slate-400 text-right mt-0.5">{description.length}/2000</p>}
               </div>
 
               <div>

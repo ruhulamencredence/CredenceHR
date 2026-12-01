@@ -260,12 +260,15 @@ export async function ensureBillClaimPolicySchema(queryDB: QueryDB, runPlain: (s
     category_name VARCHAR(100) NOT NULL,
     bill_date DATE NOT NULL,
     amount DECIMAL(12, 2) NOT NULL,
-    description VARCHAR(500) NULL,
+    description TEXT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     KEY idx_uci_claim (bill_claim_id),
     KEY idx_uci_date (bill_date),
     FOREIGN KEY (bill_claim_id) REFERENCES bill_claims(id) ON DELETE CASCADE
   )`);
+  // A bill's note was VARCHAR(500): longer notes now (up to 1000 characters —
+  // Bangla takes more of them). Only widens; nothing already saved changes.
+  await queryDB("ALTER TABLE bill_claim_items MODIFY description TEXT NULL").catch(() => {});
   // A bill's own receipts (photo / PDF), up to MAX_FILES_PER_BILL per bill.
   // item_id follows the bill: an edit writes the bills again and moves the
   // kept receipts to the new rows (BillClaimRoutes saveItemFiles).
@@ -796,7 +799,7 @@ export async function checkClaimBills(
     if (policy.enforce_category_limits && cat.max_per_bill != null && amount > cat.max_per_bill) {
       return { error: `Bill ${n}: ${cat.name} bills can be at most ${fmt(cat.max_per_bill)} each${cat.limits_for ? ` for ${cat.limits_for}` : ""}.` };
     }
-    const desc = typeof l.description === "string" ? l.description.trim().slice(0, 500) || null : null;
+    const desc = typeof l.description === "string" ? l.description.trim().slice(0, 1000) || null : null;
     lines.push({ category_id: cat.id, category_name: cat.name, bill_date: date, amount, description: desc });
   }
 

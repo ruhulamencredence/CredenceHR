@@ -1434,7 +1434,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
       }
 
       const refsTotal = refs.reduce((sum, r) => sum + r.amount, 0);
-      const desc = typeof description === "string" ? description.trim().slice(0, 1000) : null;
+      const desc = typeof description === "string" ? description.trim().slice(0, 2000) : null;
 
       let fileBuffer: Buffer | null = null;
       if (file_base64 && typeof file_base64 === "string") {
@@ -2107,7 +2107,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
           return res.status(400).json({ error: "The amount can only be lowered here, not raised." });
         }
       }
-      const desc = typeof description === "string" ? description.trim().slice(0, 1000) : null;
+      const desc = typeof description === "string" ? description.trim().slice(0, 2000) : null;
 
       await queryDB(
         "UPDATE bill_claims SET claim_date = ?, from_date = ?, to_date = ?, category = ?, amount = ?, description = ?, version = version + 1 WHERE id = ?",
