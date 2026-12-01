@@ -659,7 +659,7 @@ export interface Department {
   // Supervisor, then the Head, then the workflow.
   head_user_id?: number | null;
   head_name?: string | null;
-  teams?: { id: number; name: string; supervisor_user_id: number | null; supervisor_name: string | null; everyone_else: boolean; skip_head?: boolean; members: number }[];
+  teams?: { id: number; name: string; supervisor_user_id: number | null; supervisor_name: string | null; everyone_else: boolean; skip_head?: boolean; supervisor_skip_head?: boolean; members: number }[];
 }
 
 
@@ -955,6 +955,7 @@ export interface User {
   // "New accounts get the Mobile App" — AppAccess.ts). Users list only.
   app_on?: boolean;
   can_approve_team_ot?: boolean;
+  can_view_team_checkinout?: boolean;
   // Self Service -> Break Time (BreakRoutes.ts) — off by default.
   can_take_break?: boolean;
   // Book a Ride -> save places (Home / Work…) with a note for the driver — off by default.
@@ -1192,6 +1193,8 @@ export interface LeaveApplication {
   total_steps?: number | null;
   // Pending with nobody: no Supervisor and no Approval Template set yet.
   no_approver?: boolean;
+  // On an Approval Layer with nobody active on it (HR must add someone).
+  stuck?: boolean;
   // Reliever workflow — picked by the applicant at submission (ANY account,
   // required); the request sits waiting on the Reliever's own Approve/Reject
   // BEFORE it ever reaches the Dynamic Approval Engine. See POST
@@ -2010,6 +2013,19 @@ export interface Notice {
   new_joiners?: boolean;
   cover?: NoticeFile | null;
   files?: NoticeFile[];
+  link_previews?: NoticeLinkPreview[];
+}
+
+// A card for a link in a notice's message (NoticeLinkPreview.ts): a YouTube
+// video's thumbnail + title, or a web page's own picture, title and description.
+export interface NoticeLinkPreview {
+  kind: 'youtube' | 'web';
+  url: string;
+  title: string | null;
+  description: string | null;
+  image: string | null;
+  site: string | null;
+  video_id?: string;
 }
 
 export type NoticePriority = 'normal' | 'important' | 'urgent';
@@ -2152,8 +2168,11 @@ export interface ActiveNotice {
   pinned?: boolean;
   cover?: NoticeFile | null;
   attachments?: NoticeFile[];
+  link_previews?: NoticeLinkPreview[];
   opened_at?: string | null;
   acknowledged_at?: string | null;
+  /** Posted by this account (Notice Board): already counts as read. */
+  mine?: boolean;
   // Who posted it.
   from_name?: string | null;
 }
@@ -2337,6 +2356,10 @@ export interface ChatDirectoryUser {
   department?: string | null;
   designation?: string | null;
   employee_code?: string | null;
+  // Head Office / Project, by the type of their Branch (blank when not set).
+  place?: 'head_office' | 'project' | null;
+  // Branch / Project · Division · Unit (blank when not set) — searchable in New Chat.
+  location?: string | null;
 }
 
 export interface ChatRoom {

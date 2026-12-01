@@ -21,11 +21,11 @@ import { RecordModal, UploadDocumentModal } from './HrOps360Parts';
 import { useHrApi, Modal, Notice, Badge, fmtDate, inputCls, labelCls, btnPrimary, btnGhost } from './HrOpsShared';
 import { confirmDialog } from '../lib/confirmDialog';
 import { LoadingBlock } from './LoadingBlock';
+import { openAttachment } from '../lib/openAttachment';
 
-async function openFile(token: string, path: string) {
-  const res = await fetch(apiUrl(path), { headers: { Authorization: `Bearer ${token}` } });
-  if (!res.ok) return;
-  window.open(URL.createObjectURL(await res.blob()), '_blank');
+// In the app's own viewer (works in the phone app too).
+function openFile(token: string, path: string) {
+  openAttachment(token, path);
 }
 
 // ---------------------------------------------------------------------------

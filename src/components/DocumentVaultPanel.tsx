@@ -11,6 +11,7 @@ import { LoadingBlock } from './LoadingBlock';
 
 import { SearchSelect } from './Combobox';
 import { personLabel } from '../lib/personLabel';
+import { openAttachment } from '../lib/openAttachment';
 interface DocumentVaultPanelProps {
   token: string;
 }
@@ -310,13 +311,9 @@ export const DocumentVaultPanel: React.FC<DocumentVaultPanelProps> = ({ token })
                       // Attach the auth token via a short-lived query-string-free
                       // approach isn't available for a plain <a> download, so
                       // this relies on the same-origin fetch+blob trick instead.
+                      // Opens in the app's own viewer (works in the phone app too).
                       e.preventDefault();
-                      fetch(apiUrl(`/api/employee-documents/${d.id}/file`), { headers: authHeaders })
-                        .then((r) => r.blob())
-                        .then((blob) => {
-                          const url = URL.createObjectURL(blob);
-                          window.open(url, '_blank');
-                        });
+                      openAttachment(token, `/api/employee-documents/${d.id}/file`, d.file_name || null);
                     }}
                     className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-blue-50"
                     title="View / Download"

@@ -150,6 +150,21 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
     return { project, distance };
   }
 
+  // How sure the phone was of the spot (metres, its own estimate). Kept next to
+  // the punch by a separate small UPDATE — a failure here never fails a punch.
+  const accuracyOf = (body: any): number | null => {
+    const a = Number(body?.accuracy_m);
+    return body?.accuracy_m != null && Number.isFinite(a) && a >= 0 ? Math.min(99999, Math.round(a)) : null;
+  };
+  const saveAccuracy = async (table: "attendance" | "attendance_corrections", col: string, id: number, acc: number | null) => {
+    if (acc == null || !id) return;
+    try {
+      await queryDB(`UPDATE ${table} SET ${col} = ? WHERE id = ?`, [acc, id]);
+    } catch (err: any) {
+      console.warn(`Could not save the GPS accuracy (${table}.${col}): ` + err.message);
+    }
+  };
+
   function parseAttendanceCoords(body: any): { project_id: number; lat: number; lng: number; remarks: string | null } | { error: string } {
     const project_id = Number(body.project_id);
     const lat = Number(body.latitude);
@@ -405,6 +420,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         [req.user.id, target.p.id, today, remarks, lat, lng, dist, place.slice(0, 255)]
       );
       correctionId = r.insertId;
+      await saveAccuracy("attendance_corrections", "in_accuracy_m", correctionId, accuracyOf(req.body));
     } else {
       if (pendingIn.length) {
         // The In is itself waiting for approval: the Out joins that request.
@@ -417,6 +433,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
                   remarks = CONCAT(COALESCE(remarks, ''), ?) WHERE id = ? AND status = 'pending'`,
           [lat, lng, dist, place.slice(0, 255), `\n${remarks}`, pendingIn[0].id]
         );
+        await saveAccuracy("attendance_corrections", "out_accuracy_m", Number(pendingIn[0].id), accuracyOf(req.body));
         res.json({ success: true, pending: true, place, project_name: target.p.project_name });
         return true;
       }
@@ -454,6 +471,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         [req.user.id, projectForOut, today, remarks, lat, lng, dist, place.slice(0, 255)]
       );
       correctionId = r.insertId;
+      await saveAccuracy("attendance_corrections", "out_accuracy_m", correctionId, accuracyOf(req.body));
     }
     // The same approval chain as Timesheet -> Correct Attendance (and a
     // Bill claim): the employee's Supervisor, then their Approval
@@ -555,6 +573,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         );
         attendanceId = insertResult.insertId;
       }
+      await saveAccuracy("attendance", "check_in_accuracy_m", attendanceId, accuracyOf(req.body));
       await createApprovalRequest("attendance", "check_in", attendanceId, req.user.id);
       res.json({ success: true, distance_m: distance, radius_m: Number(project.location_radius), project_name: project.project_name });
     } catch (err: any) {
@@ -680,6 +699,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
                   check_out_at = NOW(), check_out_lat = ?, check_out_lng = ?, check_out_distance_m = ?, check_out_remarks = ?, check_out_project_id = ?, check_out_place = NULL WHERE id = ?`,
           [lat, lng, distance, remarks, outProject, existing[0].id]
         );
+        await saveAccuracy("attendance", "check_out_accuracy_m", Number(existing[0].id), accuracyOf(req.body));
         await queryDB("DELETE FROM approval_requests WHERE source_type = 'attendance' AND event_type = 'check_out' AND source_id = ?", [existing[0].id]);
         await createApprovalRequest("attendance", "check_out", existing[0].id, req.user.id);
         return res.json({ success: true, updated: true, distance_m: distance, radius_m: Number(project.location_radius), project_name: project.project_name });
@@ -690,6 +710,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           "UPDATE attendance SET check_out_at = NOW(), check_out_lat = ?, check_out_lng = ?, check_out_distance_m = ?, check_out_remarks = ?, check_out_project_id = ?, check_out_place = NULL WHERE id = ?",
           [lat, lng, distance, remarks, outProject, existing[0].id]
         );
+        await saveAccuracy("attendance", "check_out_accuracy_m", Number(existing[0].id), accuracyOf(req.body));
         await createApprovalRequest("attendance", "check_out", existing[0].id, req.user.id);
       } else {
         // No Remote row yet — only reachable when Office Attendance already
@@ -700,6 +721,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           "INSERT INTO attendance (user_id, project_id, attendance_date, check_in_at, check_out_at, check_out_lat, check_out_lng, check_out_distance_m, check_out_remarks) VALUES (?, ?, ?, ?, NOW(), ?, ?, ?, ?)",
           [req.user.id, project_id, today, officeCheckInAt, lat, lng, distance, remarks]
         );
+        await saveAccuracy("attendance", "check_out_accuracy_m", Number(insertResult.insertId), accuracyOf(req.body));
         await createApprovalRequest("attendance", "check_out", insertResult.insertId, req.user.id);
       }
       res.json({ success: true, distance_m: distance, radius_m: Number(project.location_radius), project_name: project.project_name });
@@ -1429,7 +1451,9 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
     // Department (Admin Panel -> Departments) by resolveEmployeeDepartment,
     // so it stays correct whether that row was set via the Department
     // dropdown or (on an older row) never migrated off free text.
-    const allEmployeesForDept = await queryDB("SELECT user_id, department, is_active FROM all_employees WHERE user_id IS NOT NULL");
+    const allEmployeesForDept = await queryDB("SELECT user_id, department, is_active, employee_id, designation FROM all_employees WHERE user_id IS NOT NULL");
+    // Employee ID and Designation (the active record) for the grouped Month Wise view.
+    const idByUserId = new Map<number, { code: string | null; designation: string | null }>();
     const departmentByUserId = new Map<number, string>();
     const inactiveUserIds = new Set<number>();
     // Logins that are a real employee (an Employee record is linked) — a
@@ -1448,6 +1472,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       const live = Number(e.is_active) !== 0;
       employeeUserIds.add(id);
       if (e.department && (live || !activeUserIds.has(id))) departmentByUserId.set(id, e.department);
+      if (live || !activeUserIds.has(id)) idByUserId.set(id, { code: e.employee_id || null, designation: e.designation || null });
       if (!live && !activeUserIds.has(id)) inactiveUserIds.add(id);
     }
     // A blocked login (Users -> Block) can't work: it counts like a left employee,
@@ -1478,7 +1503,16 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
     // person's 31 days were worked out on each open. Without limit (the
     // PDF export, the Admin Dashboard, the Assistant) it is everyone, as
     // before.
-    filteredUsers.sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
+    // Department by department (no Department last), then by name — before the
+    // page is cut, so a Department isn't spread over pages out of order.
+    const deptKey = (u: any) => departmentByUserId.get(Number(u.id)) || "";
+    filteredUsers.sort((a: any, b: any) => (!deptKey(a) !== !deptKey(b) ? (deptKey(a) ? -1 : 1) : deptKey(a).localeCompare(deptKey(b)) || String(a.name).localeCompare(String(b.name))));
+    // How many people each Department has in the whole report (all pages).
+    const deptCounts: Record<string, number> = {};
+    for (const u of filteredUsers) {
+      const k = deptKey(u) || "No department";
+      deptCounts[k] = (deptCounts[k] || 0) + 1;
+    }
     const limit = query.limit !== undefined ? Math.min(200, Math.max(1, Math.floor(Number(query.limit)) || 50)) : 0;
     const total = filteredUsers.length;
     const page = limit ? Math.min(Math.max(1, Math.floor(Number(query.page)) || 1), Math.max(1, Math.ceil(total / limit))) : 1;
@@ -1729,6 +1763,8 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         user_name: u.name,
         user_role: u.role,
         department: departmentByUserId.get(u.id) || null,
+        employee_code: idByUserId.get(Number(u.id))?.code || null,
+        designation: idByUserId.get(Number(u.id))?.designation || null,
         present_days: presentDays,
         complete_days: completeDays,
         holiday_days: holidayDays,
@@ -1769,7 +1805,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         users: result.map((u: any) => ({ ...u, days: (u.days || []).map((d: any, i: number) => (keep.has(i + 1) ? d : null)) }))
       };
     }
-    return { year, month, days_in_month: daysInMonth, users: result, ...(limit ? { total, page, limit } : {}) } as any;
+    return { year, month, days_in_month: daysInMonth, users: result, dept_counts: deptCounts, ...(limit ? { total, page, limit } : {}) } as any;
   };
 
   app.get("/api/attendance/report/monthly", authenticateToken, requireAdmin, requireModule("attendance_reports"), async (req: any, res) => {

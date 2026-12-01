@@ -1007,6 +1007,21 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
       const advanceMap = new Map<number, any>((advanceRows || []).map((r: any) => [Number(r.id), r]));
       const projectMap = new Map<number, any>(projects.map((p: any) => [Number(p.id), p]));
       const requesterMap = new Map<number, any>(requesterRows.map((u: any) => [Number(u.id), u]));
+      // Who asked, as people know them: Employee ID · Designation · Department
+      // (shown big at the top of each request — it was a small grey line).
+      const requesterIds = Array.from(requesterMap.keys());
+      const requesterEmpRows: any[] = requesterIds.length
+        ? (await queryDB(
+            `SELECT e.user_id, e.employee_id, e.designation, COALESCE(d.name, e.department) AS department
+             FROM all_employees e LEFT JOIN departments d ON d.id = e.department_id
+             WHERE e.user_id IN (${requesterIds.map(() => "?").join(",")}) ORDER BY e.id`,
+            requesterIds
+          ).catch(() => [])) || []
+        : [];
+      const requesterInfo = new Map<number, { employee_code: string | null; designation: string | null; department: string | null }>();
+      for (const e of requesterEmpRows) {
+        if (!requesterInfo.has(Number(e.user_id))) requesterInfo.set(Number(e.user_id), { employee_code: e.employee_id || null, designation: e.designation || null, department: e.department || null });
+      }
       // Ad-hoc: names of who asked, and whether this account may ask someone in.
       const adhocAdderIds: number[] = Array.from(new Set<number>(mine.filter((r: any) => r.adhoc_added_by).map((r: any) => Number(r.adhoc_added_by))));
       const adhocNames = new Map<number, string>(((await fetchByIds("users", adhocAdderIds, "id, name")) as any[]).map((u: any) => [Number(u.id), u.name]));
@@ -1104,6 +1119,10 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
             source_approved_amount: sourceApprovedAmount,
             requested_by: r.requested_by,
             requested_by_name: requesterMap.get(Number(r.requested_by))?.name || null,
+            requested_by_info: requesterInfo.get(Number(r.requested_by)) || null,
+            requested_by_code: requesterInfo.get(Number(r.requested_by))?.employee_code || null,
+            requested_by_designation: requesterInfo.get(Number(r.requested_by))?.designation || null,
+            requested_by_department: requesterInfo.get(Number(r.requested_by))?.department || null,
             current_step: r.current_step,
             total_steps: r.total_steps,
             // No Supervisor and no Approval Template: here only because this is a Superadmin.
@@ -1158,6 +1177,10 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
             source_amount: null,
             requested_by: la.user_id,
             requested_by_name: requesterMap.get(Number(la.user_id))?.name || null,
+            requested_by_info: requesterInfo.get(Number(la.user_id)) || null,
+            requested_by_code: requesterInfo.get(Number(la.user_id))?.employee_code || null,
+            requested_by_designation: requesterInfo.get(Number(la.user_id))?.designation || null,
+            requested_by_department: requesterInfo.get(Number(la.user_id))?.department || null,
             current_step: null,
             total_steps: null,
             created_at: la.created_at
@@ -1173,6 +1196,10 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
             source_amount: null,
             requested_by: la.user_id,
             requested_by_name: requesterMap.get(Number(la.user_id))?.name || null,
+            requested_by_info: requesterInfo.get(Number(la.user_id)) || null,
+            requested_by_code: requesterInfo.get(Number(la.user_id))?.employee_code || null,
+            requested_by_designation: requesterInfo.get(Number(la.user_id))?.designation || null,
+            requested_by_department: requesterInfo.get(Number(la.user_id))?.department || null,
             current_step: null,
             total_steps: null,
             created_at: la.created_at

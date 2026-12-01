@@ -211,6 +211,8 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
     a.status === 'pending'
       ? a.no_approver
         ? 'No approver set yet — tell HR'
+        : a.stuck
+        ? 'No active approver on this layer — tell HR'
         : `Waiting on ${a.approver_name || 'approver'}${a.total_steps ? ` (layer ${a.current_step} of ${a.total_steps})` : ''}`
       : a.status === 'approved'
       ? `Approved${a.decided_by_name ? ` by ${a.decided_by_name}` : ''}${decided}`

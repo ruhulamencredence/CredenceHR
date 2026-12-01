@@ -20,11 +20,11 @@ import {
   X, PenLine, Users, CalendarClock, CheckCircle2, ImagePlus, Paperclip, Trash2, Globe, UsersRound, UserRound, Sparkles,
   Smartphone, Monitor, LayoutList, Send, Save, ChevronRight, ChevronLeft, Loader2, Eye, Check, Megaphone, Upload, Pin, Mail, Repeat, AlertTriangle, UserPlus, UserMinus
 } from 'lucide-react';
-import type { ActiveNotice, Notice, NoticeAudience, NoticeAudiencePerson, NoticeFile, NoticePriority, User } from '../../types';
+import type { ActiveNotice, Notice, NoticeAudience, NoticeAudiencePerson, NoticeFile, NoticeLinkPreview, NoticePriority, User } from '../../types';
 import { apiUrl } from '../../lib/api';
 import { SearchSelect } from '../Combobox';
 import { NoticeEditor, NoticeEditorHandle } from './NoticeEditor';
-import { NoticeCover, NoticeBadges, PRIORITY_STYLE, PRIORITY_TILE, noticeText } from './NoticeParts';
+import { NoticeCover, NoticeBadges, PRIORITY_STYLE, PRIORITY_TILE, noticeText, LinkPreviewCards } from './NoticeParts';
 import { NoticeArticle } from './NoticeDetail';
 import { NoticeSheet } from '../NoticePopup';
 import { BoardCard } from '../NoticeBoard';
@@ -54,7 +54,36 @@ interface Form {
   attachments: NoticeFile[];
   lottie_json: string;
   lottie_url: string;
+  // Links in the message whose card was taken off (✕).
+  link_hidden: string[];
 }
+
+// Link cards (NoticeLinkPreview.ts): at most this many per notice.
+/** A link as the server keeps it (new URL(...).toString()), to match cards to links. */
+const normUrl = (u: string) => {
+  try {
+    return new URL(u).toString();
+  } catch {
+    return u;
+  }
+};
+const MAX_LINK_CARDS = 2;
+/** The http(s) links in the message, in order: the <a href>s and links typed as plain text. */
+const linksIn = (html: string): string[] => {
+  const out: string[] = [];
+  const add = (raw: string) => {
+    const u = raw.trim().replace(/[.,;:!?)\]'"]+$/, '');
+    if (/^https?:\/\/[^\s]+\.[^\s]+/i.test(u) && !out.includes(u)) out.push(u);
+  };
+  try {
+    const doc = new DOMParser().parseFromString(html || '', 'text/html');
+    doc.querySelectorAll('a[href]').forEach((a) => add(a.getAttribute('href') || ''));
+    (doc.body.textContent || '').match(/https?:\/\/[^\s<>"']+/gi)?.forEach(add);
+  } catch {
+    // not in a browser
+  }
+  return out;
+};
 
 const emptyAudience = (): NoticeAudience => ({ departments: [], branches: [], places: [], include: [], exclude: [] });
 const PLACE_NAME: Record<'head_office' | 'project', string> = { head_office: 'All Head Office', project: 'All Projects' };
@@ -78,7 +107,8 @@ const blank = (): Form => ({
   cover: null,
   attachments: [],
   lottie_json: '',
-  lottie_url: ''
+  lottie_url: '',
+  link_hidden: []
 });
 
 const TEMPLATES: { key: string; label: string; title: string; html: string; priority?: NoticePriority }[] = [
@@ -158,7 +188,9 @@ const fromNotice = (n: Notice): Form => ({
   cover: n.cover || null,
   attachments: (n.files || []).filter((f) => f.role === 'attachment'),
   lottie_json: n.lottie_json || '',
-  lottie_url: n.lottie_url || ''
+  lottie_url: n.lottie_url || '',
+  // A link in the text without a saved card had its card taken off.
+  link_hidden: linksIn(n.content_html).filter((u) => !(n.link_previews || []).some((p) => p.url === normUrl(u)))
 });
 
 const Toggle: React.FC<{ on: boolean; onChange: (v: boolean) => void; label: React.ReactNode; hint?: string; disabled?: boolean; icon?: React.ComponentType<{ className?: string }> }> = ({ on, onChange, label, hint, disabled, icon: I }) => (
@@ -246,6 +278,39 @@ export const NoticeComposer: React.FC<{
   const attachInput = useRef<HTMLInputElement>(null);
   const coverInput = useRef<HTMLInputElement>(null);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
+
+  // Link cards: the links in the message get a card (YouTube thumbnail / a
+  // page's own picture and title) from GET /api/notices/link-preview, a moment
+  // after typing stops. Cards already saved with the notice are not fetched again.
+  const [linkCache, setLinkCache] = useState<Record<string, NoticeLinkPreview | null | 'loading'>>(() => {
+    const seed: Record<string, NoticeLinkPreview | null> = {};
+    for (const p of (notice || copyOf)?.link_previews || []) seed[p.url] = p;
+    return seed;
+  });
+  const linkUrls = useMemo(() => linksIn(form.content_html), [form.content_html]);
+  const cardOf = (u: string) => linkCache[u] ?? linkCache[normUrl(u)];
+  useEffect(() => {
+    const todo = linkUrls.filter((u) => !form.link_hidden.includes(u) && cardOf(u) === undefined).slice(0, MAX_LINK_CARDS + 2);
+    if (!todo.length) return;
+    const t = window.setTimeout(() => {
+      setLinkCache((c) => ({ ...c, ...Object.fromEntries(todo.map((u) => [u, 'loading' as const])) }));
+      for (const u of todo) {
+        fetch(apiUrl(`/api/notices/link-preview?url=${encodeURIComponent(u)}`), { headers: { Authorization: `Bearer ${token}` } })
+          .then(async (r) => (r.ok ? ((await r.json()) as NoticeLinkPreview) : null))
+          .catch(() => null)
+          .then((p) => setLinkCache((c) => ({ ...c, [u]: p })));
+      }
+    }, 700);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkUrls, form.link_hidden, token]);
+  const linkPreviews: NoticeLinkPreview[] = linkUrls
+    .filter((u) => !form.link_hidden.includes(u))
+    .map(cardOf)
+    .filter((p): p is NoticeLinkPreview => !!p && p !== 'loading')
+    .slice(0, MAX_LINK_CARDS);
+  const linkLoading = linkUrls.some((u) => !form.link_hidden.includes(u) && linkCache[u] === 'loading');
+  const hiddenInText = form.link_hidden.filter((u) => linkUrls.includes(u));
   const setAud = <K extends keyof NoticeAudience>(k: K, v: NoticeAudience[K]) => setForm((f) => ({ ...f, audience: { ...f.audience, [k]: v } }));
 
   useEffect(() => {
@@ -386,6 +451,7 @@ export const NoticeComposer: React.FC<{
         attachment_ids: form.attachments.map((a) => a.id),
         lottie_json: form.lottie_json || null,
         lottie_url: form.lottie_url || null,
+        link_previews: linkPreviews,
         is_active: active
       };
       const res = await fetch(apiUrl(notice ? `/api/notices/${notice.id}` : '/api/notices'), {
@@ -448,7 +514,8 @@ export const NoticeComposer: React.FC<{
     from_name: user.name,
     opened_at: null,
     lottie_json: form.lottie_json || null,
-    lottie_url: form.lottie_url || null
+    lottie_url: form.lottie_url || null,
+    link_previews: linkPreviews
   };
   const noop = () => {};
   const sheetPreview = (
@@ -596,7 +663,32 @@ export const NoticeComposer: React.FC<{
                       token={token}
                       onUploadImage={(f) => uploadNoticeFile(token, f, 'image')}
                     />
-                    <p className="text-[11px] text-slate-500 mt-1.5">Bangla or English · Enter for a new line · drop, paste (Ctrl+V) or pick pictures — big photos are made smaller by themselves.</p>
+                    <p className="text-[11px] text-slate-500 mt-1.5">Bangla or English · Enter for a new line · drop, paste (Ctrl+V) or pick pictures — big photos are made smaller by themselves. A YouTube or website link gets a card with its picture.</p>
+                    {/* Link cards — ✕ takes one off (the link stays in the text). */}
+                    {(linkPreviews.length > 0 || linkLoading || hiddenInText.length > 0) && (
+                      <div className="mt-3 max-w-md">
+                        <LinkPreviewCards previews={linkPreviews} onRemove={(u) => set('link_hidden', [...form.link_hidden, ...linkUrls.filter((x) => normUrl(x) === u)])} />
+                        {linkLoading && (
+                          <p className="mt-2 flex items-center gap-1.5 text-[11.5px] text-slate-500">
+                            <span className="w-3 h-3 rounded-full border-2 border-orange-200 border-t-orange-500 animate-spin" /> Getting the link's preview…
+                          </p>
+                        )}
+                        {hiddenInText.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {hiddenInText.map((u) => (
+                              <button
+                                key={u}
+                                type="button"
+                                onClick={() => set('link_hidden', form.link_hidden.filter((x) => x !== u))}
+                                className="text-[11.5px] px-2.5 py-1 rounded-full border border-slate-200 bg-white/80 text-slate-600 hover:bg-white"
+                              >
+                                + Card for {(() => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } })()}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid sm:grid-cols-2 gap-3">

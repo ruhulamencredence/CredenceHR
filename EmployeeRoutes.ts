@@ -100,6 +100,27 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
             return [e.name, e.employee_id, e.designation, e.department, e.branch, e.email, e.phone].some((v) => String(v || "").toLowerCase().includes(q));
           })
         : allSorted;
+      // ?group=department : the list Department by Department (A→Z, "No
+      // department" last; by name inside), with each Department's totals over
+      // every matched row (not only this page) for the header rows.
+      const byDept = paged && String(req.query.group || "") === "department";
+      const deptKey = (e: any) => String(e.department || "").trim();
+      if (byDept) matched.sort((a: any, b: any) => (deptKey(a) ? 0 : 1) - (deptKey(b) ? 0 : 1) || deptKey(a).localeCompare(deptKey(b)) || (a.name || "").localeCompare(b.name || ""));
+      const groups = byDept
+        ? (() => {
+            const m = new Map<string, { department: string; count: number; active: number; inactive: number; has_login: number }>();
+            for (const e of matched) {
+              const k = deptKey(e);
+              const g = m.get(k) || { department: k, count: 0, active: 0, inactive: 0, has_login: 0 };
+              g.count++;
+              if (Number(e.is_active)) g.active++;
+              else g.inactive++;
+              if (e.user_id) g.has_login++;
+              m.set(k, g);
+            }
+            return [...m.values()];
+          })()
+        : null;
       const sorted = paged ? matched.slice((pageNo - 1) * pageLimit, pageNo * pageLimit) : allSorted;
       // Who each one reports to — the person their requests go to first: the
       // Direct Supervisor (Employees -> Supervisor), else their team's
@@ -157,6 +178,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
               page: pageNo,
               limit: pageLimit,
               counts: { all: allSorted.length, active: activeCount, inactive: allSorted.length - activeCount },
+              ...(groups ? { groups } : {}),
               // ?options=1 : the choices for each filter, from these rows.
               ...(String(req.query.options || "") === "1" ? { options: employeeFilterOptions(allSorted, branchIdx!) } : {})
             }

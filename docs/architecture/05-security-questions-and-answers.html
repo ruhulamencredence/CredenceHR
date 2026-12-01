@@ -234,6 +234,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Check In/Out বা Remote Attendance-এ GPS ভুল জায়গা দিলে কীভাবে বোঝা যায়, আর ঠেকানো যায় কি?</td>
+<td>প্রতিটা punch-এর সাথে ফোনের জানানো নিখুঁততা (±মিটার) সংরক্ষণ হয় ও approval-এর বিস্তারিতে দেখায় (<code>attendance</code>/<code>claims</code>/<code>attendance_corrections</code>-এর <code>…_accuracy_m</code>)। Android app-এ ১০০ m-এর বেশি ভুল fix (Wi-Fi/টাওয়ারের অনুমান) থাকলে Submit চালু হয় না, GPS ভালো হলে নিজে খোলে। এটা ব্যবহারকারীকে ভুল punch থেকে বাঁচানোর ব্যবস্থা, ঠগবাজি আটকানোর নয় — সেটার জন্য server project-বৃত্তের দূরত্ব, Fake GPS প্রত্যাখ্যান আর approval chain দেখে (<code>AttendanceRoutes.ts</code>, <code>MovementClaimRoutes.ts</code>)।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>কেউ Fake GPS app দিয়ে Employee Tracking-এ ভুয়া জায়গা দেখাতে পারে?</td>
 <td>নতুন APK-এ এমন প্রতিটা point ধরা পড়ে (Android-এর mock-location চিহ্ন) — map-এ লাল "!", live board-এ লাল ring, route ও Stay Report-এ গোনা হয় না। Root করা ফোনে চিহ্নটাও লুকানো সম্ভব, তাই এটা সতর্কসংকেত, প্রমাণ নয়। Remote Attendance-এর Check In / Out-এও নতুন APK fake GPS ধরলে punch হয় না (সার্ভারও ফেরায়, চেষ্টা <code>attendance_mock_attempts</code>-এ থাকে); web browser ও পুরনো APK থেকে এই যাচাই হয় না।</td>
 <td>⚠️ আংশিক</td>
@@ -423,6 +428,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Supervisor কি নিজের টিমের Check In/Out (কোথায় গেছে) দেখতে পান?</td>
+<td>শুধু যাঁর অ্যাকাউন্টে Module Access-এ "My Team — Check In/Out" সুইচ চালু (শুরুতে বন্ধ), আর শুধু যাঁরা এই মুহূর্তে তাঁর অধীনে (Head / team Supervisor / Direct Supervisor)। সুইচ ছাড়া API 403, ট্যাবও দেখায় না; অন্য কারও সারি আসে না; শুধু দেখা। <code>MyTeamRoutes.ts</code>, <code>04-security.md</code>।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>সব ডাটা-পড়ার লগ আছে?</td>
 <td>না। সব পেজ খোলার লগ নেই (শুধু Payroll-এ কে কোন পেজ খুলল আছে)।</td>
 <td>⚠️</td>
@@ -482,6 +492,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Notice-এ link দিলে server কি যেকোনো ঠিকানায় যেতে পারে (SSRF)?</td>
+<td>না। Link-এর preview আনতে server শুধু public website-এ যায় — অফিসের ভেতরের network, localhost, cloud metadata (169.254.x) ইত্যাদি সব আটকানো, যাচাই DNS lookup-এর ভেতরেই (rebinding নেই), redirect ৩টা, ৬ সেকেন্ড, ৫১২ KB; শুধু notice লেখার অনুমতি যাঁর আছে তিনিই preview চাইতে পারেন (<code>NoticeLinkPreview.ts</code>, 04-security.md)। Card-এর ছবি কর্মীর ফোন সরাসরি সেই সাইট থেকে আনে, তাই সেই সাইট কর্মীর IP দেখতে পায়।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>থার্ড-পার্টি লাইব্রেরির তালিকা ও লাইসেন্স?</td>
 <td><code>dependency-sbom.csv</code> (৭২৬ প্যাকেজ, লাইসেন্সসহ) ও <code>03-technology-and-libraries.md</code>। অব্যবহৃত GPL-3.0 লাইব্রেরিটি (<code>@mlightcad/libredwg-web</code>) ২৫ অক্টোবর ২০২৬-এ বাদ দেওয়া হয়েছে।</td>
 <td>✅</td>
@@ -534,6 +549,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>Approver চলে গেলে বা Supervisor বদলালে অপেক্ষায় থাকা আবেদনের কী হয়?</td>
 <td>এখনকার active Supervisor / Layer-এর active লোকের কাছে নিজে থেকে চলে যায়, তিনি ও কর্মী alert পান। কেউ না থাকলে Superadmin alert পান ও সিদ্ধান্ত দেন। block / inactive account কোনো আবেদন approve করতে পারে না, নতুন আবেদনও তাঁর কাছে যায় না (<code>server.ts</code> reconcilePendingApprovals)।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Team-এ "Skip the Head" পরে চালু করলে Head-এর কাছে অপেক্ষায় থাকা আবেদনের কী হয়?</td>
+<td>Head-এর ধাপ বাদ দিয়ে নিজে থেকে Approval Template-এর পরের Layer-এ যায়; সেই approver আর আবেদনকারী Alert পান। সুইচ বদলাতে Departments মডিউল + <code>edit_add</code> লাগে, Template-এর Layer কখনো বাদ যায় না (<code>server.ts</code> reconcileOneApproval)।</td>
 <td>✅</td>
 </tr>
 <tr>
@@ -729,4 +749,6 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <p><strong>প্রশ্ন: ভুল করে প্রজেক্ট বা Branch মুছে ফেললে ইতিহাস হারায় কি?</strong>
 উত্তর: না। যে প্রজেক্টে PEPM Entry, হাজিরা, সংশোধন, প্রজেক্ট-অনুমতি, Check In-তালিকা, Guard Post, Site Attendance Team বা Budget Lock কিছু একটা আছে সেটা মোছা যায় না (409), আর যে Branch-এ কর্মী, নতুন-যোগদান আবেদন, Team নিয়ম, অফিস মেশিন বা SIM যুক্ত আছে সেটাও না। অচল জিনিস "Archive" করে লুকানো যায় (ফেরানো যায়), আর ডুপ্লিকেট Branch "Merge" করলে কর্মীরা ইতিহাসসহ আসল Branch-এ যায়।</p>
 <p><strong>প্রশ্ন: চাকরি ছেড়ে দেওয়া বা Inactive করা কর্মীর login দিয়ে কি ঢোকা যায়?</strong>
-উত্তর: না। কর্মীর রেকর্ড Inactive হলে বা Job Status Resigned / Terminated / Inactive / Hold / Regain হলে, কোন পথে সেটা করা হয়েছে তা বিচার না করে, তার login সাইন-ইনে 403 পায় ও খোলা সেশন সর্বোচ্চ ৩০ সেকেন্ডে বন্ধ হয়। আবার চালু করলে login ফিরে আসে। Superadmin ও Employee রেকর্ডহীন একাউন্ট এ নিয়মের বাইরে।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+উত্তর: না। কর্মীর রেকর্ড Inactive হলে বা Job Status Resigned / Terminated / Inactive / Hold / Regain হলে, কোন পথে সেটা করা হয়েছে তা বিচার না করে, তার login সাইন-ইনে 403 পায় ও খোলা সেশন সর্বোচ্চ ৩০ সেকেন্ডে বন্ধ হয়। আবার চালু করলে login ফিরে আসে। Superadmin ও Employee রেকর্ডহীন একাউন্ট এ নিয়মের বাইরে।</p>
+<p><strong>প্রশ্ন: Sidebar-এর লাল সংখ্যা দেখে কি অনুমতি না থাকা module-এর খবর জানা যায়?</strong>
+উত্তর: না। সংখ্যা আসে শুধু সেই menu-র যা এই account খুলতে পারে — Admin queue গোনার আগে module ও layer-এর অনুমতি দেখা হয় (Bill Claim-এ Department-সীমাও), আর নিজের জিনিসগুলো (Mail, Chat, Approve…) সেই পাতার API থেকেই একই sign-in দিয়ে আসে, তাই সেখানে যা দেখার অনুমতি নেই, সংখ্যাতেও তা ধরা পড়ে না। শুধু সংখ্যা যায়, কোনো নাম বা বিবরণ নয়।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

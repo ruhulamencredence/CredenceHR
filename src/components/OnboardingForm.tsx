@@ -13,6 +13,7 @@ import { Plus, Trash2, Upload, FileText, Eye, Save, Send, AlertTriangle, User as
 import { apiUrl } from '../lib/api';
 import { confirmDialog } from '../lib/confirmDialog';
 import { RequisitionPanel } from './MyRequisitions';
+import { openAttachment } from '../lib/openAttachment';
 
 export interface PersonEntry {
   name: string;
@@ -79,17 +80,9 @@ const Card: React.FC<{ icon: React.ComponentType<{ className?: string }>; title:
 
 // Opens a stored file in a new tab (it needs the sign-in header, so it goes
 // through a blob instead of a plain link).
+// Now in the app's own viewer (works in the phone app too, 29 Nov 2026).
 export async function openOnboardingFile(token: string, path: string) {
-  const win = window.open('', '_blank');
-  const res = await fetch(apiUrl(path), { headers: { Authorization: `Bearer ${token}` } });
-  if (!res.ok) {
-    win?.close();
-    return;
-  }
-  const url = URL.createObjectURL(await res.blob());
-  if (win) win.location.href = url;
-  else window.open(url, '_blank');
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  openAttachment(token, path);
 }
 
 const PeopleEditor: React.FC<{

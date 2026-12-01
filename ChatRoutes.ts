@@ -56,6 +56,7 @@ import fs from "fs";
 import crypto from "crypto";
 import { runsBackgroundJobs } from "./jobRunner";
 import { currentAppMask } from "./AppAccess";
+import { loadBranchIndex, placeOf } from "./EmployeeFilters";
 
 interface ChatRouteDeps {
   authenticateToken: any;
@@ -641,7 +642,32 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
          FROM users u WHERE u.id != ? AND ${CHAT_ON_SQL("u")} AND ${CHAT_PERSON_SQL("u")} ORDER BY u.name ASC`,
         [req.user.id]
       );
-      res.json(rows);
+      // Head Office / Project, by the type of each person's Branch (Admin
+      // Panel -> Branches) — the same rule as a Notice's audience — for the
+      // Head Office / Project filter in Chat.
+      const [emps, branchIdx] = await Promise.all([
+        queryDB("SELECT user_id, branch_id, branch, division, unit FROM all_employees WHERE user_id IS NOT NULL ORDER BY id").catch(() => []),
+        loadBranchIndex(queryDB)
+      ]);
+      const placeOfUser = new Map<number, "head_office" | "project" | null>();
+      // Where they work (Branch / Project · Division · Unit), as the Employee
+      // Directory shows it, so typing a project's name in New Chat finds its people.
+      const locationOfUser = new Map<number, string>();
+      for (const e of (emps as any[]) || []) {
+        const uid = Number(e.user_id);
+        if (placeOfUser.has(uid)) continue;
+        const kind = placeOf(e, branchIdx).kind;
+        placeOfUser.set(uid, kind === "Project" ? "project" : kind === "Head Office" ? "head_office" : null);
+        const parts = [e.branch, e.division, e.unit].map((v) => String(v || "").trim()).filter(Boolean);
+        locationOfUser.set(uid, [...new Set(parts)].join(" · "));
+      }
+      res.json(
+        ((rows as any[]) || []).map((r) => ({
+          ...r,
+          place: placeOfUser.get(Number(r.id)) ?? null,
+          location: locationOfUser.get(Number(r.id)) || null
+        }))
+      );
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -973,9 +999,11 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return res.status(403).json({ error: SEND_ADMINS_ONLY });
       const raw = Buffer.isBuffer(req.body);
+      // A file sent as the raw body may carry its caption in ?caption= (the
+      // attach preview, ChatAttachPreview.tsx) — shown under the photo / file.
       const q = req.query || {};
       const { content, messageType, attachment_base64, attachment_mimetype, attachment_filename, replyToId } = raw
-        ? { content: null, messageType: q.messageType, attachment_base64: null, attachment_mimetype: q.mimetype || req.headers["content-type"], attachment_filename: q.filename, replyToId: q.replyToId }
+        ? { content: typeof q.caption === "string" && q.caption.trim() ? q.caption.slice(0, 4000) : null, messageType: q.messageType, attachment_base64: null, attachment_mimetype: q.mimetype || req.headers["content-type"], attachment_filename: q.filename, replyToId: q.replyToId }
         : req.body || {};
       const type = ["text", "image", "file", "audio"].includes(messageType) ? messageType : "text";
       let attachmentBuffer: Buffer | null = raw && req.body.length ? req.body : null;
@@ -1350,7 +1378,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // PUT /api/chat/rooms/:id/wallpaper — { wallpaper, forAll } this
   // account's background for one conversation, or (forAll) its default for
   // every chat (clears the per-chat ones). wallpaper null = back to default.
-  const WALLPAPERS = new Set(["soft", "doodle", "plain", "mint", "sky", "blush", "lavender", "sand", "slate"]);
+  const WALLPAPERS = new Set(["soft", "doodle", "plain", "mint", "sky", "blush", "lavender", "sand", "slate",
+    "maze-green", "maze-grey", "maze-orange", "maze-night", "organic-beige", "organic-grey", "organic-mint", "organic-lavender",
+    "khatam", "girih", "hexagram", "petals"]);
   app.put("/api/chat/rooms/:id/wallpaper", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const roomId = Number(req.params.id);

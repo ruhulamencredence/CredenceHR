@@ -5,6 +5,7 @@ import { activePeople } from '../lib/activePeople';
 import { ColumnFilterMenu, ColumnToggleMenu } from './ColumnFilterMenu';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import credenceLogo from '../assets/credence-logo.png';
+import { AttendanceDateWise } from './AttendanceDateWise';
 import { drawPdfLetterhead, finalizePdfPageNumbers, loadImageElement } from '../lib/pdfLetterhead';
 import { savePdfCrossPlatform, saveWorkbookCrossPlatform } from '../lib/saveFile';
 import { EmailReportButton, emailReport, useCanEmailReports } from '../lib/reportEmail';
@@ -48,6 +49,7 @@ import { ProjectMatchPopup, type UnknownProject } from './ProjectMatchPopup';
 import { DepartmentTeamsEditor, type DepartmentTeamsEditorHandle } from './DepartmentTeamsEditor';
 import { Combobox } from './Combobox';
 import { personLabel } from '../lib/personLabel';
+import { DeptHeaderRow, GroupByBar, NO_DEPARTMENT, statsText, useDeptGrouping } from './DeptGroupRows';
 
 // Each module's page is downloaded only when it is opened, not all at once
 // with the Admin Panel: an account with many modules (a Superadmin) used to
@@ -828,13 +830,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     openManageModules(u, 'employees');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingModuleAccessUser, activeTab, users]);
+  // Department by Department (DeptGroupRows.tsx), like the Monthly Attendance Report.
+  const userGrouping = useDeptGrouping('users');
   const filteredUsers = useMemo(() => {
     const q = userSearchText.trim().toLowerCase();
     const accessFilter = USER_ACCESS_FILTERS.find((f) => f.key === userAccessFilter);
     // Your own account, then the Superadmin, at the top — not on whichever
     // page the alphabetical order happens to put them.
     const pin = (u: (typeof users)[number]) => (u.id === user.id ? 0 : u.role === 'superadmin' ? 1 : 2);
-    return [...users].sort((a, b) => pin(a) - pin(b)).filter((u) => {
+    const dk = (u: (typeof users)[number]) => (u.department || '').trim();
+    const byDept = (a: (typeof users)[number], b: (typeof users)[number]) =>
+      userGrouping.grouped ? (dk(a) ? 0 : 1) - (dk(b) ? 0 : 1) || dk(a).localeCompare(dk(b)) : 0;
+    return [...users].sort((a, b) => byDept(a, b) || pin(a) - pin(b)).filter((u) => {
       if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
       if (accessFilter && !accessFilter.match(u)) return false;
       if (userDeptFilter) {
@@ -848,13 +855,63 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
         (u.username || '').toLowerCase().includes(q)
       );
     });
-  }, [users, userSearchText, userRoleFilter, userAccessFilter, userDeptFilter, user.id]);
+  }, [users, userSearchText, userRoleFilter, userAccessFilter, userDeptFilter, user.id, userGrouping.grouped]);
+  // Each Department's totals over every filtered account (not only this page).
+  const userDeptGroups = useMemo(() => {
+    const m = new Map<string, { department: string; ids: number[]; superadmin: number; admin: number; user: number; never: number }>();
+    for (const u of filteredUsers) {
+      const k = (u.department || '').trim();
+      const g = m.get(k) || { department: k, ids: [], superadmin: 0, admin: 0, user: 0, never: 0 };
+      g.ids.push(u.id);
+      if (u.role === 'superadmin') g.superadmin++;
+      else if (u.role === 'admin') g.admin++;
+      else g.user++;
+      if (u.last_login_at == null) g.never++;
+      m.set(k, g);
+    }
+    return m;
+  }, [filteredUsers]);
+  const userDeptStats = (k: string) => {
+    const g = userDeptGroups.get(k);
+    if (!g) return '';
+    return statsText(`${g.ids.length.toLocaleString()} ${g.ids.length === 1 ? 'user' : 'users'}`, [
+      ['Superadmin', g.superadmin],
+      ['Admin', g.admin],
+      ['User', g.user],
+      ['Never logged in', g.never]
+    ]);
+  };
+  const allUserDeptsFolded = userDeptGroups.size > 0 && [...userDeptGroups.keys()].every((k) => userGrouping.folded.has(k));
+  // A Department header's checkbox: everyone in it (that this Admin may edit) at once.
+  const deptSelectBox = (k: string) => {
+    const ids = (userDeptGroups.get(k)?.ids || []).filter((id) => {
+      const x = users.find((y) => y.id === id);
+      return !!x && canEditUserFeatures(x, { isSuperAdmin, canGrantModuleAccess });
+    });
+    const all = ids.length > 0 && ids.every((id) => selectedUserIds.has(id));
+    return (
+      <input
+        type="checkbox"
+        aria-label={`Select everyone in ${k || NO_DEPARTMENT}`}
+        title={`Select everyone in ${k || NO_DEPARTMENT}`}
+        checked={all}
+        disabled={ids.length === 0}
+        onChange={() =>
+          setSelectedUserIds((prev) => {
+            const next = new Set(prev);
+            ids.forEach((id) => (all ? next.delete(id) : next.add(id)));
+            return next;
+          })
+        }
+      />
+    );
+  };
   // Only one page of the (filtered) accounts is drawn at a time.
   const [userPage, setUserPage] = useState(1);
   const [userPageSize, setUserPageSize] = useState(50);
   useEffect(() => {
     setUserPage(1);
-  }, [userSearchText, userRoleFilter, userAccessFilter, userDeptFilter]);
+  }, [userSearchText, userRoleFilter, userAccessFilter, userDeptFilter, userGrouping.grouped]);
   const pagedUsers = useMemo(
     () => filteredUsers.slice((userPage - 1) * userPageSize, userPage * userPageSize),
     [filteredUsers, userPage, userPageSize]
@@ -1303,6 +1360,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   // grid uses in "Symbols" mode — the actual per-day Check In/Out times don't
   // fit legibly across that many columns on paper, so the PDF always uses
   // symbols regardless of which mode the on-screen toggle is set to.
+  // Month Wise, Department by Department, for the PDF and Excel: a header line
+  // per Department, its people (symbols per day + P/H/L/A), then its total.
+  const monthlyGrouped = (rep: any) => {
+    const symbol = (d: any) => (d.present ? 'P' : d.day_type ? (d.day_type === 'weekend' ? 'W' : 'H') : d.leave_type ? 'L' : d.future || d.before_joining ? '' : '-');
+    const out: ({ kind: 'head'; text: string } | { kind: 'row'; cells: string[] } | { kind: 'total'; cells: string[] })[] = [];
+    const users: any[] = rep.users || [];
+    const deptOf = (u: any) => u?.department || 'No department';
+    for (let i = 0; i < users.length; i++) {
+      const u = users[i];
+      const dept = deptOf(u);
+      if (i === 0 || deptOf(users[i - 1]) !== dept) {
+        const n = users.filter((x) => deptOf(x) === dept).length;
+        out.push({ kind: 'head', text: `${dept} — ${n} ${n === 1 ? 'person' : 'people'}` });
+      }
+      const name = [u.user_name, [u.employee_code, u.designation].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+      out.push({ kind: 'row', cells: [name, ...u.days.map(symbol), String(u.present_days), String(u.holiday_days ?? 0), String(u.leave_days ?? 0), String(u.absent_days)] });
+      if (i === users.length - 1 || deptOf(users[i + 1]) !== dept) {
+        const g = users.filter((x) => deptOf(x) === dept);
+        const sum = (k: string) => String(g.reduce((n, x) => n + Number(x[k] || 0), 0));
+        out.push({ kind: 'total', cells: [`${dept} total`, ...Array(rep.days_in_month).fill(''), sum('present_days'), sum('holiday_days'), sum('leave_days'), sum('absent_days')] });
+      }
+    }
+    return out;
+  };
+
   const handleExportMonthlyReportPdf = async (mode: 'save' | 'email' = 'save') => {
     // PDF / Excel libraries are fetched when first used, not with the Admin Panel.
     const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('../lib/jspdf'), import('jspdf-autotable')]);
@@ -1331,15 +1413,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
         startY: contentStartY,
         margin: { top: contentStartY, left: 6, right: 6 },
         head: [['Employee', ...dayHeaders, 'P', 'H', 'L', 'A']],
-        body: monthlyReport.users.map((u: any) => {
-          const daySymbols = u.days.map((d: any) => {
-            const isHoliday = !!d.day_type;
-            return d.present ? 'P' : isHoliday ? (d.day_type === 'weekend' ? 'W' : 'H') : d.leave_type ? 'L' : d.future || d.before_joining ? '' : '-';
-          });
-          return [u.department ? `${u.user_name} (${u.department})` : u.user_name, ...daySymbols, String(u.present_days), String(u.holiday_days ?? 0), String(u.leave_days ?? 0), String(u.absent_days)];
-        }),
+        showHead: 'everyPage',
+        // Department by Department: a header bar, the people, the total.
+        body: monthlyGrouped(monthlyReport).map((g) =>
+          g.kind === 'head'
+            ? [{ content: g.text, colSpan: monthlyReport.days_in_month + 5, styles: { halign: 'left', fillColor: [255, 233, 214], textColor: [154, 52, 18], fontStyle: 'bold', fontSize: 6.5 } }]
+            : g.kind === 'total'
+              ? g.cells.map((c) => ({ content: c, styles: { fillColor: [241, 245, 249], fontStyle: 'bold' } }))
+              : g.cells
+        ),
         styles: { ...STD_STYLES, fontSize: 5.5, cellPadding: 0.8, halign: 'center', overflow: 'visible' },
-        columnStyles: { 0: { cellWidth: 26, halign: 'left', fontStyle: 'bold' } },
+        columnStyles: { 0: { cellWidth: 30, halign: 'left', fontStyle: 'bold' } },
         headStyles: { ...STD_HEAD, fontSize: 5.5 },
         // Same color convention as the on-screen grid: green Present, amber
         // Holiday, sky Weekend, slate Absent.
@@ -1377,6 +1461,40 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       await savePdfCrossPlatform(doc, filename);
     } catch (err) {
       console.error('Failed to export the monthly attendance report', err);
+    } finally {
+      setExportingMonthlyReport(false);
+    }
+  };
+
+  // Excel — Month Wise, the same Department groups as the PDF.
+  const handleExportMonthlyReportExcel = async () => {
+    if (!monthlyReport || monthlyReportTotal(monthlyReport) === 0 || exportingMonthlyReport) return;
+    setExportingMonthlyReport(true);
+    try {
+      const fullRes = await fetch(apiUrl(`/api/attendance/report/monthly?${monthlyReportParams().toString()}`), { headers: { Authorization: `Bearer ${token}` } });
+      if (!fullRes.ok) return;
+      const rep = await fullRes.json();
+      if (!rep.users?.length) return;
+      const XLSX = await import('xlsx');
+      const monthLabel = new Date(rep.year, rep.month - 1, 1).toLocaleString('en-US', { month: 'long' });
+      const head = ['Employee', ...Array.from({ length: rep.days_in_month }, (_, i) => String(i + 1)), 'Present', 'Holiday', 'Leave', 'Absent'];
+      const aoa: any[][] = [[`Monthly Attendance Report — ${monthLabel} ${rep.year}`], ...activeReportFilters().map(([k, v]) => [k, v]), [], head];
+      const merges: any[] = [];
+      for (const g of monthlyGrouped(rep)) {
+        if (g.kind === 'head') {
+          merges.push({ s: { r: aoa.length, c: 0 }, e: { r: aoa.length, c: head.length - 1 } });
+          aoa.push([g.text]);
+        } else aoa.push(g.cells.map((c, i) => (i === 0 ? c.replace('\n', ' — ') : i > rep.days_in_month && c !== '' ? Number(c) : c)));
+      }
+      aoa.push([], [`Total employees: ${rep.users.length}`], ['P = Present   H = Holiday   W = Weekend   L = Leave   - = Absent']);
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!merges'] = merges;
+      ws['!cols'] = [{ wch: 42 }, ...Array(rep.days_in_month).fill({ wch: 3.5 }), { wch: 8 }, { wch: 8 }, { wch: 7 }, { wch: 7 }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Month Wise');
+      await saveWorkbookCrossPlatform(wb, `Monthly_Attendance_Report_${rep.year}_${String(rep.month).padStart(2, '0')}.xlsx`);
+    } catch (err) {
+      console.error('Failed to export the monthly attendance report to Excel', err);
     } finally {
       setExportingMonthlyReport(false);
     }
@@ -1467,7 +1585,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   useEffect(() => {
     if (activeTab !== 'attendance_reports') return;
     if (attendanceReportView === 'month') fetchMonthlyReport();
-    else if (attendanceReportView === 'date') fetchDailyReport();
+    // Date Wise loads itself (AttendanceDateWise).
     if (reportDepartments.length === 0) fetchReportDepartments();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, attendanceReportView]);
@@ -4952,6 +5070,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   >
                     <FileDown className="w-3.5 h-3.5" /> {exportingMonthlyReport ? 'Preparing…' : 'Export PDF'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportMonthlyReportExcel()}
+                    disabled={monthlyReportTotal(monthlyReport) === 0 || exportingMonthlyReport}
+                    title="Download this report as an Excel file (grouped by Department)"
+                    className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-700 font-medium whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed transition-colors ml-1"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
+                  </button>
                   {canEmailReports && (
                     <EmailReportButton
                       onClick={() => handleExportMonthlyReportPdf('email')}
@@ -4961,37 +5088,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   )}
                 </>
               ) : (
-                <>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Date</label>
-                    <input
-                      type="date"
-                      value={reportDate}
-                      onChange={(e) => setReportDate(e.target.value)}
-                      className="text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={fetchDailyReport}
-                    className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium whitespace-nowrap transition-colors"
-                  >
-                    <Filter className="w-3.5 h-3.5" /> Apply
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleExportDailyReportPdf()}
-                    disabled={!dailyReport}
-                    title="Download this report as a PDF"
-                    className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed transition-colors ml-1"
-                  >
-                    <FileDown className="w-3.5 h-3.5" /> Export PDF
-                  </button>
-                  {canEmailReports && (
-                    <EmailReportButton onClick={() => handleExportDailyReportPdf('email')} disabled={!dailyReport} className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-700 font-medium whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed transition-colors ml-1" />
-                  )}
-                </>
+                // Date Wise has its own date / range, Apply and exports
+                // (AttendanceDateWise below); the filters above still apply.
+                <></>
               )}
               </>)}
             </div>
@@ -5025,9 +5124,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
-                    {monthlyReport.users.map((u: any) => (
-                      <tr key={u.user_id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="px-4 py-3 whitespace-nowrap font-semibold text-slate-900 text-xs sticky left-0 bg-white">{u.user_name}{u.department && <span className="block text-[10px] font-normal text-slate-400">{u.department}</span>}</td>
+                    {monthlyReport.users.map((u: any, ui: number) => {
+                      // Department groups: a header row where a Department starts
+                      // and a total row where it ends (rows come Department by
+                      // Department from the server, pages included).
+                      const deptOf = (x: any) => x?.department || 'No department';
+                      const dept = deptOf(u);
+                      const all = monthlyReport.users as any[];
+                      const starts = ui === 0 || deptOf(all[ui - 1]) !== dept;
+                      const ends = ui === all.length - 1 || deptOf(all[ui + 1]) !== dept;
+                      const inDept = Number(monthlyReport.dept_counts?.[dept] || 0);
+                      const onPage = ends ? all.filter((x) => deptOf(x) === dept) : [];
+                      const sum = (k: string) => onPage.reduce((n, x) => n + Number(x[k] || 0), 0);
+                      const span = Number(monthlyReport.days_in_month || 0) + 5;
+                      return (
+                      <React.Fragment key={u.user_id}>
+                      {starts && (
+                        <tr className="bg-orange-50">
+                          <td colSpan={span} className="px-4 py-2 border-l-4 border-orange-500 text-xs">
+                            <span className="sticky left-4 font-bold text-orange-700 text-[13px]">{dept}</span>
+                            <span className="ml-3 text-slate-600">{inDept || all.filter((x) => deptOf(x) === dept).length} {inDept === 1 ? 'person' : 'people'}</span>
+                          </td>
+                        </tr>
+                      )}
+                      <tr className="hover:bg-slate-50/80 transition-colors">
+                        <td className="px-4 py-3 whitespace-nowrap font-semibold text-slate-900 text-xs sticky left-0 bg-white">{u.user_name}{(u.employee_code || u.designation) && <span className="block text-[10px] font-normal text-slate-400">{[u.employee_code, u.designation].filter(Boolean).join(' · ')}</span>}</td>
                         {u.days.map((d: any) => {
                           // A Global Calendar date (Admin Panel -> Holidays) is never
                           // shown as Absent, whether or not this person checked in.
@@ -5104,7 +5225,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                         <td className="px-2 py-3 text-center text-xs font-semibold text-teal-600">{u.leave_days ?? 0}</td>
                         <td className="px-2 py-3 text-center text-xs font-semibold text-rose-600">{u.absent_days}</td>
                       </tr>
-                    ))}
+                      {ends && (
+                        <tr className="bg-slate-50 font-bold text-xs">
+                          <td className="px-4 py-2 sticky left-0 bg-slate-50 whitespace-nowrap text-slate-700">
+                            {inDept && onPage.length < inDept ? `${dept} — this page (${onPage.length} of ${inDept})` : `${dept} total`}
+                          </td>
+                          <td colSpan={Number(monthlyReport.days_in_month || 0)} />
+                          <td className="px-2 py-2 text-center text-emerald-700">{sum('present_days')}</td>
+                          <td className="px-2 py-2 text-center text-amber-600">{sum('holiday_days')}</td>
+                          <td className="px-2 py-2 text-center text-teal-600">{sum('leave_days')}</td>
+                          <td className="px-2 py-2 text-center text-rose-600">{sum('absent_days')}</td>
+                        </tr>
+                      )}
+                      </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
                 <PagerBar page={monthGridPage} pageSize={monthGridPageSize} total={monthlyReportTotal(monthlyReport)} onPage={(p) => fetchMonthlyReport(p)} onPageSize={(n) => { setMonthGridPageSize(n); fetchMonthlyReport(1, n); }} />
@@ -5131,152 +5266,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                 </div>
               </div>
             )
-          ) : loadingDailyReport ? (
-            <p className="text-xs text-slate-400 text-center py-12">Loading report...</p>
-          ) : !dailyReport ? (
-            <div className="text-center text-xs text-slate-400 py-12 flex flex-col items-center gap-2">
-              <Calendar className="w-6 h-6 text-slate-300" />
-              Pick a date and click Apply.
-            </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-              {dailyReport.day_type && (
-                <div
-                  className={`lg:col-span-2 mx-4 mt-4 px-4 py-2.5 rounded-xl text-xs font-semibold ${
-                    dailyReport.day_type === 'weekend' ? 'bg-sky-50 text-sky-700 border border-sky-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
-                  }`}
-                >
-                  {dailyReport.day_type === 'weekend' ? 'Weekend' : 'Holiday'} — {dailyReport.holiday_title}. Nobody is counted Absent on this date.
-                </div>
-              )}
-              <div className="overflow-x-auto">
-                <h4 className="px-4 pt-4 pb-2 text-xs font-bold text-emerald-700">Present ({dailyReport.present.length})</h4>
-                {dailyReport.present.length === 0 ? (
-                  <p className="text-xs text-slate-400 text-center py-8">No one checked in this day.</p>
-                ) : (
-                  <table className="min-w-full divide-y divide-slate-200">
-                    <thead className="bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wider">
-                      <tr>
-                        <th className="px-3 py-2.5 text-left">User</th>
-                        <th className="px-3 py-2.5 text-left">Check In</th>
-                        <th className="px-3 py-2.5 text-left">Check Out</th>
-                        <th className="px-3 py-2.5 text-left">Remarks</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-sm">
-                      {dailyReport.present.map((r: any) => (
-                        <tr key={r.user_id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="px-3 py-2.5 text-xs">
-                            <div className="font-semibold text-slate-900 whitespace-nowrap">{r.user_name}</div>
-                            <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
-                              {/* "Which way" the attendance was given — GPS (Remote Attendance), ZKT (office device) or Team. */}
-                              {r.source === 'office' ? (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">
-                                  ZKT
-                                </span>
-                              ) : r.source === 'site' ? (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-orange-50 text-orange-700">
-                                  Team
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
-                                  GPS
-                                </span>
-                              )}
-                              {r.source !== 'office' && r.source !== 'site' && r.project_name && <span className="truncate max-w-[150px]" title={r.project_name}>{r.project_name}</span>}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 whitespace-nowrap text-xs">
-                            {r.check_in_at ? (
-                              <span className="inline-flex items-center gap-1 text-emerald-700">
-                                <LogIn className="w-3 h-3" /> {new Date(r.check_in_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                              </span>
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 whitespace-nowrap text-xs">
-                            {r.check_out_at ? (
-                              <span className="inline-flex items-center gap-1 text-blue-700">
-                                <LogOut className="w-3 h-3" /> {new Date(r.check_out_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                              </span>
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-slate-600 text-xs max-w-[220px]">
-                            {r.check_in_remarks || r.check_out_remarks ? (
-                              <div className="space-y-0.5">
-                                {r.check_in_remarks && <p className="truncate" title={r.check_in_remarks}><span className="text-slate-400">In:</span> {r.check_in_remarks}</p>}
-                                {r.check_out_remarks && <p className="truncate" title={r.check_out_remarks}><span className="text-slate-400">Out:</span> {r.check_out_remarks}</p>}
-                              </div>
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-              <div className="overflow-x-auto">
-                <h4 className={`px-4 pt-4 pb-2 text-xs font-bold ${dailyReport.day_type ? 'text-amber-600' : 'text-rose-600'}`}>
-                  {dailyReport.day_type ? `Not Checked In (${dailyReport.on_holiday.length})` : `Absent (${dailyReport.absent.length})`}
-                </h4>
-                {dailyReport.day_type ? (
-                  dailyReport.on_holiday.length === 0 ? (
-                    <p className="text-xs text-slate-400 text-center py-8">Everyone checked in this day.</p>
-                  ) : (
-                    <table className="w-full text-xs">
-                    <thead className="bg-slate-50 text-left text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                      <tr><th className="px-3 py-2.5">Name</th><th className="px-3 py-2.5">Department / Branch</th><th className="px-3 py-2.5">Phone</th><th className="px-3 py-2.5">Status</th></tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {dailyReport.on_holiday.map((u: any) => (
-                        <tr key={u.user_id}>
-                          <td className="px-3 py-2.5">
-                            <div className="font-medium whitespace-nowrap">{u.user_name}</div>
-                            <div className="text-[10px] text-slate-500">{[u.employee_code, u.designation].filter(Boolean).join(' · ') || '—'}</div>
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <div>{u.department || '—'}</div>
-                            {u.branch && <div className="text-[10px] text-slate-500">{u.branch}</div>}
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap">{u.phone || '—'}</td>
-                          <td className="px-3 py-2.5 whitespace-nowrap">{u.leave_type ? <span className="text-sky-700 font-semibold">On leave · {u.leave_type}</span> : <span className="text-rose-600">No check-in</span>}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  )
-                ) : dailyReport.absent.length === 0 ? (
-                  <p className="text-xs text-slate-400 text-center py-8">Everyone checked in this day.</p>
-                ) : (
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-50 text-left text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                      <tr><th className="px-3 py-2.5">Name</th><th className="px-3 py-2.5">Department / Branch</th><th className="px-3 py-2.5">Phone</th><th className="px-3 py-2.5">Status</th></tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {dailyReport.absent.map((u: any) => (
-                        <tr key={u.user_id}>
-                          <td className="px-3 py-2.5">
-                            <div className="font-medium whitespace-nowrap">{u.user_name}</div>
-                            <div className="text-[10px] text-slate-500">{[u.employee_code, u.designation].filter(Boolean).join(' · ') || '—'}</div>
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <div>{u.department || '—'}</div>
-                            {u.branch && <div className="text-[10px] text-slate-500">{u.branch}</div>}
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap">{u.phone || '—'}</td>
-                          <td className="px-3 py-2.5 whitespace-nowrap">{u.leave_type ? <span className="text-sky-700 font-semibold">On leave · {u.leave_type}</span> : <span className="text-rose-600">No check-in</span>}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </div>
+            <AttendanceDateWise token={token} applyFilters={(params) => {
+              reportFilterParams(params);
+              if (reportEmployeeFilter) params.set('user_id', reportEmployeeFilter);
+              if (reportStatusFilter) params.set('status', reportStatusFilter);
+            }} filterLabels={activeReportFilters} canEmail={canEmailReports} />
           )}
         </div>
       )}
@@ -7531,6 +7526,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
             onDone={() => fetchAllData()}
           />
 
+          <div className="flex flex-col-reverse sm:flex-row items-start sm:items-center justify-between gap-2 px-5 py-2 border-b border-slate-100">
+            <span className="text-[11.5px] text-slate-500">
+              {filteredUsers.length.toLocaleString()} {filteredUsers.length === 1 ? 'user' : 'users'}
+              {userGrouping.grouped && userDeptGroups.size > 0 ? ` in ${userDeptGroups.size} ${userDeptGroups.size === 1 ? 'department' : 'departments'}` : ''}
+            </span>
+            <GroupByBar
+              mode={userGrouping.mode}
+              onMode={userGrouping.setMode}
+              allFolded={allUserDeptsFolded}
+              onFoldAll={() => userGrouping.foldAll([...userDeptGroups.keys()])}
+              onUnfoldAll={userGrouping.unfoldAll}
+            />
+          </div>
+
           {selectedUserIds.size > 0 && (
             <UserBulkBar
               token={token}
@@ -7585,9 +7594,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {pagedUsers.map((u) => (
+                  {pagedUsers.map((u, i) => {
+                    const dk = (u.department || '').trim();
+                    const head = userGrouping.grouped && (i === 0 || (pagedUsers[i - 1].department || '').trim() !== dk);
+                    const folded = userGrouping.grouped && userGrouping.folded.has(dk);
+                    return (
+                    <React.Fragment key={u.id}>
+                    {head && (
+                      <DeptHeaderRow
+                        colSpan={canSeeLoginLocation ? 7 : 6}
+                        department={dk}
+                        stats={userDeptStats(dk)}
+                        folded={folded}
+                        onToggle={() => userGrouping.toggle(dk)}
+                        lead={deptSelectBox(dk)}
+                      />
+                    )}
+                    {!folded && (
                     <tr
-                      key={u.id}
                       onClick={() => openManageUser(u.id)}
                       className={`transition-colors cursor-pointer ${selectedUserIds.has(u.id) ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'}`}
                     >
@@ -7664,15 +7688,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    )}
+                    </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
 
               {/* Phone: one card per user instead of a wide table. */}
               <div className="md:hidden divide-y divide-slate-100">
-                {pagedUsers.map((u) => (
+                {pagedUsers.map((u, i) => {
+                  const dk = (u.department || '').trim();
+                  const head = userGrouping.grouped && (i === 0 || (pagedUsers[i - 1].department || '').trim() !== dk);
+                  const folded = userGrouping.grouped && userGrouping.folded.has(dk);
+                  return (
+                  <React.Fragment key={u.id}>
+                  {head && (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={!folded}
+                      onClick={() => userGrouping.toggle(dk)}
+                      className={`sticky top-14 z-[1] flex items-center gap-2 px-3 py-2 border-l-4 ${folded ? 'bg-orange-50/90 border-orange-300' : 'bg-orange-50 border-orange-500'}`}
+                    >
+                      <span onClick={(e) => e.stopPropagation()}>{deptSelectBox(dk)}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-bold text-orange-700 text-[13px] truncate">{folded ? '▸' : '▾'} {dk || NO_DEPARTMENT}</span>
+                        <span className="block text-[11px] text-slate-600">{userDeptStats(dk)}</span>
+                      </span>
+                    </div>
+                  )}
+                  {!folded && (
                   <div
-                    key={u.id}
                     role="button"
                     tabIndex={0}
                     onClick={() => openManageUser(u.id)}
@@ -7720,7 +7767,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                       )}
                     </div>
                   </div>
-                ))}
+                  )}
+                  </React.Fragment>
+                  );
+                })}
               </div>
               <PagerBar page={userPage} pageSize={userPageSize} total={filteredUsers.length} onPage={setUserPage} onPageSize={(n) => { setUserPageSize(n); setUserPage(1); }} />
             </>
@@ -7935,6 +7985,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                                 <span key={t.id}>
                                   <b>{t.name}</b> · {t.supervisor_name || '—'} · {t.everyone_else ? `${t.members} + everyone else` : t.members}
                                   {t.skip_head && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 text-[10.5px] font-semibold">skips Head</span>}
+                                  {t.supervisor_skip_head && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10.5px] font-semibold" title="The Supervisor's own requests skip the Head too">Supervisor skips Head</span>}
                                 </span>
                               ))}
                             </span>

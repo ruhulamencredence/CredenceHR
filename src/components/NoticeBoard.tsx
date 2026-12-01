@@ -10,7 +10,7 @@ import { ActiveNotice } from '../types';
 import { apiUrl } from '../lib/api';
 import { ModulePath } from './ModulePath';
 import { LoadingBlock } from './LoadingBlock';
-import { NoticeCover, NoticeBadges, PRIORITY_TILE, noticeText, noticeWhen, readMinutes } from './notice/NoticeParts';
+import { NoticeCover, NoticeBadges, PRIORITY_TILE, noticeText, noticeWhen, readMinutes, linkThumb, PlayBadge } from './notice/NoticeParts';
 import { NoticeDetail } from './notice/NoticeDetail';
 
 interface NoticeBoardProps {
@@ -139,11 +139,20 @@ const FeatureCard: React.FC<CardProps> = ({ n, token, text, onOpen, onAck, ackin
 const Row: React.FC<CardProps> = ({ n, text, onOpen }) => {
   const tile = PRIORITY_TILE[n.priority || 'important'];
   const done = n.require_ack ? !!n.acknowledged_at : !!n.opened_at;
+  const thumb = linkThumb(n.link_previews);
   return (
     <button type="button" onClick={() => onOpen()} className="w-full flex items-start gap-3 text-left rounded-[20px] bg-white/85 border border-white p-3 mb-2 shadow-[0_10px_22px_-18px_rgba(76,29,149,0.5)]">
-      <span className={`w-[42px] h-[42px] rounded-[14px] shrink-0 flex items-center justify-center text-white bg-gradient-to-br ${tile.cls}`}>
-        <tile.Icon className="w-5 h-5" />
-      </span>
+      {/* A link's thumbnail (YouTube / web page) in place of the icon when there is one. */}
+      {thumb ? (
+        <span className="relative w-[84px] h-[52px] rounded-[12px] shrink-0 overflow-hidden bg-slate-100">
+          <img src={thumb.image!} alt="" loading="lazy" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+          {thumb.kind === 'youtube' && <PlayBadge small />}
+        </span>
+      ) : (
+        <span className={`w-[42px] h-[42px] rounded-[14px] shrink-0 flex items-center justify-center text-white bg-gradient-to-br ${tile.cls}`}>
+          <tile.Icon className="w-5 h-5" />
+        </span>
+      )}
       <span className="flex-1 min-w-0">
         <span className="block text-sm font-bold text-slate-900 truncate">{n.title}</span>
         <span className="block text-[12.5px] text-slate-500 truncate mt-0.5">{text}</span>
