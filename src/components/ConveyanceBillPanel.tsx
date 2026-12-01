@@ -604,7 +604,7 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
 
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-clip">
         <div className="p-6 border-b border-slate-200 flex flex-col gap-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
@@ -841,9 +841,12 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
             </div>
 
             {/* Desktop — full table. */}
-            <div className="hidden md:block overflow-x-auto">
+            {/* overflow "clip", not "auto"/"hidden": those would make this box the
+                scroller and the header could no longer stay at the top while the
+                page scrolls (64 px = the app's top bar). */}
+            <div className="hidden md:block overflow-x-clip">
               <table className="min-w-full divide-y divide-slate-200">
-                <thead className="bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wider">
+                <thead className="sticky top-16 z-10 bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wider shadow-[0_1px_0_rgb(226,232,240)]">
                   <tr>
                     <th className="px-4 py-2.5 text-left">Type</th>
                     <th className="px-4 py-2.5 text-left">Reference</th>
