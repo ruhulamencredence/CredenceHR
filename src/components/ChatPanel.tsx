@@ -1960,7 +1960,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 className="block w-full text-left mb-1.5 pl-2 pr-1 py-1 border-l-[3px] border-[rgba(var(--g-accent-rgb,127,0,255),0.55)] rounded-md bg-black/[0.04] text-xs text-slate-500"
                               >
                                 <div className="font-semibold text-[rgb(var(--g-accent-rgb,127,0,255))]">{msg.reply_to_sender_name}</div>
-                                <div className="truncate">{msg.reply_to_content}</div>
+                                {/* Up to 3 lines, wrapped (it used to be cut to one line). */}
+                                <div className="line-clamp-3 whitespace-pre-wrap break-words">{msg.reply_to_content}</div>
                               </button>
                             )}
                             {msg.message_type === 'image' && msg.has_attachment && (
@@ -2037,7 +2038,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             )}
             {replyTo && !editing && (
               <div className="px-4 py-2 bg-slate-100 border-t border-slate-200 flex items-center justify-between gap-2 min-w-0">
-                <div className="text-xs text-slate-600 truncate min-w-0 flex-1">
+                <div className="text-xs text-slate-600 line-clamp-2 break-words min-w-0 flex-1">
                   Replying to <span className="font-semibold">{replyTo.sender_id === user.id ? 'yourself' : replyTo.sender_name}</span>:{' '}
                   {replyTo.content || (replyTo.message_type === 'image' ? '📷 Photo' : replyTo.message_type === 'audio' ? '🎤 Voice message' : `📎 ${replyTo.attachment_filename || 'File'}`)}
                 </div>
