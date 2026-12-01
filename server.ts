@@ -894,8 +894,9 @@ async function resolveDepartmentSupervisor(employeeUserId: number): Promise<numb
 // The Head of Department step (DepartmentTeams.ts): after the Supervisor,
 // always, when the employee's Department has a Head — skipped when the Head
 // is the requester, is already the Supervisor step, or can't act any more.
-// keepTeamRule: a request already waiting on the Head keeps that step when its
-// team is later set to skip the Head (the switch is for new requests only).
+// keepTeamRule: ignore the team's "skip the Head" switch (no caller needs it
+// now — a request already waiting on the Head moves on when its team is later
+// set to skip the Head, reconcileOneApproval).
 async function resolveHeadApprover(employeeUserId: number, supervisorId: number | null, keepTeamRule = false): Promise<number | null> {
   const head = await resolveDepartmentHead(queryDB, employeeUserId);
   if (!head || head === supervisorId) return null;
@@ -1354,14 +1355,22 @@ async function reconcileOneApproval(r: any): Promise<number> {
 
   // Waiting on the Head of Department: the Department's CURRENT Head; with
   // none any more it moves on to the Template's Layer, or to "no approver".
+  // A team set to "Skip the Head of Department" (or whose Supervisor skips
+  // the Head, for the Supervisor's own requests) after the request was made:
+  // it moves on too — the request no longer waits on the Head.
   if (onHeadStep(r)) {
     const stored = Number(r.head_step_user_id);
     const storedGone = (await inactiveUserIds([stored])).has(stored);
-    const desired = await resolveHeadApprover(requester, r.supervisor_step_user_id ? Number(r.supervisor_step_user_id) : null, true);
+    const desired = await resolveHeadApprover(requester, r.supervisor_step_user_id ? Number(r.supervisor_step_user_id) : null);
     if (desired === stored && !storedGone) return changed;
     const who = await whoName();
     const oldName = await nameOf(stored);
-    const why = storedGone ? `${oldName} is no longer active` : `${oldName} is no longer the Head of ${who}'s Department`;
+    const skipped = !storedGone && !desired && (await teamSkipsHead(queryDB, requester));
+    const why = storedGone
+      ? `${oldName} is no longer active`
+      : skipped
+        ? `${who}'s team is now set to skip the Head of Department`
+        : `${oldName} is no longer the Head of ${who}'s Department`;
     if (desired && desired !== stored) {
       const done: any = await queryDB("UPDATE approval_requests SET head_step_user_id = ? WHERE id = ? AND status = 'pending' AND current_step = ? AND head_step_user_id = ?", [
         desired,
