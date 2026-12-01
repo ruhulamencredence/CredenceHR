@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৮০টি টেবিল, ৩০৬৪টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৮০টি টেবিল, ৩০৫৬টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -180,11 +180,6 @@ Unique: `uniq_chat_room_member`(room_id,user_id)
 | `user_id` | int(11) | না | PK  | FK → `users.id` |
 | `room_id` | int(11) | না | PK  | FK → `chat_rooms.id` |
 | `muted_until` | datetime | হ্যাঁ |  | |
-| `archived` | tinyint(1) | না | default 0 | |
-| `pinned_at` | datetime | হ্যাঁ |  | |
-| `marked_unread` | tinyint(1) | না | default 0 | |
-| `favorite` | tinyint(1) | না | default 0 | |
-| `hidden_after_id` | int(11) | হ্যাঁ |  | |
 
 ### `chat_rooms`
 
@@ -1044,13 +1039,13 @@ Unique: `uq_onb_doc`(application_id,doc_type)
 | `check_in_remarks` | text | হ্যাঁ |  | |
 | `check_out_remarks` | text | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `check_in_accuracy_m` | int(11) | হ্যাঁ |  | |
+| `check_out_accuracy_m` | int(11) | হ্যাঁ |  | |
 | `check_out_first_at` | timestamp | হ্যাঁ |  | |
 | `check_out_update_count` | int(11) | না | default 0 | |
 | `check_out_project_id` | int(11) | হ্যাঁ |  | |
 | `check_in_place` | varchar(255) | হ্যাঁ |  | |
 | `check_out_place` | varchar(255) | হ্যাঁ |  | |
-| `check_in_accuracy_m` | int(11) | হ্যাঁ |  | |
-| `check_out_accuracy_m` | int(11) | হ্যাঁ |  | |
 
 Unique: `unique_user_project_date`(user_id,project_id,attendance_date)
 
@@ -1091,6 +1086,8 @@ Unique: `unique_user_project_date`(user_id,project_id,attendance_date)
 | `reviewed_at` | timestamp | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+| `in_accuracy_m` | int(11) | হ্যাঁ |  | |
+| `out_accuracy_m` | int(11) | হ্যাঁ |  | |
 | `offsite_in` | tinyint(1) | না | default 0 | |
 | `offsite_out` | tinyint(1) | না | default 0 | |
 | `in_lat` | decimal(10,7) | হ্যাঁ |  | |
@@ -1104,8 +1101,6 @@ Unique: `unique_user_project_date`(user_id,project_id,attendance_date)
 | `prev_recorded` | tinyint(1) | না | default 0 | |
 | `prev_check_in_at` | datetime | হ্যাঁ |  | |
 | `prev_check_out_at` | datetime | হ্যাঁ |  | |
-| `in_accuracy_m` | int(11) | হ্যাঁ |  | |
-| `out_accuracy_m` | int(11) | হ্যাঁ |  | |
 
 ### `attendance_mock_attempts`
 
@@ -2159,6 +2154,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_roster` | tinyint(1) | না | default 0 | |
 | `can_view_my_ot` | tinyint(1) | না | default 0 | |
 | `can_approve_team_ot` | tinyint(1) | না | default 0 | |
+| `can_view_team_checkinout` | tinyint(1) | না | default 0 | |
 | `can_take_break` | tinyint(1) | না | default 0 | |
 | `can_give_feedback` | tinyint(1) | না | default 0 | |
 | `can_use_fingerprint` | tinyint(1) | না | default 0 | |
@@ -2173,7 +2169,6 @@ Unique: `uniq_session_key`(session_key)
 | `attendance_projects_by_branch` | tinyint(1) | না | default 0 | |
 | `can_request_items` | tinyint(1) | না | default 0 | |
 | `non_employee_reason` | varchar(255) | হ্যাঁ |  | |
-| `can_view_team_checkinout` | tinyint(1) | না | default 0 | |
 
 Unique: `email`(email), `username`(username)
 
@@ -2501,9 +2496,9 @@ Unique: `unique_user_budget_job_no`(created_by,budget_id,job_no)
 | `received_time` | time | হ্যাঁ |  | |
 | `received_supplier` | varchar(255) | হ্যাঁ |  | |
 | `truck_no` | varchar(40) | হ্যাঁ |  | |
+| `vehicle_type` | varchar(10) | হ্যাঁ |  | |
 | `po_status` | varchar(40) | হ্যাঁ |  | |
 | `received_by_text` | varchar(255) | হ্যাঁ |  | |
-| `vehicle_type` | varchar(10) | হ্যাঁ |  | |
 
 ### `mpr_fulfil_log`
 
@@ -3118,8 +3113,6 @@ Unique: `uniq_team_member`(employee_id)
 | `everyone_else` | tinyint(1) | না | default 0 | |
 | `is_active` | tinyint(1) | না | default 1 | |
 | `created_at` | datetime | হ্যাঁ | default current_timestamp() | |
-| `skip_head` | tinyint(1) | না | default 0 | |
-| `supervisor_skip_head` | tinyint(1) | না | default 0 | |
 
 ### `departments`
 
@@ -3966,7 +3959,6 @@ Unique: `uniq_signature_document`(document_id)
 | `ip` | varchar(64) | হ্যাঁ |  | |
 | `user_agent` | varchar(255) | হ্যাঁ |  | |
 | `decline_reason` | varchar(500) | হ্যাঁ |  | |
-| `on_line` | tinyint(1) | না | default 0 | |
 
 Unique: `uniq_doc_step`(document_id,step_order)
 

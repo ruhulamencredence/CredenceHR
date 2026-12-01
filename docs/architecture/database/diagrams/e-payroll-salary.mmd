@@ -85,6 +85,15 @@ erDiagram
     varchar mimetype
     int size_bytes
   }
+  payroll_run_drafts {
+    int id PK
+    int company_id
+    varchar month_year
+    enum status
+    mediumtext rows_json
+    int employee_count
+    timestamp submitted_at
+  }
   payrolls {
     int id PK
     int employee_id FK
