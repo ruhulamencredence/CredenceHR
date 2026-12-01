@@ -552,6 +552,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Team-এ "Skip the Head" পরে চালু করলে Head-এর কাছে অপেক্ষায় থাকা আবেদনের কী হয়?</td>
+<td>Head-এর ধাপ বাদ দিয়ে নিজে থেকে Approval Template-এর পরের Layer-এ যায়; সেই approver আর আবেদনকারী Alert পান। সুইচ বদলাতে Departments মডিউল + <code>edit_add</code> লাগে, Template-এর Layer কখনো বাদ যায় না (<code>server.ts</code> reconcileOneApproval)।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>গাড়ির booking কে বাতিল করতে পারে?</td>
 <td>start-এর আগে শুধু সংশ্লিষ্টরা — rider, (approved হলে) শেষ approver, (গাড়ি দেওয়া হলে) driver ও যিনি দিয়েছেন, আর Vehicle Management; অন্য কেউ চাইলে server 403 দেয়। বাতিল হলে গাড়ি সঙ্গে সঙ্গে ছাড়া পায়; কেউ start না করলে পরিকল্পিত শেষ সময়ের পর ride নিজে বন্ধ হয়।</td>
 <td>✅</td>
