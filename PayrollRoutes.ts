@@ -63,7 +63,7 @@ interface PayrollRouteDeps {
   // Payroll's permission layers (server.ts PAYROLL_LAYER_KEYS) — used for
   // the salary month setting, which needs "salary_month" ticked.
   requireModuleLayer: (moduleKey: "payroll", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "loans_manage" | "bonus_manage" | "payroll_calculate") => any;
-  hasModuleLayer: (user: any, moduleKey: "payroll" | "attendance_reports", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "late_list" | "dept_summary" | "custom_report" | "hrd_review" | "read" | "payroll_calculate" | "bonus_manage") => Promise<boolean>;
+  hasModuleLayer: (user: any, moduleKey: "payroll" | "attendance_reports", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "late_list" | "dept_summary" | "custom_report" | "hrd_review" | "read" | "payroll_calculate" | "bonus_manage" | "salary_amounts") => Promise<boolean>;
   // The Monthly Attendance Report's per-person month (AttendanceRoutes.ts) —
   // the Department Summary adds it up so both always agree.
   computeMonthlyReport: (user: any, query: any) => Promise<any>;
@@ -3998,13 +3998,15 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   // step 3). Bonus & Incentive applies a bonus this way.
   const payrollEditGate = async (req: any, res: any, next: any) => {
     try {
-      const [prepare, calc, bonusLayer] = await Promise.all([
+      const [prepare, calc, bonusLayer, amounts] = await Promise.all([
         hasModuleLayer(req.user, "payroll", "read"),
         hasModuleLayer(req.user, "payroll", "payroll_calculate"),
-        hasModuleLayer(req.user, "payroll", "bonus_manage")
+        hasModuleLayer(req.user, "payroll", "bonus_manage"),
+        hasModuleLayer(req.user, "payroll", "salary_amounts")
       ]);
       if (!prepare && !calc && !bonusLayer) return res.status(403).json({ error: "You don't have access to change payroll runs." });
-      req.payrollEdit = { days: prepare, money: prepare || calc, bonus: bonusLayer || calc };
+      // HR without "See salary amounts" changes days only.
+      req.payrollEdit = { days: prepare, money: (prepare && amounts) || calc, bonus: (bonusLayer || calc) && amounts };
       next();
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -4121,6 +4123,14 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       );
       await savePayLines(queryDB, Number(existing.id), Number(existing.employee_id), String(existing.month_year), pay.lines);
       await queryDB("UPDATE payrolls SET loan_deduction = ? WHERE id = ?", [loanDeduction, Number(existing.id)]);
+      // HR's day change from Approval (Edit days): who, what and why, in the month's history.
+      const why = typeof req.body?.change_reason === "string" ? req.body.change_reason.trim().slice(0, 500) : "";
+      if (daysChanged) {
+        const [bt] = ((await queryDB("SELECT id FROM payroll_batches WHERE month_year = ? LIMIT 1", [existing.month_year]).catch(() => [])) || []) as any[];
+        const [emp] = ((await queryDB("SELECT name FROM all_employees WHERE id = ?", [existing.employee_id]).catch(() => [])) || []) as any[];
+        const what = `${emp?.name || "Employee"}: P/A/L/LWP ${existing.present_days}/${existing.absent_days}/${existing.leave_days}/${existing.lwp_days} → ${present}/${absent}/${leave}/${lwp}${why ? ` — ${why}` : ""}`;
+        if (bt) await queryDB("INSERT INTO payroll_batch_events (batch_id, action, user_id, note) VALUES (?, 'days_changed', ?, ?)", [bt.id, req.user.id, what.slice(0, 1000)]).catch(() => {});
+      }
       res.json({ success: true, net_salary: netSalary });
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Failed to update payroll." });

@@ -9,7 +9,7 @@
 // stamp (each print is numbered on the server: POST .../printed) so an old
 // copy can be told apart, and the four signature boxes.
 
-import { maskMoney } from './payrollAmounts';
+import { AMOUNT_MASK } from './payrollAmounts';
 import jsPDF from './jspdf';
 import autoTable from 'jspdf-autotable';
 import { apiUrl } from './api';
@@ -45,7 +45,9 @@ interface Row {
   status: string;
 }
 
-const n0 = maskMoney((v: number) => Math.round(Number(v) || 0).toLocaleString('en-US'));
+// Masked only where the server masked it: HR without "See salary amounts"
+// prints the MD's copy with the real amounts (the server sends them for it).
+const n0 = (v: number) => ((v as any) === AMOUNT_MASK ? AMOUNT_MASK : Math.round(Number(v) || 0).toLocaleString('en-US'));
 const monthText = (m: string) => {
   const [y, mo] = m.split('-').map(Number);
   return new Date(y, (mo || 1) - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -64,7 +66,9 @@ async function getJson(token: string, path: string, body?: any) {
 
 export async function printPayrollReview(token: string, month: string, forWho: PrintFor, names: { prepared?: string | null; hrd?: string | null }) {
   // The rows first: if this account can't see the sheet nothing is counted as printed.
-  const sheet = await getJson(token, `/api/payroll/approval/${month}/salary-sheet`);
+  // ?print=md: HR without "See salary amounts" gets the amounts for the MD's
+  // paper copy only (server checks the month is with the MD).
+  const sheet = await getJson(token, `/api/payroll/approval/${month}/salary-sheet${forWho === 'md' ? '?print=md' : ''}`);
   const rows: Row[] = (sheet.rows || []).filter((r: Row) => r.status !== 'held');
   if (!rows.length) throw new Error('Nothing to print for this month.');
   const { version } = await getJson(token, `/api/payroll/approval/${month}/printed`, { for: forWho });

@@ -32,7 +32,7 @@ import { registerApprovalRoutes } from "./ApprovalRoutes";
 import { registerLeaveRoutes } from "./LeaveRoutes";
 import { registerApkDownload } from "./AndroidApkRoute";
 import { registerPayrollRoutes, ensurePayrollSchema, arrearForLateLeave, closedPayMonthFor, closedPayMonthMessage } from "./PayrollRoutes";
-import { registerPayrollApprovalRoutes, ensurePayrollApprovalSchema } from "./PayrollApprovalRoutes";
+import { registerPayrollApprovalRoutes, ensurePayrollApprovalSchema, batchFor as payrollBatchFor } from "./PayrollApprovalRoutes";
 import { registerPayrollItemsRoutes, ensurePayrollItemsSchema } from "./PayrollItemsRoutes";
 import { registerPayrollRunDraftRoutes } from "./PayrollRunDrafts";
 import { registerAssetManagementRoutes, ensureAssetManagementSchema, logAssetRequisitionEvent } from "./AssetManagementRoutes";
@@ -3655,7 +3655,23 @@ async function startServer() {
   };
   // "See salary amounts": without it every Payroll answer is masked and no
   // change is allowed (payrollAmountMask.ts) — before every Payroll route.
-  app.use("/api/payroll", payrollAmountGuard({ authenticateToken, canSeeAmounts: (u) => hasModuleLayer(u, "payroll", "salary_amounts") }));
+  app.use(
+    "/api/payroll",
+    payrollAmountGuard({
+      authenticateToken,
+      canSeeAmounts: (u) => hasModuleLayer(u, "payroll", "salary_amounts"),
+      // HR printing the MD's copy: the salary sheet with its amounts, only
+      // while the month is with the MD, only to HR ("Payroll"), only for the
+      // print (?print=md) — HR's screens never show amounts.
+      unmaskRead: async (req: any) => {
+        const m = /^\/api\/payroll\/approval\/(\d{4}-\d{2})\/salary-sheet$/.exec(String(req.originalUrl || "").split("?")[0]);
+        if (!m || String(req.query?.print || "") !== "md") return false;
+        if (!(await hasModuleLayer(req.user, "payroll", "read").catch(() => false))) return false;
+        const b = await payrollBatchFor(queryDB, m[1]);
+        return b?.status === "md_review";
+      }
+    })
+  );
   registerPayrollApprovalRoutes(app, {
     authenticateToken,
     requireAdmin,
