@@ -1200,3 +1200,49 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
     </div>
   );
 };
+
+// Bill Disbursement with its tabs: Disbursement, and Claim Report for an
+// account with the "Claim Report" layer (the API answers 403 to anyone else,
+// which hides the tab).
+const ClaimReportPanel = React.lazy(() => import('./ClaimReportPanel').then((m) => ({ default: m.ClaimReportPanel })));
+export const BillDisbursementPage: React.FC<DisbursementPanelProps> = (props) => {
+  const [tab, setTab] = useState<'disburse' | 'report'>('disburse');
+  const [canReport, setCanReport] = useState(false);
+  useEffect(() => {
+    fetch(apiUrl('/api/claim-report/options'), { headers: { Authorization: `Bearer ${props.token}` } })
+      .then((r) => setCanReport(r.ok))
+      .catch(() => setCanReport(false));
+  }, [props.token]);
+  if (!canReport) return <DisbursementPanel {...props} />;
+  return (
+    <div className="space-y-3">
+      <div className="inline-flex gap-1 bg-white border border-slate-200 rounded-xl p-1" role="tablist" aria-label="Bill Disbursement">
+        {(
+          [
+            ['disburse', 'Disbursement'],
+            ['report', 'Claim Report']
+          ] as const
+        ).map(([k, l]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            onClick={() => setTab(k)}
+            className={`px-4 py-1.5 text-xs font-semibold rounded-lg ${tab === k ? 'bg-violet-600 text-white' : 'text-slate-500 hover:text-violet-700'}`}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+      {tab === 'disburse' ? (
+        <DisbursementPanel {...props} />
+      ) : (
+        <React.Suspense fallback={<div className="p-6 text-sm text-slate-400">Loading…</div>}>
+          <ClaimReportPanel token={props.token} />
+        </React.Suspense>
+      )}
+    </div>
+  );
+};
+
