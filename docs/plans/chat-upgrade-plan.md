@@ -74,7 +74,7 @@ No message export / retention policy for compliance.
       Test: `docs/test-logs/2026-12-02/scripts/chat-video-camera-progress.cjs`.
       Not covered: no video thumbnail/duration on the card, no compression, no resume of a cut upload.
 - [x] 1.3 (2026-12-02, not live) per-chat drafts: `src/lib/chatDrafts.ts`, "Draft:" on the chat list, kept across switch/reload/restart, kept through an edit. Device-local (not synced between phone and computer). Test `chat-drafts.cjs`. (Desktop Enter-sends was done by another session.)
-- [ ] 1.4 Search across all chats (messages / files / links).
+- [x] 1.4 (2026-12-02, not live) Search across all chats (messages / files / links): `GET /api/chat/search`, chips under the list's search box, tap = open + jump. Test `chat-global-search.cjs`. Plain LIKE (no full-text index): fine for current volume; a FULLTEXT index is the next step if chats grow to millions of rows.
 
 ### Phase 2 — modern feel
 - [ ] 2.1 Emoji picker (+ "more" reactions), link preview.

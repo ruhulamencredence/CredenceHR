@@ -27,3 +27,9 @@ Result: ALL PASS (and `chat-reliable-send.cjs` still ALL PASS).
 `scripts/chat-drafts.cjs`: text typed in one chat does not follow into another; the list shows "Draft: …"; kept after a reload; sending or emptying clears it; editing a sent message and cancelling brings the draft back; stored per account id.
 
 Result: ALL PASS (1.1 and 1.2 tests re-run, still ALL PASS).
+
+## Chat 1.4 — search across all chats
+
+`scripts/chat-global-search.cjs`: API — messages/files/links each find their own, Bangla works, only chats the account is in, "Delete for me" / unsent / system notes left out, one letter finds nothing, `%`/`_` not wildcards, another account sees only its own chat, no sign-in = 401. UI — hits under the chat list with the chat's name and the match marked, Files / Links chips, tapping a hit opens the chat with the message in view, "Nothing found.".
+
+Result: ALL PASS (1.1–1.3 tests re-run, still ALL PASS).

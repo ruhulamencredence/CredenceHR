@@ -1805,6 +1805,54 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     }
   });
 
+  // GET /api/chat/search?q=&kind=messages|files|links — search across every
+  // chat this account is in (the list's search box). Only chats the account is a
+  // member of; what it deleted for itself, unsent and expired messages are left
+  // out, exactly as in the chat itself. Each result carries its chat's name.
+  app.get("/api/chat/search", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const q = String(req.query.q || "").trim().slice(0, 100);
+      if (q.length < 2) return res.json([]);
+      const kind = ["messages", "files", "links"].includes(String(req.query.kind)) ? String(req.query.kind) : "messages";
+      const like = `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+      const match =
+        kind === "files"
+          ? "(cm.attachment_path IS NOT NULL OR cm.attachment_data IS NOT NULL) AND (cm.attachment_filename LIKE ? OR cm.content LIKE ?)"
+          : kind === "links"
+          ? "cm.content REGEXP 'https?://' AND cm.content LIKE ?"
+          : "(cm.content LIKE ? OR cm.attachment_filename LIKE ?)";
+      const mParams = kind === "links" ? [like] : [like, like];
+      const rows = await loadMessages(
+        queryDB,
+        `cm.room_id IN (SELECT room_id FROM chat_room_members WHERE user_id = ?)
+         AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND cm.message_type <> 'system'
+         AND ${match}
+         AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
+        [req.user.id, ...mParams, req.user.id],
+        "ORDER BY cm.id DESC LIMIT 40",
+        req.user.id
+      );
+      if (!rows.length) return res.json([]);
+      const ids = [...new Set(rows.map((r: any) => Number(r.room_id)))];
+      const rooms: any[] =
+        (await queryDB(
+          `SELECT r.id, r.type, r.title,
+                  (SELECT u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = r.id AND m.user_id <> ? ORDER BY m.id LIMIT 1) AS other_name
+             FROM chat_rooms r WHERE r.id IN (${ids.map(() => "?").join(",")})`,
+          [req.user.id, ...ids]
+        )) || [];
+      const byId = new Map(rooms.map((r) => [Number(r.id), r]));
+      res.json(
+        rows.map((r: any) => {
+          const room = byId.get(Number(r.room_id));
+          return { ...r, room_type: room?.type || "group", room_name: room?.type === "direct" ? room?.other_name || "Chat" : room?.title || "Group" };
+        })
+      );
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // ---- Group invite link ---------------------------------------------------
   // A group admin makes (or resets / turns off) a link; anyone who has Chat
   // and the link can see the group's name and size and join it.

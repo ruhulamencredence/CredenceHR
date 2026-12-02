@@ -425,6 +425,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [msgSearchOpen, setMsgSearchOpen] = useState(false);
   const [msgSearch, setMsgSearch] = useState('');
   const [msgResults, setMsgResults] = useState<ChatMessage[] | null>(null);
+  // Search across every chat (the list's search box): messages, files or links.
+  type GlobalHit = ChatMessage & { room_name: string; room_type: string };
+  const [globalKind, setGlobalKind] = useState<'messages' | 'files' | 'links'>('messages');
+  const [globalHits, setGlobalHits] = useState<GlobalHit[] | null>(null);
+  const globalRunRef = useRef(0);
+  useEffect(() => {
+    const q = roomSearch.trim();
+    const run = ++globalRunRef.current;
+    if (q.length < 2) {
+      setGlobalHits(null);
+      return;
+    }
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(apiUrl(`/api/chat/search?q=${encodeURIComponent(q)}&kind=${globalKind}`), { headers: { Authorization: `Bearer ${token}` } });
+        if (run !== globalRunRef.current) return;
+        setGlobalHits(res.ok ? await res.json() : []);
+      } catch {
+        if (run === globalRunRef.current) setGlobalHits([]);
+      }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [roomSearch, globalKind, token]);
   // A group call on in the open chat (GroupCallRoutes.ts gcall:room).
   const [groupCall, setGroupCall] = useState<{ callId: string; kind: 'audio' | 'video'; count: number } | null>(null);
   useEffect(() => {
@@ -1434,7 +1457,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             </button>
           )}
           {filteredRooms.length === 0 && showArchived && <div className="p-8 text-center text-sm text-slate-400">No archived chats.</div>}
-          {filteredRooms.length === 0 && !showArchived && (
+          {filteredRooms.length === 0 && !showArchived && roomSearch.trim().length < 2 && (
             <div className="p-8 text-center text-sm text-slate-400">
               {roomDepts.length > 0 || roomPlaces.length > 0
                 ? `No chat with anyone in ${roomDepts.length ? 'these departments' : roomPlaces.map((k) => PLACE_NAME[k]).join(' / ')} yet — tap + to start one.`
@@ -1599,6 +1622,63 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </button>
             );
           })}
+
+          {roomSearch.trim().length >= 2 && (
+            <div className="border-t border-slate-100" data-testid="chat-global-search">
+              <div className="px-4 pt-3 pb-1 flex items-center gap-1.5">
+                {(['messages', 'files', 'links'] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setGlobalKind(k)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold border ${globalKind === k ? 'bg-[rgb(var(--g-accent-rgb,127,0,255))] text-white border-transparent' : 'bg-white text-slate-600 border-slate-200'}`}
+                  >
+                    {k === 'messages' ? 'Messages' : k === 'files' ? 'Files' : 'Links'}
+                  </button>
+                ))}
+              </div>
+              {globalHits === null && <div className="px-4 py-3 text-xs text-slate-400">Searching…</div>}
+              {globalHits !== null && globalHits.length === 0 && <div className="px-4 py-3 text-xs text-slate-400">{filteredRooms.length ? `No ${globalKind === 'messages' ? 'messages' : globalKind} found.` : 'Nothing found.'}</div>}
+              {globalHits?.map((h) => {
+                const q = roomSearch.trim();
+                const cand = (globalKind === 'files' ? [h.attachment_filename, h.content] : [h.content, h.attachment_filename]).filter(Boolean) as string[];
+                const text = cand.find((c) => c.toLowerCase().includes(q.toLowerCase())) || cand[0] || '';
+                const at = text.toLowerCase().indexOf(q.toLowerCase());
+                const from = at > 30 ? at - 30 : 0;
+                const before = text.slice(from, Math.max(at, 0));
+                const hit = at >= 0 ? text.slice(at, at + q.length) : '';
+                const after = text.slice(at >= 0 ? at + q.length : 0, (at >= 0 ? at + q.length : 0) + 70);
+                return (
+                  <button
+                    key={h.id}
+                    type="button"
+                    data-testid="chat-global-hit"
+                    onClick={async () => {
+                      setRoomSearch('');
+                      if (activeRoomIdRef.current !== h.room_id) {
+                        await openRoom(h.room_id);
+                        setTimeout(() => void jumpToMessageRef.current(h.id), 400);
+                      } else void jumpToMessage(h.id);
+                    }}
+                    className="w-full text-left px-4 py-2 border-b border-slate-100 hover:bg-slate-50"
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm font-semibold text-slate-800 truncate">{h.room_name}</span>
+                      <span className="text-[11px] text-slate-400 shrink-0">{formatDate(h.created_at)}</span>
+                    </div>
+                    <div className="text-xs text-slate-500 truncate">
+                      <span className="text-slate-400">{h.sender_id === user.id ? 'You' : h.sender_name.split(' ')[0]}: </span>
+                      {globalKind === 'files' && <Paperclip className="inline w-3 h-3 mr-1 -mt-0.5" />}
+                      {from > 0 && '…'}
+                      {before}
+                      <mark className="bg-amber-200/80 text-slate-900 rounded px-0.5">{hit}</mark>
+                      {after}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {rowMenu && (
