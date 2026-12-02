@@ -95,3 +95,44 @@ No message export / retention policy for compliance.
 ## To verify on the way
 image compression · links clickable · draft keeping ·
 TURN configured on the live server.
+
+
+# Round 2 (analysis 2026-12-02, after Round 1 was built)
+
+Same rules as Round 1: permission-gated from day one, liquid-glass popups, docs in step, nothing goes to
+`deployed-live` until asked. Found by reading the code (not by running it) — "not found" means a search turned
+nothing up.
+
+## R2-A. Risk and reliability (do these first)
+- [ ] A1 Uploads are held whole in server RAM (`express.raw`, up to 50 MB each in `ChatRoutes.ts`): 20-30 people sending
+      video at once costs ~1-1.5 GB. Stream to disk instead (also fixes memory for every other attachment). No resume.
+- [ ] A2 Photos are sent at full size (no client-side resize/compress found); video has no thumbnail / duration / compression.
+- [ ] A3 A picked file, poll or location is lost if the app closes before it is sent (only text survives in the outbox).
+- [ ] A4 No message-length cap and no per-user send rate limit found (only translate has one) — spam / a bug can flood a chat.
+- [ ] A5 Search is a plain `LIKE`; a FULLTEXT index is the next step when chats reach millions of rows.
+- [ ] A6 `ChatPanel.tsx` is one 3,400-line file; split it in the gaps between the other work (no behaviour change).
+
+## R2-B. Daily use still behind WhatsApp / Telegram
+- [ ] B1 "N unread messages" divider + jump to the first unread.
+- [ ] B2 Select several messages at once (forward / delete / star).
+- [ ] B3 Photo albums (several photos = one bubble).
+- [ ] B4 `@everyone` / `@all` in a group.
+- [ ] B5 Push for reactions; notification actions (reply / mark read), grouping per chat, per-chat tone.
+- [ ] B6 Voice-note transcription; thread replies; stickers / GIF (outside service — low priority for a company).
+
+## R2-C. HR / company specific (where we can beat WhatsApp)
+- [ ] C1 Report a message to HR (its own explicit-only permission, an Admin queue, audit log). Decisions needed first: who sees
+      reports, how long they are kept. (No block feature either — at work the report path matters more.)
+- [ ] C2 Announcements: send to all staff / a department / a project, count "read", optional "I acknowledge". Decision needed:
+      is acknowledge mandatory for some notices?
+- [ ] C3 Group join approval + invite link expiry (a leaked link lets anyone in today).
+- [ ] C4 Department / project groups kept in step when someone is transferred; what happens to chats when a person leaves.
+- [ ] C5 AI summary of unread / yesterday's decisions (switch-gated; privacy decision first).
+
+## R2-D. Built but still unproven
+Real phone for voice, camera, location, calls, push · real Gemini for translate · real internet for link preview · a real
+LiveKit server (ports, TLS, load) · poll anonymous / end time · live location · last-seen exceptions · Chat Data: second
+approver, employee self-export, audit copy of edits.
+
+Order agreed: A1 + A2 + A4 first, then B1 / B4 / B2 / B3, then C1 / C2 (after the two decisions), A6 along the way, a real-phone pass
+before any of it goes live.
