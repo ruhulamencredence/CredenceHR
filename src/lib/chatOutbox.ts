@@ -25,7 +25,7 @@ export interface OutboxItem {
   clientId: string;
   localId: number; // negative: never collides with a real message id
   roomId: number;
-  kind: 'text' | 'file';
+  kind: 'text' | 'file' | 'rich';
   content?: string;
   replyToId?: number | null;
   replyPreview?: { content: string | null; sender: string | null };
@@ -37,6 +37,8 @@ export interface OutboxItem {
   error?: string;
   retryable: boolean;
   createdAt: string;
+  // A poll / location / contact card: what to send, and the line shown while it waits.
+  rich?: { messageType: 'poll' | 'location' | 'contact'; body: Record<string, unknown>; label: string };
   // A file going up: 0-100, and how to stop it (not saved).
   progress?: number;
   abort?: () => void;
@@ -131,11 +133,15 @@ function uploadFile(it: OutboxItem, url: string): Promise<ChatMessage> {
 async function viaRest(it: OutboxItem): Promise<ChatMessage> {
   let res: Response;
   try {
-    if (it.kind === 'text') {
+    if (it.kind === 'text' || it.kind === 'rich') {
       res = await fetch(apiUrl(`/api/chat/rooms/${it.roomId}/messages`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ content: it.content, messageType: 'text', replyToId: it.replyToId || null, clientId: it.clientId })
+        body: JSON.stringify(
+          it.kind === 'rich'
+            ? { ...it.rich!.body, messageType: it.rich!.messageType, replyToId: it.replyToId || null, clientId: it.clientId }
+            : { content: it.content, messageType: 'text', replyToId: it.replyToId || null, clientId: it.clientId }
+        )
       });
     } else {
       const qs = new URLSearchParams({ messageType: it.messageType || 'file', filename: it.filename || 'file', mimetype: it.mimetype || 'application/octet-stream', clientId: it.clientId });
@@ -206,6 +212,16 @@ export function sendText(roomId: number, content: string, replyTo?: ChatMessage 
   void transmit(it);
 }
 
+// A poll, a location or a contact card (each has its own switch, checked by the server).
+export function sendRich(roomId: number, rich: NonNullable<OutboxItem['rich']>, replyTo?: ChatMessage | null) {
+  const it: OutboxItem = {
+    clientId: newId(), localId: -(++counter), roomId, kind: 'rich', rich, content: rich.label, replyToId: replyTo?.id || null,
+    state: 'sending', retryable: true, createdAt: new Date().toISOString()
+  };
+  items = [...items, it];
+  void transmit(it);
+}
+
 export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null }) {
   const { caption, ...rest } = f;
   const it: OutboxItem = {
@@ -259,7 +275,7 @@ export const useOutbox = (): OutboxItem[] => useSyncExternalStore(subscribe, () 
 export function outboxAsMessage(it: OutboxItem): ChatMessage & { _pending: 'sending' | 'failed'; _error?: string; _retryable: boolean } {
   return {
     id: it.localId, room_id: it.roomId, sender_id: meId, sender_name: meName,
-    message_type: it.kind === 'text' ? 'text' : it.messageType === 'audio' ? 'file' : 'file',
+    message_type: it.kind === 'file' ? 'file' : 'text',
     content: it.content ?? null, attachment_filename: it.filename ?? null, attachment_mimetype: it.mimetype ?? null,
     has_attachment: false, reply_to_id: it.replyToId ?? null,
     reply_to_content: it.replyPreview?.content ?? null, reply_to_sender_name: it.replyPreview?.sender ?? null,

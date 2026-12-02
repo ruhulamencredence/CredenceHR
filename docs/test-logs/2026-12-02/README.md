@@ -49,3 +49,16 @@ Result: ALL PASS (1.1–1.3 tests re-run, still ALL PASS).
 2. Recording: quick tap keeps recording (Discard/Send bar, live level bars); hold >= 1 s and release sends; slide left = "Release to cancel" and nothing is sent; hold < 1 s dropped with a hint; slide up = "Release to lock", stays recording, then Send.
 
 Result: ALL PASS. Found on the way: `voice-message.webm` (audio/webm) was caught by the 1.2 video gate -> fixed, covered in `chat-video-camera-progress.cjs`.
+
+## Chat 2.3 — poll, location, contact card
+
+`scripts/chat-rich-messages.cjs` (API + two browsers; OSM tiles stubbed):
+
+1. Switches: 403 without each of the three; Module Access turns each on; a new account has none
+2. Poll: question/option rules (none, one, duplicates, eleven -> 400), one poll for a retried id, B without a switch can vote, single vs multiple answer, a changed vote moves, outsider 404, bad option 400, voters listed, only the maker (or admin) closes, closed takes no votes, message list carries the poll with B's own pick
+3. Location: bad coordinates 400, stored rounded with a readable label
+4. Contact: unknown person 404; name/designation/phone come from the employee record even when the request forges them
+5. Forward: poll, location, contact -> 400
+6. UI: an account without the switches goes straight to the file picker; the 📎 menu lists the four entries; a poll made in one browser is voted in another and the count changes live in the first; View votes; Close poll shows "Poll closed" live and B has no close button; location popup shows the browser's position and a card with an Open map link and tile map; contact picked by typing a name shows name, designation, phone
+
+Result: ALL PASS.

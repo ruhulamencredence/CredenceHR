@@ -743,6 +743,27 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_link_preview column: " + err.message);
   }
   try {
+    // Chat -> poll (ChatRoutes.ts POST /api/chat/rooms/:id/messages (messageType poll)): sending one needs this switch — OFF until
+    // given in Module Access. Seeing / answering one needs nothing.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_send_chat_poll TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_send_chat_poll column: " + err.message);
+  }
+  try {
+    // Chat -> location (ChatRoutes.ts POST /api/chat/rooms/:id/messages (messageType location)): sending one needs this switch — OFF until
+    // given in Module Access. Seeing / answering one needs nothing.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_send_chat_location TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_send_chat_location column: " + err.message);
+  }
+  try {
+    // Chat -> contact (ChatRoutes.ts POST /api/chat/rooms/:id/messages (messageType contact)): sending one needs this switch — OFF until
+    // given in Module Access. Seeing / answering one needs nothing.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_send_chat_contact TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_send_chat_contact column: " + err.message);
+  }
+  try {
     // Chat audio/video calls (CallRoutes.ts) — a Self Service switch, OFF
     // until a Superadmin turns it on per account in Module Access.
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_calls TINYINT(1) NOT NULL DEFAULT 0`);

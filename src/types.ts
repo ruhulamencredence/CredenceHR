@@ -954,6 +954,12 @@ export interface User {
   can_send_chat_video?: boolean;
   // Chat: link preview cards under messages with a link (off until given).
   can_use_link_preview?: boolean;
+  // Chat: may send a contact (Module Access -> Chat; off until given).
+  can_send_chat_contact?: boolean;
+  // Chat: may send a location (Module Access -> Chat; off until given).
+  can_send_chat_location?: boolean;
+  // Chat: may send a poll (Module Access -> Chat; off until given).
+  can_send_chat_poll?: boolean;
   // Chat (ChatPanel.tsx) — Module Access switch, on unless turned off.
   can_use_chat?: boolean;
   can_use_mail?: boolean;
@@ -2389,7 +2395,7 @@ export interface ChatRoom {
   my_role: 'admin' | 'member';
   last_message_id: number | null;
   last_message_content: string | null;
-  last_message_type: 'text' | 'image' | 'file' | 'audio' | 'video' | 'system' | null;
+  last_message_type: 'text' | 'image' | 'file' | 'audio' | 'video' | 'poll' | 'location' | 'contact' | 'system' | null;
   last_message_sender_id: number | null;
   last_message_at: string | null;
   unread_count: number;
@@ -2441,7 +2447,7 @@ export interface ChatMessage {
   sender_id: number;
   sender_name: string;
   // 'system': a centred note ("Rahim added Karim") — no menu, no unread.
-  message_type: 'text' | 'image' | 'file' | 'audio' | 'video' | 'system';
+  message_type: 'text' | 'image' | 'file' | 'audio' | 'video' | 'poll' | 'location' | 'contact' | 'system';
   content: string | null;
   attachment_filename: string | null;
   attachment_mimetype: string | null;
@@ -2464,12 +2470,22 @@ export interface ChatMessage {
   starred?: boolean;
   // The sending device's own id for it (chatOutbox.ts) — matches a waiting bubble to the stored message.
   client_id?: string | null;
+  // A location / contact card's details (JSON text); content holds its readable label.
+  payload?: string | null;
+  // A poll's state for the viewer (message_type 'poll').
+  poll?: ChatPoll;
   // Only on a message still waiting to go (chatOutbox.ts outboxAsMessage).
   _pending?: 'sending' | 'failed';
   _error?: string;
   _retryable?: boolean;
   // 0-100 while a file is going up (chatOutbox.ts).
   _progress?: number;
+}
+export interface ChatPoll {
+  multi: boolean;
+  closed: boolean;
+  voters: number;
+  options: { id: number; text: string; votes: number; mine: boolean }[];
 }
 export interface ChatReaction {
   emoji: string;

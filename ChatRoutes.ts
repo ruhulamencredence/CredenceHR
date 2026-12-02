@@ -89,6 +89,12 @@ export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], messag
     const bodyText =
       message.message_type === "image"
         ? "📷 Photo"
+        : message.message_type === "poll"
+        ? `📊 Poll: ${message.content || ""}`
+        : message.message_type === "location"
+        ? "📍 Location"
+        : message.message_type === "contact"
+        ? `👤 ${message.content || "Contact"}`
         : message.message_type === "video"
         ? "🎥 Video"
         : message.message_type === "audio"
@@ -190,7 +196,7 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
     // as every other enum widening in server.ts's ensureSchemaMigrations.
     try {
       // 'system': "X changed the group name", "Y added Z" … (centred notes).
-      await dbPool.query(`ALTER TABLE chat_messages MODIFY COLUMN message_type ENUM('text','image','file','audio','video','system') NOT NULL DEFAULT 'text'`);
+      await dbPool.query(`ALTER TABLE chat_messages MODIFY COLUMN message_type ENUM('text','image','file','audio','video','poll','location','contact','system') NOT NULL DEFAULT 'text'`);
     } catch (err: any) {
       console.warn("⚠️ Could not add 'audio' to chat_messages.message_type: " + err.message);
     }
@@ -276,6 +282,8 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE chat_room_settings ADD COLUMN hidden_after_id INT NULL", "ER_DUP_FIELDNAME"],
       // The sending device's own id for a message: a retry of the same one
       // (lost connection, ack never arrived) is recognised, never posted twice.
+      // A location / contact card keeps its details here as JSON (content holds the readable label).
+      ["ALTER TABLE chat_messages ADD COLUMN payload MEDIUMTEXT NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_messages ADD COLUMN client_id VARCHAR(40) NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_messages ADD UNIQUE KEY uniq_chat_client (sender_id, client_id)", "ER_DUP_KEYNAME"]
     ] as [string, string][]) {
@@ -285,6 +293,38 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
     }
     // Old attachments still in the database go to the folder, in the background.
     void moveOldChatAttachments(dbPool);
+    // Polls (message_type 'poll'): the question is the message's content.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_polls (
+        message_id INT NOT NULL PRIMARY KEY,
+        multi TINYINT(1) NOT NULL DEFAULT 0,
+        closed_at DATETIME NULL,
+        closed_by INT NULL,
+        FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_poll_options (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        message_id INT NOT NULL,
+        position INT NOT NULL DEFAULT 0,
+        text VARCHAR(200) NOT NULL,
+        KEY idx_poll_options_msg (message_id),
+        FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_poll_votes (
+        option_id INT NOT NULL,
+        user_id INT NOT NULL,
+        message_id INT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (option_id, user_id),
+        KEY idx_poll_votes_msg (message_id, user_id),
+        FOREIGN KEY (option_id) REFERENCES chat_poll_options(id) ON DELETE CASCADE,
+        FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
+      ) DEFAULT CHARSET=utf8mb4
+    `);
     // What a pasted link looked like when last read (LinkPreviewService.ts): kept
     // a week (a link with nothing to show, a day) so a link is opened once, not
     // once per person who sees it.
@@ -436,7 +476,7 @@ export async function insertChatMessage(
   params: {
     roomId: number;
     senderId: number;
-    messageType: "text" | "image" | "file" | "audio" | "video" | "system";
+    messageType: "text" | "image" | "file" | "audio" | "video" | "poll" | "location" | "contact" | "system";
     content: string | null;
     attachmentBuffer?: Buffer | null;
     attachmentMimetype?: string | null;
@@ -447,6 +487,8 @@ export async function insertChatMessage(
     forwarded?: boolean;
     // The sender's own id for this message (see chat_messages.client_id).
     clientId?: string | null;
+    // A location / contact card's details (JSON text).
+    payload?: string | null;
   }
 ): Promise<any> {
   // The same message sent again (the first try's answer was lost): hand back
@@ -469,8 +511,8 @@ export async function insertChatMessage(
   try {
     result = await queryDB(
     `INSERT INTO chat_messages
-      (room_id, sender_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, reply_to_id, is_forwarded, client_id, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${ttl > 0 ? `DATE_ADD(NOW(), INTERVAL ${Math.floor(ttl)} SECOND)` : "NULL"})`,
+      (room_id, sender_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, reply_to_id, is_forwarded, client_id, payload, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${ttl > 0 ? `DATE_ADD(NOW(), INTERVAL ${Math.floor(ttl)} SECOND)` : "NULL"})`,
     [
       params.roomId,
       params.senderId,
@@ -481,7 +523,8 @@ export async function insertChatMessage(
       attachmentPath,
       params.replyToId ?? null,
       params.forwarded ? 1 : 0,
-      clientId
+      clientId,
+      params.payload ?? null
     ]
     );
   } catch (err: any) {
@@ -504,7 +547,7 @@ export async function insertChatMessage(
 const MESSAGE_SELECT = `
   SELECT cm.id, cm.room_id, cm.sender_id, u.name AS sender_name, cm.message_type, cm.content,
          cm.attachment_filename, cm.attachment_mimetype, (cm.attachment_path IS NOT NULL OR cm.attachment_data IS NOT NULL) AS has_attachment,
-         cm.reply_to_id, cm.created_at, cm.unsent_at, cm.edited_at, cm.is_forwarded, cm.expires_at, cm.client_id,
+         cm.reply_to_id, cm.created_at, cm.unsent_at, cm.edited_at, cm.is_forwarded, cm.expires_at, cm.client_id, cm.payload,
          CASE WHEN rt.unsent_at IS NOT NULL THEN 'This message was deleted'
               WHEN rt.content IS NOT NULL AND rt.content <> '' THEN rt.content
               WHEN rt.message_type = 'image' THEN '📷 Photo'
@@ -517,6 +560,33 @@ const MESSAGE_SELECT = `
   JOIN users u ON u.id = cm.sender_id
   LEFT JOIN chat_messages rt ON rt.id = cm.reply_to_id
   LEFT JOIN users rtu ON rtu.id = rt.sender_id`;
+// A poll's state for the viewer: its options with the number of votes, which
+// ones the viewer picked, and how many people voted in all.
+async function pollsFor(queryDB: ChatRouteDeps["queryDB"], ids: number[], viewerId?: number): Promise<Map<number, any>> {
+  const out = new Map<number, any>();
+  if (!ids.length) return out;
+  const ph = ids.map(() => "?").join(",");
+  const head: any[] = (await queryDB(`SELECT message_id, multi, closed_at FROM chat_polls WHERE message_id IN (${ph})`, ids).catch(() => [])) || [];
+  const opts: any[] =
+    (await queryDB(
+      `SELECT o.id, o.message_id, o.text, (SELECT COUNT(*) FROM chat_poll_votes v WHERE v.option_id = o.id) AS votes,
+              ${viewerId ? "(SELECT COUNT(*) FROM chat_poll_votes v WHERE v.option_id = o.id AND v.user_id = ?)" : "0"} AS mine
+         FROM chat_poll_options o WHERE o.message_id IN (${ph}) ORDER BY o.message_id, o.position, o.id`,
+      viewerId ? [viewerId, ...ids] : ids
+    ).catch(() => [])) || [];
+  const voters: any[] = (await queryDB(`SELECT message_id, COUNT(DISTINCT user_id) AS n FROM chat_poll_votes WHERE message_id IN (${ph}) GROUP BY message_id`, ids).catch(() => [])) || [];
+  const nBy = new Map(voters.map((v) => [Number(v.message_id), Number(v.n)]));
+  for (const h of head) {
+    const id = Number(h.message_id);
+    out.set(id, {
+      multi: !!Number(h.multi),
+      closed: !!h.closed_at,
+      voters: nBy.get(id) || 0,
+      options: opts.filter((o) => Number(o.message_id) === id).map((o) => ({ id: Number(o.id), text: o.text, votes: Number(o.votes), mine: !!Number(o.mine) }))
+    });
+  }
+  return out;
+}
 export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: string, params: any[], tail = "", viewerId?: number): Promise<any[]> {
   // A disappearing message is gone once its time is up (the clean-up job
   // then removes it for good).
@@ -542,7 +612,8 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
     list.push({ emoji: r.emoji, user_id: Number(r.user_id), name: r.name });
     byMsg.set(Number(r.message_id), list);
   }
-  return rows.map((r) => ({ ...r, reactions: byMsg.get(Number(r.id)) || [], starred: starred.has(Number(r.id)) }));
+  const polls = await pollsFor(queryDB, rows.filter((r) => r.message_type === "poll" && !r.unsent_at).map((r) => Number(r.id)), viewerId);
+  return rows.map((r) => ({ ...r, reactions: byMsg.get(Number(r.id)) || [], starred: starred.has(Number(r.id)), ...(polls.has(Number(r.id)) ? { poll: polls.get(Number(r.id)) } : {}) }));
 }
 
 // Group settings: may this account change the group's name / photo /
@@ -1051,6 +1122,63 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const { content, messageType, attachment_base64, attachment_mimetype, attachment_filename, replyToId } = raw
         ? { content: typeof q.caption === "string" && q.caption.trim() ? q.caption.slice(0, 4000) : null, messageType: q.messageType, attachment_base64: null, attachment_mimetype: q.mimetype || req.headers["content-type"], attachment_filename: q.filename, replyToId: q.replyToId }
         : req.body || {};
+      // A poll, a location or a contact card: its own switch (Module Access ->
+      // Chat), checked here; seeing and answering one needs nothing.
+      if (["poll", "location", "contact"].includes(messageType)) {
+        if (raw) return res.status(400).json({ error: "Send this as JSON." });
+        const kind: "poll" | "location" | "contact" = messageType;
+        const flag = { poll: "can_send_chat_poll", location: "can_send_chat_location", contact: "can_send_chat_contact" }[kind];
+        const me: any[] = (await queryDB(`SELECT role, ${flag} AS ok FROM users WHERE id = ?`, [req.user.id])) || [];
+        if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) {
+          return res.status(403).json({ error: `Sending a ${kind} is not turned on for your account.`, code: `${kind.toUpperCase()}_NOT_ALLOWED` });
+        }
+        const b = req.body || {};
+        let richContent = "";
+        let richPayload: string | null = null;
+        let pollDef: { options: string[]; multi: boolean } | null = null;
+        if (kind === "poll") {
+          const question = String(b.poll?.question || "").replace(/\s+/g, " ").trim();
+          const seen = new Set<string>();
+          const options = (Array.isArray(b.poll?.options) ? b.poll.options : [])
+            .map((o: any) => String(o ?? "").replace(/\s+/g, " ").trim())
+            .filter((o: string) => o && !seen.has(o.toLowerCase()) && !!seen.add(o.toLowerCase()));
+          if (!question || question.length > 300) return res.status(400).json({ error: "A poll needs a question (up to 300 letters)." });
+          if (options.length < 2 || options.length > 10) return res.status(400).json({ error: "A poll needs 2 to 10 different options." });
+          if (options.some((o: string) => o.length > 100)) return res.status(400).json({ error: "An option can be up to 100 letters." });
+          richContent = question;
+          pollDef = { options, multi: !!b.poll?.multi };
+        } else if (kind === "location") {
+          const lat = Number(b.location?.lat);
+          const lng = Number(b.location?.lng);
+          const acc = b.location?.accuracy == null ? null : Number(b.location.accuracy);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return res.status(400).json({ error: "That is not a valid location." });
+          richContent = "📍 Location";
+          richPayload = JSON.stringify({ lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, accuracy: acc != null && Number.isFinite(acc) && acc >= 0 && acc < 1e6 ? Math.round(acc) : null });
+        } else {
+          const uid = Number(b.contactUserId);
+          const who = ((await queryDB("SELECT id, name, email FROM users WHERE id = ?", [uid]).catch(() => [])) || [])[0];
+          if (!who) return res.status(404).json({ error: "That person was not found." });
+          const emp = ((await queryDB("/*unscoped*/ SELECT designation, department, email, phone, branch FROM all_employees WHERE user_id = ? ORDER BY is_active DESC LIMIT 1", [uid]).catch(() => [])) || [])[0];
+          richContent = `👤 ${who.name}`;
+          richPayload = JSON.stringify({ userId: Number(who.id), name: who.name, designation: emp?.designation || "", department: emp?.department || "", branch: emp?.branch || "", phone: emp?.phone || "", email: emp?.email || who.email || "" });
+        }
+        const message = await insertChatMessage(queryDB, {
+          roomId, senderId: req.user.id, messageType: kind, content: richContent, payload: richPayload,
+          replyToId: b.replyToId ? Number(b.replyToId) : null, clientId: b.clientId
+        });
+        let out = message;
+        if (!message.duplicate && pollDef) {
+          await queryDB("INSERT INTO chat_polls (message_id, multi) VALUES (?, ?)", [message.id, pollDef.multi ? 1 : 0]);
+          for (let i = 0; i < pollDef.options.length; i++) await queryDB("INSERT INTO chat_poll_options (message_id, position, text) VALUES (?, ?, ?)", [message.id, i, pollDef.options[i]]);
+          out = (await loadMessages(queryDB, "cm.id = ?", [message.id], "", req.user.id))[0];
+        }
+        if (!message.duplicate) {
+          io.to(`room:${roomId}`).emit("receive_message", out);
+          void notifyNewMessage(queryDB, out);
+          void deliverToOnline(io, queryDB, out);
+        }
+        return res.json(out);
+      }
       let type = ["text", "image", "file", "audio", "video"].includes(messageType) ? messageType : "text";
       // A video — by its type or by what the file is — needs the Send videos
       // switch (Module Access -> Chat); the file would otherwise take server
@@ -1267,6 +1395,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!(await isMember(queryDB, src.room_id, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
       if (src.unsent_at) return res.status(400).json({ error: "This message was deleted." });
       if (src.message_type === "system") return res.status(400).json({ error: "This note can't be forwarded." });
+      if (["poll", "location", "contact"].includes(src.message_type)) return res.status(400).json({ error: `A ${src.message_type} can't be forwarded.` });
       const toNum = (v: any) => (Array.isArray(v) ? v : []).map(Number).filter((n: number) => Number.isFinite(n) && n > 0);
       const roomIds = new Set<number>(toNum(req.body?.roomIds));
       const people = await withChat(toNum(req.body?.userIds).filter((n: number) => n !== Number(req.user.id)));
@@ -1866,6 +1995,68 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           return { ...r, room_type: room?.type || "group", room_name: room?.type === "direct" ? room?.other_name || "Chat" : room?.title || "Group" };
         })
       );
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ---- Polls --------------------------------------------------------------
+  // Anyone in the chat may vote (no switch); creating one needs "Chat: create
+  // polls". One vote per option per person; a single-answer poll keeps only the
+  // latest pick. Votes can be changed until the poll is closed (by whoever
+  // made it, or a group admin). Who voted what is visible to the chat.
+  const pollMessage = async (id: number, userId: number) => {
+    const m: any = ((await queryDB("SELECT id, room_id, sender_id, unsent_at FROM chat_messages WHERE id = ? AND message_type = 'poll'", [id])) || [])[0];
+    if (!m || m.unsent_at || !(await isMember(queryDB, m.room_id, userId))) return null;
+    return m;
+  };
+  app.get("/api/chat/polls/:id", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const m = await pollMessage(Number(req.params.id), req.user.id);
+      if (!m) return res.status(404).json({ error: "Poll not found." });
+      res.json((await pollsFor(queryDB, [m.id], req.user.id)).get(m.id));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/polls/:id/vote", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const m = await pollMessage(Number(req.params.id), req.user.id);
+      if (!m) return res.status(404).json({ error: "Poll not found." });
+      const head: any = ((await queryDB("SELECT multi, closed_at FROM chat_polls WHERE message_id = ?", [m.id])) || [])[0];
+      if (!head) return res.status(404).json({ error: "Poll not found." });
+      if (head.closed_at) return res.status(400).json({ error: "This poll is closed." });
+      const asked = [...new Set<number>((Array.isArray(req.body?.optionIds) ? req.body.optionIds : []).map(Number).filter((n: number) => Number.isFinite(n)))];
+      if (!Number(head.multi) && asked.length > 1) return res.status(400).json({ error: "Pick one option." });
+      const valid: any[] = asked.length ? (await queryDB(`SELECT id FROM chat_poll_options WHERE message_id = ? AND id IN (${asked.map(() => "?").join(",")})`, [m.id, ...asked])) || [] : [];
+      if (valid.length !== asked.length) return res.status(400).json({ error: "That option is not in this poll." });
+      await queryDB("DELETE FROM chat_poll_votes WHERE message_id = ? AND user_id = ?", [m.id, req.user.id]);
+      for (const o of valid) await queryDB("INSERT INTO chat_poll_votes (option_id, user_id, message_id) VALUES (?, ?, ?)", [o.id, req.user.id, m.id]);
+      io.to(`room:${m.room_id}`).emit("poll_updated", { roomId: m.room_id, messageId: m.id });
+      res.json((await pollsFor(queryDB, [m.id], req.user.id)).get(m.id));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.get("/api/chat/polls/:id/voters", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const m = await pollMessage(Number(req.params.id), req.user.id);
+      if (!m) return res.status(404).json({ error: "Poll not found." });
+      const rows: any[] = (await queryDB("SELECT v.option_id, u.id AS user_id, u.name FROM chat_poll_votes v JOIN users u ON u.id = v.user_id WHERE v.message_id = ? ORDER BY v.created_at", [m.id])) || [];
+      res.json(rows.map((r) => ({ option_id: Number(r.option_id), user_id: Number(r.user_id), name: r.name })));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/polls/:id/close", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const m = await pollMessage(Number(req.params.id), req.user.id);
+      if (!m) return res.status(404).json({ error: "Poll not found." });
+      const rules = await roomRules(queryDB, m.room_id, req.user);
+      if (Number(m.sender_id) !== Number(req.user.id) && !rules?.admin) return res.status(403).json({ error: "Only who made the poll, or a group admin, can close it." });
+      await queryDB("UPDATE chat_polls SET closed_at = NOW(), closed_by = ? WHERE message_id = ? AND closed_at IS NULL", [req.user.id, m.id]);
+      io.to(`room:${m.room_id}`).emit("poll_updated", { roomId: m.room_id, messageId: m.id });
+      res.json((await pollsFor(queryDB, [m.id], req.user.id)).get(m.id));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

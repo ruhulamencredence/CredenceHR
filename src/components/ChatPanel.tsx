@@ -35,7 +35,8 @@ import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { getDraft, setDraft, useDraftsVersion } from '../lib/chatDrafts';
 import { EmojiPicker } from './chat/EmojiPicker';
 import { VoiceNote } from './chat/VoiceNote';
-import { configureOutbox, sendText, sendFile, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
+import { AttachMenu, PollComposer, LocationComposer, ContactComposer, PollBubble, LocationCard, ContactCard, type RichKind } from './chat/ChatRich';
+import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { useKeyboardInset } from '../lib/useKeyboardInset';
 import { confirmDialog } from '../lib/confirmDialog';
@@ -565,6 +566,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useEffect(() => setEmojiOpen(false), [activeRoomId]);
   // Sending videos is a Module Access switch (Chat: send videos); watching needs none.
   const canSendVideo = user.role === 'superadmin' || !!user.can_send_chat_video;
+  // Poll / location / contact card: each its own switch (Module Access -> Chat); the 📎 menu lists only what is allowed.
+  const canPoll = user.role === 'superadmin' || !!user.can_send_chat_poll;
+  const canLocation = user.role === 'superadmin' || !!user.can_send_chat_location;
+  const canContact = user.role === 'superadmin' || !!user.can_send_chat_contact;
+  const anyRich = canPoll || canLocation || canContact;
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [richComposer, setRichComposer] = useState<RichKind | null>(null);
+  useEffect(() => {
+    setAttachMenuOpen(false);
+    setRichComposer(null);
+  }, [activeRoomId]);
   // Link cards under messages (Module Access -> Chat: link previews).
   const canLinkPreview = user.role === 'superadmin' || !!user.can_use_link_preview;
   const attachAccept = canSendVideo ? CHAT_ATTACH_ACCEPT_VIDEO : CHAT_ATTACH_ACCEPT;
@@ -740,6 +752,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const onReactions = ({ roomId, messageId, reactions }: { roomId: number; messageId: number; reactions: ChatReaction[] }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { reactions });
     };
+    const onPollUpdated = async ({ roomId, messageId }: { roomId: number; messageId: number }) => {
+      if (roomId !== activeRoomIdRef.current) return;
+      try {
+        const res = await fetch(apiUrl(`/api/chat/polls/${messageId}`), { headers: { Authorization: `Bearer ${token}` } });
+        if (res.ok) patchMessage(messageId, { poll: await res.json() });
+      } catch {
+        // offline — the next reload shows it
+      }
+    };
     const onUnsent = ({ roomId, messageId }: { roomId: number; messageId: number }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { unsent_at: new Date().toISOString(), content: null, has_attachment: false, attachment_filename: null, reactions: [] });
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: 'This message was deleted', last_message_type: 'text' } : r)));
@@ -754,6 +775,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     socket.on('pins_changed', onPins);
     socket.on('message_reactions', onReactions);
+    socket.on('poll_updated', onPollUpdated);
     socket.on('message_edited', onEdited);
     socket.on('message_unsent', onUnsent);
     socket.on('user_typing', onTyping);
@@ -801,6 +823,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       socket.off('receive_message', onReceive);
       socket.off('pins_changed', onPins);
       socket.off('message_reactions', onReactions);
+      socket.off('poll_updated', onPollUpdated);
       socket.off('message_edited', onEdited);
       socket.off('message_unsent', onUnsent);
       socket.off('user_typing', onTyping);
@@ -814,6 +837,20 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchRooms, fetchMembers, user.id, patchMessage, fetchPins]);
+
+  // "Message" on a contact card: the one-to-one chat with that person.
+  const openDirectWith = async (userId: number) => {
+    try {
+      const res = await fetch(apiUrl('/api/chat/rooms'), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ type: 'direct', memberIds: [userId] }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.id) throw new Error(d.error || 'Could not open that chat');
+      await fetchRooms();
+      await openRoom(d.id);
+    } catch (e: any) {
+      setToast(e.message || 'Could not open that chat');
+      setTimeout(() => setToast(''), 2500);
+    }
+  };
 
   const insertEmoji = (emoji: string) => {
     const at = Math.min(caretRef.current ?? messageInput.length, messageInput.length);
@@ -1617,7 +1654,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             const roomDraft = room.id === activeRoomId ? '' : getDraft(user.id, room.id);
             const previewPrefix = room.last_message_sender_id === user.id && room.last_message_type !== 'system' ? 'You: ' : '';
             const previewText =
-              room.last_message_type === 'image'
+              room.last_message_type === 'poll'
+                ? `📊 ${room.last_message_content || 'Poll'}`
+                : room.last_message_type === 'location'
+                ? '📍 Location'
+                : room.last_message_type === 'contact'
+                ? room.last_message_content || '👤 Contact'
+                : room.last_message_type === 'image'
                 ? '📷 Photo'
                 : room.last_message_type === 'video'
                 ? '🎥 Video'
@@ -2295,6 +2338,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             {msg.message_type === 'image' && msg.has_attachment && (
                               <AttachmentImage token={token} messageId={msg.id} onOpen={() => setPhotoViewer({ images: conversationPhotos(), startId: msg.id })} />
                             )}
+                            {msg.message_type === 'poll' && (
+                              <PollBubble msg={msg} token={token} meId={user.id} canClose={isMe || activeRoom.type !== 'direct' && members.some((m) => m.user_id === user.id && m.role === 'admin')} onChanged={(poll) => patchMessage(msg.id, { poll })} />
+                            )}
+                            {msg.message_type === 'location' && <LocationCard msg={msg} />}
+                            {msg.message_type === 'contact' && <ContactCard msg={msg} token={token} meId={user.id} onMessage={(uid) => void openDirectWith(uid)} />}
                             {msg.message_type === 'video' && msg.has_attachment && <VideoAttachment token={token} messageId={msg.id} filename={msg.attachment_filename} />}
                             {msg.message_type === 'audio' && msg.has_attachment && <VoiceNote token={token} messageId={msg.id} mine={isMe} />}
                             {msg.message_type === 'file' && msg.has_attachment && (
@@ -2327,7 +2375,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 )}
                               </div>
                             )}
-                            {msg.content && <p className="whitespace-pre-wrap break-words">{renderMessageContent(msg.content, members)}</p>}
+                            {msg.content && !['poll', 'location', 'contact'].includes(msg.message_type) && <p className="whitespace-pre-wrap break-words">{renderMessageContent(msg.content, members)}</p>}
                             {canLinkPreview && !msg._pending && msg.message_type === 'text' && firstLink(msg.content) && <LinkPreviewCard token={token} url={firstLink(msg.content)!} />}
                           </>
                         )}
@@ -2480,7 +2528,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       e.target.value = '';
                     }}
                   />
-                  <button type="button" onClick={() => fileInputRef.current?.click()} className="p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0">
+                  {attachMenuOpen && (
+                    <AttachMenu
+                      canPoll={canPoll}
+                      canLocation={canLocation}
+                      canContact={canContact}
+                      onFiles={() => fileInputRef.current?.click()}
+                      onPick={setRichComposer}
+                      onClose={() => setAttachMenuOpen(false)}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    data-attach-toggle
+                    aria-label="Attach"
+                    aria-expanded={anyRich ? attachMenuOpen : undefined}
+                    onClick={() => (anyRich ? setAttachMenuOpen((v) => !v) : fileInputRef.current?.click())}
+                    className="p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0"
+                  >
                     <Paperclip className="w-5 h-5" />
                   </button>
                   {/* Phone: straight to the camera (a photo, or a video where videos are allowed). */}
@@ -2926,6 +2991,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           }}
         />
       )}
+      {richComposer === 'poll' && activeRoomId && <PollComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
+      {richComposer === 'location' && activeRoomId && <LocationComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
+      {richComposer === 'contact' && activeRoomId && <ContactComposer directory={directory} meId={user.id} onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {attachDrafts && attachDrafts.length > 0 && activeRoom && (
         <ChatAttachPreview
           drafts={attachDrafts}

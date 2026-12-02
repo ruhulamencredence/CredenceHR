@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৮২টি টেবিল, ৩০৭৫টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৮৫টি টেবিল, ৩০৯১টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -127,7 +127,7 @@ Unique: `uq_assistant_learned_q`(question)
 | `id` | int(11) | না | PK auto_increment | |
 | `room_id` | int(11) | না |  | FK → `chat_rooms.id` |
 | `sender_id` | int(11) | না |  | FK → `users.id` |
-| `message_type` | enum('text','image','file','audio','video','system') | না | default 'text' | |
+| `message_type` | enum('text','image','file','audio','video','poll','location','contact','system') | না | default 'text' | |
 | `content` | text | হ্যাঁ |  | |
 | `attachment_filename` | varchar(255) | হ্যাঁ |  | |
 | `attachment_mimetype` | varchar(150) | হ্যাঁ |  | |
@@ -141,6 +141,7 @@ Unique: `uq_assistant_learned_q`(question)
 | `is_forwarded` | tinyint(1) | না | default 0 | |
 | `attachment_path` | varchar(500) | হ্যাঁ |  | |
 | `expires_at` | timestamp | হ্যাঁ |  | |
+| `payload` | mediumtext | হ্যাঁ |  | |
 | `client_id` | varchar(40) | হ্যাঁ |  | |
 
 Unique: `uniq_chat_client`(sender_id,client_id)
@@ -154,6 +155,33 @@ Unique: `uniq_chat_client`(sender_id,client_id)
 | `pinned_by` | int(11) | হ্যাঁ |  | |
 | `pinned_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `expires_at` | timestamp | হ্যাঁ |  | |
+
+### `chat_poll_options`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `message_id` | int(11) | না |  | FK → `chat_messages.id` |
+| `position` | int(11) | না | default 0 | |
+| `text` | varchar(200) | না |  | |
+
+### `chat_poll_votes`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `option_id` | int(11) | না | PK  | FK → `chat_poll_options.id` |
+| `user_id` | int(11) | না | PK  | logical → `users` |
+| `message_id` | int(11) | না |  | FK → `chat_messages.id` |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `chat_polls`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `message_id` | int(11) | না | PK  | FK → `chat_messages.id` |
+| `multi` | tinyint(1) | না | default 0 | |
+| `closed_at` | datetime | হ্যাঁ |  | |
+| `closed_by` | int(11) | হ্যাঁ |  | |
 
 ### `chat_push_tokens`
 
@@ -2152,6 +2180,9 @@ Unique: `uniq_session_key`(session_key)
 | `can_use_disappearing` | tinyint(1) | না | default 0 | |
 | `can_send_chat_video` | tinyint(1) | না | default 0 | |
 | `can_use_link_preview` | tinyint(1) | না | default 0 | |
+| `can_send_chat_poll` | tinyint(1) | না | default 0 | |
+| `can_send_chat_location` | tinyint(1) | না | default 0 | |
+| `can_send_chat_contact` | tinyint(1) | না | default 0 | |
 | `can_use_calls` | tinyint(1) | না | default 0 | |
 | `can_use_chat` | tinyint(1) | না | default 1 | |
 | `can_use_ai_assistant` | tinyint(1) | না | default 1 | |
