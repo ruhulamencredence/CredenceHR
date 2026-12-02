@@ -10,6 +10,7 @@
 // (from the server) says whether this account may decide it now, and how.
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { Check, Download, FileText, RotateCcw, Search, X } from 'lucide-react';
 import { apiUrl } from '../lib/api';
@@ -368,7 +369,9 @@ export const TimesheetCorrectionsPanel: React.FC<{ token: string; kind?: 'edit' 
         </div>
       )}
 
-      {open && (
+      {/* On document.body: a parent with a transform / filter would otherwise
+          pin a fixed popup to itself, far down a long page. */}
+      {open && createPortal(
         <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
           <div className="liquid-glass-backdrop absolute inset-0" onClick={() => setOpen(null)} />
           <div className="relative w-full max-w-lg">
@@ -451,7 +454,8 @@ export const TimesheetCorrectionsPanel: React.FC<{ token: string; kind?: 'edit' 
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
