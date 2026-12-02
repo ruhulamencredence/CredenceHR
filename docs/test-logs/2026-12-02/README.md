@@ -90,3 +90,9 @@ Result: ALL PASS.
 ## Chat 3.4 — encryption / retention / export decisions
 
 Document: `docs/plans/chat-data-policy.md` (no feature). Found while writing it and fixed: `chat_scheduled.content` kept the text of a scheduled message after it was sent / cancelled (so Unsend did not really erase it); it is now emptied. `scripts/chat-scheduled.cjs` checks both cases (sent, cancelled).
+
+## Chat 3.1 — screen sharing in calls
+
+`scripts/chat-screen-share.cjs` (Chromium with fake camera, microphone and screen; sockets for the gate): the server drops `screen:true` from an account without the switch and lets it through from one with it, in one-to-one and group calls, while ordinary signals still pass; one-to-one **audio** call: Share screen only for the switch account, banner for sharer and viewer, the viewer gets a video track, Stop clears it, ending the call closes it for both; one-to-one **video** call: same, and the camera picture is still there after the share; **group** call: only the switch account has the button, the other participant gets a screen tile, a third person joining mid-share gets it, Stop removes it for everyone.
+
+Result: ALL PASS (the audio/video and group parts were run in separate runs after fixes to the test's own button names; the gate and one-to-one parts in a full run). Bigger group calls: plan only, `docs/plans/chat-big-group-calls.md`.
