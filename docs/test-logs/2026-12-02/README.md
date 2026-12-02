@@ -96,3 +96,9 @@ Document: `docs/plans/chat-data-policy.md` (no feature). Found while writing it 
 `scripts/chat-screen-share.cjs` (Chromium with fake camera, microphone and screen; sockets for the gate): the server drops `screen:true` from an account without the switch and lets it through from one with it, in one-to-one and group calls, while ordinary signals still pass; one-to-one **audio** call: Share screen only for the switch account, banner for sharer and viewer, the viewer gets a video track, Stop clears it, ending the call closes it for both; one-to-one **video** call: same, and the camera picture is still there after the share; **group** call: only the switch account has the button, the other participant gets a screen tile, a third person joining mid-share gets it, Stop removes it for everyone.
 
 Result: ALL PASS (the audio/video and group parts were run in separate runs after fixes to the test's own button names; the gate and one-to-one parts in a full run). Bigger group calls: plan only, `docs/plans/chat-big-group-calls.md`.
+
+## Chat 3.2d — translate a message
+
+`scripts/chat-translate.cjs` (the dev server is started with `GEMINI_API_KEY=test-key GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:4599` — `/tmp/claude-0/up-gemini.sh` — and the test runs a stand-in for the AI service, so it can read exactly what is sent): 403 without the switch and nothing reached the service; non-member, unsent, deleted-for-me and over-long refused; the request carries only that message's text between `<text>` tags with the instruction not to obey it — no names, no chat id, no other message; direction by script (Bangla -> English, otherwise Bangla) or explicit; a failing service gives an error; nothing stored; a flood gets 429; UI: Translate only in the menu of an account with the switch, the answer shows under the message and Hide removes it.
+
+Result: ALL PASS. Not done from here: a call to the real Gemini.
