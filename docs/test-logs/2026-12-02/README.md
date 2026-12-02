@@ -86,3 +86,7 @@ Result: ALL PASS.
 `scripts/chat-privacy.cjs` (API, real sockets, browser): 403 without the switch and nothing changes; last seen shows only between two switch accounts, not for a no-switch account or a stranger, hiding is both ways and unhiding brings it back; the online list leaves a hidden account out and a hiding account's own list is empty; receipts off: no live "read" to the other side, ticks show delivered but not read, "who read" omits the person, their own read is still stored, and it is reciprocal; an account without the switch is unaffected; UI: header "last seen today at …", Privacy toggles in My chat profile save at once and exist only with the switch.
 
 Result: ALL PASS.
+
+## Chat 3.4 — encryption / retention / export decisions
+
+Document: `docs/plans/chat-data-policy.md` (no feature). Found while writing it and fixed: `chat_scheduled.content` kept the text of a scheduled message after it was sent / cancelled (so Unsend did not really erase it); it is now emptied. `scripts/chat-scheduled.cjs` checks both cases (sent, cancelled).

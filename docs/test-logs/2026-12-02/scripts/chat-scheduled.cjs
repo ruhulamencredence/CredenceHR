@@ -64,6 +64,7 @@ const msgs = (room) => Number(sql(`SELECT COUNT(*) FROM chat_messages WHERE room
   ok((await api(bb.auth.token, '/api/chat/scheduled')).j.length === 0, "someone else's list is empty");
   ok((await api(bb.auth.token, `/api/chat/scheduled/${first.j.id}`, 'DELETE')).s === 404, "someone else cannot cancel it");
   ok((await api(T, `/api/chat/scheduled/${first.j.id}`, 'DELETE')).s === 200 && (await api(T, '/api/chat/scheduled')).j.length === 0, 'the maker cancels it');
+  ok(sql(`SELECT content FROM chat_scheduled WHERE id=${first.j.id}`) === '', '…and the text of a cancelled one is emptied');
   const before = msgs(room);
   let made = 0; for (let i = 0; i < 20; i++) if ((await sched(T, room, { content: 'bulk ' + i, sendAt: iso(3600e3 + i * 1000) })).s === 200) made++;
   ok(made === 20 && (await sched(T, room, { content: 'one too many', sendAt: iso(3600e3) })).s === 400, 'twenty waiting is the limit; the 21st is refused');
@@ -75,6 +76,7 @@ const msgs = (room) => Number(sql(`SELECT COUNT(*) FROM chat_messages WHERE room
   const sn = await api(T, `/api/chat/scheduled/${now1.j.id}/send-now`, 'POST');
   ok(sn.s === 200 && Number(sql(`SELECT COUNT(*) FROM chat_messages WHERE room_id=${room} AND content='send me now' AND sender_id=${a.uid}`)) === 1, 'Send now sends it at once');
   ok((await api(T, '/api/chat/scheduled')).j.length === 0, '…and it leaves the waiting list');
+  ok(sql(`SELECT content FROM chat_scheduled WHERE id=${now1.j.id}`) === '', 'the waiting copy of the text is emptied once sent (the message itself holds it)');
   const due = await sched(T, room, { content: 'the job sends me', sendAt: iso(3600e3) });
   sql(`UPDATE chat_scheduled SET send_at = NOW() - INTERVAL 5 SECOND WHERE id=${due.j.id}`);
   const failing = await sched(T, grp, { content: 'will fail', sendAt: iso(3600e3) });

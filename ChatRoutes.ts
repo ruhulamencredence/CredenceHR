@@ -2259,7 +2259,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         void notifyNewMessage(queryDB, message);
         void deliverToOnline(io, queryDB, message);
       }
-      await queryDB("UPDATE chat_scheduled SET status = 'sent', message_id = ?, error = NULL WHERE id = ?", [message.id, id]);
+      // The text now lives in the message itself (where Unsend can wipe it); the waiting copy is emptied.
+      await queryDB("UPDATE chat_scheduled SET status = 'sent', message_id = ?, error = NULL, content = '' WHERE id = ?", [message.id, id]);
     } catch (err: any) {
       await queryDB("UPDATE chat_scheduled SET status = 'failed', error = ? WHERE id = ?", [String(err?.message || "Could not send").slice(0, 250), id]).catch(() => {});
     }
@@ -2295,7 +2296,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   });
   app.delete("/api/chat/scheduled/:id", authenticateToken, requireChat, async (req: any, res) => {
     try {
-      const r: any = await queryDB("UPDATE chat_scheduled SET status = 'cancelled' WHERE id = ? AND sender_id = ? AND status IN ('pending','failed')", [Number(req.params.id), req.user.id]);
+      const r: any = await queryDB("UPDATE chat_scheduled SET status = 'cancelled', content = '' WHERE id = ? AND sender_id = ? AND status IN ('pending','failed')", [Number(req.params.id), req.user.id]);
       if (!Number(r?.affectedRows)) return res.status(404).json({ error: "That message is not waiting any more." });
       res.json({ success: true });
     } catch (err: any) {
