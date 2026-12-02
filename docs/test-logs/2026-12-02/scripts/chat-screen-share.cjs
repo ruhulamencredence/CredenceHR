@@ -81,7 +81,7 @@ const ask = (s, ev, data) => new Promise((res) => s.emit(ev, data, (r) => res(r)
     const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(String(e)));
     await p.addLocatorHandler(p.getByText('How do you like the app?'), async () => { await p.getByRole('button', { name: 'Later' }).click(); });
     await p.goto(B + '/chat'); await p.waitForTimeout(3000);
-    if (who) { await p.getByText(who).first().click(); await p.waitForTimeout(1500); }
+    if (who) { await p.getByText(who, { exact: true }).first().click(); await p.waitForTimeout(1500); }
     return { ctx, p };
   };
   const callDlg = (p) => p.getByRole('dialog', { name: 'Call' });
