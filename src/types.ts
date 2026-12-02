@@ -2338,7 +2338,7 @@ export interface AdminNavRequest {
   // EntriesRoutes.ts.
   // Every Admin Panel module (claims / conveyance go through ClaimsNavRequest)
   // plus the pages that aren't modules.
-  target: Exclude<AdminModuleKey, 'claims' | 'bill_claim'> | 'dashboard' | 'reports_insights' | 'data_import' | 'bill_claim_policy' | 'permanent_delete_log' | 'companies' | 'devices' | 'active_users' | 'servers';
+  target: Exclude<AdminModuleKey, 'claims' | 'bill_claim'> | 'dashboard' | 'reports_insights' | 'data_import' | 'bill_claim_policy' | 'permanent_delete_log' | 'companies' | 'devices' | 'active_users' | 'chat_data' | 'servers';
   ts: number;
 }
 

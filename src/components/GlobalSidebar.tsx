@@ -101,7 +101,7 @@ interface GlobalSidebarProps {
   // 'bill_claim_policy' is the one exception below: not its own
   // module_permissions entry, shown alongside 'bill_claim' in the HR group
   // and gated on the same 'bill_claim' grant.
-  onGoToAdminModule: (target: Exclude<AdminModuleKey, 'claims' | 'bill_claim'> | 'bill_claim_policy' | 'reports_insights' | 'data_import' | 'dashboard' | 'permanent_delete_log' | 'companies' | 'devices' | 'active_users') => void;
+  onGoToAdminModule: (target: Exclude<AdminModuleKey, 'claims' | 'bill_claim'> | 'bill_claim_policy' | 'reports_insights' | 'data_import' | 'dashboard' | 'permanent_delete_log' | 'companies' | 'devices' | 'active_users' | 'chat_data') => void;
   // Android APK build info modal — previously a header icon, moved in here so
   // the header itself can stay down to just hamburger + profile + logout.
   onOpenApkInfo: () => void;
@@ -701,6 +701,8 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
     adminFlatItems.push({ key: 'devices', label: 'Device Access', icon: Smartphone, onClick: () => onGoToAdminModule('devices'), href: adminHref('devices') });
     // Who is signed in right now, with IP and device (ActiveUsers.tsx).
     adminFlatItems.push({ key: 'active_users', label: 'Active Users', icon: Activity, onClick: () => onGoToAdminModule('active_users'), href: adminHref('active_users') });
+    // Chat retention, legal holds, export and its activity log (ChatDataPanel.tsx) — Superadmin only.
+    adminFlatItems.push({ key: 'chat_data', label: 'Chat Data', icon: ShieldAlert, onClick: () => onGoToAdminModule('chat_data'), href: adminHref('chat_data') });
     // Same "not a grantable module" reasoning as Servers above — this exists
     // specifically so a Superadmin can see an Admin's permanent Job Recycle
     // erases too, so it can never be delegated away via module_permissions.
@@ -818,7 +820,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
       key: 'g_settings',
       label: 'Settings & Administration',
       icon: Server,
-      entries: pick('users', 'projects', 'branches', 'mail_admin', 'user_feedback', 'companies', 'devices', 'active_users', 'data_import', 'permanent_delete_log')
+      entries: pick('users', 'projects', 'branches', 'mail_admin', 'user_feedback', 'companies', 'devices', 'active_users', 'chat_data', 'data_import', 'permanent_delete_log')
     },
     { key: 'g_pepm', label: 'PEPM Management', icon: BarChart3, entries: pick('reports', 'mprs', 'imports', 'recycle', 'editlog') }
   ]);

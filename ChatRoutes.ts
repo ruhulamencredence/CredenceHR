@@ -329,6 +329,40 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
       ) DEFAULT CHARSET=utf8mb4
     `);
+    // Chat data policy (docs/plans/chat-data-policy.md; Admin Panel -> Chat Data, Superadmin only):
+    // how long messages are kept (NULL = for ever, the default), chats frozen by a legal hold, and a
+    // log of every use of these powers. None of it changes anything until a Superadmin sets it.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_policy (
+        id TINYINT NOT NULL PRIMARY KEY,
+        retention_days INT NULL,
+        updated_by INT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    await dbPool.query("INSERT IGNORE INTO chat_policy (id, retention_days) VALUES (1, NULL)");
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_legal_holds (
+        room_id INT NOT NULL PRIMARY KEY,
+        reason VARCHAR(500) NOT NULL,
+        placed_by INT NULL,
+        placed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        released_at DATETIME NULL,
+        released_by INT NULL,
+        FOREIGN KEY (room_id) REFERENCES chat_rooms(id) ON DELETE CASCADE
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_audit (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        actor_id INT NULL,
+        action VARCHAR(40) NOT NULL,
+        room_id INT NULL,
+        detail TEXT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_chat_audit_time (created_at)
+      ) DEFAULT CHARSET=utf8mb4
+    `);
     // Messages written now to be sent later (message_type 'text' when sent).
     // status: pending -> sending -> sent | failed | cancelled.
     await dbPool.query(`
@@ -676,7 +710,51 @@ async function privacyOf(queryDB: ChatRouteDeps["queryDB"], ids: number[]): Prom
   return out;
 }
 
-  // "X has read it" goes to the room — except that someone who turned read
+  // A chat under a legal hold cannot lose messages: no Unsend / Edit for everyone, no group delete, no
+// disappearing sweep, no retention clean-up. ("Delete for me" only hides, so it stays allowed.)
+export async function roomOnHold(queryDB: ChatRouteDeps["queryDB"], roomId: number): Promise<boolean> {
+  const rows: any[] = (await queryDB("SELECT 1 FROM chat_legal_holds WHERE room_id = ? AND released_at IS NULL LIMIT 1", [roomId]).catch(() => [])) || [];
+  return rows.length > 0;
+}
+export const HOLD_MESSAGE = "This chat is under a legal hold — messages in it cannot be deleted or changed for everyone.";
+const HELD_SQL = "SELECT room_id FROM chat_legal_holds WHERE released_at IS NULL";
+
+export async function chatAudit(queryDB: ChatRouteDeps["queryDB"], actorId: number | null, action: string, roomId: number | null, detail: unknown) {
+  await queryDB("INSERT INTO chat_audit (actor_id, action, room_id, detail) VALUES (?, ?, ?, ?)", [actorId, action, roomId, detail == null ? null : JSON.stringify(detail).slice(0, 4000)]).catch(() => {});
+}
+
+// How many messages the retention period would erase now (rooms under a hold excluded).
+export async function retentionPreview(queryDB: ChatRouteDeps["queryDB"], days: number): Promise<{ messages: number; rooms: number; files: number }> {
+  const row: any = ((await queryDB(
+    `SELECT COUNT(*) AS n, COUNT(DISTINCT room_id) AS r, SUM(attachment_path IS NOT NULL) AS f FROM chat_messages
+      WHERE created_at < NOW() - INTERVAL ? DAY AND room_id NOT IN (${HELD_SQL})`, [days])) || [])[0] || {};
+  return { messages: Number(row.n || 0), rooms: Number(row.r || 0), files: Number(row.f || 0) };
+}
+
+// Erases messages (and their files) older than the retention period; returns how many. Does nothing
+// when no period is set. Called by the daily job and by "Run now" (Admin Panel -> Chat Data).
+export async function runChatRetention(queryDB: ChatRouteDeps["queryDB"], actorId: number | null): Promise<{ messages: number; rooms: number }> {
+  const pol: any = ((await queryDB("SELECT retention_days FROM chat_policy WHERE id = 1").catch(() => [])) || [])[0];
+  const days = Number(pol?.retention_days || 0);
+  if (!days) return { messages: 0, rooms: 0 };
+  let total = 0;
+  const rooms = new Set<number>();
+  for (let round = 0; round < 40; round++) {
+    const batch: any[] = (await queryDB(
+      `SELECT id, room_id, attachment_path FROM chat_messages WHERE created_at < NOW() - INTERVAL ? DAY AND room_id NOT IN (${HELD_SQL}) ORDER BY id LIMIT 500`, [days])) || [];
+    if (!batch.length) break;
+    await queryDB(`DELETE FROM chat_messages WHERE id IN (${batch.map(() => "?").join(",")})`, batch.map((b) => Number(b.id)));
+    for (const b of batch) {
+      rooms.add(Number(b.room_id));
+      if (b.attachment_path) await removeChatFileIfUnused(queryDB, b.attachment_path);
+    }
+    total += batch.length;
+  }
+  if (total) await chatAudit(queryDB, actorId, "retention_run", null, { days, messages: total, rooms: rooms.size, by: actorId ? "superadmin" : "daily job" });
+  return { messages: total, rooms: rooms.size };
+}
+
+// "X has read it" goes to the room — except that someone who turned read
 // receipts off neither sends nor gets it (their own read is still recorded,
 // for their unread count).
 async function emitRead(io: SocketIOServer, queryDB: ChatRouteDeps["queryDB"], roomId: number, readerId: number, messageId: number) {
@@ -1369,6 +1447,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!room) return res.status(404).json({ error: "Chat not found." });
       if (room.type === "direct") return res.status(400).json({ error: "A one-to-one chat can't be deleted for everyone." });
       if (!(await isRoomAdmin(queryDB, roomId, req.user))) return res.status(403).json({ error: "Only an admin of this group can delete it." });
+      if (await roomOnHold(queryDB, roomId)) return res.status(409).json({ error: HOLD_MESSAGE, code: "LEGAL_HOLD" });
       const files: any[] = (await queryDB("SELECT DISTINCT attachment_path FROM chat_messages WHERE room_id = ? AND attachment_path IS NOT NULL", [roomId])) || [];
       // Tell everyone in it first (their sockets leave right after).
       io.to(`room:${roomId}`).emit("room_deleted", { roomId });
@@ -1427,6 +1506,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!(await isMember(queryDB, msg.room_id, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
       if (Number(msg.sender_id) !== Number(req.user.id)) return res.status(403).json({ error: "You can only edit your own messages." });
       if (msg.unsent_at) return res.status(400).json({ error: "This message was deleted." });
+      if (await roomOnHold(queryDB, msg.room_id)) return res.status(409).json({ error: HOLD_MESSAGE, code: "LEGAL_HOLD" });
       if (msg.message_type !== "text") return res.status(400).json({ error: "Only text messages can be edited." });
       if (Date.now() - new Date(msg.created_at).getTime() > EDIT_WINDOW_MS) return res.status(400).json({ error: "Too late to edit — a message can be edited within 15 minutes of sending." });
       const content = String(req.body?.content ?? "").trim();
@@ -1591,6 +1671,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!msg) return res.status(404).json({ error: "Message not found." });
       if (!(await isMember(queryDB, msg.room_id, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
       if (msg.unsent_at) return res.json({ success: true });
+      if (await roomOnHold(queryDB, msg.room_id)) return res.status(409).json({ error: HOLD_MESSAGE, code: "LEGAL_HOLD" });
       const own = Number(msg.sender_id) === Number(req.user.id);
       const room = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [msg.room_id])) || [])[0];
       const asAdmin = room && room.type !== "direct" && (await isRoomAdmin(queryDB, msg.room_id, req.user));
@@ -1682,6 +1763,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         const secs = Number(b.disappear_seconds);
         if (secs !== 0 && !DISAPPEAR_LABEL[secs]) return res.status(400).json({ error: "Choose off, 24 hours, 7 days or 90 days." });
         if (!direct && !rules.canEditInfo) return res.status(403).json({ error: "Only group admins can change disappearing messages." });
+        if (secs !== 0 && (await roomOnHold(queryDB, roomId))) return res.status(409).json({ error: HOLD_MESSAGE, code: "LEGAL_HOLD" });
         // Turning them ON needs its own switch (users.can_use_disappearing,
         // Module Access; off by default) — those messages are deleted for
         // good. Turning them off is always allowed.
@@ -2442,7 +2524,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   if (runsBackgroundJobs()) {
     const sweep = async () => {
       try {
-        const gone: any[] = (await queryDB("SELECT id, attachment_path FROM chat_messages WHERE expires_at IS NOT NULL AND expires_at <= NOW() AND deleted_at IS NULL LIMIT 500")) || [];
+        const gone: any[] = (await queryDB(`SELECT id, attachment_path FROM chat_messages WHERE expires_at IS NOT NULL AND expires_at <= NOW() AND deleted_at IS NULL AND room_id NOT IN (${HELD_SQL}) LIMIT 500`)) || [];
         if (!gone.length) return;
         const ids = gone.map((g) => Number(g.id));
         await queryDB(
@@ -2454,6 +2536,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         // tried again next round
       }
     };
+    // The retention period (Admin Panel -> Chat Data): checked every 6 hours; does nothing unless a period is set.
+    setInterval(() => void runChatRetention(queryDB, null).catch(() => {}), 6 * 3600 * 1000).unref?.();
+    setTimeout(() => void runChatRetention(queryDB, null).catch(() => {}), 90 * 1000).unref?.();
     setInterval(() => void sweep(), 5 * 60 * 1000).unref?.();
     setTimeout(() => void sweep(), 30 * 1000).unref?.();
   }

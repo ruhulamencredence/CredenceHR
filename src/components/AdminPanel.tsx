@@ -80,6 +80,7 @@ const EmployeeTrackingPanel = lazyPanel(() => import('./EmployeeTrackingPanel').
 const OfficeAttendanceHub = lazyPanel(() => import('./SiteAttendanceAdmin').then((m) => ({ default: m.OfficeAttendanceHub })));
 const SystemCompanies = lazyPanel(() => import('./SystemCompanies').then((m) => ({ default: m.SystemCompanies })));
 const DeviceAccess = lazyPanel(() => import('./DeviceAccess').then((m) => ({ default: m.DeviceAccess })));
+const ChatDataPanel = lazyPanel(() => import('./ChatDataPanel').then((m) => ({ default: m.ChatDataPanel })));
 const ActiveUsers = lazyPanel(() => import('./ActiveUsers').then((m) => ({ default: m.ActiveUsers })));
 const DeliveryDateConditionsPanel = lazyPanel(() => import('./DeliveryDateConditionsPanel').then((m) => ({ default: m.DeliveryDateConditionsPanel })));
 const HolidayCalendarPanel = lazyPanel(() => import('./HolidayCalendarPanel').then((m) => ({ default: m.HolidayCalendarPanel })));
@@ -552,14 +553,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     tab === 'reports_insights' ? canSeeReportsInsights :
     tab === 'data_import' ? canSeeDataImport :
     tab === 'bill_claim_policy' ? isSuperAdmin || visibleModules.includes('bill_claim') :
-    tab === 'permanent_delete_log' || tab === 'companies' || tab === 'devices' || tab === 'active_users' ? isSuperAdmin :
+    tab === 'permanent_delete_log' || tab === 'companies' || tab === 'devices' || tab === 'active_users' || tab === 'chat_data' ? isSuperAdmin :
     isSuperAdmin || visibleModules.includes(tab as AdminModuleKey);
 
   // Users / Monthly Leave Application: the sticky search bar's height, so
   // the table's column titles stick right under it (lib/useElementHeight.ts).
   const [usersBarRef, usersBarH] = useElementHeight();
   const [leaveBarRef, leaveBarH] = useElementHeight();
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'reports_insights' | 'data_import' | 'projects' | 'branches' | 'mprs' | 'imports' | 'reports' | 'users' | 'employees' | 'departments' | 'designations' | 'attendance' | 'timesheet_corrections' | 'attendance_reports' | 'leave_applications' | 'office_attendance' | 'tracking' | 'recycle' | 'editlog' | 'notices' | 'claims' | 'approvals' | 'bill_claim' | 'bill_claim_policy' | 'disbursement' | 'holidays' | 'asset_management' | 'vehicle_management' | 'permanent_delete_log' | 'companies' | 'devices' | 'active_users' | 'exit_offboarding' | 'performance_management' | 'recruitment' | 'grievance_disciplinary' | 'hr_analytics' | 'management_dashboard' | 'document_vault' | 'hr_operations' | 'task_management' | 'mobile_bill' | 'target_reports' | 'mail_admin' | 'duty_roster' | 'break_time' | 'user_feedback'>(
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'reports_insights' | 'data_import' | 'projects' | 'branches' | 'mprs' | 'imports' | 'reports' | 'users' | 'employees' | 'departments' | 'designations' | 'attendance' | 'timesheet_corrections' | 'attendance_reports' | 'leave_applications' | 'office_attendance' | 'tracking' | 'recycle' | 'editlog' | 'notices' | 'claims' | 'approvals' | 'bill_claim' | 'bill_claim_policy' | 'disbursement' | 'holidays' | 'asset_management' | 'vehicle_management' | 'permanent_delete_log' | 'companies' | 'devices' | 'active_users' | 'chat_data' | 'exit_offboarding' | 'performance_management' | 'recruitment' | 'grievance_disciplinary' | 'hr_analytics' | 'management_dashboard' | 'document_vault' | 'hr_operations' | 'task_management' | 'mobile_bill' | 'target_reports' | 'mail_admin' | 'duty_roster' | 'break_time' | 'user_feedback'>(
     () => {
       // Restores whichever tab this Admin was last looking at — see the
       // "pull down to reload" note in App.tsx: since a reload now has to be
@@ -672,7 +673,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     // 'permanent_delete_log' isn't an AdminModuleKey/module_permissions
     // entry either — Superadmin-only, same reasoning as 'bill_claim_policy'
     // below.
-    if (adminNavRequest.target === 'permanent_delete_log' || adminNavRequest.target === 'companies' || adminNavRequest.target === 'devices' || adminNavRequest.target === 'active_users') {
+    if (adminNavRequest.target === 'permanent_delete_log' || adminNavRequest.target === 'companies' || adminNavRequest.target === 'devices' || adminNavRequest.target === 'active_users' || adminNavRequest.target === 'chat_data') {
       if (isSuperAdmin) setActiveTab(adminNavRequest.target);
       return;
     }
@@ -691,7 +692,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       activeTab === 'dashboard' ? canSeeDashboard :
       activeTab === 'reports_insights' ? canSeeReportsInsights :
       activeTab === 'data_import' ? canSeeDataImport :
-      activeTab === 'permanent_delete_log' || activeTab === 'companies' || activeTab === 'devices' || activeTab === 'active_users' ? isSuperAdmin :
+      activeTab === 'permanent_delete_log' || activeTab === 'companies' || activeTab === 'devices' || activeTab === 'active_users' || activeTab === 'chat_data' ? isSuperAdmin :
       activeTab === 'bill_claim_policy' ? canSee('bill_claim') : canSee(activeTab);
     if (!activeTabStillVisible && visibleModules.length > 0) {
       setActiveTab(visibleModules[0] as any);
@@ -4182,7 +4183,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
           token={token}
           user={user}
           onNavigate={(tab) => {
-            if (tab === 'companies' || tab === 'devices' || tab === 'active_users' || tab === 'permanent_delete_log' ? isSuperAdmin : canSee(tab as AdminModuleKey)) setActiveTab(tab as any);
+            if (tab === 'companies' || tab === 'devices' || tab === 'active_users' || tab === 'chat_data' || tab === 'permanent_delete_log' ? isSuperAdmin : canSee(tab as AdminModuleKey)) setActiveTab(tab as any);
           }}
         />
       )}
@@ -5623,6 +5624,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       {activeTab === 'devices' && isSuperAdmin && (
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6">
           <DeviceAccess token={token} />
+        </div>
+      )}
+
+      {/* TAB: CHAT DATA — retention, legal holds, export, activity log; Superadmin only (ChatDataPanel.tsx). */}
+      {activeTab === 'chat_data' && isSuperAdmin && (
+        <div className="bg-white/60 rounded-2xl p-1 sm:p-2">
+          <ChatDataPanel token={token} />
         </div>
       )}
 

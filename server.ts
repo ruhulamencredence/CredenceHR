@@ -116,6 +116,7 @@ import { registerHROperationsRoutes, ensureHROperationsSchema, applyDueHrActions
 import { registerEmployee360Routes, ensureEmployee360Schema } from "./HrOps360Routes";
 import { registerEmployeeActivityRoutes } from "./EmployeeActivityRoutes";
 import { registerMyTeamRoutes } from "./MyTeamRoutes";
+import { registerChatDataRoutes } from "./ChatDataRoutes";
 import { ensureUserAccessLogSchema, userAccessLogMiddleware } from "./UserAccessLog";
 import { registerHrReportsRoutes, ensureHrReportsSchema } from "./HrOpsReportsRoutes";
 import { registerHrQuickReportsRoutes, ensureHrQuickReportsSchema } from "./HrQuickReports";
@@ -3827,6 +3828,8 @@ async function startServer() {
   registerEmployeeActivityRoutes(app, { authenticateToken, requireModule, requireModuleLayer, hasModuleLayer, getAdminModules, queryDB });
   // Self Service -> My Team: a Head / Supervisor's own people, read-only (no module — see the file).
   registerMyTeamRoutes(app, { authenticateToken, queryDB });
+  // Admin Panel -> Chat Data (Superadmin only): retention period, legal holds, export, audit log.
+  registerChatDataRoutes(app, { authenticateToken, requireSuperAdmin, queryDB });
   // Employee Reports: every Employee's 360 facts in one table, saved and
   // scheduled reports, previous-company name matching.
   registerHrReportsRoutes(app, { authenticateToken, requireModule, queryDB, getAdminModules, todayInDhaka, createAlert, hasModuleLayer });
