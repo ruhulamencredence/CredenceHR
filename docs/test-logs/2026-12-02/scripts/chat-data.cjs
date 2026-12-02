@@ -107,8 +107,9 @@ const chatDir = () => path.resolve(process.env.CHAT_ATTACHMENT_DIR || path.join(
   ok((await ex({ reason: 'long enough reason' })).status === 400, 'a chat or a person is needed');
   ok((await ex({ roomId: r1, userId: a.uid, reason: 'long enough reason' })).status === 400, 'not both');
   let r = await ex({ roomId: r1, reason: 'Legal request 2026/31' });
-  let txt = await r.text();
-  ok(r.status === 200 && /text\/csv/.test(r.headers.get('content-type')) && txt.startsWith('﻿'), 'a CSV for the chat (with a byte-order mark for Excel)');
+  const buf = Buffer.from(await r.arrayBuffer());
+  let txt = buf.toString('utf8');
+  ok(r.status === 200 && /text\/csv/.test(r.headers.get('content-type')) && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, 'a CSV for the chat (with a byte-order mark for Excel)');
   ok(txt.includes('fresh message') && txt.includes('message_id,chat_id,chat,sent_at'), 'it has the messages and the header');
   ok(!txt.includes('text that gets unsent') && /yes/.test(txt), 'an unsent message\'s text is not in it (marked unsent)');
   ok(txt.includes("'=SUM(1,2)") && !/,=SUM/.test(txt), 'a spreadsheet formula is defused');
@@ -148,7 +149,7 @@ const chatDir = () => path.resolve(process.env.CHAT_ATTACHMENT_DIR || path.join(
   ok(await pg.getByTestId('chatdata-hold').filter({ hasText: 'Cdt Group ' + tag }).count() === 1, 'the group (on hold from the API steps) is listed under "On hold now"');
   await hreason.fill('Lifting after the UI test'); await pg.getByTestId('chatdata-hold').filter({ hasText: 'Cdt Group ' + tag }).getByTestId('chatdata-lift').click(); await pg.waitForTimeout(500);
   await pg.getByRole('alertdialog').getByRole('button', { name: 'Lift hold' }).click(); await pg.waitForTimeout(1000);
-  ok(/lifted/.test(await pg.getByTestId('chatdata-msg').innerText()) && await pg.getByTestId('chatdata-hold').count() === 0, 'a hold is lifted with a reason');
+  ok(/lifted/.test(await pg.getByTestId('chatdata-msg').innerText()) && await pg.getByTestId('chatdata-hold').filter({ hasText: 'Cdt Group ' + tag }).count() === 0, 'a hold is lifted with a reason');
   await hreason.fill('Placing a hold in the UI test');
   await pg.getByTestId('chatdata-room').filter({ hasText: 'Cdt Group ' + tag }).getByTestId('chatdata-place').click(); await pg.waitForTimeout(500);
   await pg.getByRole('alertdialog').getByRole('button', { name: 'Place hold' }).click(); await pg.waitForTimeout(1000);
@@ -156,7 +157,7 @@ const chatDir = () => path.resolve(process.env.CHAT_ATTACHMENT_DIR || path.join(
   await pg.screenshot({ path: `${OUT}/chat-data-holds.png` });
   await pg.getByTestId('chatdata-tab-export').click(); await pg.waitForTimeout(800);
   await pg.getByLabel('Search chats').fill(a.name.slice(0, 8)); await pg.getByRole('button', { name: 'Search' }).click(); await pg.waitForTimeout(800);
-  const sel = pg.getByLabel('Chat to export'); await sel.click(); await pg.keyboard.type('Cdt Group ' + tag); await pg.waitForTimeout(400);
+  const sel = pg.getByRole('combobox', { name: 'Chat to export' }); await sel.click(); await pg.keyboard.type('Cdt Group ' + tag); await pg.waitForTimeout(400);
   await pg.getByRole('option', { name: new RegExp('Cdt Group ' + tag) }).first().click().catch(() => {});
   await pg.locator('#cd-ex-reason').fill('UI export test, ref 2026/99');
   const dl = pg.waitForEvent('download', { timeout: 15000 });
