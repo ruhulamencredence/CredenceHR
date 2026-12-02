@@ -17,6 +17,7 @@
 // joiners there join this team by themselves (department_team_auto).
 
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
 import { AlertTriangle, Plus, Trash2, X, UserPlus, Sparkles, ChevronDown } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { confirmDialog } from '../lib/confirmDialog';
@@ -356,13 +357,12 @@ export const DepartmentTeamsEditor = forwardRef<
         })}
       </div>
       {!catchAll && noTeam.length > 0 && (
-        <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-orange-50 border border-orange-200 text-xs text-orange-800">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>
-            {noTeam.length} {noTeam.length === 1 ? 'person' : 'people'} in {departmentName} in no team ({noTeam.slice(0, 4).map((p) => p.name).join(', ')}
-            {noTeam.length > 4 ? '…' : ''}) — their requests go to the Head of Department, then the workflow.
-          </span>
-        </div>
+        <NoTeamList
+          people={noTeam}
+          departmentName={departmentName}
+          teams={teams.map((t, i) => ({ key: t.key, name: t.name.trim() || `Team ${i + 1}` }))}
+          onAdd={(key, ids) => addTo(key, ids)}
+        />
       )}
       <p className="text-[11px] text-slate-500">
         Approval: own team's Supervisor → Head of Department → the Approval Template. Someone with a Direct Supervisor (Employees → Supervisor) goes to that person instead of the team Supervisor.
@@ -588,6 +588,173 @@ function AddPeople({
             </button>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+// The Department's people in no team (their requests go to the Head): the
+// first few names, and "Show all" opens the whole list — name, ID,
+// designation, work station — to put someone, or the ticked ones, in a team
+// (kept with the Department's own Save), or to download as Excel.
+function NoTeamList({
+  people,
+  departmentName,
+  teams,
+  onAdd
+}: {
+  people: Person[];
+  departmentName: string;
+  teams: { key: string; name: string }[];
+  onAdd: (teamKey: string, ids: number[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [bulkTeam, setBulkTeam] = useState('');
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = people.filter((p) => words.every((w) => personText(p).toLowerCase().includes(w)));
+  const ticked = shown.filter((p) => picked.has(p.id));
+  const add = (key: string, ids: number[]) => {
+    if (!key || !ids.length) return;
+    onAdd(key, ids);
+    setPicked((cur) => new Set([...cur].filter((id) => !ids.includes(id))));
+  };
+  const exportExcel = () => {
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['Employee', 'Employee ID', 'Designation', 'Department', 'Work station'],
+      ...people.map((p) => [p.name, p.employee_code || '', p.designation || '', p.department || departmentName, p.branch || ''])
+    ]);
+    ws['!cols'] = [{ wch: 30 }, { wch: 14 }, { wch: 26 }, { wch: 24 }, { wch: 28 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'No team');
+    XLSX.writeFile(wb, `${departmentName.replace(/[^\w-]+/g, '-')}-No-team.xlsx`);
+  };
+  return (
+    <div className="rounded-xl bg-orange-50 border border-orange-200 text-xs text-orange-800 overflow-hidden">
+      <div className="flex items-start gap-2 px-3 py-2">
+        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+        <span className="flex-1">
+          {people.length} {people.length === 1 ? 'person' : 'people'} in {departmentName} in no team
+          {!open && (
+            <>
+              {' '}({people.slice(0, 4).map((p) => p.name).join(', ')}
+              {people.length > 4 ? '…' : ''})
+            </>
+          )}{' '}
+          — their requests go to the Head of Department, then the workflow.
+        </span>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="shrink-0 rounded-full border border-orange-300 bg-white/70 px-2.5 py-1 font-semibold text-orange-700 hover:bg-white whitespace-nowrap"
+        >
+          {open ? 'Hide list' : `Show all ${people.length}`}
+        </button>
+      </div>
+      {open && (
+        <div className="border-t border-orange-200">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search name, ID, designation, work station"
+              className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg border border-orange-200 bg-white text-slate-800 text-xs"
+            />
+            {teams.length > 0 && (
+              <>
+                <SearchSelect aria-label="Team for the ticked people" className="px-2.5 py-1.5 rounded-lg border border-orange-200 bg-white text-slate-800 text-xs" value={bulkTeam} onChange={(e) => setBulkTeam(e.target.value)}>
+                  <option value="">— Team for ticked —</option>
+                  {teams.map((t) => (
+                    <option key={t.key} value={t.key}>
+                      {t.name}
+                    </option>
+                  ))}
+                </SearchSelect>
+                <button
+                  type="button"
+                  disabled={!bulkTeam || !ticked.length}
+                  onClick={() => add(bulkTeam, ticked.map((p) => p.id))}
+                  className="px-3 py-1.5 rounded-lg bg-orange-600 text-white font-semibold disabled:opacity-40 whitespace-nowrap"
+                >
+                  Add {ticked.length || ''} to team
+                </button>
+              </>
+            )}
+            <button type="button" onClick={exportExcel} className="px-3 py-1.5 rounded-lg border border-orange-300 bg-white text-orange-700 font-semibold whitespace-nowrap">
+              Excel
+            </button>
+          </div>
+          <div className="max-h-72 overflow-auto bg-white">
+            <table className="w-full text-xs text-slate-700">
+              <thead className="sticky top-0 bg-orange-100/90 text-[10.5px] uppercase tracking-wide text-orange-900">
+                <tr>
+                  <th className="px-2 py-1.5 w-7">
+                    <input
+                      type="checkbox"
+                      aria-label="Tick all shown"
+                      checked={shown.length > 0 && ticked.length === shown.length}
+                      onChange={(e) => setPicked(e.target.checked ? new Set(shown.map((p) => p.id)) : new Set())}
+                    />
+                  </th>
+                  <th className="px-2 py-1.5 text-left">Employee</th>
+                  <th className="px-2 py-1.5 text-left">Designation</th>
+                  <th className="px-2 py-1.5 text-left">Work station</th>
+                  <th className="px-2 py-1.5 text-left">Add to team</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-orange-100">
+                {shown.map((p) => (
+                  <tr key={p.id}>
+                    <td className="px-2 py-1.5">
+                      <input
+                        type="checkbox"
+                        aria-label={`Tick ${p.name}`}
+                        checked={picked.has(p.id)}
+                        onChange={(e) =>
+                          setPicked((cur) => {
+                            const next = new Set(cur);
+                            if (e.target.checked) next.add(p.id);
+                            else next.delete(p.id);
+                            return next;
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <div className="font-semibold text-slate-900">{p.name}</div>
+                      {p.employee_code && <div className="text-[11px] text-slate-500">{p.employee_code}</div>}
+                    </td>
+                    <td className="px-2 py-1.5">{p.designation || '—'}</td>
+                    <td className="px-2 py-1.5">{p.branch || '—'}</td>
+                    <td className="px-2 py-1.5">
+                      {teams.length ? (
+                        <SearchSelect aria-label={`Team for ${p.name}`} className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs" value="" onChange={(e) => add(e.target.value, [p.id])}>
+                          <option value="">— Team —</option>
+                          {teams.map((t) => (
+                            <option key={t.key} value={t.key}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </SearchSelect>
+                      ) : (
+                        <span className="text-slate-400">Add a team first</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {!shown.length && (
+                  <tr>
+                    <td colSpan={5} className="px-2 py-4 text-center text-slate-500">
+                      No one matches the search.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <p className="px-3 py-1.5 text-[11px] text-orange-700">Added people leave this list; Save Changes keeps it.</p>
+        </div>
       )}
     </div>
   );
