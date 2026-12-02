@@ -658,6 +658,8 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
   const [canLoans, setCanLoans] = useState(false);
   const [canBonus, setCanBonus] = useState(false);
   const [canCalc, setCanCalc] = useState(false);
+  // Accounts' "Salary Setup — add / change".
+  const [canSetup, setCanSetup] = useState(false);
   // Months HR submitted (waiting on Accounts) or Accounts returned to HR.
   const [runDrafts, setRunDrafts] = useState<{ month_year: string; status: 'submitted' | 'returned'; employee_count: number; submitted_by_name: string | null; returned_by_name: string | null; return_note: string | null }[]>([]);
   useEffect(() => {
@@ -672,6 +674,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
         setCanLoans(!!d?.loans_manage);
         setCanBonus(!!d?.bonus_manage);
         setCanCalc(!!d?.payroll_calculate);
+        setCanSetup(!!d?.salary_setup);
       })
       .catch(() => {});
   }, [authHeaders]);
@@ -864,7 +867,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
               Allowance & Adjustment
             </button>
           )}
-          {canEdit && (
+          {(canEdit || canSetup) && (
             <button
               onClick={() => setActiveTab('setup')}
               className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -918,7 +921,8 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
           <PayrollListPanel token={token} canEdit={canEdit} />
         ) : activeTab === 'otRules' && canOtRules ? (
           <OtRulesPanel token={token} />
-        ) : (!canEdit && ['payslips', 'setup'].includes(activeTab)) ||
+        ) : (!canEdit && activeTab === 'payslips') ||
+          (activeTab === 'setup' && !canEdit && !canSetup) ||
           (activeTab === 'attendance' && !canPrepare) ||
           (activeTab === 'loans' && !canEdit && !canLoans) ||
           (activeTab === 'bonus' && !canEdit && !canBonus) ||

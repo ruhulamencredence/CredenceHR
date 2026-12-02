@@ -46,7 +46,7 @@ type CreateAlert = (
   queryDB: QueryDB,
   params: { userId: number; type: AlertType; title: string; message: string; relatedType?: string; relatedId?: number }
 ) => Promise<void>;
-type PayrollLayer = "read" | "payroll_view" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "approval_sheet" | "month_compare" | "top_sheet" | "hrd_review" | "salary_amounts" | "ot_rules" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate";
+type PayrollLayer = "read" | "payroll_view" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "approval_sheet" | "month_compare" | "top_sheet" | "hrd_review" | "salary_amounts" | "ot_rules" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup";
 
 interface PayrollApprovalDeps {
   authenticateToken: any;
@@ -414,7 +414,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
 
   // ---- what this account may do -----------------------------------------
   app.get("/api/payroll/approval-access", ...gate, async (req: any, res: any) => {
-    const [audit, pay, log, edit, sheet, compare, top, hrd, amounts, otRules, adjust, loans, bonus, calc] = await Promise.all([
+    const [audit, pay, log, edit, sheet, compare, top, hrd, amounts, otRules, adjust, loans, bonus, calc, setup] = await Promise.all([
       hasModuleLayer(req.user, "payroll", "audit_approve"),
       hasModuleLayer(req.user, "payroll", "accounts_pay"),
       hasModuleLayer(req.user, "payroll", "access_log"),
@@ -428,7 +428,8 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       hasModuleLayer(req.user, "payroll", "salary_adjust"),
       hasModuleLayer(req.user, "payroll", "loans_manage"),
       hasModuleLayer(req.user, "payroll", "bonus_manage"),
-      hasModuleLayer(req.user, "payroll", "payroll_calculate")
+      hasModuleLayer(req.user, "payroll", "payroll_calculate"),
+      hasModuleLayer(req.user, "payroll", "salary_setup")
     ]);
     // edit = HR's "Payroll" layer; without it the account only views.
     // approval_sheet = the Salary sheet table in Approval.
@@ -451,6 +452,8 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       ot_rules: otRules,
       // HR / Accounts split: Accounts' own parts of Payroll.
       salary_adjust: adjust && amounts,
+      // Accounts' Salary Setup (needs the amounts to be any use).
+      salary_setup: setup && amounts,
       loans_manage: loans && amounts,
       bonus_manage: bonus && amounts,
       payroll_calculate: calc && amounts
