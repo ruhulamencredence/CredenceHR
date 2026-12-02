@@ -32,6 +32,14 @@ erDiagram
     tinyint is_active
     int company_id
   }
+  payroll_attendance_rules {
+    int id PK
+    int employee_id FK
+    int company_id
+    tinyint fixed_salary
+    tinyint no_late_cut
+    varchar reason
+  }
   payroll_batch_events {
     int id PK
     int user_id FK
@@ -161,6 +169,7 @@ erDiagram
   users ||--o{ final_settlements : "user_id"
   salary_components ||--o{ pay_grade_components : "component_id"
   pay_grades ||--o{ pay_grade_components : "pay_grade_id"
+  all_employees ||..o{ payroll_attendance_rules : "employee_id"
   users ||..o{ payroll_batch_events : "user_id"
   payrolls ||..o{ payroll_corrections : "payroll_id"
   all_employees ||..o{ payroll_corrections : "employee_id"
