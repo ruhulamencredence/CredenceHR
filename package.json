@@ -64,6 +64,8 @@
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
     "leaflet": "^1.9.4",
+    "livekit-client": "^2.26.2",
+    "livekit-server-sdk": "^2.20.1",
     "lottie-react": "^3.1.0",
     "lucide-react": "^0.546.0",
     "mailparser": "^3.9.40",

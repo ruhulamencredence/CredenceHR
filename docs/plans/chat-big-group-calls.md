@@ -1,8 +1,9 @@
-# Chat — bigger group calls (plan only, not built)
+# Chat — bigger group calls (built 2026-12-02, off until LiveKit is configured)
 
-Status: **proposal, 2026-12-02 (plan item 3.1, second half).** Screen sharing was built
-(see `docs/architecture/02-application-workflow.md`); this part needs new server
-infrastructure, so it is written up for a decision, not coded.
+Status: **BUILT 2026-12-02 (plan item 3.1b) with option A (self-hosted LiveKit), switched on only by `.env`.**
+Leave `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` empty and nothing changes (mesh, max 8). The
+decisions at the end (how big, self-hosted or hosted, the server with UDP ports and bandwidth) are still
+management's — the code only needs them answered in `.env`. See "What is built" at the end.
 
 ## Where we are
 
@@ -64,3 +65,26 @@ per viewer, and keep screen sharing smooth for a large audience.
 - [ ] Is a server with open UDP ports and the bandwidth above available?
 - [ ] Should calls be recordable? (That needs the retention and consent decisions in
       `docs/plans/chat-data-policy.md` first.)
+
+
+## What is built (2026-12-02)
+
+- `SfuService.ts` — reads `LIVEKIT_*`, makes the 4-hour room token (`gcall-<callId>`, publish mic/camera only,
+  screen share only for an account with `can_share_screen`, no data channel).
+- `GroupCallRoutes.ts` — `gcall:join` answers with `sfu: {url, token, room, identity}` and an empty
+  `participants` when configured; the cap is `GCALL_SFU_MAX` (default 40, 9–200) instead of 8. Who may join,
+  ringing, missed-call and chat log line are untouched. One-to-one calls are untouched.
+- `GroupCallLayer.tsx` — when the answer has `sfu`, connects with `livekit-client` (loaded only then), publishes
+  the existing local mic/camera tracks, shows the others' tiles, screen share as its own tile, mute / camera /
+  flip / leave work as before; more than 6 people switch to a scrolling 3-4 column grid. If the connection to the
+  media server fails the person leaves the call with a message.
+- Test `docs/test-logs/2026-12-02/scripts/chat-sfu-group-call.cjs` against a local LiveKit (`MODE=sfu`: 10 join,
+  the 11th refused, token claims, 3 browsers with real video frames, screen tile, leave; `MODE=mesh`: unchanged
+  limit of 8 without the media server).
+
+**Not built / not verified:** a real server rollout (UDP ports, TLS, `wss://` reverse proxy, firewall) — only a
+local dev LiveKit on one machine was used; no speaker-view / paging beyond a scrolling grid (all tiles stay
+subscribed, `adaptiveStream` lowers quality for small tiles); no recording; the Android app was not tried with
+the SFU (same `livekit-client` WebRTC engine as the browser, but untested on a phone); a person who loses the
+media connection leaves the call instead of reconnecting automatically; load / bandwidth with 30–40 real people
+was not measured.

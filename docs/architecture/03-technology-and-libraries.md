@@ -65,6 +65,8 @@
 | `jspdf` | 4.2.1 | MIT | 29 | `AdminPanel.tsx`, `ConveyanceBillPanel.tsx` | ব্রাউজারে PDF বানানো (payslip, bill, voucher, রিপোর্ট) | সার্ভারে লোড না ফেলে ব্যবহারকারীর ব্রাউজারেই PDF। |
 | `jspdf-autotable` | 5.0.9 | MIT | 22 | `AdminPanel.tsx`, `ConveyanceBillPanel.tsx` | PDF-এ টেবিল | রিপোর্ট ও বিলের সারি-কলাম সহজে। |
 | `leaflet` | 1.9.4 | BSD-2-Clause | 10 | `AttendanceMapConfirm.tsx`, `ClaimLocationMap.tsx` | মানচিত্র (উপস্থিতি, ক্লেইম, ট্র্যাকিং) | ওপেন-সোর্স, হালকা; ট্যাইল CARTO। |
+| `livekit-client` | 2.26.2 | Apache-2.0 | 1 | `GroupCallLayer.tsx` | বড় group কলে মিডিয়া সার্ভারে (LiveKit) যুক্ত হওয়া | শুধু `LIVEKIT_*` সেট থাকলে ও কলে ঢোকার সময় dynamic import — বাকিদের bundle বাড়ে না; না থাকলে mesh কল আগের মতো। |
+| `livekit-server-sdk` | 2.20.1 | Apache-2.0 | 1 | `SfuService.ts` | কলে যোগ দেওয়ার স্বল্পমেয়াদি টোকেন বানানো | টোকেনে ঘর (`gcall-<callId>`) ও কী কী publish করা যাবে (স্ক্রিন শুধু switch থাকলে) লেখা থাকে; API secret সার্ভার ছাড়ে না। |
 | `lottie-react` | 3.1.2 | MIT | 9 | `AuthHeroLottie.tsx`, `BookRideCard.tsx` | অ্যানিমেশন (লগইন, কার্ড) | ছোট JSON অ্যানিমেশন, ভিডিওর চেয়ে হালকা। |
 | `lucide-react` | 0.546.0 | ISC | 209 | `App.tsx`, `AccessTemplatesModal.tsx` | আইকন | হালকা, একরকম স্টাইল; ২০৯ ফাইলে ব্যবহৃত। |
 | `pdfjs-dist` | 6.4.299 | Apache-2.0 | 2 | `DocReader.tsx`, `PdfPreviewModal.tsx` | PDF দেখানো (DocReader, preview) | ব্রাউজারে PDF পাতা আঁকা, ডাউনলোড ছাড়াই। |
