@@ -423,6 +423,24 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>ওপেন-সোর্স, হালকা; ট্যাইল CARTO।</td>
 </tr>
 <tr>
+<td><code>livekit-client</code></td>
+<td>2.26.2</td>
+<td>Apache-2.0</td>
+<td>1</td>
+<td><code>GroupCallLayer.tsx</code></td>
+<td>বড় group কলে মিডিয়া সার্ভারে (LiveKit) যুক্ত হওয়া</td>
+<td>শুধু <code>LIVEKIT_*</code> সেট থাকলে ও কলে ঢোকার সময় dynamic import — বাকিদের bundle বাড়ে না; না থাকলে mesh কল আগের মতো।</td>
+</tr>
+<tr>
+<td><code>livekit-server-sdk</code></td>
+<td>2.20.1</td>
+<td>Apache-2.0</td>
+<td>1</td>
+<td><code>SfuService.ts</code></td>
+<td>কলে যোগ দেওয়ার স্বল্পমেয়াদি টোকেন বানানো</td>
+<td>টোকেনে ঘর (<code>gcall-&lt;callId&gt;</code>) ও কী কী publish করা যাবে (স্ক্রিন শুধু switch থাকলে) লেখা থাকে; API secret সার্ভার ছাড়ে না।</td>
+</tr>
+<tr>
 <td><code>lottie-react</code></td>
 <td>3.1.2</td>
 <td>MIT</td>
