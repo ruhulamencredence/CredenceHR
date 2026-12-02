@@ -1161,6 +1161,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   const [attendancePageSize, setAttendancePageSize] = useState(50);
   const [attendanceTotal, setAttendanceTotal] = useState(0);
   const attendanceReq = useRef(0);
+  // Remote Attendance shows one of two views: the Check In / Out log, or the
+  // In / Out given outside a Project waiting for approval. It opens on the
+  // second while anything waits there (so the Dashboard tile lands on it).
+  const [remoteView, setRemoteView] = useState<'log' | 'offsite'>('log');
+  const [offsitePending, setOffsitePending] = useState<number | null>(null);
+  const loadOffsiteCount = async (pick: boolean) => {
+    try {
+      const r = await fetch(apiUrl('/api/timesheet-corrections?kind=offsite&status=pending'), { headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) return;
+      const n = ((await r.json()).rows || []).length;
+      setOffsitePending(n);
+      if (pick) setRemoteView(n > 0 ? 'offsite' : 'log');
+    } catch {
+      // the count just isn't shown
+    }
+  };
+  useEffect(() => {
+    if (activeTab === 'attendance' && canSee('attendance')) void loadOffsiteCount(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   const fetchAttendance = async () => {
     const req = ++attendanceReq.current;
@@ -4671,13 +4691,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
 
       {/* TAB: REMOTE ATTENDANCE — every Check In / Check Out a User has recorded,
           system-wide, with the exact distance from the Project's pin at the time. */}
-      {/* Remote Attendance: an In / Out given outside the person's Project waits
-          for approval as a correction — listed here, apart from Timesheet edits. */}
-      {activeTab === 'attendance' && canSee('attendance') && (
-        <div className="mb-6">
-          <TimesheetCorrectionsPanel token={token} kind="offsite" />
-        </div>
-      )}
       {activeTab === 'attendance' && (
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
           <div className="p-6 border-b border-slate-200 flex flex-col gap-4">
@@ -4687,11 +4700,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   <Navigation className="w-4 h-4 text-blue-600" /> Remote Attendance
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Every Check In / Check Out a User has recorded from the User Panel — only accepted when their device's
-                  location fell inside that Project's attendance circle.
+                  {remoteView === 'offsite'
+                    ? "Given from outside the person's own Project, with a reason. It counts as attendance only once approved."
+                    : "Every Check In / Check Out a User has recorded from the User Panel — only accepted when their device's location fell inside that Project's attendance circle."}
                 </p>
               </div>
+              {/* An In / Out given outside a Project waits for approval as a correction — its own view here. */}
+              <div className="inline-flex shrink-0 gap-1 rounded-xl bg-slate-100 p-1 self-start sm:self-auto whitespace-nowrap" role="group" aria-label="View">
+                {([['log', 'Check In / Out log'], ['offsite', 'Outside project']] as const).map(([v, label]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={remoteView === v}
+                    onClick={() => setRemoteView(v)}
+                    className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold ${remoteView === v ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                  >
+                    {label}
+                    {v === 'offsite' && !!offsitePending && <span className="rounded-full bg-red-600 text-white text-[11px] font-bold px-2">{offsitePending > 99 ? '99+' : offsitePending}</span>}
+                  </button>
+                ))}
+              </div>
             </div>
+            {remoteView === 'log' && (
             <PhoneSheet label="Filters" kind="filter" title="Filter check-ins" closeOnApply activeCount={[attendanceProjectFilter, attendanceUserFilter, attendanceFromFilter, attendanceToFilter].filter(Boolean).length}>
             <div className="flex flex-wrap items-end gap-2">
               <div>
@@ -4761,9 +4791,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
               )}
             </div>
             </PhoneSheet>
+            )}
           </div>
 
-          {loadingAttendance ? (
+          {remoteView === 'offsite' ? (
+            <TimesheetCorrectionsPanel token={token} kind="offsite" embedded onChanged={() => void loadOffsiteCount(false)} />
+          ) : loadingAttendance ? (
             <p className="text-xs text-slate-400 text-center py-12">Loading attendance...</p>
           ) : attendanceRecords.length === 0 ? (
             <div className="text-center text-xs text-slate-400 py-12 flex flex-col items-center gap-2">
