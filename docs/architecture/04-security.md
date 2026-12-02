@@ -168,6 +168,7 @@
 - **কল আবার জোড়া লাগা:** নেট কাটার পর `call:rejoin` শুধু সেই কলের caller/callee account (socket-এর যাচাই করা user) করতে পারে; ৩০ সেকেন্ডে না ফিরলে কল শেষ (`CallRoutes.ts`)।
 
 - **Disappearing messages:** চালু করা আলাদা switch (`users.can_use_disappearing`, শুরুতে বন্ধ) ছাড়া হয় না — server নিজে যাচাই করে; কারণ সেই message চিরতরে মুছে যায়, কোম্পানি চাইলে কাউকেই না দিয়ে chat-এর রেকর্ড রাখতে পারে।
+- **Chat-এ video পাঠানো:** আলাদা switch (`users.can_send_chat_video`, শুরুতে বন্ধ; Module Access → Chat: send videos); server নিজে যাচাই করে (403) — video-কে `file` বা `octet-stream` বললেও ফাইলের MIME ও নাম দেখে ধরে, তাই UI লুকিয়ে বাইপাস হয় না। কারণ প্রতিটা video ৫০ MB পর্যন্ত server disk নেয়। দেখা সবার জন্য, forward-এ নতুন ফাইল জমে না বলে switch লাগে না। একই মেসেজ আবার পাঠালে (`client_id`) ডুপ্লিকেট জমে না।
 
 - **Live all (Employee Tracking):** `watch-many` / `unwatch-many` একক Live Follow-এর মতোই `tracking` module + `live` layer চায়, প্রতিটা id-কে অ্যাকাউন্টের Tracking সীমায় যাচাই করে, একবারে সর্বোচ্চ ১০০ জন (`LiveTrackingRoutes.ts`)।
 - **Nearest project / own branch (Employee Tracking):** নতুন `GET /api/tracking/sites` (project-এর নাম, location, radius) আর `/api/tracking/live`-এর বাড়তি ঘর (Employee ID, পদবি, Department, কাছের project, নিজের branch ও দূরত্ব) — দুটোই আগের মতো `tracking` module + Read layer চায়; live-এর তালিকা আগের মতোই অ্যাকাউন্টের Tracking সীমায় ছাঁকা, তাই সীমার বাইরের কারও তথ্য আসে না (`EmployeeTrackingRoutes.ts`)।

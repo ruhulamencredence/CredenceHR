@@ -354,7 +354,7 @@ export const MuteRow: React.FC<{ token: string; room: ChatRoom; onChanged: () =>
 
 // ---- Starred messages ------------------------------------------------------------
 const starPreview = (m: ChatMessage) =>
-  m.content || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'audio' ? '🎤 Voice message' : `📎 ${m.attachment_filename || 'File'}`);
+  m.content || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'video' ? '🎥 Video' : m.message_type === 'audio' ? '🎤 Voice message' : `📎 ${m.attachment_filename || 'File'}`);
 
 export const StarredPopup: React.FC<{ token: string; roomId?: number | null; meId: number; roomName?: (roomId: number) => string; onClose: () => void; onOpen: (m: ChatMessage) => void }> = ({
   token,

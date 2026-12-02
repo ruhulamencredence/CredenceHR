@@ -67,8 +67,12 @@ No message export / retention policy for compliance.
       `docs/test-logs/2026-12-02/scripts/chat-reliable-send.cjs` (all pass).
       Not covered: a picked file does not survive closing the app; the
       reconnect catch-up reloads the newest 50 messages of the open chat.
-- [ ] 1.2 (several files + captions + paste/drop already done by another session: ChatAttachPreview) Video + camera + several files at once + caption + upload progress/cancel.
-      (permission: new chat layer `send_video`; images/files unchanged)
+- [x] 1.2 (2026-12-02, not live) Video + camera + upload progress/cancel. (several files + captions + paste/drop were done by another session: ChatAttachPreview)
+      Permission: Module Access switch `Chat: send videos` (`users.can_send_chat_video`, off by default, Superadmin always) — chosen over a layer because Chat has
+      no layer set; same pattern as `can_use_disappearing`. Watching needs nothing.
+      Built: message_type `video`, video card (tap = download with % then play), Camera button (phone only), XHR upload with % and Cancel.
+      Test: `docs/test-logs/2026-12-02/scripts/chat-video-camera-progress.cjs`.
+      Not covered: no video thumbnail/duration on the card, no compression, no resume of a cut upload.
 - [ ] 1.3 per-chat drafts. (Desktop Enter-sends was done by another session.)
 - [ ] 1.4 Search across all chats (messages / files / links).
 

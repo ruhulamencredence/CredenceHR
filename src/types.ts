@@ -945,6 +945,8 @@ export interface User {
   can_use_calls?: boolean;
   // Chat: may turn ON disappearing messages (off by default).
   can_use_disappearing?: boolean;
+  // Chat: may send videos (Module Access -> Chat -> Send videos; off until given).
+  can_send_chat_video?: boolean;
   // Chat (ChatPanel.tsx) — Module Access switch, on unless turned off.
   can_use_chat?: boolean;
   can_use_mail?: boolean;
@@ -2380,7 +2382,7 @@ export interface ChatRoom {
   my_role: 'admin' | 'member';
   last_message_id: number | null;
   last_message_content: string | null;
-  last_message_type: 'text' | 'image' | 'file' | 'audio' | 'system' | null;
+  last_message_type: 'text' | 'image' | 'file' | 'audio' | 'video' | 'system' | null;
   last_message_sender_id: number | null;
   last_message_at: string | null;
   unread_count: number;
@@ -2432,7 +2434,7 @@ export interface ChatMessage {
   sender_id: number;
   sender_name: string;
   // 'system': a centred note ("Rahim added Karim") — no menu, no unread.
-  message_type: 'text' | 'image' | 'file' | 'audio' | 'system';
+  message_type: 'text' | 'image' | 'file' | 'audio' | 'video' | 'system';
   content: string | null;
   attachment_filename: string | null;
   attachment_mimetype: string | null;
@@ -2459,6 +2461,8 @@ export interface ChatMessage {
   _pending?: 'sending' | 'failed';
   _error?: string;
   _retryable?: boolean;
+  // 0-100 while a file is going up (chatOutbox.ts).
+  _progress?: number;
 }
 export interface ChatReaction {
   emoji: string;

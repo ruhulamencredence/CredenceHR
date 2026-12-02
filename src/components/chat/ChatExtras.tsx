@@ -218,7 +218,7 @@ export const MessageMenu: React.FC<{
       {busy === key ? <Loader2 className="w-4 h-4 animate-spin" /> : icon} {label}
     </button>
   );
-  const preview = unsent ? 'This message was deleted' : msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
+  const preview = unsent ? 'This message was deleted' : msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'video' ? '🎥 Video' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
   return (
     <Popup title="Message" icon={<Smile className="w-4 h-4" />} size="md" onClose={busy ? () => {} : onClose}>
       <div className="space-y-3 text-left">
@@ -404,7 +404,7 @@ export interface ChatProfile {
   links?: { message_id: number; url: string; created_at: string; sender_name: string }[];
   person: null | { id: number; name: string; username: string; about: string; email: string; phone: string; designation: string; department: string; branch: string; employee_id: string };
   commonGroups: { id: number; type: string; title: string | null }[];
-  media: { id: number; message_type: 'image' | 'file' | 'audio'; attachment_filename: string | null; created_at: string; sender_name: string }[];
+  media: { id: number; message_type: 'image' | 'file' | 'audio' | 'video'; attachment_filename: string | null; created_at: string; sender_name: string }[];
   starredCount?: number;
 }
 
@@ -515,7 +515,7 @@ export const SharedMedia: React.FC<{
             <button key={m.id} type="button" onClick={() => onOpenFile(m.id)} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-left">
               {m.message_type === 'audio' ? <Mic className="w-4 h-4 text-slate-400 shrink-0" /> : <FileText className="w-4 h-4 text-slate-400 shrink-0" />}
               <div className="min-w-0">
-                <div className="text-sm text-slate-800 truncate">{m.message_type === 'audio' ? 'Voice message' : m.attachment_filename || 'File'}</div>
+                <div className="text-sm text-slate-800 truncate">{m.message_type === 'audio' ? 'Voice message' : m.attachment_filename || (m.message_type === 'video' ? 'Video' : 'File')}</div>
                 <div className="text-[11px] text-slate-400">{m.sender_name} · {formatDate(m.created_at)}</div>
               </div>
             </button>
@@ -667,7 +667,7 @@ export const ForwardPopup: React.FC<{
       </button>
     );
   };
-  const preview = msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
+  const preview = msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'video' ? '🎥 Video' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
   return (
     <Popup
       title="Forward message"
@@ -724,7 +724,7 @@ export interface ChatPin {
   pinned_by_name: string;
 }
 export const pinPreview = (m: ChatMessage) =>
-  m.content || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'audio' ? '🎤 Voice message' : `📎 ${m.attachment_filename || 'File'}`);
+  m.content || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'video' ? '🎥 Video' : m.message_type === 'audio' ? '🎤 Voice message' : `📎 ${m.attachment_filename || 'File'}`);
 
 // "Choose how long your pin lasts" — like WhatsApp; at most 3 per chat.
 export const PinPopup: React.FC<{ token: string; msg: ChatMessage; pinnedCount: number; onClose: () => void; onDone: (text: string) => void }> = ({ token, msg, pinnedCount, onClose, onDone }) => {

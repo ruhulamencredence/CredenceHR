@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৮১টি টেবিল, ৩০৬৫টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৮১টি টেবিল, ৩০৬৬টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -114,7 +114,7 @@ Unique: `uq_assistant_learned_q`(question)
 | `id` | int(11) | না | PK auto_increment | |
 | `room_id` | int(11) | না |  | FK → `chat_rooms.id` |
 | `sender_id` | int(11) | না |  | FK → `users.id` |
-| `message_type` | enum('text','image','file','audio','system') | না | default 'text' | |
+| `message_type` | enum('text','image','file','audio','video','system') | না | default 'text' | |
 | `content` | text | হ্যাঁ |  | |
 | `attachment_filename` | varchar(255) | হ্যাঁ |  | |
 | `attachment_mimetype` | varchar(150) | হ্যাঁ |  | |
@@ -2137,6 +2137,7 @@ Unique: `uniq_session_key`(session_key)
 | `must_change_password` | tinyint(1) | না | default 0 | |
 | `onboarding_expires_at` | datetime | হ্যাঁ |  | |
 | `can_use_disappearing` | tinyint(1) | না | default 0 | |
+| `can_send_chat_video` | tinyint(1) | না | default 0 | |
 | `can_use_calls` | tinyint(1) | না | default 0 | |
 | `can_use_chat` | tinyint(1) | না | default 1 | |
 | `can_use_ai_assistant` | tinyint(1) | না | default 1 | |

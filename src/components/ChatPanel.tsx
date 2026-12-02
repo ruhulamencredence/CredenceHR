@@ -23,7 +23,7 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import {
   ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck,
-  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin, Clock, RotateCw
+  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin, Clock, RotateCw, Play, Camera
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -32,7 +32,7 @@ import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
-import { configureOutbox, sendText, sendFile, retrySend, discardSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
+import { configureOutbox, sendText, sendFile, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { useKeyboardInset } from '../lib/useKeyboardInset';
 import { confirmDialog } from '../lib/confirmDialog';
@@ -98,6 +98,9 @@ function initialsOf(name: string): string {
 
 // What the 📎 picker offers (a paste or a drop can bring any file).
 const CHAT_ATTACH_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.zip';
+// What the 📎 picker offers to someone who may send videos (Module Access -> Chat: send videos).
+const CHAT_ATTACH_ACCEPT_VIDEO = CHAT_ATTACH_ACCEPT + ',video/*';
+const isVideoFile = (f: File) => f.type.startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv|avi|3gp)$/i.test(f.name);
 
 const AVATAR_PALETTE = ['var(--g-avatar-1, #7F00FF)', '#059669', '#0891b2', '#d97706', '#dc2626', '#4f46e5', '#be185d', '#0d9488'];
 function avatarColor(seed: string): string {
@@ -166,6 +169,55 @@ function useAttachmentUrl(token: string, messageId: number): string | null {
   }, [token, messageId]);
   return url;
 }
+
+// A video in a bubble: a card first (it can be up to 50 MB, so it is not
+// fetched until asked); tapping it downloads with a percentage and then plays
+// right there. Same auth'd-fetch-to-object-URL idea as the photo and voice bubbles.
+const VideoAttachment: React.FC<{ token: string; messageId: number; filename: string | null }> = ({ token, messageId, filename }) => {
+  const [state, setState] = useState<{ phase: 'idle' | 'loading' | 'ready' | 'failed'; pct: number; url: string | null }>({ phase: 'idle', pct: 0, url: null });
+  const urlRef = useRef<string | null>(null);
+  useEffect(() => () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current); }, []);
+  const load = async () => {
+    setState({ phase: 'loading', pct: 0, url: null });
+    try {
+      const res = await fetch(apiUrl(`/api/chat/messages/${messageId}/attachment`), { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error('gone');
+      const total = Number(res.headers.get('content-length')) || 0;
+      const type = res.headers.get('content-type') || 'video/mp4';
+      const chunks: BlobPart[] = [];
+      if (res.body && total) {
+        const reader = res.body.getReader();
+        let got = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          got += value.length;
+          setState((s) => ({ ...s, pct: Math.min(99, Math.floor((got / total) * 100)) }));
+        }
+      } else chunks.push(await res.blob());
+      const url = URL.createObjectURL(new Blob(chunks, { type }));
+      urlRef.current = url;
+      setState({ phase: 'ready', pct: 100, url });
+    } catch {
+      setState({ phase: 'failed', pct: 0, url: null });
+    }
+  };
+  if (state.phase === 'ready' && state.url) {
+    return <video src={state.url} controls autoPlay playsInline data-testid="chat-video" className="max-w-[260px] max-h-[300px] rounded-lg bg-black" />;
+  }
+  return (
+    <button type="button" onClick={load} disabled={state.phase === 'loading'} data-testid="chat-video-card" className="w-56 max-w-full rounded-xl bg-slate-800/90 text-white text-left p-3 flex items-center gap-3">
+      <span className="w-10 h-10 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+        {state.phase === 'loading' ? <span className="text-xs font-semibold">{state.pct}%</span> : <Play className="w-5 h-5" />}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm truncate">{filename || 'Video'}</span>
+        <span className="block text-[11px] text-white/70">{state.phase === 'loading' ? 'Loading…' : state.phase === 'failed' ? 'Could not load — tap to try again' : 'Tap to play'}</span>
+      </span>
+    </button>
+  );
+};
 
 // A photo in a bubble (or the Photos grid); tapping it opens the in-app
 // viewer with every photo of the conversation (chat/ChatImageViewer.tsx).
@@ -417,6 +469,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // impossible: it can never move anything outside itself.
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  // Sending videos is a Module Access switch (Chat: send videos); watching needs none.
+  const canSendVideo = user.role === 'superadmin' || !!user.can_send_chat_video;
+  const attachAccept = canSendVideo ? CHAT_ATTACH_ACCEPT_VIDEO : CHAT_ATTACH_ACCEPT;
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Ref mirror of activeRoomId so the socket listeners below (registered
@@ -943,7 +999,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // same REST endpoint (see the module comment's text-over-socket /
   // attachment-over-REST split).
   const uploadAttachmentMessage = useCallback(
-    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number }) => {
+    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number }) => {
       const roomId = params.roomId ?? activeRoomId;
       if (!roomId) return false;
       if (params.blob.size > 50 * 1024 * 1024) {
@@ -963,9 +1019,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const openAttach = useCallback((files: FileList | File[] | null | undefined) => {
     if (!files || !files.length) return;
     // Read the files now: the picker's FileList empties once its value is reset.
-    const drafts = toDrafts(files);
+    let list = Array.from(files);
+    if (!canSendVideo && list.some(isVideoFile)) {
+      list = list.filter((f) => !isVideoFile(f));
+      setToast('Sending videos is not turned on for your account.');
+      setTimeout(() => setToast(''), 3000);
+      if (!list.length) return;
+    }
+    const drafts = toDrafts(list);
     setAttachDrafts((prev) => [...(prev || []), ...drafts].slice(0, MAX_ATTACH_FILES));
-  }, []);
+  }, [canSendVideo]);
   // One message per file, in order, each with its own caption; the first
   // one carries the reply (if a message was being replied to).
   const sendDrafts = useCallback(
@@ -979,7 +1042,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         const { file, caption } = drafts[i];
         const ok = await uploadAttachmentMessage({
           blob: file,
-          messageType: file.type.startsWith('image/') ? 'image' : 'file',
+          messageType: file.type.startsWith('image/') ? 'image' : isVideoFile(file) ? 'video' : 'file',
           filename: file.name,
           mimetype: file.type,
           caption,
@@ -1364,6 +1427,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             const previewText =
               room.last_message_type === 'image'
                 ? '📷 Photo'
+                : room.last_message_type === 'video'
+                ? '🎥 Video'
                 : room.last_message_type === 'audio'
                 ? '🎤 Voice message'
                 : room.last_message_type === 'file'
@@ -1969,6 +2034,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             {msg.message_type === 'image' && msg.has_attachment && (
                               <AttachmentImage token={token} messageId={msg.id} onOpen={() => setPhotoViewer({ images: conversationPhotos(), startId: msg.id })} />
                             )}
+                            {msg.message_type === 'video' && msg.has_attachment && <VideoAttachment token={token} messageId={msg.id} filename={msg.attachment_filename} />}
                             {msg.message_type === 'audio' && msg.has_attachment && <AudioAttachment token={token} messageId={msg.id} />}
                             {msg.message_type === 'file' && msg.has_attachment && (
                               <a
@@ -1983,8 +2049,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               </a>
                             )}
                             {msg._pending && msg.attachment_filename && (
-                              <div className="flex items-center gap-2 text-slate-600">
-                                <Paperclip className="w-4 h-4" /> {msg.attachment_filename}
+                              <div className="min-w-[10rem]">
+                                <div className="flex items-center gap-2 text-slate-600">
+                                  <Paperclip className="w-4 h-4 shrink-0" /> <span className="truncate">{msg.attachment_filename}</span>
+                                </div>
+                                {msg._pending === 'sending' && msg._progress !== undefined && (
+                                  <div className="mt-1.5 flex items-center gap-2" data-testid="chat-upload-progress">
+                                    <div className="h-1.5 flex-1 rounded-full bg-black/10 overflow-hidden">
+                                      <div className="h-full bg-[rgb(var(--g-accent-rgb,127,0,255))] transition-[width]" style={{ width: `${msg._progress}%` }} />
+                                    </div>
+                                    <span className="text-[10px] text-slate-500 tabular-nums w-8 text-right">{msg._progress}%</span>
+                                    <button type="button" onClick={() => cancelSend(msg.client_id!)} className="p-0.5 rounded-full text-slate-500 hover:text-slate-800 hover:bg-black/10" aria-label="Cancel upload" title="Cancel upload">
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             )}
                             {msg.content && <p className="whitespace-pre-wrap break-words">{renderMessageContent(msg.content, members)}</p>}
@@ -2061,7 +2140,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <div className="px-4 py-2 bg-slate-100 border-t border-slate-200 flex items-center justify-between gap-2 min-w-0">
                 <div className="text-xs text-slate-600 line-clamp-2 break-words min-w-0 flex-1">
                   Replying to <span className="font-semibold">{replyTo.sender_id === user.id ? 'yourself' : replyTo.sender_name}</span>:{' '}
-                  {replyTo.content || (replyTo.message_type === 'image' ? '📷 Photo' : replyTo.message_type === 'audio' ? '🎤 Voice message' : `📎 ${replyTo.attachment_filename || 'File'}`)}
+                  {replyTo.content || (replyTo.message_type === 'image' ? '📷 Photo' : replyTo.message_type === 'video' ? '🎥 Video' : replyTo.message_type === 'audio' ? '🎤 Voice message' : `📎 ${replyTo.attachment_filename || 'File'}`)}
                 </div>
                 <button type="button" onClick={() => setReplyTo(null)} className="p-1 text-slate-400 hover:text-slate-700">
                   <X className="w-4 h-4" />
@@ -2118,7 +2197,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept={CHAT_ATTACH_ACCEPT}
+                    accept={attachAccept}
                     multiple
                     className="hidden"
                     onChange={(e) => {
@@ -2128,6 +2207,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   />
                   <button type="button" onClick={() => fileInputRef.current?.click()} className="p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0">
                     <Paperclip className="w-5 h-5" />
+                  </button>
+                  {/* Phone: straight to the camera (a photo, or a video where videos are allowed). */}
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept={canSendVideo ? 'image/*,video/*' : 'image/*'}
+                    capture="environment"
+                    className="hidden"
+                    data-testid="chat-camera-input"
+                    onChange={(e) => {
+                      openAttach(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button type="button" onClick={() => cameraInputRef.current?.click()} className="md:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
+                    <Camera className="w-5 h-5" />
                   </button>
                   <textarea
                     ref={messageInputRef}
@@ -2533,7 +2628,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         <ChatAttachPreview
           drafts={attachDrafts}
           roomName={roomDisplayName(activeRoom, user.id)}
-          accept={CHAT_ATTACH_ACCEPT}
+          accept={attachAccept}
           onChange={setAttachDrafts}
           onCancel={() => setAttachDrafts(null)}
           onSend={(d) => void sendDrafts(d)}

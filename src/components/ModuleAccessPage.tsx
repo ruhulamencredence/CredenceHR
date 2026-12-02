@@ -76,6 +76,7 @@ type FlagKey =
   | 'can_handle_assistant_support'
   | 'can_use_calls'
   | 'can_use_disappearing'
+  | 'can_send_chat_video'
   | 'can_use_chat'
   | 'can_use_mail'
   | 'can_view_mail_directory'
@@ -122,6 +123,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_use_chat', label: 'Chat', desc: 'Messages with other accounts (one-to-one, groups). On by default.', section: 'general', endpoint: 'chat-access', defaultOn: true },
   { key: 'can_use_calls', label: 'Audio / Video Calls', desc: 'Call, and be called by, other accounts from a one-to-one Chat (needs Chat).', section: 'general', endpoint: 'calls-access' },
   { key: 'can_use_disappearing', label: 'Disappearing messages', desc: 'May turn on disappearing messages in a chat (group: as its admin). Such messages and their files are deleted for good — no record is kept.', section: 'general', endpoint: 'disappearing-access', parent: 'can_use_chat' },
+  { key: 'can_send_chat_video', label: 'Chat: send videos', desc: 'May send videos (up to 50 MB each) in Chat. Everyone in the chat can watch them; photos, files and voice messages need no switch.', section: 'general', endpoint: 'chat-video-access', parent: 'can_use_chat' },
   { key: 'can_email_reports', label: 'Email reports', desc: 'An Email button next to PDF on the reports they can open.', section: 'general', endpoint: 'report-email-access' },
   { key: 'can_use_ai_assistant', label: 'AI Assistant', desc: 'The floating Assistant. On by default.', section: 'general', endpoint: 'ai-assistant-access', defaultOn: true },
   { key: 'can_export_assistant_reports', label: 'Assistant: PDF / Excel download', desc: 'Download the Assistant’s list answers (only figures they can see).', section: 'general', endpoint: 'assistant-report-access' },

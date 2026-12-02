@@ -88,6 +88,8 @@ export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], messag
     const bodyText =
       message.message_type === "image"
         ? "📷 Photo"
+        : message.message_type === "video"
+        ? "🎥 Video"
         : message.message_type === "audio"
         ? "🎤 Voice message"
         : message.message_type === "file"
@@ -187,7 +189,7 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
     // as every other enum widening in server.ts's ensureSchemaMigrations.
     try {
       // 'system': "X changed the group name", "Y added Z" … (centred notes).
-      await dbPool.query(`ALTER TABLE chat_messages MODIFY COLUMN message_type ENUM('text','image','file','audio','system') NOT NULL DEFAULT 'text'`);
+      await dbPool.query(`ALTER TABLE chat_messages MODIFY COLUMN message_type ENUM('text','image','file','audio','video','system') NOT NULL DEFAULT 'text'`);
     } catch (err: any) {
       console.warn("⚠️ Could not add 'audio' to chat_messages.message_type: " + err.message);
     }
@@ -418,7 +420,7 @@ export async function insertChatMessage(
   params: {
     roomId: number;
     senderId: number;
-    messageType: "text" | "image" | "file" | "audio" | "system";
+    messageType: "text" | "image" | "file" | "audio" | "video" | "system";
     content: string | null;
     attachmentBuffer?: Buffer | null;
     attachmentMimetype?: string | null;
@@ -491,6 +493,7 @@ const MESSAGE_SELECT = `
               WHEN rt.content IS NOT NULL AND rt.content <> '' THEN rt.content
               WHEN rt.message_type = 'image' THEN '📷 Photo'
               WHEN rt.message_type = 'audio' THEN '🎤 Voice message'
+              WHEN rt.message_type = 'video' THEN '🎥 Video'
               WHEN rt.message_type = 'file' THEN CONCAT('📎 ', COALESCE(rt.attachment_filename, 'File'))
               ELSE rt.content END AS reply_to_content,
          rtu.name AS reply_to_sender_name
@@ -1032,7 +1035,24 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const { content, messageType, attachment_base64, attachment_mimetype, attachment_filename, replyToId } = raw
         ? { content: typeof q.caption === "string" && q.caption.trim() ? q.caption.slice(0, 4000) : null, messageType: q.messageType, attachment_base64: null, attachment_mimetype: q.mimetype || req.headers["content-type"], attachment_filename: q.filename, replyToId: q.replyToId }
         : req.body || {};
-      const type = ["text", "image", "file", "audio"].includes(messageType) ? messageType : "text";
+      let type = ["text", "image", "file", "audio", "video"].includes(messageType) ? messageType : "text";
+      // A video — by its type or by what the file is — needs the Send videos
+      // switch (Module Access -> Chat); the file would otherwise take server
+      // disk with nothing to ask for it. Everyone can watch one.
+      let mime = String(attachment_mimetype || "").toLowerCase();
+      const videoExt = /\.(mp4|m4v|mov|webm|mkv|avi|3gp)$/i.exec(String(attachment_filename || ""))?.[1]?.toLowerCase();
+      if (type !== "text" && !mime.startsWith("video/") && videoExt) {
+        // A phone that names a video but calls it "octet-stream": still a video.
+        mime = ({ mov: "video/quicktime", webm: "video/webm", "3gp": "video/3gpp", mkv: "video/x-matroska", avi: "video/x-msvideo" } as Record<string, string>)[videoExt] || "video/mp4";
+      }
+      if (type === "video" || (type !== "text" && mime.startsWith("video/"))) {
+        if (!mime.startsWith("video/")) return res.status(400).json({ error: "That file is not a video." });
+        type = "video";
+        const me: any[] = (await queryDB("SELECT role, can_send_chat_video FROM users WHERE id = ?", [req.user.id])) || [];
+        if (me[0]?.role !== "superadmin" && !Number(me[0]?.can_send_chat_video)) {
+          return res.status(403).json({ error: "Sending videos is not turned on for your account.", code: "VIDEO_NOT_ALLOWED" });
+        }
+      }
       let attachmentBuffer: Buffer | null = raw && req.body.length ? req.body : null;
       if (attachment_base64) attachmentBuffer = Buffer.from(attachment_base64, "base64");
       if (attachmentBuffer && attachmentBuffer.length > MAX_CHAT_ATTACHMENT_BYTES) {
@@ -1046,7 +1066,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         messageType: type,
         content: content ? String(content) : null,
         attachmentBuffer,
-        attachmentMimetype: attachment_mimetype || null,
+        attachmentMimetype: (type === "video" ? mime : attachment_mimetype) || null,
         attachmentFilename: attachment_filename || null,
         replyToId: replyToId ? Number(replyToId) : null,
         clientId: raw ? q.clientId : req.body?.clientId

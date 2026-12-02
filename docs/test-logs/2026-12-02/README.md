@@ -9,3 +9,15 @@
 5. a file with a caption (attach preview) goes through the outbox: stored once with an id, one bubble, no clock left
 
 Result: ALL PASS. Screenshots in `shots/`.
+
+## Chat 1.2 — videos, camera, upload progress/cancel
+
+`scripts/chat-video-camera-progress.cjs` — ffmpeg test clip, real browser, CDP upload throttle:
+
+1. API: without the `Chat: send videos` switch a video is refused (403) however labelled (type, MIME, or an `.mp4` called octet-stream); photos still go; with the switch it is stored as `video` (octet-stream `.mp4` → `video/mp4`); non-video with type video → 400
+2. UI without the switch: the picker has no `video/*`; a picked video is turned away with a message, no preview
+3. UI with the switch: preview → Send → card with the file name → tap → the video plays (duration read)
+4. Camera button: visible on a phone, not on a computer; asks for photo or video
+5. Slow upload shows a percentage; Cancel removes the message and nothing is stored; re-sent at full speed it is stored once
+
+Result: ALL PASS (and `chat-reliable-send.cjs` still ALL PASS).

@@ -30,16 +30,20 @@ export interface OutboxItem {
   replyToId?: number | null;
   replyPreview?: { content: string | null; sender: string | null };
   blob?: Blob;
-  messageType?: 'image' | 'file' | 'audio';
+  messageType?: 'image' | 'file' | 'audio' | 'video';
   filename?: string;
   mimetype?: string;
   state: 'sending' | 'failed';
   error?: string;
   retryable: boolean;
   createdAt: string;
+  // A file going up: 0-100, and how to stop it (not saved).
+  progress?: number;
+  abort?: () => void;
 }
 
 class ServerSaidNo extends Error {}
+class Cancelled extends Error {}
 
 let items: OutboxItem[] = [];
 let snapshot: OutboxItem[] = [];
@@ -89,6 +93,41 @@ export function configureOutbox(t: string, userId: number, userName: string) {
   void flushOutbox();
 }
 
+// The file goes as the request body; XMLHttpRequest (not fetch) because it
+// reports how much has gone up, and can be stopped.
+function uploadFile(it: OutboxItem, url: string): Promise<ChatMessage> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    it.abort = () => xhr.abort();
+    xhr.open('POST', url);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const pct = Math.min(99, Math.floor((e.loaded / e.total) * 100));
+      if (pct !== it.progress) {
+        it.progress = pct;
+        changed();
+      }
+    };
+    xhr.onerror = () => reject(new Error('No connection'));
+    xhr.ontimeout = () => reject(new Error('No connection'));
+    xhr.onabort = () => reject(new Cancelled());
+    xhr.onload = () => {
+      let d: any = {};
+      try {
+        d = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        // not JSON
+      }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(d);
+      if (xhr.status >= 500 || xhr.status === 0) return reject(new Error(d.error || 'The server did not answer'));
+      reject(new ServerSaidNo(d.error || (xhr.status === 413 ? 'Attachment must be 50 MB or less.' : xhr.status === 401 ? 'Sign in again to send.' : 'Could not send.')));
+    };
+    xhr.send(it.blob);
+  });
+}
+
 async function viaRest(it: OutboxItem): Promise<ChatMessage> {
   let res: Response;
   try {
@@ -102,11 +141,7 @@ async function viaRest(it: OutboxItem): Promise<ChatMessage> {
       const qs = new URLSearchParams({ messageType: it.messageType || 'file', filename: it.filename || 'file', mimetype: it.mimetype || 'application/octet-stream', clientId: it.clientId });
       if (it.content) qs.set('caption', it.content);
       if (it.replyToId) qs.set('replyToId', String(it.replyToId));
-      res = await fetch(apiUrl(`/api/chat/rooms/${it.roomId}/messages?${qs}`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream', Authorization: `Bearer ${token}` },
-        body: it.blob
-      });
+      return await uploadFile(it, apiUrl(`/api/chat/rooms/${it.roomId}/messages?${qs}`));
     }
   } catch {
     throw new Error('No connection');
@@ -142,13 +177,16 @@ async function transmit(it: OutboxItem) {
   busy.add(it.clientId);
   it.state = 'sending';
   it.error = undefined;
+  it.progress = it.kind === 'file' ? 0 : undefined;
   changed();
   try {
     const message = it.kind === 'text' ? await viaSocket(it) : await viaRest(it);
     items = items.filter((x) => x.clientId !== it.clientId);
+    it.abort = undefined;
     changed();
     sentWatchers.forEach((w) => w(message));
   } catch (e: any) {
+    if (e instanceof Cancelled) return; // the person stopped it; it is already gone
     it.state = 'failed';
     it.retryable = !(e instanceof ServerSaidNo);
     it.error = e instanceof ServerSaidNo ? e.message : e?.message || 'No connection';
@@ -168,7 +206,7 @@ export function sendText(roomId: number, content: string, replyTo?: ChatMessage 
   void transmit(it);
 }
 
-export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio'; filename: string; mimetype: string; caption?: string; replyToId?: number | null }) {
+export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null }) {
   const { caption, ...rest } = f;
   const it: OutboxItem = {
     clientId: newId(), localId: -(++counter), roomId, kind: 'file', ...rest, content: caption?.trim() || undefined,
@@ -181,6 +219,13 @@ export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' |
 export function retrySend(clientId: string) {
   const it = items.find((x) => x.clientId === clientId);
   if (it) void transmit(it);
+}
+// Stops a file that is still going up and takes it away.
+export function cancelSend(clientId: string) {
+  const it = items.find((x) => x.clientId === clientId);
+  items = items.filter((x) => x.clientId !== clientId);
+  changed();
+  it?.abort?.();
 }
 export function discardSend(clientId: string) {
   items = items.filter((x) => x.clientId !== clientId);
@@ -219,7 +264,7 @@ export function outboxAsMessage(it: OutboxItem): ChatMessage & { _pending: 'send
     has_attachment: false, reply_to_id: it.replyToId ?? null,
     reply_to_content: it.replyPreview?.content ?? null, reply_to_sender_name: it.replyPreview?.sender ?? null,
     created_at: it.createdAt, client_id: it.clientId,
-    _pending: it.state, _error: it.error, _retryable: it.retryable
+    _pending: it.state, _error: it.error, _retryable: it.retryable, _progress: it.progress
   } as any;
 }
 
