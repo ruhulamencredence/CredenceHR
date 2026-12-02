@@ -87,7 +87,7 @@ const ask = (s, ev, data) => new Promise((res) => s.emit(ev, data, (r) => res(r)
   const callDlg = (p) => p.getByRole('dialog', { name: 'Call' });
   const remoteHasVideoTrack = (p) => p.evaluate(() => { const v = [...document.querySelectorAll('[role=dialog] video')].find((x) => x.srcObject && x.srcObject.getVideoTracks().length); return !!v; });
 
-  for (const kind of ['audio', 'video']) {
+  for (const kind of process.env.SKIP_ONE2ONE ? [] : ['audio', 'video']) {
     console.log(`--- ${kind === 'audio' ? '3 one-to-one audio call' : '4 one-to-one video call'}`);
     const A = await open(a.auth, bb.name); const Bb = await open(bb.auth, a.name);
     await A.p.getByRole('button', { name: kind === 'audio' ? 'Audio call' : 'Video call', exact: true }).first().click({ timeout: 8000 }).catch(async (e) => { await A.p.screenshot({ path: `${OUT}/chat-screenshare-debug.png` }); throw e; });
@@ -113,7 +113,7 @@ const ask = (s, ev, data) => new Promise((res) => s.emit(ev, data, (r) => res(r)
   {
     const A = await open(a.auth, null); const Bb = await open(bb.auth, null); const C = await open(c.auth, null);
     await A.p.getByText('Shr Group ' + tag).first().click(); await A.p.waitForTimeout(1500);
-    await A.p.getByRole('button', { name: 'Group audio call' }).click();
+    await A.p.getByRole('button', { name: 'Group audio call', exact: true }).click();
     for (const X of [Bb, C]) {
       if (X === C) await wait(0);
     }
