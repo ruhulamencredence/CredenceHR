@@ -220,7 +220,7 @@ Document Vault আর ডিজিটাল স্বাক্ষর।
 
 <details><summary>এই মডিউলের সব টেবিলের নাম</summary>
 
-`advance_requests`, `final_settlements`, `pay_grade_components`, `pay_grades`, `payroll_batch_events`, `payroll_batches`, `payroll_corrections`, `payroll_line_items`, `payroll_payment_splits`, `payroll_review_files`, `payroll_run_drafts`, `payrolls`, `pending_bonuses`, `salary_adjustments`, `salary_components`, `salary_month_settings`, `salary_structures`
+`advance_requests`, `final_settlements`, `pay_grade_components`, `pay_grades`, `payroll_attendance_rules`, `payroll_batch_events`, `payroll_batches`, `payroll_corrections`, `payroll_line_items`, `payroll_payment_splits`, `payroll_review_files`, `payroll_run_drafts`, `payrolls`, `pending_bonuses`, `salary_adjustments`, `salary_components`, `salary_month_settings`, `salary_structures`
 
 </details>
 

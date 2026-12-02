@@ -42,7 +42,14 @@ const DAY_FIELDS = [
   "late_count",
   "late_deduction_days",
   "extreme_late_count",
-  "extreme_late_deduction_days"
+  "extreme_late_deduction_days",
+  // The Attendance Sheet's own columns (Run Payroll step 2): kept with the
+  // month so HR's sheet, its Excel and Accounts all see the same days.
+  "weekly_holidays",
+  "govt_holidays",
+  "cl_days",
+  "sl_days",
+  "other_leave_days"
 ] as const;
 
 const monthName = (ym: string) => {
@@ -71,6 +78,55 @@ export async function ensurePayrollRunDraftsSchema(queryDB: QueryDB) {
       UNIQUE KEY uq_payroll_run_draft (company_id, month_year)
     )
   `);
+}
+
+// Payroll -> Salary Setup -> "Fixed / No late cut": how attendance counts
+// for a person, set once (by HR, the "Payroll" layer) for every month after.
+// fixed_salary = the salary is not attendance-based (every day payable);
+// no_late_cut = lates are counted and shown but no day is cut for them.
+export async function ensurePayrollAttendanceRulesSchema(queryDB: QueryDB) {
+  await queryDB(`
+    CREATE TABLE IF NOT EXISTS payroll_attendance_rules (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL DEFAULT 1,
+      employee_id INT NOT NULL,
+      fixed_salary TINYINT(1) NOT NULL DEFAULT 0,
+      no_late_cut TINYINT(1) NOT NULL DEFAULT 0,
+      reason VARCHAR(500) NULL,
+      updated_by INT NULL,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_payroll_attendance_rule (company_id, employee_id)
+    )
+  `);
+}
+
+export interface AttendanceRule {
+  fixed_salary: boolean;
+  no_late_cut: boolean;
+  reason: string | null;
+}
+
+export async function loadAttendanceRules(queryDB: QueryDB): Promise<Map<number, AttendanceRule>> {
+  const rows: any[] = (await queryDB("SELECT employee_id, fixed_salary, no_late_cut, reason FROM payroll_attendance_rules").catch(() => [])) || [];
+  return new Map(rows.map((r) => [Number(r.employee_id), { fixed_salary: !!Number(r.fixed_salary), no_late_cut: !!Number(r.no_late_cut), reason: r.reason || null }]));
+}
+
+// A person's rule applied to their days — the same on HR's sheet and in the
+// calculation, so a browser can't pay a Fixed person less (or a late cut a
+// "No late cut" person).
+export function applyAttendanceRule<T extends Record<string, any>>(row: T, rule: AttendanceRule | undefined): T {
+  if (!rule) return row;
+  const out: any = { ...row };
+  if (rule.fixed_salary) {
+    out.absent_days = 0;
+    out.lwp_days = 0;
+    out.present_days = Math.max(0, whole(out.total_working_days) - whole(out.leave_days));
+  }
+  if (rule.fixed_salary || rule.no_late_cut) {
+    out.late_deduction_days = 0;
+    out.extreme_late_deduction_days = 0;
+  }
+  return out;
 }
 
 async function draftOf(queryDB: QueryDB, monthYear: string) {
@@ -116,7 +172,9 @@ export async function applySubmittedDays(
   monthYear: string,
   employees: any[]
 ): Promise<{ employees: any[] } | { error: string }> {
-  if (await hasModuleLayer(user, "payroll", "read").catch(() => false)) return { employees };
+  const rules = await loadAttendanceRules(queryDB);
+  const withRules = (list: any[]) => list.map((r) => applyAttendanceRule(r, rules.get(Number(r?.employee_id))));
+  if (await hasModuleLayer(user, "payroll", "read").catch(() => false)) return { employees: withRules(employees || []) };
   const d = await draftOf(queryDB, monthYear);
   if (!d || d.status !== "submitted") return { error: `HR hasn't submitted ${monthName(monthYear)}'s attendance yet.` };
   const byId = new Map<number, any>();
@@ -141,7 +199,7 @@ export async function applySubmittedDays(
       late_deduction_days: whole(hr.late_deduction_days) + whole(hr.extreme_late_deduction_days)
     });
   }
-  return { employees: out };
+  return { employees: withRules(out) };
 }
 
 // The month's payrolls were made: the submitted month is done.
@@ -161,6 +219,66 @@ async function calculatorIds(queryDB: QueryDB): Promise<number[]> {
 export function registerPayrollRunDraftRoutes(app: Express, deps: Deps) {
   const { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB, createAlert } = deps;
   void ensurePayrollRunDraftsSchema(queryDB).catch((err) => console.warn("⚠️ Could not create payroll_run_drafts: " + err.message));
+  void ensurePayrollAttendanceRulesSchema(queryDB).catch((err) => console.warn("⚠️ Could not create payroll_attendance_rules: " + err.message));
+
+  // Fixed / No late cut — who has a rule (Salary Setup's list, the sheet's
+  // labels, the Excel note). Reading follows Payroll's read rule.
+  app.get("/api/payroll/attendance-rules", authenticateToken, requireAdmin, requireModule("payroll"), async (_req: any, res) => {
+    try {
+      const rows: any[] =
+        (await queryDB(
+          `SELECT r.employee_id, r.fixed_salary, r.no_late_cut, r.reason, r.updated_at, u.name AS updated_by_name,
+                  e.name, e.employee_id AS employee_code, e.designation, e.department
+             FROM payroll_attendance_rules r
+             LEFT JOIN all_employees e ON e.id = r.employee_id
+             LEFT JOIN users u ON u.id = r.updated_by
+            ORDER BY e.name`
+        )) || [];
+      res.json(
+        rows.map((r) => ({
+          employee_id: Number(r.employee_id),
+          name: r.name || "",
+          employee_code: r.employee_code || "",
+          designation: r.designation || "",
+          department: r.department || "",
+          fixed_salary: !!Number(r.fixed_salary),
+          no_late_cut: !!Number(r.no_late_cut),
+          reason: r.reason || null,
+          updated_by_name: r.updated_by_name || null,
+          updated_at: r.updated_at
+        }))
+      );
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  // Set or clear one person's rule — HR ("Payroll" layer). Both off removes it.
+  app.put("/api/payroll/attendance-rules/:employeeId", authenticateToken, requireAdmin, requireModuleLayer("payroll", "read"), async (req: any, res) => {
+    try {
+      const employeeId = Number(req.params.employeeId);
+      if (!Number.isInteger(employeeId) || employeeId <= 0) return res.status(400).json({ error: "Pick an employee." });
+      const emp: any[] = (await queryDB("SELECT id FROM all_employees WHERE id = ? LIMIT 1", [employeeId])) || [];
+      if (!emp.length) return res.status(404).json({ error: "Employee not found." });
+      const fixed = !!req.body?.fixed_salary;
+      const noLate = !fixed && !!req.body?.no_late_cut;
+      const reason = String(req.body?.reason ?? "").trim().slice(0, 500);
+      if (!fixed && !noLate) {
+        await queryDB("DELETE FROM payroll_attendance_rules WHERE employee_id = ?", [employeeId]);
+        return res.json({ success: true, removed: true });
+      }
+      if (reason.length < 3) return res.status(400).json({ error: "Write why (kept with the setting)." });
+      const existing: any[] = (await queryDB("SELECT id FROM payroll_attendance_rules WHERE employee_id = ? LIMIT 1", [employeeId])) || [];
+      if (existing.length) {
+        await queryDB("UPDATE payroll_attendance_rules SET fixed_salary = ?, no_late_cut = ?, reason = ?, updated_by = ? WHERE id = ?", [fixed ? 1 : 0, noLate ? 1 : 0, reason, req.user.id, existing[0].id]);
+      } else {
+        await queryDB("INSERT INTO payroll_attendance_rules (employee_id, fixed_salary, no_late_cut, reason, updated_by) VALUES (?, ?, ?, ?, ?)", [employeeId, fixed ? 1 : 0, noLate ? 1 : 0, reason, req.user.id]);
+      }
+      res.json({ success: true });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
 
   // The month as HR submitted it (or null) — for both sides of Run Payroll.
   app.get("/api/payroll/run-drafts/:month", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
@@ -202,6 +320,8 @@ export function registerPayrollRunDraftRoutes(app: Express, deps: Deps) {
         seen.add(id);
         const row: any = { employee_id: id };
         for (const f of DAY_FIELDS) row[f] = whole(r?.[f]);
+        const remarks = String(r?.remarks ?? "").trim().slice(0, 300);
+        if (remarks) row.remarks = remarks;
         if (row.total_working_days < 1) return res.status(400).json({ error: "Every included employee needs at least 1 working day." });
         if (row.present_days + row.absent_days + row.leave_days + row.lwp_days > row.total_working_days)
           return res.status(400).json({ error: "Present + Absent + Leave + LWP can't be more than the working days." });

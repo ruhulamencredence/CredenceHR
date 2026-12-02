@@ -54,6 +54,7 @@ const ALLOWED_WRITES = new Set(["/api/payroll/access-log"]);
 // month along the Approval steps. Each route still checks its own layer.
 const DAYS_WRITES: [string, RegExp][] = [
   ["POST", /^\/api\/payroll\/run-drafts$/],
+  ["PUT", /^\/api\/payroll\/attendance-rules\/\d+$/],
   ["POST", /^\/api\/payroll\/late-waivers$/],
   ["DELETE", /^\/api\/payroll\/late-waivers\/\d+$/],
   ["PUT", /^\/api\/payroll\/\d+$/],

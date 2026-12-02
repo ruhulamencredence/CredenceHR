@@ -33,6 +33,7 @@ import { savePdfCrossPlatform, saveWorkbookCrossPlatform } from '../lib/saveFile
 import { EmailReportButton, emailReport, useCanEmailReports } from '../lib/reportEmail';
 import credenceLogo from '../assets/credence-logo.png';
 import { PayrollListPanel } from './PayrollListPanel';
+import { AttendanceRulesPanel } from './AttendanceRulesPanel';
 import { SalaryStructureSetupPanel } from './SalaryStructureSetupPanel';
 import { RunPayrollWizard } from './RunPayrollWizard';
 import { AttendanceOvertimeSummaryPanel } from './AttendanceOvertimeSummaryPanel';
@@ -584,7 +585,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
   usePayrollAmounts(token);
 
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'list' | 'attendance' | 'payslips' | 'loans' | 'bonus' | 'adjustments' | 'setup' | 'otRules' | 'approval' | 'activity'
+    'dashboard' | 'list' | 'attendance' | 'payslips' | 'loans' | 'bonus' | 'adjustments' | 'setup' | 'rules' | 'otRules' | 'approval' | 'activity'
   >(() => {
     // A Loan / Advance alert opens Loans & Advances straight away.
     try {
@@ -873,6 +874,16 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
               Salary Setup
             </button>
           )}
+          {(canPrepare || canCalc) && (
+            <button
+              onClick={() => setActiveTab('rules')}
+              className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                activeTab === 'rules' ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-blue-600'
+              }`}
+            >
+              Fixed / No late cut
+            </button>
+          )}
           {canOtRules && (
             <button
               onClick={() => setActiveTab('otRules')}
@@ -925,6 +936,8 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
           <PayrollAdjustmentsPanel token={token} canAdjust={canAdjust} canItems={canEdit} />
         ) : activeTab === 'setup' ? (
           <SalaryStructureSetupPanel token={token} />
+        ) : activeTab === 'rules' ? (
+          canPrepare || canCalc ? <AttendanceRulesPanel token={token} canEdit={canPrepare} /> : null
         ) : activeTab === 'approval' ? (
           <PayrollApprovalPanel token={token} monthYear={monthYear} />
         ) : activeTab === 'activity' && canSeeLog ? (

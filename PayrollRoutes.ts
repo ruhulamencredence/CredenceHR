@@ -41,7 +41,7 @@ import { installmentFor, isMonth, logLoanEvent } from "./LoanPlan";
 import { tellAccounts } from "./LoanRequestRoutes";
 import type { Express } from "express";
 import { createAlert } from "./Alerts";
-import { applySubmittedDays, markRunDraftDone } from "./PayrollRunDrafts";
+import { applyAttendanceRule, applySubmittedDays, loadAttendanceRules, markRunDraftDone } from "./PayrollRunDrafts";
 import { finalizeAdvanceRequest, rejectAdvanceRequest } from "./LoanRequestRoutes";
 import { monthLocked, lockedMessage, settlePaidPayroll, batchFor } from "./PayrollApprovalRoutes";
 import { getHolidayMap, getHolidayMapsByGroup, getEmployeeBranchTypeMap, getEmployeeBranchTypeByEmployeeId, HolidayAppliesTo } from "./holidayRoutes";
@@ -3357,6 +3357,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       // unpaid, so they are counted as LWP (cut from the pay), not as leave.
       const leaveDatesByUser = new Map<number, Set<string>>();
       const lwpDatesByUser = new Map<number, Set<string>>();
+      // Which kind each paid leave day is (casual / sick / other) — the
+      // Attendance Sheet's CL and SL columns.
+      const leaveKindByUserDate = new Map<string, string>();
       if (userIds.length > 0) {
         const leavePlaceholders = userIds.map(() => "?").join(",");
         const leaveRows = await queryDB(
@@ -3369,7 +3372,11 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
           const end = String(l.end_date).slice(0, 10);
           const target = l.leave_type === "without_pay" ? lwpDatesByUser : leaveDatesByUser;
           const set = target.get(Number(l.user_id)) || new Set<string>();
-          for (const d of period.dates) if (d >= start && d <= end) set.add(d);
+          for (const d of period.dates)
+            if (d >= start && d <= end) {
+              set.add(d);
+              if (l.leave_type !== "without_pay") leaveKindByUserDate.set(`${l.user_id}|${d}`, String(l.leave_type || ""));
+            }
           target.set(Number(l.user_id), set);
         }
       }
@@ -3414,6 +3421,22 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       let otPendingTotal = 0;
       for (const v of otByEmployee.values()) otPendingTotal += v.pending;
 
+      // Attendance Sheet (Run Payroll step 2): which of the company's sheets
+      // a person is on — Head Office, Project or Security — and the site they
+      // are grouped under, from their branch (Admin Panel -> Branches).
+      const branchRows: any[] = (await queryDB("SELECT id, branch_name, branch_type FROM branches").catch(() => [])) || [];
+      const branchById = new Map<number, any>(branchRows.map((b: any) => [Number(b.id), b]));
+      const empBranchRows: any[] = (await queryDB("SELECT id, branch_id FROM all_employees").catch(() => [])) || [];
+      const branchIdOf = new Map<number, number>(empBranchRows.filter((r: any) => r.branch_id != null).map((r: any) => [Number(r.id), Number(r.branch_id)]));
+      const SECURITY_RE = /\bsecurity\b|\bguard\b|^\s*s\s*\/\s*g\s*$/i;
+      const sheetOf = (e: any) => {
+        const b = branchById.get(branchIdOf.get(Number(e.id)) || 0);
+        const site = b?.branch_name ? String(b.branch_name) : null;
+        if (SECURITY_RE.test(String(e.designation || "")) || /\bsecurity\b/i.test(String(e.department || ""))) return { sheet: "security", site };
+        return { sheet: b?.branch_type === "project_site" ? "project" : "head_office", site };
+      };
+      const attendanceRules = await loadAttendanceRules(queryDB);
+
       const result = employees.map((e: any) => {
         const ot = otByEmployee.get(Number(e.id));
         // has_attendance_data must mean "we actually found at least one
@@ -3449,17 +3472,61 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         const extremeLateCount = extremeLateDatesByEmployee.get(e.id)?.length || 0;
         // Extreme = 0: both kinds counted together (lateDeductionsFor).
         const { late: lateDeductionDays, extreme: extremeLateDeductionDays } = lateDeductionsFor(lateCount, extremeLateCount, latePolicy);
+        // The sheet's day columns: weekly holidays / Govt. holidays in the
+        // period (their own calendar + Duty Roster), and paid leave by kind.
+        let weeklyHolidays = 0;
+        let govtHolidays = 0;
+        for (const d of period.dates) {
+          const h: any = hol.get(d);
+          if (!h) continue;
+          if (h.day_type === "weekend") weeklyHolidays++;
+          else govtHolidays++;
+        }
+        let cl = 0;
+        let sl = 0;
+        if (e.user_id)
+          for (const d of leaveDatesByUser.get(Number(e.user_id)) || []) {
+            if (hol.has(d) || presentDates.has(d) || siteLeaveByEmployee.get(Number(e.id))?.has(d)) continue;
+            const kind = leaveKindByUserDate.get(`${e.user_id}|${d}`);
+            if (kind === "casual") cl++;
+            else if (kind === "sick") sl++;
+          }
+        cl = Math.min(cl, leave);
+        sl = Math.min(sl, leave - cl);
+        const rule = attendanceRules.get(Number(e.id));
+        const where = sheetOf(e);
+        const ruled = applyAttendanceRule(
+          {
+            total_working_days: workingDays,
+            present_days: present,
+            absent_days: hasAttendanceData ? absent : 0,
+            leave_days: leave,
+            lwp_days: lwp,
+            late_deduction_days: lateDeductionDays,
+            extreme_late_deduction_days: extremeLateDeductionDays
+          },
+          rule
+        );
         return {
           employee_id: e.id,
           employee_code: e.employee_code,
           employee_name: e.name,
           department: e.department,
           designation: e.designation,
-          total_working_days: workingDays,
-          present_days: present,
-          absent_days: hasAttendanceData ? absent : 0,
-          leave_days: leave,
-          lwp_days: lwp,
+          total_working_days: ruled.total_working_days,
+          present_days: ruled.present_days,
+          absent_days: ruled.absent_days,
+          leave_days: ruled.leave_days,
+          lwp_days: ruled.lwp_days,
+          weekly_holidays: weeklyHolidays,
+          govt_holidays: govtHolidays,
+          cl_days: cl,
+          sl_days: sl,
+          other_leave_days: Math.max(0, leave - cl - sl),
+          sheet: where.sheet,
+          site: where.site,
+          fixed_salary: !!rule?.fixed_salary,
+          no_late_cut: !!rule?.no_late_cut,
           overtime_hours: ot ? ot.hours : 0,
           overtime_rate: ot ? ot.rate : 0,
           overtime_amount: ot ? ot.amount : 0,
@@ -3470,9 +3537,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
           ot_normal_rate: ot ? ot.normal_rate : 0,
           ot_off_rate: ot ? ot.off_rate : 0,
           late_count: lateCount,
-          late_deduction_days: lateDeductionDays,
+          late_deduction_days: ruled.late_deduction_days,
           extreme_late_count: extremeLateCount,
-          extreme_late_deduction_days: extremeLateDeductionDays,
+          extreme_late_deduction_days: ruled.extreme_late_deduction_days,
           pending_bonus_amount: pendingBonusByEmployee.get(e.id) || 0,
           has_attendance_data: hasAttendanceData,
           has_salary_structure: hasStructure.has(e.id),

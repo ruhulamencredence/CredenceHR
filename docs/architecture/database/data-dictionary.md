@@ -4081,6 +4081,21 @@ Unique: `unique_grade_component`(pay_grade_id,component_id)
 
 Unique: `ucompany_unique_grade_name`(company_id,grade_name)
 
+### `payroll_attendance_rules`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
+| `employee_id` | int(11) | না |  | |
+| `fixed_salary` | tinyint(1) | না | default 0 | |
+| `no_late_cut` | tinyint(1) | না | default 0 | |
+| `reason` | varchar(500) | হ্যাঁ |  | |
+| `updated_by` | int(11) | হ্যাঁ |  | |
+| `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+
+Unique: `uq_payroll_attendance_rule`(company_id,employee_id)
+
 ### `payroll_batch_events`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |

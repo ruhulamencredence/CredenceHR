@@ -269,6 +269,7 @@
   "payroll_batches",
   "payroll_corrections",
   "payroll_line_items",
+  "payroll_attendance_rules",
   "payroll_payment_splits",
   "payroll_review_files",
   "payroll_run_drafts",
