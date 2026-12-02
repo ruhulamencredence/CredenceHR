@@ -103,7 +103,7 @@ const ask = (s, ev, data) => new Promise((res) => s.emit(ev, data, (r) => res(r)
     await A.p.getByTestId('call-share-banner').getByRole('button', { name: 'Stop' }).click(); await A.p.waitForTimeout(2500);
     ok(await A.p.getByTestId('call-share-banner').count() === 0 && await Bb.p.getByTestId('call-share-banner').count() === 0, 'Stop clears the banner on both sides');
     if (kind === 'video') ok(await remoteHasVideoTrack(Bb.p), 'in a video call the camera picture is still there after the share');
-    await A.p.locator('button[aria-label="End call"]').filter({ visible: true }).first().click(); await A.p.waitForTimeout(1500);
+    await A.p.getByRole('button', { name: 'End', exact: true }).first().click(); await A.p.waitForTimeout(1500);
     ok(await Bb.p.getByRole('dialog', { name: 'Call' }).count() === 0, 'ending the call closes it for the other person too');
     ok(A.p.errs.length === 0 && Bb.p.errs.length === 0, 'no page errors ' + JSON.stringify([...A.p.errs, ...Bb.p.errs].slice(0, 2)));
     await A.ctx.close(); await Bb.ctx.close(); await wait(1500);
