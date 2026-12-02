@@ -783,7 +783,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
     attendance_approval: has('attendance'),
     claim_amount: has('bill_claim'),
     disburse_amount: has('bill_claim', 'disbursement'),
-    attendance_recon: has('attendance'),
+    attendance_recon: has('attendance') || has('timesheet_corrections'),
     status_effective: has('hr_operations'),
     advance_salary: has('payroll'),
     asset_requisition: has('asset_management'),
@@ -814,7 +814,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
       sub: personSub(b),
       right: `${b.days_away === 0 ? 'Today' : shortDate(b.date)} · turns ${b.turning}`,
     }), 'Upcoming Birthdays (next 7 days)'),
-    listTile('attendance_approval', 'Pending Attendance Approval', Fingerprint, extras?.attendance_approvals, attendanceRow('a'), 'Remote check-in/out waiting for approval', 'approvals', true),
+    listTile('attendance_approval', 'Remote Attendance', Fingerprint, extras?.attendance_approvals, attendanceRow('a'), 'Remote check-in/out waiting for approval', 'attendance', true),
     {
       key: 'claim_amount', label: 'Monthly Claim Amount', icon: Wallet, value: monthlyClaimAmount != null ? formatMoney(monthlyClaimAmount) : null,
       onClick: billClaims
@@ -843,7 +843,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
           })
         : go('disbursement'),
     },
-    listTile('attendance_recon', 'Pending Attendance Recon.', ShieldAlert, extras?.attendance_corrections, attendanceRow('c'), 'Attendance corrections waiting for review', undefined, true),
+    listTile('attendance_recon', 'Pending Attendance Recon.', ShieldAlert, extras?.attendance_corrections, attendanceRow('c'), 'Timesheet edits waiting for review', has('timesheet_corrections') ? 'timesheet_corrections' : undefined, true),
     listTile('status_effective', 'Status To Be Effective', UserCog, extras?.status_effective, (a) => ({
       key: `s-${a.id}`, name: a.name, sub: `${a.action}${a.status === 'pending' ? ' (awaiting approval)' : ''}`, right: shortDate(a.date),
       detail: { type: 'hr_action', id: a.id },

@@ -1186,7 +1186,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         if (req.user.role !== "superadmin") {
           if (req.user.role !== "admin") return res.status(403).json({ error: "Not authorized" });
           const modules = await getAdminModules(req.user.id);
-          if (!modules.includes("attendance") && !modules.includes("approvals")) return res.status(403).json({ error: "Not authorized" });
+          if (!modules.includes("attendance") && !modules.includes("timesheet_corrections") && !modules.includes("approvals")) return res.status(403).json({ error: "Not authorized" });
         }
       }
       if (!c.file_data) return res.status(404).json({ error: "No attachment on this request" });
@@ -1207,12 +1207,21 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
   // /api/approvals/:id/act instead — this route refuses to touch a request that
   // already has an Approval Request in flight, so the two paths can never
   // double-process the same request.
-  app.post("/api/attendance/corrections/:id/decision", authenticateToken, requireAdmin, requireModule("attendance"), async (req: any, res) => {
+  app.post("/api/attendance/corrections/:id/decision", authenticateToken, requireAdmin, async (req: any, res: any, next: any) => {
+    // Remote Attendance's module, or Timesheet Corrections' own (TimesheetCorrectionRoutes.ts).
+    if (req.user.role === "superadmin") return next();
+    const mods = await getAdminModules(req.user.id).catch(() => [] as string[]);
+    if (mods.includes("attendance") || mods.includes("timesheet_corrections")) return next();
+    return res.status(403).json({ error: "You don't have access to this section. Ask your Superadmin to grant it." });
+  }, async (req: any, res) => {
     try {
       const rows = await queryDB("SELECT * FROM attendance_corrections WHERE id = ?", [req.params.id]);
       if (rows.length === 0) return res.status(404).json({ error: "Correction request not found" });
       const c = rows[0];
       if (c.status !== "pending") return res.status(400).json({ error: "This request has already been reviewed." });
+      // Nobody but a Superadmin decides their own correction.
+      if (Number(c.user_id) === Number(req.user.id) && req.user.role !== "superadmin")
+        return res.status(403).json({ error: "You can't approve or reject your own timesheet correction." });
 
       const existingRequest = await queryDB("SELECT id FROM approval_requests WHERE source_type = 'attendance_correction' AND source_id = ?", [
         c.id
