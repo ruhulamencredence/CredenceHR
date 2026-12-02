@@ -153,7 +153,12 @@ export const DepartmentTeamsEditor = forwardRef<
           : { ...x, member_ids: x.member_ids.filter((y) => !ids.includes(y)) }
       )
     );
-  const noTeam = people.filter((p) => !teamOf.has(p.id));
+  // A member's own team in ANY Department wins (DepartmentTeams.ts), so someone
+  // here who is in another Department's team is not "in no team".
+  const ourTeamIds = new Set((teams || []).map((t) => t.id).filter(Boolean));
+  const inOtherTeam = (p: Person) => !!p.team_id && !ourTeamIds.has(p.team_id);
+  const noTeam = people.filter((p) => !teamOf.has(p.id) && !inOtherTeam(p));
+  const elsewhere = people.filter((p) => !teamOf.has(p.id) && inOtherTeam(p));
   const set = (key: string, patch: Partial<Team>) => setTeams((ts) => (ts || []).map((t) => (t.key === key ? { ...t, ...patch } : t)));
 
   if (!teams) return <p className="text-xs text-slate-500">{error || 'Loading teams…'}</p>;
@@ -356,6 +361,13 @@ export const DepartmentTeamsEditor = forwardRef<
           );
         })}
       </div>
+      {elsewhere.length > 0 && (
+        <p className="text-[11px] text-slate-500">
+          {elsewhere.length} {elsewhere.length === 1 ? 'person' : 'people'} of {departmentName} {elsewhere.length === 1 ? 'is' : 'are'} in another Department's team —{' '}
+          {elsewhere.slice(0, 3).map((p) => `${p.name} (${p.team_name}${p.team_department ? `, ${p.team_department}` : ''})`).join('; ')}
+          {elsewhere.length > 3 ? '…' : ''}. Their requests go to that team's Supervisor.
+        </p>
+      )}
       {!catchAll && noTeam.length > 0 && (
         <NoTeamList
           people={noTeam}
