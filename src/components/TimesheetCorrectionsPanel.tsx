@@ -33,6 +33,8 @@ interface Row {
   reason: string;
   has_file: boolean;
   file_name: string | null;
+  in_place: string | null;
+  out_place: string | null;
   status: Status;
   step: string | null;
   waiting_on: string[];
@@ -63,7 +65,10 @@ const TimeChange: React.FC<{ from: string | null; to: string | null }> = ({ from
     </span>
   );
 
-export const TimesheetCorrectionsPanel: React.FC<{ token: string }> = ({ token }) => {
+// kind 'offsite': the In / Out given outside the person's Project, waiting the
+// same way — shown on Remote Attendance (the server checks that module).
+export const TimesheetCorrectionsPanel: React.FC<{ token: string; kind?: 'edit' | 'offsite' }> = ({ token, kind = 'edit' }) => {
+  const offsite = kind === 'offsite';
   const auth = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
   const [status, setStatus] = useState<Status>('pending');
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -79,7 +84,7 @@ export const TimesheetCorrectionsPanel: React.FC<{ token: string }> = ({ token }
     setRows(null);
     setError('');
     setPicked(new Set());
-    fetch(apiUrl(`/api/timesheet-corrections?status=${status}`), { headers: auth })
+    fetch(apiUrl(`/api/timesheet-corrections?status=${status}&kind=${kind}`), { headers: auth })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.error || 'Could not load the timesheet corrections.');
@@ -89,7 +94,7 @@ export const TimesheetCorrectionsPanel: React.FC<{ token: string }> = ({ token }
         setError(e.message);
         setRows([]);
       });
-  }, [auth, status]);
+  }, [auth, status, kind]);
   useEffect(load, [load]);
 
   const departments = useMemo(() => [...new Set((rows || []).map((r) => r.department).filter(Boolean))].sort(), [rows]);
@@ -158,17 +163,19 @@ export const TimesheetCorrectionsPanel: React.FC<{ token: string }> = ({ token }
 
   const exportExcel = () => {
     const head = ['Employee', 'Employee ID', 'Designation', 'Department', 'Project', 'Date', 'Check In (now)', 'Check In (requested)', 'Check Out (now)', 'Check Out (requested)', 'Reason', 'File', 'Applied'];
+    if (offsite) head.splice(13, 0, 'Check In place', 'Check Out place');
     if (status === 'pending') head.push('Step', 'Waiting on');
     else head.push(status === 'approved' ? 'Approved by' : 'Rejected by', 'Decided on', 'Remarks');
     const body = shown.map((r) => {
       const base = [r.name, r.code, r.designation, r.department, r.project, dmy(r.date), t12(r.current_in), t12(r.requested_in), t12(r.current_out), t12(r.requested_out), r.reason, r.file_name || '', dmy(r.applied)];
+      if (offsite) base.push(r.in_place || '', r.out_place || '');
       return status === 'pending' ? [...base, r.step || '', r.waiting_on.join(', ')] : [...base, r.decided_by || '', dmy(r.decided_at), r.admin_remarks || ''];
     });
     const ws = XLSX.utils.aoa_to_sheet([head, ...body]);
     ws['!cols'] = head.map((h, i) => ({ wch: i === 10 ? 40 : Math.max(12, h.length + 2) }));
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Timesheet Corrections');
-    XLSX.writeFile(wb, `Timesheet-Corrections-${status}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.utils.book_append_sheet(wb, ws, offsite ? 'Outside Project' : 'Timesheet Corrections');
+    XLSX.writeFile(wb, `${offsite ? 'Outside-Project-Attendance' : 'Timesheet-Corrections'}-${status}-${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   const fileUrl = (r: Row) => apiUrl(`/api/attendance/corrections/${r.id}/file`);
@@ -185,8 +192,12 @@ export const TimesheetCorrectionsPanel: React.FC<{ token: string }> = ({ token }
       <div className="p-5 border-b border-slate-200 flex flex-col gap-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-slate-900">Timesheet Corrections</h2>
-            <p className="text-sm text-slate-500">In / Out changes people asked for from their Timesheet. Remote check-in reviews are under Remote Attendance.</p>
+            <h2 className="text-lg font-bold text-slate-900">{offsite ? 'Outside project — Check In / Out' : 'Timesheet Corrections'}</h2>
+            <p className="text-sm text-slate-500">
+              {offsite
+                ? "Given from outside the person's own Project, with a reason. It counts as attendance only once approved."
+                : 'In / Out changes people asked for from their Timesheet. Check-ins from outside a Project are under Remote Attendance.'}
+            </p>
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={load} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-sm text-slate-700 hover:bg-slate-50">
@@ -248,7 +259,7 @@ export const TimesheetCorrectionsPanel: React.FC<{ token: string }> = ({ token }
       ) : error ? (
         <p className="p-6 text-sm text-red-600">{error}</p>
       ) : !shown.length ? (
-        <p className="p-10 text-center text-sm text-slate-500">No {status} timesheet corrections{q || dept ? ' match the search' : ''}.</p>
+        <p className="p-10 text-center text-sm text-slate-500">No {status} {offsite ? 'check-ins from outside a project' : 'timesheet corrections'}{q || dept ? ' match the search' : ''}.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -306,9 +317,11 @@ export const TimesheetCorrectionsPanel: React.FC<{ token: string }> = ({ token }
                   </td>
                   <td className="px-3 py-2">
                     <TimeChange from={r.current_in} to={r.requested_in} />
+                    {r.in_place ? <div className="text-xs text-slate-500 max-w-[180px] truncate" title={r.in_place}>{r.in_place}</div> : null}
                   </td>
                   <td className="px-3 py-2">
                     <TimeChange from={r.current_out} to={r.requested_out} />
+                    {r.out_place ? <div className="text-xs text-slate-500 max-w-[180px] truncate" title={r.out_place}>{r.out_place}</div> : null}
                   </td>
                   <td className="px-3 py-2 max-w-[240px]">
                     <div className="line-clamp-2 text-slate-700">{r.reason || '—'}</div>
@@ -377,10 +390,12 @@ export const TimesheetCorrectionsPanel: React.FC<{ token: string }> = ({ token }
                 <div>
                   <div className="text-xs text-slate-500">Check In</div>
                   <TimeChange from={open.current_in} to={open.requested_in} />
+                  {open.in_place ? <div className="text-xs text-slate-500">{open.in_place}</div> : null}
                 </div>
                 <div>
                   <div className="text-xs text-slate-500">Check Out</div>
                   <TimeChange from={open.current_out} to={open.requested_out} />
+                  {open.out_place ? <div className="text-xs text-slate-500">{open.out_place}</div> : null}
                 </div>
                 <div className="col-span-2">
                   <div className="text-xs text-slate-500">Reason</div>

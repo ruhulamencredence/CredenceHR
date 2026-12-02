@@ -3868,7 +3868,7 @@ async function startServer() {
   // directory-safe columns.
   // Admin Dashboard figures with no screen of their own (AdminDashboardRoutes.ts).
   // Admin Panel -> Timesheet Corrections (TimesheetCorrectionRoutes.ts), apart from Remote Attendance.
-  registerTimesheetCorrectionRoutes(app, { authenticateToken, requireAdmin, requireModule, queryDB, getAdminModules, getCurrentStepApprovers });
+  registerTimesheetCorrectionRoutes(app, { authenticateToken, requireAdmin, queryDB, getAdminModules, getCurrentStepApprovers });
   registerAdminDashboardRoutes(app, { authenticateToken, queryDB, getAdminModules, todayInDhaka, getCurrentStepApprovers });
   // Sidebar: what is waiting per menu item, only items this account can open (SidebarCounts.ts).
   registerSidebarCountRoutes(app, { authenticateToken, queryDB, hasModuleLayer, getBillClaimDeptScope });
