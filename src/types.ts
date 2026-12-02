@@ -2422,6 +2422,12 @@ export interface ChatMessage {
   reactions?: ChatReaction[];
   // This account starred it (its own bookmark).
   starred?: boolean;
+  // The sending device's own id for it (chatOutbox.ts) — matches a waiting bubble to the stored message.
+  client_id?: string | null;
+  // Only on a message still waiting to go (chatOutbox.ts outboxAsMessage).
+  _pending?: 'sending' | 'failed';
+  _error?: string;
+  _retryable?: boolean;
 }
 export interface ChatReaction {
   emoji: string;

@@ -269,7 +269,11 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE chat_room_settings ADD COLUMN pinned_at DATETIME NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_room_settings ADD COLUMN marked_unread TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_room_settings ADD COLUMN favorite TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
-      ["ALTER TABLE chat_room_settings ADD COLUMN hidden_after_id INT NULL", "ER_DUP_FIELDNAME"]
+      ["ALTER TABLE chat_room_settings ADD COLUMN hidden_after_id INT NULL", "ER_DUP_FIELDNAME"],
+      // The sending device's own id for a message: a retry of the same one
+      // (lost connection, ack never arrived) is recognised, never posted twice.
+      ["ALTER TABLE chat_messages ADD COLUMN client_id VARCHAR(40) NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE chat_messages ADD UNIQUE KEY uniq_chat_client (sender_id, client_id)", "ER_DUP_KEYNAME"]
     ] as [string, string][]) {
       await dbPool.query(sql).catch((err: any) => {
         if (err?.code !== ignore) console.warn("⚠️ Chat: " + err.message);
@@ -422,8 +426,17 @@ export async function insertChatMessage(
     attachmentPath?: string | null;
     replyToId?: number | null;
     forwarded?: boolean;
+    // The sender's own id for this message (see chat_messages.client_id).
+    clientId?: string | null;
   }
 ): Promise<any> {
+  // The same message sent again (the first try's answer was lost): hand back
+  // the one already stored, flagged so the caller does not announce it twice.
+  const clientId = params.clientId ? String(params.clientId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || null : null;
+  if (clientId) {
+    const had = (await loadMessages(queryDB, "cm.sender_id = ? AND cm.client_id = ?", [params.senderId, clientId]))[0];
+    if (had) return { ...had, duplicate: true };
+  }
   // The file goes to the chat folder; the row keeps only where it is.
   const attachmentPath =
     params.attachmentPath ||
@@ -433,10 +446,12 @@ export async function insertChatMessage(
     params.messageType === "system"
       ? 0
       : Number((((await queryDB("SELECT disappear_seconds FROM chat_rooms WHERE id = ?", [params.roomId]).catch(() => [])) || [])[0] || {}).disappear_seconds || 0);
-  const result = await queryDB(
+  let result: any;
+  try {
+    result = await queryDB(
     `INSERT INTO chat_messages
-      (room_id, sender_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, reply_to_id, is_forwarded, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${ttl > 0 ? `DATE_ADD(NOW(), INTERVAL ${Math.floor(ttl)} SECOND)` : "NULL"})`,
+      (room_id, sender_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, reply_to_id, is_forwarded, client_id, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${ttl > 0 ? `DATE_ADD(NOW(), INTERVAL ${Math.floor(ttl)} SECOND)` : "NULL"})`,
     [
       params.roomId,
       params.senderId,
@@ -446,9 +461,21 @@ export async function insertChatMessage(
       params.attachmentMimetype ?? null,
       attachmentPath,
       params.replyToId ?? null,
-      params.forwarded ? 1 : 0
+      params.forwarded ? 1 : 0,
+      clientId
     ]
-  );
+    );
+  } catch (err: any) {
+    // Two tries of the same message at the same moment: the other one won.
+    if (clientId && err?.code === "ER_DUP_ENTRY") {
+      const had = (await loadMessages(queryDB, "cm.sender_id = ? AND cm.client_id = ?", [params.senderId, clientId]))[0];
+      if (had) {
+        if (!params.attachmentPath) await removeChatFileIfUnused(queryDB, attachmentPath);
+        return { ...had, duplicate: true };
+      }
+    }
+    throw err;
+  }
   return (await loadMessages(queryDB, "cm.id = ?", [result.insertId]))[0];
 }
 
@@ -458,7 +485,7 @@ export async function insertChatMessage(
 const MESSAGE_SELECT = `
   SELECT cm.id, cm.room_id, cm.sender_id, u.name AS sender_name, cm.message_type, cm.content,
          cm.attachment_filename, cm.attachment_mimetype, (cm.attachment_path IS NOT NULL OR cm.attachment_data IS NOT NULL) AS has_attachment,
-         cm.reply_to_id, cm.created_at, cm.unsent_at, cm.edited_at, cm.is_forwarded, cm.expires_at,
+         cm.reply_to_id, cm.created_at, cm.unsent_at, cm.edited_at, cm.is_forwarded, cm.expires_at, cm.client_id,
          CASE WHEN rt.unsent_at IS NOT NULL THEN 'This message was deleted'
               WHEN rt.content IS NOT NULL AND rt.content <> '' THEN rt.content
               WHEN rt.message_type = 'image' THEN '📷 Photo'
@@ -962,7 +989,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // POST /api/chat/rooms/:id/messages — REST send path, used for image/file
   // messages (base64 body) and as a fallback when the socket isn't connected.
   // Body: { content?, messageType, attachment_base64?, attachment_mimetype?,
-  //          attachment_filename?, replyToId? }
+  //          attachment_filename?, replyToId?, clientId? }
   // or the file itself as the body (any non-JSON Content-Type), with
   // ?messageType=&filename=&mimetype=&replyToId= in the query string.
   app.post("/api/chat/rooms/:id/messages", authenticateToken, requireChat, rawChatBody, async (req: any, res) => {
@@ -993,11 +1020,15 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         attachmentBuffer,
         attachmentMimetype: attachment_mimetype || null,
         attachmentFilename: attachment_filename || null,
-        replyToId: replyToId ? Number(replyToId) : null
+        replyToId: replyToId ? Number(replyToId) : null,
+        clientId: raw ? q.clientId : req.body?.clientId
       });
-      io.to(`room:${roomId}`).emit("receive_message", message);
-      void notifyNewMessage(queryDB, message);
-      void deliverToOnline(io, queryDB, message);
+      // A retry of a message that already went: answer with it, announce nothing.
+      if (!message.duplicate) {
+        io.to(`room:${roomId}`).emit("receive_message", message);
+        void notifyNewMessage(queryDB, message);
+        void deliverToOnline(io, queryDB, message);
+      }
       res.json(message);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2065,7 +2096,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
     // Text-only — see module comment for why image/file always goes via REST.
     socket.on(
       "send_message",
-      async (data: { roomId: number; content: string; replyToId?: number | null }, ack?: (res: any) => void) => {
+      async (data: { roomId: number; content: string; replyToId?: number | null; clientId?: string }, ack?: (res: any) => void) => {
         try {
           const roomId = Number(data?.roomId);
           if (!(await chatOn())) throw new Error("Chat is not turned on for your account.");
@@ -2079,11 +2110,14 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
             senderId: userId,
             messageType: "text",
             content,
-            replyToId: data.replyToId ? Number(data.replyToId) : null
+            replyToId: data.replyToId ? Number(data.replyToId) : null,
+            clientId: data.clientId
           });
-          io.to(`room:${roomId}`).emit("receive_message", message);
-          void notifyNewMessage(queryDB, message);
-          void deliverToOnline(io, queryDB, message);
+          if (!message.duplicate) {
+            io.to(`room:${roomId}`).emit("receive_message", message);
+            void notifyNewMessage(queryDB, message);
+            void deliverToOnline(io, queryDB, message);
+          }
           if (ack) ack({ ok: true, message });
         } catch (err: any) {
           if (ack) ack({ ok: false, error: err.message });

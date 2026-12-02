@@ -23,7 +23,7 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import {
   ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck,
-  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin
+  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, Clock, RotateCw
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinInvitePopup } from './chat/GroupInfo';
@@ -31,6 +31,7 @@ import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
+import { configureOutbox, sendText, sendFile, retrySend, discardSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { useKeyboardInset } from '../lib/useKeyboardInset';
 import { confirmDialog } from '../lib/confirmDialog';
@@ -469,6 +470,20 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     fetchDirectory();
   }, [fetchRooms, fetchDirectory]);
 
+  // Waiting messages (lib/chatOutbox.ts): drawn at the end of their chat,
+  // and added to the chat for real once the server has them.
+  const outbox = useOutbox();
+  useEffect(() => {
+    configureOutbox(token, user.id, user.name);
+    return onSent((m) => {
+      if (m.room_id === activeRoomIdRef.current) setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+    });
+  }, [token, user.id, user.name]);
+  const shownMessages = useMemo(() => {
+    const waiting = outbox.filter((o) => o.roomId === activeRoomId).map(outboxAsMessage);
+    return waiting.length ? [...messages, ...waiting] : messages;
+  }, [messages, outbox, activeRoomId]);
+
   // Live socket listeners — attached once per mount, not per active room, so
   // a message arriving for a room that ISN'T open still updates its unread
   // badge/preview in the sidebar.
@@ -498,6 +513,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         next.unshift(room);
         return next;
       });
+      settleByClientId(msg.client_id);
       if (msg.room_id === activeRoomIdRef.current) {
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
         if (msg.sender_id !== user.id) socket.emit('mark_read', { roomId: msg.room_id, messageId: msg.id });
@@ -592,7 +608,36 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const askPresence = () => socket.emit('presence_list', (ids: number[]) => Array.isArray(ids) && setOnlineUserIds(new Set(ids.map(Number))));
     askPresence();
     socket.on('connect', askPresence);
+    // The connection came back after a break: send what was waiting, and
+    // catch up on what was said while away (new, edited and deleted messages
+    // of the open chat, and every chat's preview and unread count).
+    const catchUp = async () => {
+      void flushOutbox();
+      fetchRooms();
+      const roomId = activeRoomIdRef.current;
+      if (!roomId) return;
+      try {
+        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=50`), { headers: { Authorization: `Bearer ${token}` } });
+        if (!res.ok || roomId !== activeRoomIdRef.current) return;
+        const fresh: ChatMessage[] = await res.json();
+        if (!fresh.length) return;
+        const cutoff = fresh[0].id;
+        setMessages((prev) => {
+          const lastKnown = prev.length ? prev[prev.length - 1].id : 0;
+          // Nothing older than the page is lost; if more than a page was missed, show the newest page.
+          return lastKnown >= cutoff ? [...prev.filter((m) => m.id < cutoff), ...fresh] : fresh;
+        });
+        const lastId = fresh[fresh.length - 1].id;
+        socket.emit('mark_read', { roomId, messageId: lastId });
+      } catch {
+        // still offline — the next reconnect tries again
+      }
+    };
+    socket.io.on('reconnect', catchUp);
+    window.addEventListener('online', askPresence);
     return () => {
+      socket.io.off('reconnect', catchUp);
+      window.removeEventListener('online', askPresence);
       socket.off('connect', askPresence);
       socket.off('receive_message', onReceive);
       socket.off('pins_changed', onPins);
@@ -708,7 +753,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       openedScrollRoom.current = null;
       return;
     }
-    if (loadingMessages || !messages.length) return;
+    if (loadingMessages || !shownMessages.length) return;
     if (openedScrollRoom.current === activeRoomId) {
       scrollMessagesToBottom(true);
       return;
@@ -717,7 +762,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     scrollMessagesToBottom(false);
     const timers = [60, 200, 500, 1000].map((ms) => setTimeout(() => scrollMessagesToBottom(false), ms));
     return () => timers.forEach(clearTimeout);
-  }, [messages.length, activeRoomId, loadingMessages, scrollMessagesToBottom]);
+  }, [shownMessages.length, activeRoomId, loadingMessages, scrollMessagesToBottom]);
 
   // window.visualViewport is the standards-based, actually-reliable way to
   // know the real visible area in a WebView, keyboard included — unlike
@@ -864,34 +909,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         .finally(() => setSending(false));
       return;
     }
-    const socket = getChatSocket();
-    const payload = { roomId: activeRoomId, content, replyToId: replyTo?.id || null };
-    const finish = () => {
-      setSending(false);
-      setMessageInput('');
-      setReplyTo(null);
-      setMentionQuery(null);
-    };
-    if (socket?.connected) {
-      socket.emit('send_message', payload, (ack: { ok: boolean; message?: ChatMessage; error?: string }) => {
-        finish();
-        if (ack?.ok && ack.message) {
-          setMessages((prev) => (prev.some((m) => m.id === ack.message!.id) ? prev : [...prev, ack.message!]));
-        }
-      });
-    } else {
-      fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/messages`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ content, messageType: 'text', replyToId: replyTo?.id || null })
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((message: ChatMessage | null) => {
-          finish();
-          if (message) setMessages((prev) => [...prev, message]);
-        })
-        .catch(() => finish());
-    }
+    // Into the outbox: it shows at once with a clock, goes when it can, and is
+    // never lost (lib/chatOutbox.ts). The box clears straight away.
+    sendText(activeRoomId, content, replyTo);
+    setSending(false);
+    setMessageInput('');
+    setReplyTo(null);
+    setMentionQuery(null);
   }, [messageInput, activeRoomId, sending, replyTo, token, editing]);
 
   // Message box grows with its content (now a <textarea>, so Enter can make
@@ -917,30 +941,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         alert('Attachment must be 50 MB or less.');
         return;
       }
-      try {
-        // The file itself is the body (no base64) — up to 50 MB.
-        const qs = new URLSearchParams({ messageType: params.messageType, filename: params.filename, mimetype: params.mimetype || 'application/octet-stream' });
-        const res = await fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/messages?${qs}`), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream', Authorization: `Bearer ${token}` },
-          body: params.blob
-        });
-        if (res.ok) {
-          const message: ChatMessage = await res.json();
-          // The server also broadcasts this new message over the socket's
-          // 'receive_message' event (see the onReceive handler above) to
-          // every room member, sender included — whichever of the two
-          // arrives second needs to no-op instead of adding a duplicate.
-          setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
-        } else {
-          const d = await res.json().catch(() => ({}));
-          alert(d.error || (res.status === 413 ? 'Attachment must be 50 MB or less.' : 'Could not send the attachment.'));
-        }
-      } catch {
-        alert('Could not send — check your connection and try again.');
-      }
+      sendFile(activeRoomId, { blob: params.blob, messageType: params.messageType, filename: params.filename, mimetype: params.mimetype || 'application/octet-stream' });
     },
-    [activeRoomId, token]
+    [activeRoomId]
   );
 
   const sendAttachment = useCallback(
@@ -1735,7 +1738,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               style={{ background: wallpaperCss(activeRoom.wallpaper) }}
             >
               {loadingMessages && <div className="text-center text-xs text-slate-400 py-4">Loading...</div>}
-              {messages.map((msg) => {
+              {shownMessages.map((msg) => {
                 // "Rahim added Karim", "… changed the group name": a centred note.
                 if (msg.message_type === 'system')
                   return (
@@ -1751,14 +1754,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const unsent = !!msg.unsent_at;
                 // Long-press (phone) or right-click / the ⌄ button (computer)
                 // opens the message menu: react, reply, copy, delete.
-                const openMenu = () => setMenuMsg(msg);
+                const openMenu = () => {
+                  if (!msg._pending) setMenuMsg(msg);
+                };
                 const cancelPress = () => {
                   if (longPressRef.current) clearTimeout(longPressRef.current);
                   longPressRef.current = null;
                 };
                 // Not in a group where only admins may send (the box is hidden there).
                 const startReply = () => {
-                  if (cannotSend) return;
+                  if (cannotSend || msg._pending) return;
                   setEditing(null);
                   setReplyTo(msg);
                   messageInputRef.current?.focus();
@@ -1885,6 +1890,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 <Paperclip className="w-4 h-4" /> {msg.attachment_filename || 'Attachment'}
                               </a>
                             )}
+                            {msg._pending && msg.attachment_filename && (
+                              <div className="flex items-center gap-2 text-slate-600">
+                                <Paperclip className="w-4 h-4" /> {msg.attachment_filename}
+                              </div>
+                            )}
                             {msg.content && <p className="whitespace-pre-wrap break-words">{renderMessageContent(msg.content, members)}</p>}
                           </>
                         )}
@@ -1893,9 +1903,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           {msg.starred && !unsent && <Star className="w-3 h-3 fill-amber-400 text-amber-400" aria-label="Starred" />}
                           {msg.edited_at && !unsent && <span className="italic">Edited</span>}
                           <span>{timeOnly(msg.created_at)}</span>
-                          {isMe && !unsent && (isRead ? <CheckCheck size={14} className="text-sky-500" aria-label="Seen" /> : isDelivered ? <CheckCheck size={14} aria-label="Delivered" /> : <Check size={14} aria-label="Sent" />)}
+                          {msg._pending === 'sending' && <Clock size={13} aria-label="Sending" />}
+                          {isMe && !unsent && !msg._pending && (isRead ? <CheckCheck size={14} className="text-sky-500" aria-label="Seen" /> : isDelivered ? <CheckCheck size={14} aria-label="Delivered" /> : <Check size={14} aria-label="Sent" />)}
                         </div>
                       </div>
+                      {msg._pending === 'failed' && (
+                        <div className="mt-0.5 mr-1 flex flex-wrap items-center justify-end gap-x-2 text-[11px] text-rose-600" role="alert">
+                          <span>Not sent{msg._error ? ` — ${msg._error}` : ''}</span>
+                          {msg._retryable !== false && (
+                            <button type="button" onClick={() => retrySend(msg.client_id!)} className="inline-flex items-center gap-1 font-semibold underline">
+                              <RotateCw className="w-3 h-3" /> Retry
+                            </button>
+                          )}
+                          <button type="button" onClick={() => discardSend(msg.client_id!)} className="font-semibold underline">
+                            Delete
+                          </button>
+                        </div>
+                      )}
                       <ReactionChips reactions={msg.reactions} meId={user.id} mine={isMe} onOpen={() => setWhoMsg(msg)} />
                       {isMe && activeRoom.type !== 'direct' && msg.id === lastOwnMessageId && seenByLastOwnMessage.length > 0 && (
                         <div className="text-[10px] text-slate-400 text-right mr-1 mt-0.5 truncate">

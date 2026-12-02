@@ -1,0 +1,88 @@
+# Chat upgrade plan — closing the gap to WhatsApp / Messenger / Telegram
+
+Status: analysis done 2026-12-02 (read-only code review), work in phases.
+Every new thing below follows CLAUDE.md: permission-gated from day one
+(layer / Self Service switch; sensitive ones explicit-only), liquid-glass
+popups, docs kept in step.
+
+Tick a line when it is built, tested and committed. "Live" is a separate
+step: nothing here goes to `deployed-live` until it is asked for.
+
+## What already exists (do not rebuild)
+
+- Rooms: direct / group / community (+ sub-groups), admin/member, invite
+  links, group photo + description, "only admins send" / "only admins edit".
+- Messages: text, image, file, voice, system; reply, edit, forward, unsend,
+  delete-for-me, reactions (who reacted), pins (3), stars, @mention,
+  swipe-to-reply, disappearing messages.
+- State: double tick + who-read list, typing, online, "About".
+- Lists: archive, mute, favourites, labels/folders, unread mark, wallpaper,
+  in-chat search.
+- Calls: 1-1 audio/video, group (max 8), missed-call log, Android incoming
+  screen, iPhone web-push ring, TURN support.
+- Push: FCM + web push, @mention beats mute. Files on disk, max 50 MB.
+
+## Gaps found
+
+### A. Big (daily use)
+1. No video sending (attach accepts image/pdf/doc/docx/xlsx only; server has a video folder).
+2. No camera capture, one file at a time, no caption, no compression.
+3. A failed send is silent: text is cleared, no pending / failed / retry, no
+   offline outbox, no client id (a retry can double-post).
+4. No upload progress / cancel.
+5. No search across all chats (messages, files, links).
+6. No emoji picker (reaction row has 6 quick emoji only), no stickers/GIF.
+7. No link preview.
+8. Desktop: Enter does not send (Ctrl/Cmd+Enter does).
+
+### B. Medium (missing features)
+poll · location · contact card · voice waveform / speed / hold-to-record ·
+round video message · saved drafts per chat · scheduled / silent send ·
+last seen · translate · bots / in-chat HR actions.
+
+### C. Calls
+no screen share · group call capped at 8 (mesh WebRTC; more needs an SFU) ·
+STUN is Google public only (TURN must be configured in `.env`, see
+Call-Setup-TURN.md) · no call-back request.
+
+### D. Reliability / scale
+- Attachments: the app already sends the raw file as the body (no base64); the server still holds the whole file in RAM and there is no resume.
+- No resumable upload.
+- History jump loads page after page (slow in rooms with thousands of messages).
+- Catch-up after a socket reconnect was missing — fixed in 1.1.
+- No per-user send rate limit / spam guard found.
+- Push: no reply/mark-read action, no grouping per chat.
+
+### E. Privacy / security (decisions, not just gaps)
+No end-to-end encryption (kept on purpose for audit/HR needs — record the
+decision). No read-receipt / last-seen privacy switch. No "view once".
+No message export / retention policy for compliance.
+
+## Phases
+
+### Phase 1 — trust and daily use (start here)
+- [x] 1.1 (2026-12-02, on nice-fermi/funny-lamport, not live) Reliable sending: client id, pending/failed states, tap-to-retry,
+      offline outbox, reconnect catch-up, server de-dupe by client id.
+      Built: `src/lib/chatOutbox.ts`, `chat_messages.client_id`, test
+      `docs/test-logs/2026-12-02/scripts/chat-reliable-send.cjs` (all pass).
+      Not covered: a picked file does not survive closing the app; the
+      reconnect catch-up reloads the newest 50 messages of the open chat.
+- [ ] 1.2 Video + camera + several files at once + caption + upload progress/cancel.
+      (permission: new chat layer `send_video`; images/files unchanged)
+- [ ] 1.3 Desktop Enter sends (Shift+Enter newline), per-chat drafts.
+- [ ] 1.4 Search across all chats (messages / files / links).
+
+### Phase 2 — modern feel
+- [ ] 2.1 Emoji picker (+ "more" reactions), link preview.
+- [ ] 2.2 Voice: waveform, 1x/1.5x/2x, hold-to-record, lock.
+- [ ] 2.3 Poll, location, contact card (each its own layer).
+
+### Phase 3 — larger investments
+- [ ] 3.1 Screen share; bigger group calls (SFU).
+- [ ] 3.2 Scheduled message, translate, last-seen + read-receipt privacy.
+- [ ] 3.3 In-chat HR actions (leave / approval from the chat).
+- [ ] 3.4 Decide + document: E2E (no), export / retention policy.
+
+## To verify on the way
+image compression · links clickable · draft keeping ·
+TURN configured on the live server.
