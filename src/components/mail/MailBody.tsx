@@ -155,6 +155,8 @@ export const MailBody: React.FC<{ html: string; className?: string; autoShowImag
       <iframe
         ref={frameRef}
         title="Mail"
+        // Dark mode: a mail keeps its own (light) colours on a white sheet (index.css).
+        data-mail-frame=""
         // No allow-scripts: nothing in a mail can run. allow-same-origin only
         // lets this page measure the height; allow-popups opens links.
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"

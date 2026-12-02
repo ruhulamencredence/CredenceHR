@@ -69,7 +69,7 @@ const EmployeesPanel = lazyPanel(() => import('./EmployeesPanel').then((m) => ({
 const ClaimsPanel = lazyPanel(() => import('./ClaimsPanel').then((m) => ({ default: m.ClaimsPanel })));
 const ConveyanceBillPanel = lazyPanel(() => import('./ConveyanceBillPanel').then((m) => ({ default: m.ConveyanceBillPanel })));
 const BillClaimPolicyPanel = lazyPanel(() => import('./BillClaimPolicyPanel').then((m) => ({ default: m.BillClaimPolicyPanel })));
-const DisbursementPanel = lazyPanel(() => import('./DisbursementPanel').then((m) => ({ default: m.DisbursementPanel })));
+const DisbursementPanel = lazyPanel(() => import('./DisbursementPanel').then((m) => ({ default: m.BillDisbursementPage })));
 const ApprovalManager = lazyPanel(() => import('./ApprovalManager').then((m) => ({ default: m.ApprovalManager })));
 const ApprovalTemplateManager = lazyPanel(() => import('./ApprovalTemplateManager').then((m) => ({ default: m.ApprovalTemplateManager })));
 const ManagementDashboard = lazyPanel(() => import('./ManagementDashboard').then((m) => ({ default: m.ManagementDashboard })));

@@ -169,7 +169,7 @@ export const GuidedTour: React.FC<{ tour: Tour; onClose: (finished: boolean) => 
               aria-hidden="true"
             />
           )}
-          <div key={i} className="liquid-glass liquid-glass-in rounded-[32px] px-5 pt-4 pb-3.5" style={{ background: 'rgba(255,255,255,0.93)' }}>
+          <div key={i} className="tour-card liquid-glass liquid-glass-in rounded-[32px] px-5 pt-4 pb-3.5" style={{ background: 'rgba(255,255,255,0.93)' }}>
             <div className="flex items-start gap-2">
               <h3 className="flex-1 text-[15px] font-extrabold text-slate-900">{step.title}</h3>
               <button type="button" onClick={() => close(false)} className="liquid-glass-chip w-7 h-7 rounded-full flex items-center justify-center -mr-1.5 shrink-0" aria-label="Close tour">

@@ -100,7 +100,7 @@ const DeliveryFields: React.FC<{ v: Delivery; set: (v: Delivery) => void; askSup
         <label className={labelCls}>
           P.O No <span className="ml-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-100 text-teal-700">automatic · from the dispatch</span>
         </label>
-        <input className={`${fieldCls} font-semibold`} value={poNo || '—'} readOnly tabIndex={-1} aria-label="P.O No" style={{ background: 'rgba(226,232,240,.55)' }} />
+        <input className={`${fieldCls} font-semibold`} value={poNo || '—'} readOnly tabIndex={-1} aria-label="P.O No" data-readonly-well="" style={{ background: 'rgba(226,232,240,.55)' }} />
       </div>
       <div>
         <label className={labelCls}>Receiving Date</label>
