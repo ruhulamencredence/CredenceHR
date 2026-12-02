@@ -103,9 +103,18 @@ export function registerSidebarCountRoutes(app: Express, deps: Deps) {
           "read",
           // Remote Attendance: remote check-in / out reviews only. Timesheet edits
           // are Timesheet Corrections' (below) — once each, not with their approval too.
-          () => num("SELECT COUNT(*) AS n FROM approval_requests WHERE status = 'pending' AND source_type = 'attendance'")
+          // An In / Out given outside the person's Project waits as a correction
+          // (offsite_in / offsite_out) — it is remote attendance too.
+          async () =>
+            (await num("SELECT COUNT(*) AS n FROM approval_requests WHERE status = 'pending' AND source_type = 'attendance'")) +
+            (await num("SELECT COUNT(*) AS n FROM attendance_corrections WHERE status = 'pending' AND (offsite_in = 1 OR offsite_out = 1)"))
         ],
-        ["timesheet_corrections", "timesheet_corrections", "read", () => num("SELECT COUNT(*) AS n FROM attendance_corrections WHERE status = 'pending'")],
+        [
+          "timesheet_corrections",
+          "timesheet_corrections",
+          "read",
+          () => num("SELECT COUNT(*) AS n FROM attendance_corrections WHERE status = 'pending' AND offsite_in = 0 AND offsite_out = 0")
+        ],
         ["claims", "claims", "read", () => num("SELECT COUNT(*) AS n FROM approval_requests WHERE status = 'pending' AND source_type = 'claim'")],
         [
           "bill_claim",

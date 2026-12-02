@@ -74,7 +74,7 @@ interface Person {
 interface Extras {
   today: string;
   birthdays: (Person & { date: string; days_away: number; turning: number })[];
-  attendance_approvals: (Person & { id: number; source_id?: number; date: string | null; approve?: Approve })[];
+  attendance_approvals: (Person & { id: number; source_id?: number; correction?: boolean; date: string | null; approve?: Approve })[];
   attendance_corrections: (Person & { id: number; date: string | null; approve?: Approve })[];
   documents: (Person & { id: string; kind: string; detail: string; date: string | null })[];
   status_effective: (Person & { id: number; action: string; date: string | null; status: string })[];
@@ -688,9 +688,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
 
   const go = (tab: string) => (onNavigate ? () => onNavigate(tab) : undefined);
   // A pending attendance approval ('a') / correction ('c') as a popup row.
-  const attendanceRow = (prefix: 'a' | 'c') => (x: Person & { id: number; source_id?: number; date: string | null; approve?: Approve }): ListRow => ({
-    key: `${prefix}-${x.id}`, name: x.name, sub: personSub(x), right: shortDate(x.date), approve: x.approve ?? null,
-    detail: prefix === 'c' ? { type: 'attendance_correction', id: x.id } : x.source_id ? { type: 'attendance', id: x.source_id } : undefined,
+  // `correction` on an 'a' row: an In / Out given outside the person's Project, waiting as a correction.
+  const attendanceRow = (prefix: 'a' | 'c') => (x: Person & { id: number; source_id?: number; correction?: boolean; date: string | null; approve?: Approve }): ListRow => ({
+    key: `${x.correction ? 'o' : prefix}-${x.id}`, name: x.name, sub: x.correction ? `${personSub(x) ? `${personSub(x)} · ` : ''}Outside project` : personSub(x), right: shortDate(x.date), approve: x.approve ?? null,
+    detail: prefix === 'c' || x.correction ? { type: 'attendance_correction', id: x.id } : x.source_id ? { type: 'attendance', id: x.source_id } : undefined,
   });
   // A tile counting people/requests: click opens their list.
   function listTile<T>(

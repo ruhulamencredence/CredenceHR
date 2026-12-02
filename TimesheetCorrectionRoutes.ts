@@ -11,7 +11,8 @@
 // (/api/my-approvals/:id/act on the approval chain, or the single-step
 // /api/attendance/corrections/:id/decision when there is no chain); `approve`
 // on a row says which one this account may use, null when it isn't their turn.
-// Access: the "timesheet_corrections" Admin Panel module (Superadmin always).
+// Access: the "timesheet_corrections" Admin Panel module; the off-site list
+// (kind=offsite) the "attendance" module (Superadmin always).
 
 import type { Express } from "express";
 
@@ -20,7 +21,6 @@ type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 interface Deps {
   authenticateToken: any;
   requireAdmin: any;
-  requireModule: (moduleKey: "timesheet_corrections") => any;
   queryDB: QueryDB;
   getAdminModules: (userId: number) => Promise<string[]>;
   getCurrentStepApprovers: (request: any) => Promise<{ user_id: number; user_name: string | null }[]>;
@@ -36,16 +36,26 @@ const hm = (v: any) => {
 };
 
 export function registerTimesheetCorrectionRoutes(app: Express, deps: Deps) {
-  const { authenticateToken, requireAdmin, requireModule, queryDB, getAdminModules, getCurrentStepApprovers } = deps;
+  const { authenticateToken, requireAdmin, queryDB, getAdminModules, getCurrentStepApprovers } = deps;
 
-  app.get("/api/timesheet-corrections", authenticateToken, requireAdmin, requireModule("timesheet_corrections"), async (req: any, res: any) => {
+  // kind=edit (default): changes asked for from the Timesheet — the
+  // "timesheet_corrections" module. kind=offsite: a Check In / Out given outside
+  // the person's Project (offsite_in / offsite_out), waiting the same way —
+  // shown under Remote Attendance, so the "attendance" module.
+  app.get("/api/timesheet-corrections", authenticateToken, requireAdmin, async (req: any, res: any) => {
     try {
+      const offsite = req.query.kind === "offsite";
+      if (req.user.role !== "superadmin") {
+        const mods = await getAdminModules(Number(req.user.id));
+        if (!mods.includes(offsite ? "attendance" : "timesheet_corrections"))
+          return res.status(403).json({ error: "You don't have access to this section. Ask your Superadmin to grant it." });
+      }
       const status = ["pending", "approved", "rejected"].includes(String(req.query.status)) ? String(req.query.status) : "pending";
       const limit = status === "pending" ? 2000 : 500;
       const rows: any[] =
         (await queryDB(
           `SELECT c.id, c.user_id, c.project_id, c.attendance_date, c.requested_check_in_at, c.requested_check_out_at, c.remarks,
-                  c.file_name, (c.file_data IS NOT NULL) AS has_file, c.status, c.admin_remarks, c.reviewed_at, c.created_at,
+                  c.file_name, (c.file_data IS NOT NULL) AS has_file, c.offsite_in, c.offsite_out, c.in_place, c.out_place, c.status, c.admin_remarks, c.reviewed_at, c.created_at,
                   COALESCE(e.name, u.name) AS name, e.employee_id AS code, e.designation, e.department,
                   p.project_name, r.name AS reviewed_by_name,
                   -- The time on record when it was asked for (kept on the request; once
@@ -58,7 +68,7 @@ export function registerTimesheetCorrectionRoutes(app: Express, deps: Deps) {
              LEFT JOIN projects p ON p.id = c.project_id
              LEFT JOIN users r ON r.id = c.reviewed_by
              LEFT JOIN attendance a ON a.user_id = c.user_id AND a.project_id = c.project_id AND a.attendance_date = c.attendance_date
-            WHERE c.status = ?
+            WHERE c.status = ? AND ${offsite ? "(c.offsite_in = 1 OR c.offsite_out = 1)" : "c.offsite_in = 0 AND c.offsite_out = 0"}
             ORDER BY ${status === "pending" ? "c.created_at ASC" : "COALESCE(c.reviewed_at, c.updated_at) DESC"}
             LIMIT ${limit}`,
           [status]
@@ -108,6 +118,8 @@ export function registerTimesheetCorrectionRoutes(app: Express, deps: Deps) {
           requested_out: hm(r.requested_check_out_at),
           reason: r.remarks || "",
           has_file: !!Number(r.has_file),
+          in_place: Number(r.offsite_in) ? r.in_place || "" : null,
+          out_place: Number(r.offsite_out) ? r.out_place || "" : null,
           file_name: r.file_name || null,
           status: r.status,
           step: ar ? `${Number(ar.current_step) || 1} of ${Number(ar.total_steps) || 1}` : null,
