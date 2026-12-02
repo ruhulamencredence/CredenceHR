@@ -572,6 +572,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const canLocation = user.role === 'superadmin' || !!user.can_send_chat_location;
   const canContact = user.role === 'superadmin' || !!user.can_send_chat_contact;
   const canSchedule = user.role === 'superadmin' || !!user.can_schedule_chat_message;
+  // Translate (Module Access -> Chat: translate messages): the text of the tapped message goes to the AI
+  // service and the answer shows under it, for this person only; nothing is kept.
+  const canTranslate = user.role === 'superadmin' || !!user.can_translate_chat;
+  const [translations, setTranslations] = useState<Record<number, { state: 'loading' | 'done' | 'error'; text?: string; error?: string }>>({});
+  const translateMessage = async (m: ChatMessage) => {
+    setTranslations((p) => ({ ...p, [m.id]: { state: 'loading' } }));
+    try {
+      const res = await fetch(apiUrl(`/api/chat/messages/${m.id}/translate`), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{}' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not translate.');
+      setTranslations((p) => ({ ...p, [m.id]: { state: 'done', text: d.text } }));
+    } catch (e: any) {
+      setTranslations((p) => ({ ...p, [m.id]: { state: 'error', error: e.message } }));
+    }
+  };
   // Last seen & privacy (Module Access -> Chat: last seen & privacy).
   const canPrivacy = user.role === 'superadmin' || !!user.can_use_chat_privacy;
   const [hideSeen, setHideSeen] = useState(false);
@@ -2460,6 +2475,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           </button>
                         </div>
                       )}
+                      {translations[msg.id] && (
+                        <div className="mt-1 max-w-full rounded-xl bg-white/70 border border-white px-2.5 py-1.5 text-[13px] text-slate-700" data-testid="chat-translation">
+                          {translations[msg.id].state === 'loading' && <span className="text-slate-500">Translating…</span>}
+                          {translations[msg.id].state === 'error' && <span className="text-rose-600">{translations[msg.id].error}</span>}
+                          {translations[msg.id].state === 'done' && <span className="whitespace-pre-wrap break-words">{translations[msg.id].text}</span>}
+                          <button type="button" className="ml-2 text-[11px] underline text-slate-500" onClick={() => setTranslations((p) => { const n = { ...p }; delete n[msg.id]; return n; })}>Hide</button>
+                        </div>
+                      )}
                       <ReactionChips reactions={msg.reactions} meId={user.id} mine={isMe} onOpen={() => setWhoMsg(msg)} />
                       {isMe && activeRoom.type !== 'direct' && msg.id === lastOwnMessageId && seenByLastOwnMessage.length > 0 && (
                         <div className="text-[10px] text-slate-400 text-right mr-1 mt-0.5 truncate">
@@ -3010,6 +3033,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           meId={user.id}
           isRoomAdmin={activeRoom.type !== 'direct' && isRoomAdmin}
           confirm={(m) => confirmDialog(m, { tone: 'danger' })}
+          onTranslate={canTranslate ? () => void translateMessage(menuMsg) : undefined}
           onClose={() => setMenuMsg(null)}
           onReply={() => {
             setEditing(null);

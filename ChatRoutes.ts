@@ -2060,6 +2060,43 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     }
   });
 
+  // POST /api/chat/messages/:id/translate { to?: "en" | "bn" } — the tapped message's text, translated
+  // (English <-> Bangla). Needs "Chat: translate messages". Only that one message's text is sent to the AI
+  // service (AiAssistantRoutes.ts geminiTranslate): no names, no chat, nothing stored — the answer goes
+  // back to the person who asked and nowhere else. Unsent, expired and "deleted for me" messages are refused.
+  const translateRate = new Map<number, { n: number; reset: number }>();
+  app.post("/api/chat/messages/:id/translate", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me: any[] = (await queryDB("SELECT role, can_translate_chat AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Translate is not turned on for your account.", code: "TRANSLATE_NOT_ALLOWED" });
+      const now = Date.now();
+      const r = translateRate.get(req.user.id);
+      if (!r || r.reset < now) translateRate.set(req.user.id, { n: 1, reset: now + 60000 });
+      else if (++r.n > 20) return res.status(429).json({ error: "Too many translations — try again in a minute." });
+      const id = Number(req.params.id);
+      const msg: any = ((await queryDB(
+        `SELECT cm.room_id, cm.content, cm.message_type FROM chat_messages cm
+          WHERE cm.id = ? AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+            AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
+        [id, req.user.id]
+      )) || [])[0];
+      if (!msg || !(await isMember(queryDB, msg.room_id, req.user.id))) return res.status(404).json({ error: "Message not found." });
+      const text = String(msg.content || "").trim();
+      if (!text || ["system", "location", "contact"].includes(msg.message_type)) return res.status(400).json({ error: "There is no text to translate." });
+      if (text.length > 3000) return res.status(400).json({ error: "This message is too long to translate (3000 letters at most)." });
+      const to: "en" | "bn" = req.body?.to === "en" || req.body?.to === "bn" ? req.body.to : /[\u0980-\u09FF]/.test(text) ? "en" : "bn";
+      const { geminiTranslate } = await import("./AiAssistantRoutes");
+      try {
+        res.json({ text: await geminiTranslate(text, to), to });
+      } catch (err: any) {
+        if (err?.unavailable || err?.quotaExhausted) return res.status(503).json({ error: "Translation is not available right now. Try again later.", code: "TRANSLATE_UNAVAILABLE" });
+        return res.status(502).json({ error: "Could not translate this message." });
+      }
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // ---- Polls --------------------------------------------------------------
   // Anyone in the chat may vote (no switch); creating one needs "Chat: create
   // polls". One vote per option per person; a single-answer poll keeps only the

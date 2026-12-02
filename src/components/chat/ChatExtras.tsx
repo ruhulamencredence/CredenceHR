@@ -15,7 +15,7 @@
 //     groups, the wallpaper picker; and editing one's own About.
 
 import React, { useEffect, useState } from 'react';
-import { Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star } from 'lucide-react';
+import { Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
@@ -176,12 +176,14 @@ export const MessageMenu: React.FC<{
   onUnpin: () => void;
   // Starred: this account's own bookmark of the message.
   onStarred: (starred: boolean) => void;
+  // Translate (Module Access -> Chat: translate messages): shown only when allowed.
+  onTranslate?: () => void;
   onClose: () => void;
   onReacted: (reactions: ChatReaction[]) => void;
   onHidden: () => void;
   onUnsent: () => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // The "+" after the six quick reactions: any emoji.
@@ -310,6 +312,14 @@ export const MessageMenu: React.FC<{
           {canEdit &&
             item('edit', <EditIcon className="w-4 h-4" />, 'Edit', () => {
               onEdit();
+              onClose();
+            })}
+          {!unsent &&
+            !!onTranslate &&
+            !!msg.content &&
+            !['location', 'contact'].includes(msg.message_type) &&
+            item('translate', <Languages className="w-4 h-4" />, 'Translate', () => {
+              onTranslate();
               onClose();
             })}
           {!unsent &&
