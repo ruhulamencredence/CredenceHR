@@ -78,6 +78,7 @@ type FlagKey =
   | 'can_use_disappearing'
   | 'can_send_chat_video'
   | 'can_use_link_preview'
+  | 'can_share_screen'
   | 'can_use_chat_privacy'
   | 'can_schedule_chat_message'
   | 'can_use_chat_approvals'
@@ -138,6 +139,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_use_chat_approvals', label: 'Chat: approvals', desc: 'An Approvals button in Chat: their own pending approvals with Approve / Reject for leave and timesheet requests, and a link to the full Approve Application page for the rest. It only shows what they are already an approver for; every decision goes through the normal approval rules.', section: 'general', endpoint: 'chat-approvals-access', parent: 'can_use_chat' },
   { key: 'can_schedule_chat_message', label: 'Chat: schedule messages', desc: 'May write a text message now and have it sent later, at a time they choose (up to 90 days ahead), in a chat they are in. They can see and cancel their own pending ones.', section: 'general', endpoint: 'chat-schedule-access', parent: 'can_use_chat' },
   { key: 'can_use_chat_privacy', label: 'Chat: last seen & privacy', desc: 'Shows when people were last online (only between accounts that both have this), and lets them hide their own last seen and turn off read receipts (then they do not see others’ read ticks either). Without it Chat shows Online / Offline and read ticks as before.', section: 'general', endpoint: 'chat-privacy-access', parent: 'can_use_chat' },
+  { key: 'can_share_screen', label: 'Chat: screen sharing', desc: 'May share their screen during an audio / video call (one-to-one or group) from a computer. The picture goes straight to the other people on the call (not through the server). Not available in the phone app.', section: 'general', endpoint: 'chat-screen-share-access', parent: 'can_use_calls' },
   { key: 'can_email_reports', label: 'Email reports', desc: 'An Email button next to PDF on the reports they can open.', section: 'general', endpoint: 'report-email-access' },
   { key: 'can_use_ai_assistant', label: 'AI Assistant', desc: 'The floating Assistant. On by default.', section: 'general', endpoint: 'ai-assistant-access', defaultOn: true },
   { key: 'can_export_assistant_reports', label: 'Assistant: PDF / Excel download', desc: 'Download the Assistant’s list answers (only figures they can see).', section: 'general', endpoint: 'assistant-report-access' },

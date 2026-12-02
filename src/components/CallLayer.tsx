@@ -31,7 +31,7 @@
 import { UserAvatar } from './UserAvatar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2 } from 'lucide-react';
+import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2, ScreenShare, ScreenShareOff } from 'lucide-react';
 import { callAudioAvailable, setCallSpeaker, startCallAudio, stopCallAudio, takePendingCall, onCallAction, onCallHangup, onPictureInPicture, cancelIncomingCallScreen, phoneRingFirst, onRingHandover } from '../lib/callAudio';
 import { Capacitor } from '@capacitor/core';
 import { apiUrl } from '../lib/api';
@@ -142,7 +142,7 @@ function makeWebRinger() {
   };
 }
 
-export const CallLayer: React.FC<{ token: string }> = ({ token }) => {
+export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ token, canShare }) => {
   const [phase, setPhase] = useState<Phase>('idle');
   const [peer, setPeer] = useState<Peer | null>(null);
   const [kind, setKind] = useState<Kind>('audio');
@@ -154,6 +154,13 @@ export const CallLayer: React.FC<{ token: string }> = ({ token }) => {
   const [seconds, setSeconds] = useState(0);
   const [notice, setNotice] = useState('');
   const [remoteHasVideo, setRemoteHasVideo] = useState(false);
+  // Screen sharing (Module Access -> Chat: screen sharing): mine, and the other person's.
+  const [sharing, setSharing] = useState(false);
+  const [remoteSharing, setRemoteSharing] = useState(false);
+  const screenTrackRef = useRef<MediaStreamTrack | null>(null);
+  // Video call: the camera picture the screen replaced (put back when sharing stops); audio call: the sender we added.
+  const shareSavedRef = useRef<{ camera: MediaStreamTrack | null; added: RTCRtpSender | null } | null>(null);
+  const kindRef = useRef<Kind>('audio');
   // Video call: front ('user') or back ('environment') camera.
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
   const [switching, setSwitching] = useState(false);
@@ -183,6 +190,7 @@ export const CallLayer: React.FC<{ token: string }> = ({ token }) => {
   const remoteAudio = useRef<HTMLAudioElement>(null);
   const phaseRef = useRef<Phase>('idle');
   phaseRef.current = phase;
+  kindRef.current = kind;
   const facingRef = useRef<'user' | 'environment'>('user');
   facingRef.current = facing;
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -218,6 +226,11 @@ export const CallLayer: React.FC<{ token: string }> = ({ token }) => {
     if (iceRestartTimer.current) clearTimeout(iceRestartTimer.current);
     iceRestartTimer.current = null;
     makingOffer.current = false;
+    screenTrackRef.current?.stop();
+    screenTrackRef.current = null;
+    shareSavedRef.current = null;
+    setSharing(false);
+    setRemoteSharing(false);
     pcRef.current?.close();
     pcRef.current = null;
     localRef.current?.getTracks().forEach((t) => t.stop());
@@ -464,7 +477,15 @@ export const CallLayer: React.FC<{ token: string }> = ({ token }) => {
         if (roleRef.current === 'caller') void restartIce();
         return;
       }
+      if (typeof d.data?.screen === 'boolean') {
+        // The other person started / stopped sharing their screen.
+        setRemoteSharing(d.data.screen);
+        if (!d.data.screen && kindRef.current !== 'video') setRemoteHasVideo(false);
+        return;
+      }
       if (d.data?.sdp) {
+        // Both of us changing the call at once: the caller's offer wins.
+        if (d.data.sdp.type === 'offer' && (makingOffer.current || pc.signalingState !== 'stable') && roleRef.current === 'caller') return;
         await pc.setRemoteDescription(d.data.sdp);
         if (d.data.sdp.type === 'offer') {
           const answer = await pc.createAnswer();
@@ -636,6 +657,74 @@ export const CallLayer: React.FC<{ token: string }> = ({ token }) => {
     setCameraOff(next);
   };
 
+  // ---- screen sharing -----------------------------------------------------------
+  // The screen goes out like the camera does: in a video call it takes the
+  // camera's place on the same sender (replaceTrack, nothing renegotiated);
+  // in an audio call it is added as a video track and the call is renegotiated.
+  // Stopping puts the camera back / removes the track. The picture goes
+  // straight to the other person, as the rest of the call does.
+  const shareSupported = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia;
+  const renegotiate = async () => {
+    const pc = pcRef.current;
+    const callId = callIdRef.current;
+    if (!pc || !callId || makingOffer.current) return;
+    makingOffer.current = true;
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      getChatSocket()?.emit('call:signal', { callId, data: { sdp: pc.localDescription } });
+    } finally {
+      makingOffer.current = false;
+    }
+  };
+  const stopShare = async () => {
+    const pc = pcRef.current;
+    const track = screenTrackRef.current;
+    const saved = shareSavedRef.current;
+    screenTrackRef.current = null;
+    shareSavedRef.current = null;
+    track?.stop();
+    setSharing(false);
+    if (pc && saved) {
+      if (saved.added) {
+        try {
+          pc.removeTrack(saved.added);
+        } catch {
+          // already gone
+        }
+        await renegotiate().catch(() => undefined);
+      } else {
+        const sender = pc.getSenders().find((x) => x.track === track || x.track?.kind === 'video');
+        await sender?.replaceTrack(saved.camera).catch(() => undefined);
+      }
+    }
+    if (callIdRef.current) getChatSocket()?.emit('call:signal', { callId: callIdRef.current, data: { screen: false } });
+  };
+  const startShare = async () => {
+    const pc = pcRef.current;
+    if (!pc || !callIdRef.current || screenTrackRef.current) return;
+    let display: MediaStream;
+    try {
+      display = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15 } }, audio: false });
+    } catch {
+      return; // the person closed the picker
+    }
+    const track = display.getVideoTracks()[0];
+    if (!track) return;
+    screenTrackRef.current = track;
+    track.onended = () => void stopShare();
+    const sender = pc.getSenders().find((x) => x.track?.kind === 'video');
+    if (sender) {
+      shareSavedRef.current = { camera: sender.track, added: null };
+      await sender.replaceTrack(track);
+    } else {
+      shareSavedRef.current = { camera: null, added: pc.addTrack(track, localRef.current || display) };
+      await renegotiate();
+    }
+    getChatSocket()?.emit('call:signal', { callId: callIdRef.current, data: { screen: true } });
+    setSharing(true);
+  };
+
   // Front <-> back camera. Many phones can't open both at once, so the old
   // camera is let go first; the new picture replaces the old one in the call
   // without renegotiating (RTCRtpSender.replaceTrack).
@@ -712,7 +801,7 @@ export const CallLayer: React.FC<{ token: string }> = ({ token }) => {
     ) : null;
   }
 
-  const showVideo = kind === 'video';
+  const showVideo = kind === 'video' || remoteSharing;
   const status =
     phase === 'outgoing'
       ? 'Ringing…'
@@ -803,7 +892,7 @@ export const CallLayer: React.FC<{ token: string }> = ({ token }) => {
             ref={remoteVideo}
             autoPlay
             playsInline
-            className={`absolute inset-0 w-full h-full object-cover pointer-events-none ${videoShown ? 'opacity-100' : 'opacity-0'}`}
+            className={`absolute inset-0 w-full h-full pointer-events-none ${remoteSharing ? 'object-contain bg-black' : 'object-cover'} ${videoShown ? 'opacity-100' : 'opacity-0'}`}
           />
           <video
             ref={localVideo}
@@ -815,6 +904,18 @@ export const CallLayer: React.FC<{ token: string }> = ({ token }) => {
             style={facing === 'user' ? { transform: 'scaleX(-1)' } : undefined}
           />
         </>
+      )}
+
+      {!compact && (sharing || remoteSharing) && (
+        <div className="absolute left-1/2 -translate-x-1/2 top-3 z-10 flex items-center gap-2 rounded-full bg-black/60 text-white text-xs px-3 py-1.5" data-testid="call-share-banner">
+          <ScreenShare className="w-3.5 h-3.5" />
+          {sharing ? "You're sharing your screen" : `${peer?.name || 'They'} is sharing their screen`}
+          {sharing && (
+            <button type="button" onClick={() => void stopShare()} className="underline font-semibold">
+              Stop
+            </button>
+          )}
+        </div>
       )}
 
       {compact ? (
@@ -916,6 +1017,7 @@ export const CallLayer: React.FC<{ token: string }> = ({ token }) => {
               control(speaker ? 'Speaker' : 'Earpiece', speaker, toggleSpeaker, speaker ? <Volume2 className="w-6 h-6" /> : <Ear className="w-6 h-6" />)}
             {kind === 'video' &&
               control(cameraOff ? 'Camera on' : 'Camera off', cameraOff, toggleCamera, cameraOff ? <VideoOff className="w-6 h-6" /> : <Video className="w-6 h-6" />)}
+            {canShare && shareSupported && control(sharing ? 'Stop sharing' : 'Share screen', sharing, () => void (sharing ? stopShare() : startShare()), sharing ? <ScreenShareOff className="w-6 h-6" /> : <ScreenShare className="w-6 h-6" />)}
             {kind === 'video' && !cameraOff && control('Flip', false, switchCamera, <SwitchCamera className={`w-6 h-6 ${switching ? 'animate-spin' : ''}`} />)}
             {control('End', false, hangUp, <PhoneOff className="w-6 h-6" />, 'bg-rose-600 hover:bg-rose-500')}
           </>

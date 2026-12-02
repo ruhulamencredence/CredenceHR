@@ -63,6 +63,12 @@ import { inGroupCall } from "./GroupCallRoutes";
 
 // Set by setupCallSocket: this account is in a one-to-one call on this worker
 // (group calls, GroupCallRoutes.ts, refuse a join then).
+// May this account share its screen in a call? (Module Access -> Chat: screen sharing; Superadmin always.)
+export async function mayShareScreen(queryDB: QueryDB, userId: number): Promise<boolean> {
+  const rows: any[] = (await queryDB("SELECT role, can_share_screen FROM users WHERE id = ?", [userId]).catch(() => [])) || [];
+  return rows[0]?.role === "superadmin" || !!Number(rows[0]?.can_share_screen);
+}
+
 export let inOneToOneCall: (userId: number) => boolean = () => false;
 
 // Set by setupCallSocket: Decline tapped on the phone's call screen.
@@ -443,7 +449,13 @@ export function setupCallSocket(io: SocketIOServer, deps: { queryDB: QueryDB }) 
       ack && ack(r || { ok: false, error: "This call has ended." });
     });
     socket.on("call:decline", (data: { callId: string }) => void handleOrRelay("decline", String(data?.callId), me, socket.id, null));
-    socket.on("call:signal", (data: { callId: string; data: any }) => void handleOrRelay("signal", String(data?.callId), me, socket.id, data?.data));
+    // Screen sharing needs "Chat: screen sharing" (users.can_share_screen). The picture itself goes
+    // peer to peer, so the server cannot stop the bytes — but it drops the "I am sharing" signal of an
+    // account without the switch, and the other side only gives the share its own screen on that signal.
+    socket.on("call:signal", async (data: { callId: string; data: any }) => {
+      if (data?.data?.screen === true && !(await mayShareScreen(queryDB, me))) return;
+      void handleOrRelay("signal", String(data?.callId), me, socket.id, data?.data);
+    });
     socket.on("call:end", (data: { callId: string }) => void handleOrRelay("end", String(data?.callId), me, socket.id, null));
     // The page asks again once it is ready (it may have missed the announce
     // sent the moment its socket connected).

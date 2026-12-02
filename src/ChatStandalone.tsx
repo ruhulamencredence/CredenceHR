@@ -74,8 +74,8 @@ export default function ChatStandalone() {
       {/* Calls started from this tab's chat (and calls coming in while it's
           open) are handled here too — App.tsx's CallLayer lives in the
           other tab. */}
-      {(user.role === 'superadmin' || user.can_use_calls) && <CallLayer token={token} />}
-      {(user.role === 'superadmin' || user.can_use_calls) && <GroupCallLayer token={token} userId={user.id} userName={user.name} />}
+      {(user.role === 'superadmin' || user.can_use_calls) && <CallLayer token={token} canShare={user.role === 'superadmin' || !!user.can_share_screen} />}
+      {(user.role === 'superadmin' || user.can_use_calls) && <GroupCallLayer token={token} userId={user.id} userName={user.name} canShare={user.role === 'superadmin' || !!user.can_share_screen} />}
       {(user.role === 'superadmin' || user.can_use_calls) && <CallSetupPrompt />}
       <Suspense fallback={null}>
         <ChatPanel

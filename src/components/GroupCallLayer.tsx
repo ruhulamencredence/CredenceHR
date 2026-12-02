@@ -17,7 +17,7 @@
 import { UserAvatar } from './UserAvatar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Users } from 'lucide-react';
+import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Users, ScreenShare, ScreenShareOff } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { callAudioAvailable, onCallHangup, setCallSpeaker, startCallAudio, stopCallAudio, phoneRingFirst, takePendingGroupCall, onGroupCallAction, cancelIncomingCallScreen, onRingHandover, type PendingGroupCall } from '../lib/callAudio';
 import { apiUrl } from '../lib/api';
@@ -36,6 +36,8 @@ interface Remote {
   name: string;
   stream: MediaStream;
   hasVideo: boolean;
+  // They are sharing their screen (their "screen" signal).
+  sharing?: boolean;
   state: 'connecting' | 'connected' | 'lost';
 }
 interface Incoming {
@@ -102,7 +104,7 @@ function makeWebRinger() {
 }
 
 // A participant's tile: their video, or their photo / initials.
-const Tile: React.FC<{ token: string; name: string; userId: number; stream: MediaStream | null; video: boolean; mirror?: boolean; muted?: boolean; note?: string; you?: boolean }> = ({
+const Tile: React.FC<{ token: string; name: string; userId: number; stream: MediaStream | null; video: boolean; mirror?: boolean; muted?: boolean; note?: string; you?: boolean; screen?: boolean }> = ({
   token,
   name,
   userId,
@@ -111,16 +113,17 @@ const Tile: React.FC<{ token: string; name: string; userId: number; stream: Medi
   mirror,
   muted,
   note,
-  you
+  you,
+  screen
 }) => {
   const ref = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     if (ref.current && stream && ref.current.srcObject !== stream) ref.current.srcObject = stream;
   }, [stream, video]);
   return (
-    <div className="relative rounded-2xl overflow-hidden bg-white/5 border border-white/10 flex items-center justify-center min-h-0">
+    <div className={`relative rounded-2xl overflow-hidden bg-white/5 border border-white/10 flex items-center justify-center min-h-0 ${screen ? 'col-span-full bg-black' : ''}`} data-testid={screen ? 'gcall-screen-tile' : undefined}>
       {video && stream ? (
-        <video ref={ref} autoPlay playsInline muted={you} className="absolute inset-0 w-full h-full object-cover" style={mirror ? { transform: 'scaleX(-1)' } : undefined} />
+        <video ref={ref} autoPlay playsInline muted={you} className={`absolute inset-0 w-full h-full ${screen ? 'object-contain' : 'object-cover'}`} style={mirror ? { transform: 'scaleX(-1)' } : undefined} />
       ) : (
         <UserAvatar userId={userId} name={name} token={token} className="w-16 h-16 sm:w-20 sm:h-20 text-xl border border-white/20" color="rgba(255,255,255,0.1)" />
       )}
@@ -139,7 +142,7 @@ const Tile: React.FC<{ token: string; name: string; userId: number; stream: Medi
   );
 };
 
-export const GroupCallLayer: React.FC<{ token: string; userId: number; userName: string }> = ({ token, userId, userName }) => {
+export const GroupCallLayer: React.FC<{ token: string; userId: number; userName: string; canShare?: boolean }> = ({ token, userId, userName, canShare }) => {
   const [incoming, setIncoming] = useState<Incoming | null>(null);
   const [call, setCall] = useState<{ callId: string; roomId: number; title: string; kind: Kind; startedAt: number } | null>(null);
   const [joining, setJoining] = useState(false);
@@ -150,6 +153,11 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
   const [speaker, setSpeaker] = useState(true);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
   const [seconds, setSeconds] = useState(0);
+  // Screen sharing (Module Access -> Chat: screen sharing). Per connection: the camera picture the screen
+  // replaced, or the sender added for it (an audio call has no video sender yet).
+  const [sharing, setSharing] = useState(false);
+  const screenTrackRef = useRef<MediaStreamTrack | null>(null);
+  const shareSaved = useRef(new Map<string, { camera: MediaStreamTrack | null; added: RTCRtpSender | null }>());
 
   const localRef = useRef<MediaStream | null>(null);
   const pcs = useRef(new Map<string, RTCPeerConnection>());
@@ -191,10 +199,15 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
     pcs.current.get(socketId)?.close();
     pcs.current.delete(socketId);
     pending.current.delete(socketId);
+    shareSaved.current.delete(socketId);
     setRemotes((prev) => prev.filter((r) => r.socketId !== socketId));
   };
 
   const cleanup = useCallback((text?: string) => {
+    screenTrackRef.current?.stop();
+    screenTrackRef.current = null;
+    shareSaved.current.clear();
+    setSharing(false);
     for (const pc of pcs.current.values()) pc.close();
     pcs.current.clear();
     pending.current.clear();
@@ -229,7 +242,11 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
       };
       pc.onconnectionstatechange = () => {
         const s = pc.connectionState;
-        if (s === 'connected') patchRemote(other.socketId, { state: 'connected' });
+        if (s === 'connected') {
+          patchRemote(other.socketId, { state: 'connected' });
+          // Someone joined while I am sharing: they get it too.
+          if (screenTrackRef.current && !shareSaved.current.has(other.socketId)) void applyShareRef.current(other.socketId, pc);
+        }
         else if (s === 'failed' || s === 'disconnected') patchRemote(other.socketId, { state: 'lost' });
       };
       if (offer) {
@@ -335,6 +352,10 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
       const c = callRef.current;
       if (!c || c.callId !== d.callId) return;
       try {
+        if (typeof d.data?.screen === 'boolean') {
+          patchRemote(d.from, d.data.screen ? { sharing: true } : { sharing: false, ...(c.kind === 'video' ? {} : { hasVideo: false }) });
+          return;
+        }
         if (d.data?.sdp) {
           const desc = d.data.sdp as RTCSessionDescriptionInit;
           let pc = pcs.current.get(d.from);
@@ -453,6 +474,72 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
     return () => window.removeEventListener('pagehide', bye);
   }, []);
 
+  // ---- screen sharing -------------------------------------------------------------
+  // In a video call the screen takes the camera's place on each connection's video sender (replaceTrack);
+  // in an audio call it is added as a video track and that connection renegotiated. Stopping reverses it.
+  const shareSupported = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia;
+  const renegotiatePeer = async (id: string, pc: RTCPeerConnection) => {
+    const c = callRef.current;
+    if (!c || pc.signalingState !== 'stable') return;
+    const o = await pc.createOffer();
+    await pc.setLocalDescription(o);
+    getChatSocket()?.emit('gcall:signal', { callId: c.callId, to: id, data: { sdp: pc.localDescription } });
+  };
+  const applyShare = async (id: string, pc: RTCPeerConnection) => {
+    const track = screenTrackRef.current;
+    const c = callRef.current;
+    if (!track || !c) return;
+    const sender = pc.getSenders().find((x) => x.track?.kind === 'video');
+    if (sender) {
+      shareSaved.current.set(id, { camera: sender.track, added: null });
+      await sender.replaceTrack(track);
+    } else {
+      shareSaved.current.set(id, { camera: null, added: pc.addTrack(track, localRef.current || new MediaStream([track])) });
+      await renegotiatePeer(id, pc).catch(() => undefined);
+    }
+    getChatSocket()?.emit('gcall:signal', { callId: c.callId, to: id, data: { screen: true } });
+  };
+  const applyShareRef = useRef(applyShare);
+  applyShareRef.current = applyShare;
+  const stopShare = async () => {
+    const track = screenTrackRef.current;
+    const c = callRef.current;
+    screenTrackRef.current = null;
+    track?.stop();
+    setSharing(false);
+    for (const [id, pc] of pcs.current) {
+      const saved = shareSaved.current.get(id);
+      if (!saved) continue;
+      if (saved.added) {
+        try {
+          pc.removeTrack(saved.added);
+        } catch {
+          // already gone
+        }
+        await renegotiatePeer(id, pc).catch(() => undefined);
+      } else {
+        await pc.getSenders().find((x) => x.track === track || x.track?.kind === 'video')?.replaceTrack(saved.camera).catch(() => undefined);
+      }
+      if (c) getChatSocket()?.emit('gcall:signal', { callId: c.callId, to: id, data: { screen: false } });
+    }
+    shareSaved.current.clear();
+  };
+  const startShare = async () => {
+    if (screenTrackRef.current || !callRef.current) return;
+    let display: MediaStream;
+    try {
+      display = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15 } }, audio: false });
+    } catch {
+      return; // the person closed the picker
+    }
+    const track = display.getVideoTracks()[0];
+    if (!track) return;
+    screenTrackRef.current = track;
+    track.onended = () => void stopShare();
+    setSharing(true);
+    for (const [id, pc] of pcs.current) await applyShare(id, pc);
+  };
+
   // ---- controls -------------------------------------------------------------------
   const toggleMute = () => {
     const next = !muted;
@@ -570,19 +657,26 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
         <Tile token={token} name={userName} userId={userId} stream={localRef.current} video={!!video && !cameraOff} mirror={facing === 'user'} muted={muted} you />
         {remotes.map((r) => (
           <React.Fragment key={r.socketId}>
-            <Tile token={token} name={r.name} userId={r.userId} stream={r.stream} video={!!video && r.hasVideo} note={r.state === 'connecting' ? 'connecting…' : r.state === 'lost' ? 'reconnecting…' : undefined} />
+            <Tile token={token} name={r.name} userId={r.userId} stream={r.stream} video={(!!video || !!r.sharing) && r.hasVideo} screen={!!r.sharing} note={r.state === 'connecting' ? 'connecting…' : r.state === 'lost' ? 'reconnecting…' : undefined} />
             {/* Audio of everyone (a video element carries it in a video call). */}
-            {!(video && r.hasVideo) && <RemoteAudio stream={r.stream} />}
+            {!((video || r.sharing) && r.hasVideo) && <RemoteAudio stream={r.stream} />}
           </React.Fragment>
         ))}
       </div>
       {remotes.length === 0 && !joining && <div className="text-center text-sm text-white/70 py-2">Waiting for others to join…</div>}
+      {sharing && (
+        <div className="mx-auto mt-2 flex items-center gap-2 text-xs text-white bg-black/50 rounded-full px-3 py-1" data-testid="gcall-share-banner">
+          <ScreenShare className="w-3.5 h-3.5" /> You're sharing your screen
+          <button type="button" onClick={() => void stopShare()} className="underline font-semibold">Stop</button>
+        </div>
+      )}
       {notice && <div className="mx-auto mt-2 text-xs text-white/85 bg-black/40 rounded-full px-3 py-1">{notice}</div>}
 
       <div className="pt-4 px-2 flex flex-wrap items-start justify-center gap-x-1 gap-y-3 sm:gap-6" style={{ paddingBottom: 'max(2.5rem, calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 1.5rem))' }}>
         {control(muted ? 'Unmute' : 'Mute', muted, toggleMute, muted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />)}
         {callAudioAvailable() && control(speaker ? 'Speaker' : 'Earpiece', speaker, () => void toggleSpeaker(), speaker ? <Volume2 className="w-6 h-6" /> : <Ear className="w-6 h-6" />)}
         {video && control(cameraOff ? 'Camera on' : 'Camera off', cameraOff, toggleCamera, cameraOff ? <VideoOff className="w-6 h-6" /> : <Video className="w-6 h-6" />)}
+        {canShare && shareSupported && control(sharing ? 'Stop sharing' : 'Share screen', sharing, () => void (sharing ? stopShare() : startShare()), sharing ? <ScreenShareOff className="w-6 h-6" /> : <ScreenShare className="w-6 h-6" />)}
         {video && !cameraOff && control('Flip', false, () => void switchCamera(), <SwitchCamera className="w-6 h-6" />)}
         {control('Leave', false, leave, <PhoneOff className="w-6 h-6" />, 'bg-rose-600 hover:bg-rose-500')}
       </div>

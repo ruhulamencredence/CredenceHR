@@ -40,7 +40,7 @@
 import type { Server as SocketIOServer, Socket } from "socket.io";
 import crypto from "crypto";
 import { insertChatMessage, notifyNewMessage } from "./ChatRoutes";
-import { inOneToOneCall } from "./CallRoutes";
+import { inOneToOneCall, mayShareScreen } from "./CallRoutes";
 import { sendSilentPushToUserIds } from "./PushNotificationService";
 import { webRing, type WebRing } from "./WebPushService";
 
@@ -276,7 +276,11 @@ export function setupGroupCallSocket(io: SocketIOServer, deps: { queryDB: QueryD
         ack && ack({ ok: false, error: err?.message || "Couldn't join the call." });
       }
     });
-    socket.on("gcall:signal", (data: { callId: string; to: string; data: any }) => void handleOrRelay("signal", String(data?.callId), me, socket.id, { to: data?.to, data: data?.data }));
+    socket.on("gcall:signal", async (data: { callId: string; to: string; data: any }) => {
+      // Same rule as a one-to-one call: no "I am sharing" signal without the switch.
+      if (data?.data?.screen === true && !(await mayShareScreen(queryDB, me))) return;
+      void handleOrRelay("signal", String(data?.callId), me, socket.id, { to: data?.to, data: data?.data });
+    });
     socket.on("gcall:leave", (data: { callId: string }) => void handleOrRelay("leave", String(data?.callId), me, socket.id, null));
     socket.on("gcall:decline", (data: { callId: string }) => {
       const callId = String(data?.callId);

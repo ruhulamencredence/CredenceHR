@@ -2039,8 +2039,8 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
 
       {/* Chat audio/video calls — rings on any page; only for accounts with
           Calls access (Module Access -> "Also allow Audio / Video Calls"). */}
-      {token && user && chatOn && (user.role === 'superadmin' || user.can_use_calls) && <CallLayer token={token} />}
-      {token && user && chatOn && (user.role === 'superadmin' || user.can_use_calls) && <GroupCallLayer token={token} userId={user.id} userName={user.name} />}
+      {token && user && chatOn && (user.role === 'superadmin' || user.can_use_calls) && <CallLayer token={token} canShare={user.role === 'superadmin' || !!user.can_share_screen} />}
+      {token && user && chatOn && (user.role === 'superadmin' || user.can_use_calls) && <GroupCallLayer token={token} userId={user.id} userName={user.name} canShare={user.role === 'superadmin' || !!user.can_share_screen} />}
       {token && user && chatOn && (user.role === 'superadmin' || user.can_use_calls) && <CallSetupPrompt />}
       {token && user?.role === 'superadmin' && showPhotoApprovals && (
         <Suspense fallback={null}>
