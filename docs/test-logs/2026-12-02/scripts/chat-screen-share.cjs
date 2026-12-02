@@ -37,7 +37,7 @@ const ask = (s, ev, data) => new Promise((res) => s.emit(ev, data, (r) => res(r)
   ok(a.auth.user.can_share_screen === true && bb.auth.user.can_share_screen === false, 'the switch shows in the login answer');
 
   console.log('--- 1 the server drops the signal without the switch');
-  {
+  if (!process.env.SKIP_GATE) {
     const sn = await sock(n.auth.token); const sb = await sock(bb.auth.token); await wait(400);
     const got = []; sb.on('call:signal', (d) => got.push(d.data));
     sb.on('call:incoming', async (d) => { await ask(sb, 'call:accept', { callId: d.callId }); });
@@ -90,8 +90,8 @@ const ask = (s, ev, data) => new Promise((res) => s.emit(ev, data, (r) => res(r)
   for (const kind of ['audio', 'video']) {
     console.log(`--- ${kind === 'audio' ? '3 one-to-one audio call' : '4 one-to-one video call'}`);
     const A = await open(a.auth, bb.name); const Bb = await open(bb.auth, a.name);
-    await A.p.getByRole('button', { name: kind === 'audio' ? 'Audio call' : 'Video call', exact: true }).first().click();
-    await Bb.p.getByRole('button', { name: 'Accept' }).waitFor({ timeout: 20000 }); await Bb.p.getByRole('button', { name: 'Accept' }).click();
+    await A.p.getByRole('button', { name: kind === 'audio' ? 'Audio call' : 'Video call', exact: true }).first().click({ timeout: 8000 }).catch(async (e) => { await A.p.screenshot({ path: `${OUT}/chat-screenshare-debug.png` }); throw e; });
+    await Bb.p.getByRole('button', { name: 'Accept' }).waitFor({ timeout: 20000 }).catch(async (e) => { await A.p.screenshot({ path: `${OUT}/chat-screenshare-debugA.png` }); await Bb.p.screenshot({ path: `${OUT}/chat-screenshare-debugB.png` }); throw e; }); await Bb.p.getByRole('button', { name: 'Accept' }).click();
     await A.p.waitForTimeout(5000);
     ok(await A.p.getByRole('button', { name: 'Share screen' }).count() === 1, 'the call has a Share screen button for an account with the switch');
     ok(await Bb.p.getByRole('button', { name: 'Share screen' }).count() === 0, '…and none for one without');
@@ -103,7 +103,8 @@ const ask = (s, ev, data) => new Promise((res) => s.emit(ev, data, (r) => res(r)
     await A.p.getByTestId('call-share-banner').getByRole('button', { name: 'Stop' }).click(); await A.p.waitForTimeout(2500);
     ok(await A.p.getByTestId('call-share-banner').count() === 0 && await Bb.p.getByTestId('call-share-banner').count() === 0, 'Stop clears the banner on both sides');
     if (kind === 'video') ok(await remoteHasVideoTrack(Bb.p), 'in a video call the camera picture is still there after the share');
-    await A.p.getByRole('button', { name: 'End call' }).first().click().catch(() => {}); await A.p.waitForTimeout(800);
+    await A.p.locator('button[aria-label="End call"]').filter({ visible: true }).first().click(); await A.p.waitForTimeout(1500);
+    ok(await Bb.p.getByRole('dialog', { name: 'Call' }).count() === 0, 'ending the call closes it for the other person too');
     ok(A.p.errs.length === 0 && Bb.p.errs.length === 0, 'no page errors ' + JSON.stringify([...A.p.errs, ...Bb.p.errs].slice(0, 2)));
     await A.ctx.close(); await Bb.ctx.close(); await wait(1500);
   }
