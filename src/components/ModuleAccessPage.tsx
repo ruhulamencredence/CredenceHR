@@ -78,6 +78,8 @@ type FlagKey =
   | 'can_use_disappearing'
   | 'can_send_chat_video'
   | 'can_use_link_preview'
+  | 'can_use_chat_privacy'
+  | 'can_schedule_chat_message'
   | 'can_use_chat_approvals'
   | 'can_send_chat_contact'
   | 'can_send_chat_location'
@@ -134,6 +136,8 @@ const FLAGS: FlagDef[] = [
   { key: 'can_send_chat_location', label: 'Chat: share location', desc: 'May send their current location (a map card) in a chat. It shows where they are at that moment; live location is not part of this.', section: 'general', endpoint: 'chat-location-access', parent: 'can_use_chat' },
   { key: 'can_send_chat_contact', label: 'Chat: share contacts', desc: 'May send a colleague’s contact card (name, designation, department, phone, email) in a chat. The details are read from the employee record by the server.', section: 'general', endpoint: 'chat-contact-access', parent: 'can_use_chat' },
   { key: 'can_use_chat_approvals', label: 'Chat: approvals', desc: 'An Approvals button in Chat: their own pending approvals with Approve / Reject for leave and timesheet requests, and a link to the full Approve Application page for the rest. It only shows what they are already an approver for; every decision goes through the normal approval rules.', section: 'general', endpoint: 'chat-approvals-access', parent: 'can_use_chat' },
+  { key: 'can_schedule_chat_message', label: 'Chat: schedule messages', desc: 'May write a text message now and have it sent later, at a time they choose (up to 90 days ahead), in a chat they are in. They can see and cancel their own pending ones.', section: 'general', endpoint: 'chat-schedule-access', parent: 'can_use_chat' },
+  { key: 'can_use_chat_privacy', label: 'Chat: last seen & privacy', desc: 'Shows when people were last online (only between accounts that both have this), and lets them hide their own last seen and turn off read receipts (then they do not see others’ read ticks either). Without it Chat shows Online / Offline and read ticks as before.', section: 'general', endpoint: 'chat-privacy-access', parent: 'can_use_chat' },
   { key: 'can_email_reports', label: 'Email reports', desc: 'An Email button next to PDF on the reports they can open.', section: 'general', endpoint: 'report-email-access' },
   { key: 'can_use_ai_assistant', label: 'AI Assistant', desc: 'The floating Assistant. On by default.', section: 'general', endpoint: 'ai-assistant-access', defaultOn: true },
   { key: 'can_export_assistant_reports', label: 'Assistant: PDF / Excel download', desc: 'Download the Assistant’s list answers (only figures they can see).', section: 'general', endpoint: 'assistant-report-access' },

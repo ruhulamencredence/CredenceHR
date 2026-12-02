@@ -325,6 +325,26 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
       ) DEFAULT CHARSET=utf8mb4
     `);
+    // Messages written now to be sent later (message_type 'text' when sent).
+    // status: pending -> sending -> sent | failed | cancelled.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_scheduled (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        room_id INT NOT NULL,
+        sender_id INT NOT NULL,
+        content TEXT NOT NULL,
+        send_at DATETIME NOT NULL,
+        status ENUM('pending','sending','sent','failed','cancelled') NOT NULL DEFAULT 'pending',
+        error VARCHAR(255) NULL,
+        message_id INT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_chat_sched_due (status, send_at),
+        KEY idx_chat_sched_sender (sender_id, status),
+        FOREIGN KEY (room_id) REFERENCES chat_rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
+      ) DEFAULT CHARSET=utf8mb4
+    `);
     // What a pasted link looked like when last read (LinkPreviewService.ts): kept
     // a week (a link with nothing to show, a day) so a link is opened once, not
     // once per person who sees it.
@@ -2114,6 +2134,113 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       res.status(500).json({ error: err.message });
     }
   });
+
+  // ---- Scheduled messages --------------------------------------------------
+  // Write now, send later (text only). Needs "Chat: schedule messages" to make
+  // one; seeing and cancelling your own needs nothing. The message is sent by
+  // the background job (one process) as the sender, after checking again that
+  // Chat is still on for them and they may still write in that chat.
+  const SCHEDULE_MIN_MS = 55 * 1000;
+  const SCHEDULE_MAX_MS = 90 * 24 * 3600 * 1000;
+  const MAX_PENDING_SCHEDULED = 20;
+  const scheduledOf = async (userId: number, id?: number) => {
+    const rows: any[] =
+      (await queryDB(
+        `SELECT s.id, s.room_id, s.content, UNIX_TIMESTAMP(s.send_at) AS ts, s.status, s.error, r.type AS room_type, r.title AS room_title,
+                (SELECT u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = r.id AND m.user_id <> ? ORDER BY m.id LIMIT 1) AS other_name
+           FROM chat_scheduled s JOIN chat_rooms r ON r.id = s.room_id
+          WHERE s.sender_id = ? AND ${id ? "s.id = ?" : "s.status IN ('pending','sending','failed')"} ORDER BY s.send_at, s.id`,
+        id ? [userId, userId, id] : [userId, userId]
+      )) || [];
+    return rows.map((x) => ({
+      id: Number(x.id), room_id: Number(x.room_id), content: x.content, send_at: new Date(Number(x.ts) * 1000).toISOString(), status: x.status, error: x.error || null,
+      room_name: x.room_type === "direct" ? x.other_name || "Chat" : x.room_title || "Group"
+    }));
+  };
+  const dispatchScheduled = async (id: number) => {
+    const claim: any = await queryDB("UPDATE chat_scheduled SET status = 'sending' WHERE id = ? AND status = 'pending'", [id]);
+    if (!Number(claim?.affectedRows)) return;
+    const row: any = ((await queryDB("SELECT * FROM chat_scheduled WHERE id = ?", [id])) || [])[0];
+    if (!row) return;
+    try {
+      const who: any = ((await queryDB("SELECT role FROM users WHERE id = ?", [row.sender_id])) || [])[0];
+      if (!(await canUseChat(queryDB, Number(row.sender_id)))) throw new Error("Chat is not turned on for this account any more.");
+      const rules = await roomRules(queryDB, Number(row.room_id), { id: Number(row.sender_id), role: String(who?.role || "") });
+      if (!rules?.member) throw new Error("No longer in this chat.");
+      if (!rules.canSend) throw new Error(SEND_ADMINS_ONLY);
+      const message = await insertChatMessage(queryDB, { roomId: Number(row.room_id), senderId: Number(row.sender_id), messageType: "text", content: row.content, clientId: `sched-${id}` });
+      if (!message.duplicate) {
+        io.to(`room:${row.room_id}`).emit("receive_message", message);
+        void notifyNewMessage(queryDB, message);
+        void deliverToOnline(io, queryDB, message);
+      }
+      await queryDB("UPDATE chat_scheduled SET status = 'sent', message_id = ?, error = NULL WHERE id = ?", [message.id, id]);
+    } catch (err: any) {
+      await queryDB("UPDATE chat_scheduled SET status = 'failed', error = ? WHERE id = ?", [String(err?.message || "Could not send").slice(0, 250), id]).catch(() => {});
+    }
+    io.to(`user:${row.sender_id}`).emit("scheduled_changed");
+  };
+  app.post("/api/chat/rooms/:id/scheduled", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const me: any[] = (await queryDB("SELECT role, can_schedule_chat_message AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Scheduling messages is not turned on for your account.", code: "SCHEDULE_NOT_ALLOWED" });
+      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return res.status(403).json({ error: SEND_ADMINS_ONLY });
+      const content = String(req.body?.content ?? "").trim();
+      if (!content || content.length > 4000) return res.status(400).json({ error: "Write the message (up to 4000 letters)." });
+      const at = new Date(String(req.body?.sendAt || ""));
+      const ms = at.getTime() - Date.now();
+      if (!Number.isFinite(ms) || ms < SCHEDULE_MIN_MS) return res.status(400).json({ error: "Pick a time at least a minute from now." });
+      if (ms > SCHEDULE_MAX_MS) return res.status(400).json({ error: "You can schedule up to 90 days ahead." });
+      const n: any = ((await queryDB("SELECT COUNT(*) AS n FROM chat_scheduled WHERE sender_id = ? AND status IN ('pending','sending')", [req.user.id])) || [])[0];
+      if (Number(n?.n) >= MAX_PENDING_SCHEDULED) return res.status(400).json({ error: `You can have ${MAX_PENDING_SCHEDULED} scheduled messages waiting. Cancel one first.` });
+      const r: any = await queryDB("INSERT INTO chat_scheduled (room_id, sender_id, content, send_at) VALUES (?, ?, ?, FROM_UNIXTIME(?))", [roomId, req.user.id, content, Math.floor(at.getTime() / 1000)]);
+      res.json((await scheduledOf(req.user.id, Number(r.insertId)))[0]);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.get("/api/chat/scheduled", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      res.json(await scheduledOf(req.user.id));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.delete("/api/chat/scheduled/:id", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const r: any = await queryDB("UPDATE chat_scheduled SET status = 'cancelled' WHERE id = ? AND sender_id = ? AND status IN ('pending','failed')", [Number(req.params.id), req.user.id]);
+      if (!Number(r?.affectedRows)) return res.status(404).json({ error: "That message is not waiting any more." });
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/scheduled/:id/send-now", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const mine: any = ((await queryDB("SELECT id FROM chat_scheduled WHERE id = ? AND sender_id = ? AND status = 'pending'", [Number(req.params.id), req.user.id])) || [])[0];
+      if (!mine) return res.status(404).json({ error: "That message is not waiting any more." });
+      await dispatchScheduled(Number(mine.id));
+      res.json((await scheduledOf(req.user.id, Number(mine.id)))[0]);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  if (runsBackgroundJobs()) {
+    const tick = async () => {
+      try {
+        // A send that was interrupted (the server restarted mid-way): tried again — the same id stops a double post.
+        await queryDB("UPDATE chat_scheduled SET status = 'pending' WHERE status = 'sending' AND updated_at < NOW() - INTERVAL 5 MINUTE");
+        const due: any[] = (await queryDB("SELECT id FROM chat_scheduled WHERE status = 'pending' AND send_at <= NOW() ORDER BY send_at LIMIT 50")) || [];
+        for (const d of due) await dispatchScheduled(Number(d.id));
+      } catch {
+        // tried again next round
+      }
+    };
+    setInterval(() => void tick(), 30 * 1000).unref?.();
+    setTimeout(() => void tick(), 20 * 1000).unref?.();
+  }
 
   // ---- Group invite link ---------------------------------------------------
   // A group admin makes (or resets / turns off) a link; anyone who has Chat

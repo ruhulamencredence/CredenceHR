@@ -955,6 +955,10 @@ export interface User {
   can_send_chat_video?: boolean;
   // Chat: link preview cards under messages with a link (off until given).
   can_use_link_preview?: boolean;
+  // Chat: last seen and privacy (Module Access -> Chat; off until given).
+  can_use_chat_privacy?: boolean;
+  // Chat: scheduled messages (Module Access -> Chat; off until given).
+  can_schedule_chat_message?: boolean;
   // Chat: the Approvals button (Module Access -> Chat; off until given).
   can_use_chat_approvals?: boolean;
   // Chat: may send a contact (Module Access -> Chat; off until given).

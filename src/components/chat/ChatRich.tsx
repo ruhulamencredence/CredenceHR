@@ -11,7 +11,7 @@
 //     LocationCard (a small map and an "Open map" link) and ContactCard.
 // Seeing and answering them needs no switch.
 import React, { useEffect, useRef, useState } from 'react';
-import { BarChart3, Check, MapPin, Paperclip, Phone, Mail, Plus, Trash2, UserRound, Loader2, MessageSquare } from 'lucide-react';
+import { BarChart3, Check, MapPin, Paperclip, Phone, Mail, Plus, Trash2, UserRound, Loader2, MessageSquare, CalendarClock } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { SearchSelect } from '../Combobox';
 import { UserAvatar } from '../UserAvatar';
@@ -19,18 +19,20 @@ import { apiUrl } from '../../lib/api';
 import { getCurrentCoords } from '../../lib/currentCoords';
 import type { ChatDirectoryUser, ChatMessage, ChatPoll } from '../../types';
 
-export type RichKind = 'poll' | 'location' | 'contact';
-type Rich = { messageType: RichKind; body: Record<string, unknown>; label: string };
+export type RichKind = 'poll' | 'location' | 'contact' | 'schedule';
+type Rich = { messageType: 'poll' | 'location' | 'contact'; body: Record<string, unknown>; label: string };
 
 // ---- the 📎 menu -------------------------------------------------------------
 export const AttachMenu: React.FC<{
   canPoll: boolean;
   canLocation: boolean;
   canContact: boolean;
+  canSchedule?: boolean;
+  scheduledCount?: number;
   onFiles: () => void;
   onPick: (k: RichKind) => void;
   onClose: () => void;
-}> = ({ canPoll, canLocation, canContact, onFiles, onPick, onClose }) => {
+}> = ({ canPoll, canLocation, canContact, canSchedule, scheduledCount, onFiles, onPick, onClose }) => {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const away = (ev: Event) => {
@@ -62,6 +64,7 @@ export const AttachMenu: React.FC<{
         {canPoll && item('poll', <BarChart3 className="w-4 h-4" />, 'Poll', () => onPick('poll'))}
         {canLocation && item('location', <MapPin className="w-4 h-4" />, 'Location', () => onPick('location'))}
         {canContact && item('contact', <UserRound className="w-4 h-4" />, 'Contact', () => onPick('contact'))}
+        {canSchedule && item('schedule', <CalendarClock className="w-4 h-4" />, scheduledCount ? `Schedule message (${scheduledCount})` : 'Schedule message', () => onPick('schedule'))}
       </div>
     </div>
   );
@@ -377,3 +380,116 @@ export const PollBubble: React.FC<{
   );
 };
 
+
+// ---- scheduled messages -------------------------------------------------------
+export interface Scheduled { id: number; room_id: number; content: string; send_at: string; status: 'pending' | 'sending' | 'failed'; error: string | null; room_name: string }
+
+/** The account's waiting scheduled messages (and a refresh), live. */
+export function useScheduled(token: string, enabled: boolean, socket: { on: (e: string, f: () => void) => void; off: (e: string, f: () => void) => void } | null): [Scheduled[], () => void] {
+  const [items, setItems] = useState<Scheduled[]>([]);
+  const load = React.useCallback(async () => {
+    if (!enabled) return;
+    try {
+      const res = await fetch(apiUrl('/api/chat/scheduled'), { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) setItems(await res.json());
+    } catch {
+      // offline — keeps what it had
+    }
+  }, [token, enabled]);
+  useEffect(() => void load(), [load]);
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('scheduled_changed', load);
+    return () => socket.off('scheduled_changed', load);
+  }, [socket, load]);
+  return [items, load];
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const localValue = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+export const ScheduleComposer: React.FC<{
+  token: string;
+  roomId: number;
+  roomName: string;
+  initialText: string;
+  items: Scheduled[];
+  onReload: () => void;
+  onScheduled: () => void;
+  onClose: () => void;
+}> = ({ token, roomId, roomName, initialText, items, onReload, onScheduled, onClose }) => {
+  const tomorrow9 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; };
+  const [text, setText] = useState(initialText);
+  const [at, setAt] = useState(localValue(tomorrow9()));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const call = async (path: string, method: string, body?: unknown) => {
+    const res = await fetch(apiUrl(path), { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || 'Something went wrong');
+    return d;
+  };
+  const submit = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      await call(`/api/chat/rooms/${roomId}/scheduled`, 'POST', { content: text.trim(), sendAt: new Date(at).toISOString() });
+      setText('');
+      onScheduled();
+      onReload();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const act = async (id: number, path: string, method: string) => {
+    setErr('');
+    try {
+      await call(path, method);
+    } catch (e: any) {
+      setErr(e.message);
+    }
+    onReload();
+  };
+  const soon = () => { const d = new Date(Date.now() + 3600 * 1000); d.setSeconds(0, 0); return d; };
+  return (
+    <Popup title="Schedule message" icon={<CalendarClock className="w-4 h-4" />} size="md" onClose={onClose}
+      footer={<div className="flex justify-end gap-2"><button type="button" className={ghostBtn} onClick={onClose}>Close</button><button type="button" className={primaryBtn} disabled={busy || !text.trim() || !at} onClick={() => void submit()} data-testid="schedule-send">Schedule</button></div>}>
+      <div className="space-y-3 text-left" data-testid="schedule-composer">
+        <div className="text-xs text-slate-500">To <span className="font-semibold text-slate-700">{roomName}</span></div>
+        <div>
+          <label className={labelCls} htmlFor="sched-text">Message</label>
+          <textarea id="sched-text" value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={4000} className={inputCls} placeholder="Write the message" />
+        </div>
+        <div>
+          <label className={labelCls} htmlFor="sched-at">Send at</label>
+          <input id="sched-at" type="datetime-local" value={at} min={localValue(new Date(Date.now() + 60000))} onChange={(e) => setAt(e.target.value)} className={inputCls} />
+          <div className="mt-1.5 flex gap-2">
+            <button type="button" className="px-3 py-1 rounded-full bg-white/70 border border-white text-xs text-slate-700" onClick={() => setAt(localValue(soon()))}>In 1 hour</button>
+            <button type="button" className="px-3 py-1 rounded-full bg-white/70 border border-white text-xs text-slate-700" onClick={() => setAt(localValue(tomorrow9()))}>Tomorrow 9:00</button>
+          </div>
+        </div>
+        {err && <div className="text-xs text-rose-700" role="alert">{err}</div>}
+        <div>
+          <div className="text-xs font-semibold uppercase text-slate-500 mb-1">Waiting to be sent ({items.length})</div>
+          {items.length === 0 && <div className="text-xs text-slate-400">Nothing scheduled.</div>}
+          <div className="space-y-2">
+            {items.map((it) => (
+              <div key={it.id} className="liquid-glass-inset rounded-[18px] px-3 py-2" data-testid="scheduled-row">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-500"><span className="font-semibold text-slate-700 truncate">{it.room_name}</span><span className="shrink-0">{when(it.send_at)}</span></div>
+                <div className="text-sm text-slate-800 break-words line-clamp-3">{it.content}</div>
+                {it.status === 'failed' && <div className="text-xs text-rose-700 mt-0.5">Not sent: {it.error || 'could not send'}</div>}
+                <div className="mt-1 flex gap-3 text-xs">
+                  {it.status === 'pending' && <button type="button" className="underline text-sky-700" onClick={() => void act(it.id, `/api/chat/scheduled/${it.id}/send-now`, 'POST')}>Send now</button>}
+                  {it.status !== 'sending' && <button type="button" className="underline text-rose-600" onClick={() => void act(it.id, `/api/chat/scheduled/${it.id}`, 'DELETE')}>{it.status === 'failed' ? 'Delete' : 'Cancel'}</button>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Popup>
+  );
+};

@@ -74,3 +74,9 @@ Result: ALL PASS.
 5. A bill claim (stubbed list) shows its amount but has no Approve/Reject here, only a link that opens the Approve Application page
 
 Result: ALL PASS.
+
+## Chat 3.2a — scheduled messages
+
+`scripts/chat-scheduled.cjs`: 403 without the switch, Module Access turns it on; too soon / past / >90 days / empty / bad date refused, a chat you are not in and an admins-only group refused, the time is kept as the instant asked, list and cancel are the maker's only, 20 waiting is the limit and cancelled ones are never sent; Send now sends at once; the background job sends what is due once (`client_id sched-<id>`) and marks a send the sender may no longer make as failed with the reason; UI: text from the box prefilled, listed, box cleared, appears live in the other browser when due.
+
+Result: ALL PASS.

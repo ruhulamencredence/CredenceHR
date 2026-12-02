@@ -36,7 +36,7 @@ import { getDraft, setDraft, useDraftsVersion } from '../lib/chatDrafts';
 import { EmojiPicker } from './chat/EmojiPicker';
 import { VoiceNote } from './chat/VoiceNote';
 import { ChatApprovals, useApprovalCount } from './chat/ChatApprovals';
-import { AttachMenu, PollComposer, LocationComposer, ContactComposer, PollBubble, LocationCard, ContactCard, type RichKind } from './chat/ChatRich';
+import { AttachMenu, ScheduleComposer, useScheduled, PollComposer, LocationComposer, ContactComposer, PollBubble, LocationCard, ContactCard, type RichKind } from './chat/ChatRich';
 import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { useKeyboardInset } from '../lib/useKeyboardInset';
@@ -571,7 +571,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const canPoll = user.role === 'superadmin' || !!user.can_send_chat_poll;
   const canLocation = user.role === 'superadmin' || !!user.can_send_chat_location;
   const canContact = user.role === 'superadmin' || !!user.can_send_chat_contact;
-  const anyRich = canPoll || canLocation || canContact;
+  const canSchedule = user.role === 'superadmin' || !!user.can_schedule_chat_message;
+  const anyRich = canPoll || canLocation || canContact || canSchedule;
+  const [scheduled, reloadScheduled] = useScheduled(token, canSchedule, getChatSocket());
   // The Approvals button (Module Access -> Chat: approvals): own pending approvals, decided here.
   const canApprovals = user.role === 'superadmin' || !!user.can_use_chat_approvals;
   const [showApprovals, setShowApprovals] = useState(false);
@@ -2546,6 +2548,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       canPoll={canPoll}
                       canLocation={canLocation}
                       canContact={canContact}
+                      canSchedule={canSchedule}
+                      scheduledCount={scheduled.length}
                       onFiles={() => fileInputRef.current?.click()}
                       onPick={setRichComposer}
                       onClose={() => setAttachMenuOpen(false)}
@@ -3005,6 +3009,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         />
       )}
       {showApprovals && <ChatApprovals token={token} onClose={() => setShowApprovals(false)} onChanged={reloadApprovalCount} />}
+      {richComposer === 'schedule' && activeRoomId && activeRoom && (
+        <ScheduleComposer token={token} roomId={activeRoomId} roomName={roomDisplayName(activeRoom, user.id)} initialText={messageInput} items={scheduled} onReload={reloadScheduled} onScheduled={() => setMessageInput('')} onClose={() => setRichComposer(null)} />
+      )}
       {richComposer === 'poll' && activeRoomId && <PollComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {richComposer === 'location' && activeRoomId && <LocationComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {richComposer === 'contact' && activeRoomId && <ContactComposer directory={directory} meId={user.id} onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}

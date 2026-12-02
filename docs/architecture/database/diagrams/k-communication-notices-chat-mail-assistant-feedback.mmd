@@ -124,6 +124,15 @@ erDiagram
     longblob avatar_data
     varchar description
   }
+  chat_scheduled {
+    int id PK
+    int room_id FK
+    int sender_id FK
+    text content
+    datetime send_at
+    enum status
+    varchar error
+  }
   chat_starred_messages {
     int user_id PK,FK
     int message_id PK,FK
@@ -379,6 +388,8 @@ erDiagram
   chat_rooms ||--o{ chat_room_settings : "room_id"
   users ||--o{ chat_room_settings : "user_id"
   chat_rooms ||--o{ chat_rooms : "parent_room_id"
+  chat_rooms ||--o{ chat_scheduled : "room_id"
+  users ||--o{ chat_scheduled : "sender_id"
   chat_messages ||--o{ chat_starred_messages : "message_id"
   users ||--o{ chat_starred_messages : "user_id"
   users ||--o{ chat_wallpapers : "user_id"
