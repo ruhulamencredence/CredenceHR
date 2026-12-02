@@ -32,6 +32,20 @@ erDiagram
     varchar status
     varchar topic
   }
+  chat_audit {
+    int id PK
+    int room_id FK
+    int actor_id
+    varchar action
+    text detail
+  }
+  chat_legal_holds {
+    int room_id PK,FK
+    varchar reason
+    int placed_by
+    timestamp placed_at
+    datetime released_at
+  }
   chat_link_previews {
     char url_hash PK
     varchar url
@@ -74,6 +88,10 @@ erDiagram
     int pinned_by
     timestamp pinned_at
     timestamp expires_at
+  }
+  chat_policy {
+    tinyint id PK
+    int retention_days
   }
   chat_poll_options {
     int id PK
@@ -363,6 +381,8 @@ erDiagram
   }
   users ||--o{ app_feedback : "user_id"
   users ||..o{ assistant_support_sessions : "user_id"
+  chat_rooms ||..o{ chat_audit : "room_id"
+  chat_rooms ||--o{ chat_legal_holds : "room_id"
   chat_lists ||--o{ chat_list_rooms : "list_id"
   chat_rooms ||--o{ chat_list_rooms : "room_id"
   users ||--o{ chat_lists : "user_id"

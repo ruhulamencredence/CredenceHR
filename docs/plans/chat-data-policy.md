@@ -1,6 +1,6 @@
 # Chat — encryption, retention and export: decisions
 
-Status: **written 2026-12-02 (plan item 3.4)**. Part 1 describes what the code does
+Status: **written 2026-12-02 (plan item 3.4); the tools for it were then BUILT the same day (Admin Panel -> Chat Data, Superadmin only) with safe defaults — see "What is built" at the end.** The decisions themselves (period, who approves, whether to allow self-export) are still management's; nothing is switched on until a Superadmin does it. Part 1 describes what the code does
 today (checked against the code). Parts 2–4 are **proposals that need a decision
 from management / HR / legal** — nothing in them has been built or switched on, and
 nothing here is legal advice (Bangladesh data-protection and employment rules
@@ -155,3 +155,21 @@ is now emptied as soon as the message is sent or the schedule is cancelled
 | Superadmin export with approval + audit log (C2) | about 3–4 days |
 | Employee self-export (C3) | about 1 day |
 | Audit copy of edits for flagged chats (B) | about 1 day |
+
+
+## 8. What is built (2026-12-02)
+
+Admin Panel -> **Chat Data** (Superadmin only; `ChatDataPanel.tsx`, `ChatDataRoutes.ts`; tables
+`chat_policy`, `chat_legal_holds`, `chat_audit`). Test: `docs/test-logs/2026-12-02/scripts/chat-data.cjs`.
+
+| Option in this document | State |
+|---|---|
+| B (retention period) | **Built, off by default.** Choose a period (30–3650 days); the page shows how many messages it would erase and the number must be confirmed; daily job (every 6 h) + "Erase now"; holds are never touched; logged. |
+| C4 (legal hold flag) | **Built.** Place / lift with a reason; a held chat refuses Unsend, Edit for everyone, group delete, disappearing messages, retention; "Delete for me" still works. |
+| C2 (Superadmin export with a log) | **Built, one person.** Reason required, CSV / JSON of one chat or one person for a date range, formulas defused, logged. **The second approver is NOT built** — keep it as a written procedure until it is wanted. |
+| C3 (employee self-export) | Not built (decide first whether to allow it at all). |
+| "Record chat" audit copy of edits / unsent text | Not built. |
+| C1 (written procedure) | Still needed — a document and a register, outside the code. |
+
+Everything above still needs **your decision** before it is used: the period, who may place a hold or export,
+and whether a second approver is required.

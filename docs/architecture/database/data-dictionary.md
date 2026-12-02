@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৮৬টি টেবিল, ৩১০৯টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৮৯টি টেবিল, ৩১২৫টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -73,6 +73,28 @@ Unique: `uq_assistant_learned_q`(question)
 | `closed_at` | datetime | হ্যাঁ |  | |
 | `closed_by` | int(11) | হ্যাঁ |  | |
 | `last_message_at` | datetime | হ্যাঁ | default current_timestamp() | |
+
+### `chat_audit`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `actor_id` | int(11) | হ্যাঁ |  | |
+| `action` | varchar(40) | না |  | |
+| `room_id` | int(11) | হ্যাঁ |  | logical → `chat_rooms` |
+| `detail` | text | হ্যাঁ |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `chat_legal_holds`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `room_id` | int(11) | না | PK  | FK → `chat_rooms.id` |
+| `reason` | varchar(500) | না |  | |
+| `placed_by` | int(11) | হ্যাঁ |  | |
+| `placed_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `released_at` | datetime | হ্যাঁ |  | |
+| `released_by` | int(11) | হ্যাঁ |  | |
 
 ### `chat_link_previews`
 
@@ -155,6 +177,15 @@ Unique: `uniq_chat_client`(sender_id,client_id)
 | `pinned_by` | int(11) | হ্যাঁ |  | |
 | `pinned_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `expires_at` | timestamp | হ্যাঁ |  | |
+
+### `chat_policy`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | tinyint(4) | না | PK  | |
+| `retention_days` | int(11) | হ্যাঁ |  | |
+| `updated_by` | int(11) | হ্যাঁ |  | |
+| `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
 
 ### `chat_poll_options`
 
