@@ -282,6 +282,10 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE chat_room_settings ADD COLUMN hidden_after_id INT NULL", "ER_DUP_FIELDNAME"],
       // The sending device's own id for a message: a retry of the same one
       // (lost connection, ack never arrived) is recognised, never posted twice.
+      // Chat -> last seen & privacy (users.can_use_chat_privacy): when the account was last online, and its two choices.
+      ["ALTER TABLE users ADD COLUMN chat_last_seen DATETIME NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN chat_hide_last_seen TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN chat_receipts_off TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // A location / contact card keeps its details here as JSON (content holds the readable label).
       ["ALTER TABLE chat_messages ADD COLUMN payload MEDIUMTEXT NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_messages ADD COLUMN client_id VARCHAR(40) NULL", "ER_DUP_FIELDNAME"],
@@ -653,6 +657,37 @@ async function roomRules(queryDB: ChatRouteDeps["queryDB"], roomId: number, user
   };
 }
 const SEND_ADMINS_ONLY = "Only group admins can send messages in this group.";
+
+// Chat -> last seen & privacy. An account with the "Chat: last seen & privacy"
+// switch (or a Superadmin) may hide its last seen / online dot and turn read
+// receipts off. The two choices only count for such accounts, so without the
+// switch nothing changes from before. Both are reciprocal, like WhatsApp: hide
+// yours and you do not see others' either.
+type Privacy = { on: boolean; hideSeen: boolean; receiptsOff: boolean };
+async function privacyOf(queryDB: ChatRouteDeps["queryDB"], ids: number[]): Promise<Map<number, Privacy>> {
+  const out = new Map<number, Privacy>();
+  const uniq = [...new Set(ids.filter((n) => Number.isFinite(n) && n > 0))];
+  if (!uniq.length) return out;
+  const rows: any[] = (await queryDB(`SELECT id, role, can_use_chat_privacy, chat_hide_last_seen, chat_receipts_off FROM users WHERE id IN (${uniq.map(() => "?").join(",")})`, uniq).catch(() => [])) || [];
+  for (const r of rows) {
+    const on = r.role === "superadmin" || !!Number(r.can_use_chat_privacy);
+    out.set(Number(r.id), { on, hideSeen: on && !!Number(r.chat_hide_last_seen), receiptsOff: on && !!Number(r.chat_receipts_off) });
+  }
+  return out;
+}
+
+  // "X has read it" goes to the room — except that someone who turned read
+// receipts off neither sends nor gets it (their own read is still recorded,
+// for their unread count).
+async function emitRead(io: SocketIOServer, queryDB: ChatRouteDeps["queryDB"], roomId: number, readerId: number, messageId: number) {
+    const members: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ?", [roomId]).catch(() => [])) || [];
+    const priv = await privacyOf(queryDB, members.map((m) => Number(m.user_id)));
+    if (priv.get(readerId)?.receiptsOff) return;
+    const hiding = members.map((m) => Number(m.user_id)).filter((id) => priv.get(id)?.receiptsOff);
+    let target = io.to(`room:${roomId}`);
+    if (hiding.length) target = target.except(hiding.map((id) => `user:${id}`));
+    target.emit("message_read", { roomId, userId: readerId, messageId });
+  }
 
 async function upsertRead(queryDB: ChatRouteDeps["queryDB"], roomId: number, userId: number, messageId: number): Promise<void> {
   await queryDB(
@@ -1292,7 +1327,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       await upsertRead(queryDB, roomId, req.user.id, messageId);
       // Opening a chat marked as unread reads it.
       await queryDB("UPDATE chat_room_settings SET marked_unread = 0 WHERE user_id = ? AND room_id = ? AND marked_unread = 1", [req.user.id, roomId]).catch(() => {});
-      io.to(`room:${roomId}`).emit("message_read", { roomId, userId: req.user.id, messageId });
+      await emitRead(io, queryDB, roomId, Number(req.user.id), messageId);
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1314,7 +1349,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
            WHERE m.room_id = ? AND m.user_id <> ? AND ${CHAT_PERSON_SQL("pu")}`,
           [roomId, req.user.id]
         )) || [];
-      res.json({ others: rows.map((r) => ({ id: Number(r.id), read: Number(r.read), delivered: Number(r.delivered) })) });
+      // Read receipts turned off (theirs or yours): no blue — only delivered.
+      const priv = await privacyOf(queryDB, [req.user.id, ...rows.map((r) => Number(r.id))]);
+      const iHide = !!priv.get(Number(req.user.id))?.receiptsOff;
+      res.json({ others: rows.map((r) => ({ id: Number(r.id), read: iHide || priv.get(Number(r.id))?.receiptsOff ? 0 : Number(r.read), delivered: Number(r.delivered) })) });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1367,7 +1405,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
          ORDER BY rr.updated_at ASC`,
         [msg.room_id, msg.sender_id, messageId]
       );
-      res.json(rows);
+      const priv = await privacyOf(queryDB, [req.user.id, ...rows.map((r: any) => Number(r.id))]);
+      if (priv.get(Number(req.user.id))?.receiptsOff) return res.json([]);
+      res.json(rows.filter((r: any) => !priv.get(Number(r.id))?.receiptsOff));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -2135,6 +2175,51 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     }
   });
 
+  // ---- Last seen & privacy -------------------------------------------------
+  app.get("/api/chat/me/privacy", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const row: any = ((await queryDB("SELECT role, can_use_chat_privacy, chat_hide_last_seen, chat_receipts_off FROM users WHERE id = ?", [req.user.id])) || [])[0];
+      const enabled = row?.role === "superadmin" || !!Number(row?.can_use_chat_privacy);
+      res.json({ enabled, hideLastSeen: enabled && !!Number(row?.chat_hide_last_seen), receiptsOff: enabled && !!Number(row?.chat_receipts_off) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.put("/api/chat/me/privacy", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const p = (await privacyOf(queryDB, [req.user.id])).get(Number(req.user.id));
+      if (!p?.on) return res.status(403).json({ error: "Privacy settings are not turned on for your account.", code: "PRIVACY_NOT_ALLOWED" });
+      const sets: string[] = [];
+      const vals: any[] = [];
+      if (typeof req.body?.hideLastSeen === "boolean") { sets.push("chat_hide_last_seen = ?"); vals.push(req.body.hideLastSeen ? 1 : 0); }
+      if (typeof req.body?.receiptsOff === "boolean") { sets.push("chat_receipts_off = ?"); vals.push(req.body.receiptsOff ? 1 : 0); }
+      if (sets.length) await queryDB(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, [...vals, req.user.id]);
+      // Hiding now: everyone's online dot for this account goes at once.
+      if (req.body?.hideLastSeen === true) io.emit("presence_change", { userId: Number(req.user.id), online: false });
+      else if (req.body?.hideLastSeen === false && (await io.in(`user:${req.user.id}`).fetchSockets()).length > 0) io.emit("presence_change", { userId: Number(req.user.id), online: true });
+      const row: any = ((await queryDB("SELECT chat_hide_last_seen, chat_receipts_off FROM users WHERE id = ?", [req.user.id])) || [])[0];
+      res.json({ enabled: true, hideLastSeen: !!Number(row?.chat_hide_last_seen), receiptsOff: !!Number(row?.chat_receipts_off) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  // When someone was last online — only between two accounts that both have the
+  // switch, neither hiding it, who share a chat.
+  app.get("/api/chat/last-seen/:userId", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const target = Number(req.params.userId);
+      const priv = await privacyOf(queryDB, [req.user.id, target]);
+      const me = priv.get(Number(req.user.id));
+      const them = priv.get(target);
+      const shared: any[] = (await queryDB("SELECT 1 FROM chat_room_members a JOIN chat_room_members b ON b.room_id = a.room_id AND b.user_id = ? WHERE a.user_id = ? LIMIT 1", [target, req.user.id])) || [];
+      if (!me?.on || !them?.on || me.hideSeen || them.hideSeen || !shared.length) return res.json({ visible: false, lastSeen: null });
+      const row: any = ((await queryDB("SELECT UNIX_TIMESTAMP(chat_last_seen) AS ts FROM users WHERE id = ?", [target])) || [])[0];
+      res.json({ visible: true, lastSeen: row?.ts ? new Date(Number(row.ts) * 1000).toISOString() : null });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // ---- Scheduled messages --------------------------------------------------
   // Write now, send later (text only). Needs "Chat: schedule messages" to make
   // one; seeing and cancelling your own needs nothing. The message is sent by
@@ -2534,7 +2619,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
     const userId = Number(user.id);
     socket.join(`user:${userId}`);
 
-    if ((await socketsOfUser(userId)) === 1) io.emit("presence_change", { userId, online: true });
+    if ((await socketsOfUser(userId)) === 1 && !(await privacyOf(queryDB, [userId])).get(userId)?.hideSeen) io.emit("presence_change", { userId, online: true });
 
     // Auto-join every room this account belongs to so 'receive_message' /
     // 'user_typing' / 'message_read' reach it without a 'join_room' round
@@ -2559,7 +2644,13 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
       if (typeof ack !== "function") return;
       if (!(await chatOn())) return ack([]);
       io.fetchSockets()
-        .then((all) => ack(Array.from(new Set(all.map((x) => Number((x.data as any)?.user?.id)).filter((id) => id > 0)))))
+        .then(async (all) => {
+          const ids = Array.from(new Set(all.map((x) => Number((x.data as any)?.user?.id)).filter((id) => id > 0)));
+          // Hidden accounts are not listed, and an account that hides its own sees nobody's.
+          const priv = await privacyOf(queryDB, [userId, ...ids]);
+          if (priv.get(userId)?.hideSeen) return ack([]);
+          ack(ids.filter((id) => id === userId || !priv.get(id)?.hideSeen));
+        })
         .catch(() => ack([]));
     });
 
@@ -2619,7 +2710,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
         if (!Number.isFinite(roomId) || !Number.isFinite(messageId)) return;
         if (!socket.rooms.has(`room:${roomId}`) || !(await chatOn())) return;
         await upsertRead(queryDB, roomId, userId, messageId);
-        io.to(`room:${roomId}`).emit("message_read", { roomId, userId, messageId });
+        await emitRead(io, queryDB, roomId, userId, messageId);
       } catch {
         // Best-effort — a missed read receipt is corrected by the next one.
       }
@@ -2627,7 +2718,10 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
 
     socket.on("disconnect", async () => {
       // This socket has already left its rooms here.
-      if ((await socketsOfUser(userId)) === 0) io.emit("presence_change", { userId, online: false });
+      if ((await socketsOfUser(userId)) === 0) {
+        await queryDB("UPDATE users SET chat_last_seen = NOW() WHERE id = ?", [userId]).catch(() => {});
+        if (!(await privacyOf(queryDB, [userId])).get(userId)?.hideSeen) io.emit("presence_change", { userId, online: false });
+      }
     });
   });
 }

@@ -572,6 +572,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const canLocation = user.role === 'superadmin' || !!user.can_send_chat_location;
   const canContact = user.role === 'superadmin' || !!user.can_send_chat_contact;
   const canSchedule = user.role === 'superadmin' || !!user.can_schedule_chat_message;
+  // Last seen & privacy (Module Access -> Chat: last seen & privacy).
+  const canPrivacy = user.role === 'superadmin' || !!user.can_use_chat_privacy;
+  const [hideSeen, setHideSeen] = useState(false);
+  const hideSeenRef = useRef(false);
+  hideSeenRef.current = hideSeen;
+  const reloadPrivacy = useCallback(async () => {
+    if (!canPrivacy) return;
+    try {
+      const res = await fetch(apiUrl('/api/chat/me/privacy'), { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) {
+        const d = await res.json();
+        setHideSeen(!!d.hideLastSeen);
+        if (d.hideLastSeen) setOnlineUserIds(new Set());
+        else getChatSocket()?.emit('presence_list', (ids: number[]) => Array.isArray(ids) && setOnlineUserIds(new Set(ids.map(Number))));
+      }
+    } catch {
+      // offline — the settings keep their last value
+    }
+  }, [canPrivacy, token]);
+  useEffect(() => void reloadPrivacy(), [reloadPrivacy]);
+  // "last seen …" in a one-to-one chat's header (only while the other is not online).
+  const [lastSeen, setLastSeen] = useState<{ userId: number; at: string | null } | null>(null);
   const anyRich = canPoll || canLocation || canContact || canSchedule;
   const [scheduled, reloadScheduled] = useScheduled(token, canSchedule, getChatSocket());
   // The Approvals button (Module Access -> Chat: approvals): own pending approvals, decided here.
@@ -602,6 +624,27 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useBackButtonClose(!!menuMsg, () => setMenuMsg(null));
 
   const activeRoom = useMemo(() => rooms.find((r) => r.id === activeRoomId) || null, [rooms, activeRoomId]);
+  const otherId = activeRoom?.type === 'direct' ? activeRoom.other_participant?.id ?? null : null;
+  const otherOnline = otherId != null && onlineUserIds.has(otherId);
+  useEffect(() => {
+    setLastSeen(null);
+    if (!canPrivacy || hideSeen || otherId == null || otherOnline) return;
+    let off = false;
+    fetch(apiUrl(`/api/chat/last-seen/${otherId}`), { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => !off && d?.visible && setLastSeen({ userId: otherId, at: d.lastSeen }))
+      .catch(() => {});
+    return () => {
+      off = true;
+    };
+  }, [canPrivacy, hideSeen, otherId, otherOnline, token]);
+  const lastSeenText = (() => {
+    if (!lastSeen || lastSeen.userId !== otherId || !lastSeen.at) return '';
+    const d = new Date(lastSeen.at);
+    const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+    return `last seen ${days <= 0 ? 'today' : days === 1 ? 'yesterday' : formatDate(lastSeen.at)} ${days <= 1 ? 'at ' + t : ''}`.trim();
+  })();
   // Contact / group info page: About, work details, shared media, common groups.
   const profile = useChatProfile(token, showInfoPanel ? activeRoomId : null, profileTick);
 
@@ -730,6 +773,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       fetchRooms();
     };
     const onPresence = ({ userId, online }: { userId: number; online: boolean }) => {
+      if (hideSeenRef.current) return; // you hide yours: you do not see others' either
       setOnlineUserIds((prev) => {
         const next = new Set(prev);
         if (online) next.add(userId);
@@ -2043,7 +2087,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       : activeRoom.type === 'direct'
                       ? activeRoom.other_participant && onlineUserIds.has(activeRoom.other_participant.id)
                         ? 'Online'
-                        : 'Tap for contact info'
+                        : lastSeenText || 'Tap for contact info'
                       : 'Tap for group info'}
                   </span>
                 </div>
@@ -3045,7 +3089,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[80] px-4 py-2 rounded-full bg-slate-900/85 text-white text-xs shadow-lg">{toast}</div>
       )}
-      {showMyAbout && <MyAboutPopup token={token} onClose={() => setShowMyAbout(false)} />}
+      {showMyAbout && <MyAboutPopup token={token} onClose={() => setShowMyAbout(false)} privacyEnabled={canPrivacy} onPrivacyChanged={reloadPrivacy} />}
 
       {/* New Chat / Group / Community modal */}
       {showNewChatModal && (

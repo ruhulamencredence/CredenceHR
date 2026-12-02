@@ -565,7 +565,29 @@ export const CommonGroups: React.FC<{ groups: ChatProfile['commonGroups']; onOpe
   ) : null;
 
 // One's own "About" line (shown on one's chat profile to others).
-export const MyAboutPopup: React.FC<{ token: string; onClose: () => void }> = ({ token, onClose }) => {
+export const MyAboutPopup: React.FC<{ token: string; onClose: () => void; privacyEnabled?: boolean; onPrivacyChanged?: () => void }> = ({ token, onClose, privacyEnabled, onPrivacyChanged }) => {
+  // Last seen & privacy (Module Access -> Chat: last seen & privacy): each choice saves as it is flipped.
+  const [priv, setPriv] = useState<{ hideLastSeen: boolean; receiptsOff: boolean } | null>(null);
+  useEffect(() => {
+    if (!privacyEnabled) return;
+    fetch(apiUrl('/api/chat/me/privacy'), { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setPriv({ hideLastSeen: !!d.hideLastSeen, receiptsOff: !!d.receiptsOff }))
+      .catch(() => {});
+  }, [token, privacyEnabled]);
+  const setPrivacy = async (patch: Partial<{ hideLastSeen: boolean; receiptsOff: boolean }>) => {
+    const before = priv;
+    setPriv((p) => (p ? { ...p, ...patch } : p)); // the tick moves at once; put back if the server says no
+    try {
+      const res = await fetch(apiUrl('/api/chat/me/privacy'), { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(patch) });
+      if (!res.ok) throw new Error('no');
+      const d = await res.json();
+      setPriv({ hideLastSeen: !!d.hideLastSeen, receiptsOff: !!d.receiptsOff });
+      onPrivacyChanged?.();
+    } catch {
+      setPriv(before);
+    }
+  };
   const [about, setAbout] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -621,6 +643,19 @@ export const MyAboutPopup: React.FC<{ token: string; onClose: () => void }> = ({
           ))}
         </div>
         <p className="text-[11px] text-slate-500">Shown to the people you chat with, on your chat profile.</p>
+        {privacyEnabled && priv && (
+          <div className="pt-2 mt-2 border-t border-slate-200/70 space-y-2" data-testid="chat-privacy">
+            <div className="text-xs font-semibold uppercase text-slate-500">Privacy</div>
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="mt-1" checked={priv.hideLastSeen} onChange={(e) => void setPrivacy({ hideLastSeen: e.target.checked })} data-testid="privacy-hide-seen" />
+              <span>Hide my last seen and online<span className="block text-[11px] text-slate-500">Others will not see when you were online — and you will not see theirs.</span></span>
+            </label>
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="mt-1" checked={priv.receiptsOff} onChange={(e) => void setPrivacy({ receiptsOff: e.target.checked })} data-testid="privacy-receipts-off" />
+              <span>Turn read receipts off<span className="block text-[11px] text-slate-500">People will not see when you have read their messages (no blue ticks) — and you will not see when they read yours. Delivered ticks stay.</span></span>
+            </label>
+          </div>
+        )}
         {error && <div className="text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
       </div>
     </Popup>

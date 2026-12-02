@@ -80,3 +80,9 @@ Result: ALL PASS.
 `scripts/chat-scheduled.cjs`: 403 without the switch, Module Access turns it on; too soon / past / >90 days / empty / bad date refused, a chat you are not in and an admins-only group refused, the time is kept as the instant asked, list and cancel are the maker's only, 20 waiting is the limit and cancelled ones are never sent; Send now sends at once; the background job sends what is due once (`client_id sched-<id>`) and marks a send the sender may no longer make as failed with the reason; UI: text from the box prefilled, listed, box cleared, appears live in the other browser when due.
 
 Result: ALL PASS.
+
+## Chat 3.2b — last seen and read-receipt privacy
+
+`scripts/chat-privacy.cjs` (API, real sockets, browser): 403 without the switch and nothing changes; last seen shows only between two switch accounts, not for a no-switch account or a stranger, hiding is both ways and unhiding brings it back; the online list leaves a hidden account out and a hiding account's own list is empty; receipts off: no live "read" to the other side, ticks show delivered but not read, "who read" omits the person, their own read is still stored, and it is reciprocal; an account without the switch is unaffected; UI: header "last seen today at …", Privacy toggles in My chat profile save at once and exist only with the switch.
+
+Result: ALL PASS.
