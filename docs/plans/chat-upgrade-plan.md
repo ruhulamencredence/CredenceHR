@@ -104,11 +104,11 @@ Same rules as Round 1: permission-gated from day one, liquid-glass popups, docs 
 nothing up.
 
 ## R2-A. Risk and reliability (do these first)
-- [ ] A1 Uploads are held whole in server RAM (`express.raw`, up to 50 MB each in `ChatRoutes.ts`): 20-30 people sending
+- [x] A1 (2026-12-02, not live) DONE: streamed to `uploads/chat/tmp`, size cap while it arrives, checks before the file is read; RSS growth for 3 x 45 MB 257 MB -> 29 MB. Test `chat-upload-limits.cjs`. Not done: resume of a cut upload; the rest of the old JSON+base64 path still reads in memory (small, legacy). Also fixed: every file-send failure used to read "No connection". -- Original finding: uploads are held whole in server RAM (`express.raw`, up to 50 MB each in `ChatRoutes.ts`): 20-30 people sending
       video at once costs ~1-1.5 GB. Stream to disk instead (also fixes memory for every other attachment). No resume.
-- [ ] A2 Photos are sent at full size (no client-side resize/compress found); video has no thumbnail / duration / compression.
+- [x] A2 (2026-12-02, not live) PHOTOS DONE: JPEG/PNG/WebP > 300 KB go up at max 2048 px, JPEG 85% (11.6 MB -> 1.7 MB measured), GIF/small/other files untouched, metadata (GPS) dropped. Test `chat-photo-compress.cjs`. NOT done: video thumbnail / duration / compression; no "send original" choice; HEIC not decoded by the browser so sent as is. -- Original finding: photos are sent at full size (no client-side resize/compress found); video has no thumbnail / duration / compression.
 - [ ] A3 A picked file, poll or location is lost if the app closes before it is sent (only text survives in the outbox).
-- [ ] A4 No message-length cap and no per-user send rate limit found (only translate has one) — spam / a bug can flood a chat.
+- [x] A4 (2026-12-02, not live) DONE: 4000 letters (REST, socket, edit; counter in the box), 40 messages / 10 s and 15 files / min per account (429 RATE_LIMITED, tap-to-retry, `CHAT_SEND_PER_10S` / `CHAT_UPLOAD_PER_MIN`). Per server process. Test `chat-upload-limits.cjs`. -- Original finding: No message-length cap and no per-user send rate limit found (only translate has one) — spam / a bug can flood a chat.
 - [ ] A5 Search is a plain `LIKE`; a FULLTEXT index is the next step when chats reach millions of rows.
 - [ ] A6 `ChatPanel.tsx` is one 3,400-line file; split it in the gaps between the other work (no behaviour change).
 

@@ -15,6 +15,7 @@
 // 'receive_message' socket event to every member's open ChatPanel.
 
 import { ChatImageViewer, useChatImageUrl, type ChatImageItem } from './chat/ChatImageViewer';
+import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
 import { MultiSelectFilter } from './MultiSelectFilter';
 import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
@@ -127,6 +128,9 @@ const URL_RE = /https?:\/\/[^\s<>"']+/gi;
 function trimUrl(raw: string): string {
   return raw.replace(/[.,;:!?)\]}]+$/, '');
 }
+// Longest typed message (same as the server's MAX_CHAT_TEXT).
+const CHAT_TEXT_MAX = 4000;
+
 export function firstLink(text: string | null | undefined): string | null {
   if (!text) return null;
   const m = new RegExp(URL_RE.source, 'i').exec(text);
@@ -1182,6 +1186,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const sendTextMessage = useCallback(() => {
     const content = messageInput.trim();
     if (!content || !activeRoomId || sending) return;
+    // The server refuses a longer message (ChatRoutes.ts MAX_CHAT_TEXT); the counter under the box says so.
+    if (content.length > CHAT_TEXT_MAX) return;
     setSending(true);
     if (editing) {
       setEditError('');
@@ -1230,6 +1236,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number }) => {
       const roomId = params.roomId ?? activeRoomId;
       if (!roomId) return false;
+      // A big photo is made smaller first (lib/imageCompress.ts); anything else goes as it is.
+      if (params.messageType === 'image') {
+        const small = await compressChatPhoto(params.blob, params.filename);
+        if (small) params = { ...params, blob: small.blob, filename: small.filename, mimetype: small.mimetype };
+      }
       if (params.blob.size > 50 * 1024 * 1024) {
         alert('Attachment must be 50 MB or less.');
         return false;
@@ -2665,6 +2676,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         <EmojiPicker onPick={insertEmoji} />
                       </div>
                     </div>
+                  )}
+                  {messageInput.length > CHAT_TEXT_MAX - 500 && (
+                    <span
+                      data-testid="chat-length-counter"
+                      className={`absolute bottom-full right-3 mb-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-white/90 ${messageInput.trim().length > CHAT_TEXT_MAX ? 'text-rose-600' : 'text-slate-500'}`}
+                      role="status"
+                    >
+                      {messageInput.length.toLocaleString('en-US')} / {CHAT_TEXT_MAX.toLocaleString('en-US')}
+                      {messageInput.trim().length > CHAT_TEXT_MAX ? ' — too long, split it' : ''}
+                    </span>
                   )}
                   <textarea
                     ref={messageInputRef}

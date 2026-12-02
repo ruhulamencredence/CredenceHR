@@ -123,7 +123,7 @@ function uploadFile(it: OutboxItem, url: string): Promise<ChatMessage> {
         // not JSON
       }
       if (xhr.status >= 200 && xhr.status < 300) return resolve(d);
-      if (xhr.status >= 500 || xhr.status === 0) return reject(new Error(d.error || 'The server did not answer'));
+      if (xhr.status >= 500 || xhr.status === 0 || xhr.status === 429) return reject(new Error(d.error || 'The server did not answer'));
       reject(new ServerSaidNo(d.error || (xhr.status === 413 ? 'Attachment must be 50 MB or less.' : xhr.status === 401 ? 'Sign in again to send.' : 'Could not send.')));
     };
     xhr.send(it.blob);
@@ -132,29 +132,31 @@ function uploadFile(it: OutboxItem, url: string): Promise<ChatMessage> {
 
 async function viaRest(it: OutboxItem): Promise<ChatMessage> {
   let res: Response;
+  if (it.kind !== 'text' && it.kind !== 'rich') {
+    // A file: its own errors (refused, too big, too fast, cancelled) reach the caller as they are — before, every
+    // failure here was reported as "No connection".
+    const qs = new URLSearchParams({ messageType: it.messageType || 'file', filename: it.filename || 'file', mimetype: it.mimetype || 'application/octet-stream', clientId: it.clientId });
+    if (it.content) qs.set('caption', it.content);
+    if (it.replyToId) qs.set('replyToId', String(it.replyToId));
+    return await uploadFile(it, apiUrl(`/api/chat/rooms/${it.roomId}/messages?${qs}`));
+  }
   try {
-    if (it.kind === 'text' || it.kind === 'rich') {
-      res = await fetch(apiUrl(`/api/chat/rooms/${it.roomId}/messages`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(
-          it.kind === 'rich'
-            ? { ...it.rich!.body, messageType: it.rich!.messageType, replyToId: it.replyToId || null, clientId: it.clientId }
-            : { content: it.content, messageType: 'text', replyToId: it.replyToId || null, clientId: it.clientId }
-        )
-      });
-    } else {
-      const qs = new URLSearchParams({ messageType: it.messageType || 'file', filename: it.filename || 'file', mimetype: it.mimetype || 'application/octet-stream', clientId: it.clientId });
-      if (it.content) qs.set('caption', it.content);
-      if (it.replyToId) qs.set('replyToId', String(it.replyToId));
-      return await uploadFile(it, apiUrl(`/api/chat/rooms/${it.roomId}/messages?${qs}`));
-    }
+    res = await fetch(apiUrl(`/api/chat/rooms/${it.roomId}/messages`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(
+        it.kind === 'rich'
+          ? { ...it.rich!.body, messageType: it.rich!.messageType, replyToId: it.replyToId || null, clientId: it.clientId }
+          : { content: it.content, messageType: 'text', replyToId: it.replyToId || null, clientId: it.clientId }
+      )
+    });
   } catch {
     throw new Error('No connection');
   }
   if (res.ok) return res.json();
   const d = await res.json().catch(() => ({}));
-  if (res.status >= 500 || res.status === 0) throw new Error(d.error || 'The server did not answer');
+  // Too fast (429) is not a refusal of the message: it can be sent again in a few seconds (tap to retry).
+  if (res.status >= 500 || res.status === 0 || res.status === 429) throw new Error(d.error || 'The server did not answer');
   throw new ServerSaidNo(d.error || (res.status === 413 ? 'Attachment must be 50 MB or less.' : res.status === 401 ? 'Sign in again to send.' : 'Could not send.'));
 }
 
@@ -168,11 +170,12 @@ function viaSocket(it: OutboxItem): Promise<ChatMessage> {
       done = true;
       reject(new Error('No answer'));
     }, 10000);
-    sock.emit('send_message', { roomId: it.roomId, content: it.content, replyToId: it.replyToId || null, clientId: it.clientId }, (ack: { ok: boolean; message?: ChatMessage; error?: string }) => {
+    sock.emit('send_message', { roomId: it.roomId, content: it.content, replyToId: it.replyToId || null, clientId: it.clientId }, (ack: { ok: boolean; message?: ChatMessage; error?: string; code?: string }) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       if (ack?.ok && ack.message) resolve(ack.message);
+      else if (ack?.code === 'RATE_LIMITED') reject(new Error(ack.error || 'Sending too fast.'));
       else reject(new ServerSaidNo(ack?.error || 'Could not send.'));
     });
   });

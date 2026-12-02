@@ -52,7 +52,7 @@ import jwt from "jsonwebtoken";
 import { sendPushToRoomMembers } from "./PushNotificationService";
 import { accountOnboarding } from "./OnboardingSelfServiceRoutes";
 import { fetchLinkPreview, checkUrl, linkHash, type LinkPreview } from "./LinkPreviewService";
-import { saveChatFile, resolveChatPath, removeChatFileIfUnused, moveOldChatAttachments } from "./chatFiles";
+import { saveChatFile, resolveChatPath, removeChatFileIfUnused, moveOldChatAttachments, streamToChatTemp, adoptChatTempFile, sweepChatTemp, UploadTooBig } from "./chatFiles";
 import fs from "fs";
 import crypto from "crypto";
 import { runsBackgroundJobs } from "./jobRunner";
@@ -132,11 +132,34 @@ interface ChatSocketDeps {
 // would make it a third bigger and hold it in memory twice); Nginx's
 // client_max_body_size has to allow it too (deploy/nginx.conf.example).
 const MAX_CHAT_ATTACHMENT_BYTES = 50 * 1024 * 1024;
-// Read only for this route, after the login and chat checks passed.
-const rawChatBody = express.raw({
-  type: (req: any) => !String(req.headers["content-type"] || "").includes("json"),
-  limit: MAX_CHAT_ATTACHMENT_BYTES
-});
+// An upload is NOT read into memory: streamChatBody (in registerChatRoutes) writes it to a temp file as it arrives.
+
+// How much one account may send. A message is at most MAX_CHAT_TEXT letters; at most CHAT_SEND_PER_10S messages
+// in 10 seconds and CHAT_UPLOAD_PER_MIN files in a minute (per server process). Generous for a person, a wall
+// for a stuck loop or a script. Scheduled messages, system lines and call logs do not count.
+export const MAX_CHAT_TEXT = 4000;
+const SEND_PER_10S = Math.max(5, Number(process.env.CHAT_SEND_PER_10S) || 40);
+const UPLOAD_PER_MIN = Math.max(3, Number(process.env.CHAT_UPLOAD_PER_MIN) || 15);
+const sendHits = new Map<string, number[]>();
+/** 0 = fine (and counted); otherwise the seconds to wait. */
+export function chatRateCheck(kind: "msg" | "file", userId: number): number {
+  const windowMs = kind === "msg" ? 10_000 : 60_000;
+  const max = kind === "msg" ? SEND_PER_10S : UPLOAD_PER_MIN;
+  const key = `${kind}:${userId}`;
+  const now = Date.now();
+  const hits = (sendHits.get(key) || []).filter((t) => now - t < windowMs);
+  if (hits.length >= max) {
+    sendHits.set(key, hits);
+    return Math.max(1, Math.ceil((windowMs - (now - hits[0])) / 1000));
+  }
+  hits.push(now);
+  sendHits.set(key, hits);
+  if (sendHits.size > 5000) for (const [k, v] of sendHits) if (!v.some((t) => now - t < 60_000)) sendHits.delete(k);
+  return 0;
+}
+const TOO_FAST = (secs: number) => `You are sending too fast — wait ${secs} second${secs === 1 ? "" : "s"} and try again.`;
+const TOO_LONG = `A message can be up to ${MAX_CHAT_TEXT.toLocaleString("en-US")} letters — split it into two.`;
+
 
 // Self-healing migration — same pattern as ensureAssetManagementSchema in
 // AssetManagementRoutes.ts: CREATE TABLE IF NOT EXISTS means a normal server
@@ -537,6 +560,8 @@ export async function insertChatMessage(
     messageType: "text" | "image" | "file" | "audio" | "video" | "poll" | "location" | "contact" | "system";
     content: string | null;
     attachmentBuffer?: Buffer | null;
+    // An upload already streamed to a temp file (chatFiles.ts streamToChatTemp): moved into place, not copied through memory.
+    attachmentTmp?: { path: string } | null;
     attachmentMimetype?: string | null;
     attachmentFilename?: string | null;
     // An already-saved file (a forwarded copy points at the same file).
@@ -559,7 +584,11 @@ export async function insertChatMessage(
   // The file goes to the chat folder; the row keeps only where it is.
   const attachmentPath =
     params.attachmentPath ||
-    (params.attachmentBuffer ? await saveChatFile(params.attachmentBuffer, params.attachmentMimetype, params.attachmentFilename, params.messageType) : null);
+    (params.attachmentBuffer
+      ? await saveChatFile(params.attachmentBuffer, params.attachmentMimetype, params.attachmentFilename, params.messageType)
+      : params.attachmentTmp
+        ? await adoptChatTempFile(params.attachmentTmp.path, params.attachmentMimetype, params.attachmentFilename, params.messageType)
+        : null);
   // Disappearing messages on in this chat: the message gets its end time.
   const ttl =
     params.messageType === "system"
@@ -1241,14 +1270,52 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   //          attachment_filename?, replyToId?, clientId? }
   // or the file itself as the body (any non-JSON Content-Type), with
   // ?messageType=&filename=&mimetype=&replyToId= in the query string.
-  app.post("/api/chat/rooms/:id/messages", authenticateToken, requireChat, rawChatBody, async (req: any, res) => {
+  // The file arrives as the request body (any non-JSON Content-Type). It is checked BEFORE it is read — a member
+  // who may send, within the rate limit and size cap — and then streamed to a temp file, so a 50 MB video never
+  // sits in server memory (20 people sending at once did before). req.uploadTmp = { path, size }.
+  const streamChatBody = async (req: any, res: any, next: any) => {
+    const ct = String(req.headers["content-type"] || "");
+    const hasBody = !!req.headers["transfer-encoding"] || Number(req.headers["content-length"] || 0) > 0;
+    if (ct.includes("json") || !hasBody) return next();
+    // The client may still be sending: answer, then close the connection so the rest is not read.
+    const refuse = (status: number, body: any) => {
+      res.setHeader("Connection", "close");
+      res.status(status).json(body);
+      req.resume();
+    };
+    try {
+      const roomId = Number(req.params.id);
+      if (!(await isMember(queryDB, roomId, req.user.id))) return refuse(403, { error: "Not a member of this room." });
+      if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return refuse(403, { error: SEND_ADMINS_ONLY });
+      if (Number(req.headers["content-length"] || 0) > MAX_CHAT_ATTACHMENT_BYTES) return refuse(413, { error: "Attachment must be 50 MB or less." });
+      const wait = chatRateCheck("file", Number(req.user.id));
+      if (wait) return refuse(429, { error: TOO_FAST(wait), code: "RATE_LIMITED" });
+      req.uploadTmp = await streamToChatTemp(req, MAX_CHAT_ATTACHMENT_BYTES);
+      req.body = {};
+      next();
+    } catch (err: any) {
+      if (res.headersSent) return;
+      if (err instanceof UploadTooBig) return refuse(413, { error: "Attachment must be 50 MB or less." });
+      // The phone dropped the connection part-way: nothing to answer, the temp file is already removed.
+      res.status(400).json({ error: "The upload was cut off. Try again." });
+    }
+  };
+
+  app.post("/api/chat/rooms/:id/messages", authenticateToken, requireChat, streamChatBody, async (req: any, res) => {
+    const up: { path: string; size: number } | undefined = req.uploadTmp;
     try {
       const roomId = Number(req.params.id);
       if (!(await isMember(queryDB, roomId, req.user.id))) {
         return res.status(403).json({ error: "Not a member of this room." });
       }
       if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return res.status(403).json({ error: SEND_ADMINS_ONLY });
-      const raw = Buffer.isBuffer(req.body);
+      const raw = !!up;
+      if (!raw) {
+        // A typed message / poll / location / contact: the per-account rate and the length cap.
+        const wait = chatRateCheck("msg", Number(req.user.id));
+        if (wait) return res.status(429).json({ error: TOO_FAST(wait), code: "RATE_LIMITED" });
+        if (String(req.body?.content || "").length > MAX_CHAT_TEXT) return res.status(400).json({ error: TOO_LONG, code: "TOO_LONG" });
+      }
       // A file sent as the raw body may carry its caption in ?caption= (the
       // attach preview, ChatAttachPreview.tsx) — shown under the photo / file.
       const q = req.query || {};
@@ -1332,12 +1399,14 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           return res.status(403).json({ error: "Sending videos is not turned on for your account.", code: "VIDEO_NOT_ALLOWED" });
         }
       }
-      let attachmentBuffer: Buffer | null = raw && req.body.length ? req.body : null;
+      let attachmentBuffer: Buffer | null = null;
+      // (the older JSON + base64 form still works; it is small enough to be read as JSON)
       if (attachment_base64) attachmentBuffer = Buffer.from(attachment_base64, "base64");
       if (attachmentBuffer && attachmentBuffer.length > MAX_CHAT_ATTACHMENT_BYTES) {
         return res.status(413).json({ error: "Attachment must be 50 MB or less." });
       }
-      if (!content && !attachmentBuffer) return res.status(400).json({ error: "Empty message." });
+      const attachmentTmp = up && up.size > 0 ? up : null;
+      if (!content && !attachmentBuffer && !attachmentTmp) return res.status(400).json({ error: "Empty message." });
 
       const message = await insertChatMessage(queryDB, {
         roomId,
@@ -1345,6 +1414,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         messageType: type,
         content: content ? String(content) : null,
         attachmentBuffer,
+        attachmentTmp,
         attachmentMimetype: (type === "video" ? mime : attachment_mimetype) || null,
         attachmentFilename: attachment_filename || null,
         replyToId: replyToId ? Number(replyToId) : null,
@@ -1359,6 +1429,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       res.json(message);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
+    } finally {
+      // Moved into place if the message was accepted; otherwise (refused, duplicate, error) it is removed.
+      if (up) fs.promises.unlink(up.path).catch(() => {});
     }
   });
 
@@ -1511,6 +1584,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (Date.now() - new Date(msg.created_at).getTime() > EDIT_WINDOW_MS) return res.status(400).json({ error: "Too late to edit — a message can be edited within 15 minutes of sending." });
       const content = String(req.body?.content ?? "").trim();
       if (!content) return res.status(400).json({ error: "The message can't be empty." });
+      if (content.length > MAX_CHAT_TEXT) return res.status(400).json({ error: TOO_LONG, code: "TOO_LONG" });
       if (content === String(msg.content || "")) return res.json({ unchanged: true });
       await queryDB("UPDATE chat_messages SET content = ?, edited_at = NOW() WHERE id = ?", [content, msg.id]);
       const [updated] = await loadMessages(queryDB, "cm.id = ?", [msg.id]);
@@ -2540,6 +2614,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     setInterval(() => void runChatRetention(queryDB, null).catch(() => {}), 6 * 3600 * 1000).unref?.();
     setTimeout(() => void runChatRetention(queryDB, null).catch(() => {}), 90 * 1000).unref?.();
     setInterval(() => void sweep(), 5 * 60 * 1000).unref?.();
+    // Temp files left by a crash mid-upload.
+    setInterval(() => void sweepChatTemp().catch(() => 0), 3600 * 1000).unref?.();
+    setTimeout(() => void sweepChatTemp().catch(() => 0), 60 * 1000).unref?.();
     setTimeout(() => void sweep(), 30 * 1000).unref?.();
   }
 
@@ -2806,6 +2883,9 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
           if (!(await roomRules(queryDB, roomId, { id: userId, role: String(user.role || "") }))?.canSend) throw new Error(SEND_ADMINS_ONLY);
           const content = String(data?.content || "").trim();
           if (!content) throw new Error("Empty message.");
+          if (content.length > MAX_CHAT_TEXT) throw Object.assign(new Error(TOO_LONG), { code: "TOO_LONG" });
+          const wait = chatRateCheck("msg", userId);
+          if (wait) throw Object.assign(new Error(TOO_FAST(wait)), { code: "RATE_LIMITED" });
           const message = await insertChatMessage(queryDB, {
             roomId,
             senderId: userId,
@@ -2821,7 +2901,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
           }
           if (ack) ack({ ok: true, message });
         } catch (err: any) {
-          if (ack) ack({ ok: false, error: err.message });
+          if (ack) ack({ ok: false, error: err.message, ...(err.code ? { code: err.code } : {}) });
         }
       }
     );
