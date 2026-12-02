@@ -85,7 +85,7 @@ No message export / retention policy for compliance.
 ### Phase 3 — larger investments
 - [ ] 3.1 Screen share; bigger group calls (SFU).
 - [ ] 3.2 Scheduled message, translate, last-seen + read-receipt privacy.
-- [ ] 3.3 In-chat HR actions (leave / approval from the chat).
+- [x] 3.3 (2026-12-02, not live) In-chat HR actions — scope chosen with the user: an **Approvals sheet** in Chat (`ChatApprovals.tsx`, button with badge, switch `Chat: approvals` = `users.can_use_chat_approvals`, off by default). Lists the account's own pending approvals (existing `/api/my-approvals`) and approves / rejects leave and timesheet/attendance items through the existing decision endpoints (reject needs a reason); everything else links to the full Approve Application page. No new capability (the existing endpoints enforce who may decide), so the switch only shows the button. Test `chat-approvals.cjs`. Not done: apply for leave from Chat (the leave form has many rules — its own step); approval cards pushed into chat (needs a bot account touching user lists/headcount); quick approve for bill claims, asset/ride requests.
 - [ ] 3.4 Decide + document: E2E (no), export / retention policy.
 
 ## To verify on the way

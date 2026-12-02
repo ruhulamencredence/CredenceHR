@@ -62,3 +62,15 @@ Result: ALL PASS. Found on the way: `voice-message.webm` (audio/webm) was caught
 6. UI: an account without the switches goes straight to the file picker; the 📎 menu lists the four entries; a poll made in one browser is voted in another and the count changes live in the first; View votes; Close poll shows "Poll closed" live and B has no close button; location popup shows the browser's position and a card with an Open map link and tile map; contact picked by typing a name shows name, designation, phone
 
 Result: ALL PASS.
+
+## Chat 3.3 — Approvals sheet in Chat
+
+`scripts/chat-approvals.cjs` (real leave applications through the real reliever step):
+
+1. Switch: a new account has none and no button; Module Access turns it on; a Superadmin has the button without it
+2. Approve: the reliever sees a badge of 2, the sheet lists both leave requests (who, what, dates), Approve removes the row, "Approved." shows, and the request really appears in the next approver's own list
+3. Reject: no reason -> refused with a hint, nothing decided; with a reason -> "Rejected." and the employee's leave is rejected
+4. Empty: "Nothing is waiting for you.", badge gone
+5. A bill claim (stubbed list) shows its amount but has no Approve/Reject here, only a link that opens the Approve Application page
+
+Result: ALL PASS.

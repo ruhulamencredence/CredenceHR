@@ -764,6 +764,13 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_send_chat_contact column: " + err.message);
   }
   try {
+    // Chat -> approvals sheet (src/components/chat/ChatApprovals.tsx (uses the existing approval endpoints)): the button shows only with this
+    // switch — OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_chat_approvals TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_chat_approvals column: " + err.message);
+  }
+  try {
     // Chat audio/video calls (CallRoutes.ts) — a Self Service switch, OFF
     // until a Superadmin turns it on per account in Module Access.
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_calls TINYINT(1) NOT NULL DEFAULT 0`);

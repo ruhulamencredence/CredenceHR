@@ -23,7 +23,7 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import {
   ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck,
-  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin, Clock, RotateCw, Play, Camera, Smile
+  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin, Clock, RotateCw, Play, Camera, Smile, ClipboardCheck
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -35,6 +35,7 @@ import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { getDraft, setDraft, useDraftsVersion } from '../lib/chatDrafts';
 import { EmojiPicker } from './chat/EmojiPicker';
 import { VoiceNote } from './chat/VoiceNote';
+import { ChatApprovals, useApprovalCount } from './chat/ChatApprovals';
 import { AttachMenu, PollComposer, LocationComposer, ContactComposer, PollBubble, LocationCard, ContactCard, type RichKind } from './chat/ChatRich';
 import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
@@ -571,6 +572,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const canLocation = user.role === 'superadmin' || !!user.can_send_chat_location;
   const canContact = user.role === 'superadmin' || !!user.can_send_chat_contact;
   const anyRich = canPoll || canLocation || canContact;
+  // The Approvals button (Module Access -> Chat: approvals): own pending approvals, decided here.
+  const canApprovals = user.role === 'superadmin' || !!user.can_use_chat_approvals;
+  const [showApprovals, setShowApprovals] = useState(false);
+  const [approvalCount, reloadApprovalCount] = useApprovalCount(token, canApprovals);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [richComposer, setRichComposer] = useState<RichKind | null>(null);
   useEffect(() => {
@@ -1515,6 +1520,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             <ArrowLeft className="w-5 h-5" />
           </button>
           <h2 className="font-bold text-slate-900 text-lg flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : 'Chats'}</h2>
+          {canApprovals && (
+            <button type="button" onClick={() => setShowApprovals(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Approvals" aria-label={approvalCount ? `Approvals, ${approvalCount} waiting` : 'Approvals'} data-testid="chat-approvals-button">
+              <ClipboardCheck className="w-5 h-5" />
+              {approvalCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" data-testid="chat-approvals-badge">{approvalCount > 99 ? '99+' : approvalCount}</span>
+              )}
+            </button>
+          )}
           <button type="button" onClick={() => setStarredFor({ roomId: null })} className="p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Starred messages" aria-label="Starred messages">
             <Star className="w-5 h-5" />
           </button>
@@ -2991,6 +3004,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           }}
         />
       )}
+      {showApprovals && <ChatApprovals token={token} onClose={() => setShowApprovals(false)} onChanged={reloadApprovalCount} />}
       {richComposer === 'poll' && activeRoomId && <PollComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {richComposer === 'location' && activeRoomId && <LocationComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {richComposer === 'contact' && activeRoomId && <ContactComposer directory={directory} meId={user.id} onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
