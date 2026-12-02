@@ -439,6 +439,9 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       accounts_pay: pay && amounts,
       access_log: log,
       edit: edit && amounts,
+      // HR's day-only work (Run Payroll steps 1–2, Attendance & OT) needs no
+      // amounts: the server takes only days from an account without them.
+      prepare: edit,
       approval_sheet: sheet,
       month_compare: compare,
       top_sheet: top,

@@ -647,6 +647,8 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
   // Dashboard, the list, Approval and the log — no tab that changes salaries.
   const [canSeeLog, setCanSeeLog] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
+  // The "Payroll" layer alone (no amounts): Run Payroll steps 1–2 and Attendance & OT.
+  const [canPrepare, setCanPrepare] = useState(false);
   // Payroll -> OT Rules: only for the "ot_rules" layer.
   const [canOtRules, setCanOtRules] = useState(false);
   // HR / Accounts split (Accounts' layers): Salary Adjustment, Loans &
@@ -663,6 +665,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
       .then((d) => {
         setCanSeeLog(!!d?.access_log);
         setCanEdit(!!d?.edit);
+        setCanPrepare(!!d?.prepare);
         setCanOtRules(!!d?.ot_rules);
         setCanAdjust(!!d?.salary_adjust);
         setCanLoans(!!d?.loans_manage);
@@ -756,7 +759,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
         {/* Run Payroll split: a month waiting on Accounts (submitted by HR) or
             sent back to HR — whoever's turn it is sees it, with its button. */}
         {runDrafts
-          .filter((d) => (d.status === 'submitted' ? canCalc : canEdit))
+          .filter((d) => (d.status === 'submitted' ? canCalc : canPrepare))
           .map((d) => {
             const [yy, mm] = d.month_year.split('-').map(Number);
             const name = new Date(yy, mm - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
@@ -810,7 +813,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
           >
             Payroll List
           </button>
-          {canEdit && (
+          {canPrepare && (
             <button
               onClick={() => setActiveTab('attendance')}
               className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -904,7 +907,8 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
           <PayrollListPanel token={token} canEdit={canEdit} />
         ) : activeTab === 'otRules' && canOtRules ? (
           <OtRulesPanel token={token} />
-        ) : (!canEdit && ['attendance', 'payslips', 'setup'].includes(activeTab)) ||
+        ) : (!canEdit && ['payslips', 'setup'].includes(activeTab)) ||
+          (activeTab === 'attendance' && !canPrepare) ||
           (activeTab === 'loans' && !canEdit && !canLoans) ||
           (activeTab === 'bonus' && !canEdit && !canBonus) ||
           (activeTab === 'adjustments' && !canEdit && !canAdjust) ? (
@@ -990,7 +994,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
               <h3 className="text-sm font-semibold text-slate-700 mb-3">Quick Actions</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {(canEdit || canCalc) && (
+                {(canPrepare || canCalc) && (
                 <button
                   onClick={() => {
                     setWizardMonth(null);
@@ -1030,11 +1034,11 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
         ) : null}
       </div>
 
-      {showProcessModal && (canEdit || canCalc) && (
+      {showProcessModal && (canPrepare || canCalc) && (
         <RunPayrollWizard
           token={token}
           initialMonthYear={wizardMonth || monthYear}
-          canPrepare={canEdit}
+          canPrepare={canPrepare}
           canCalculate={canCalc}
           onClose={() => {
             setShowProcessModal(false);

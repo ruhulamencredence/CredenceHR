@@ -26,8 +26,9 @@ const SAFE_KEY =
 const MONEY_KEY =
   /(amount|amt|deduct|salary|wage|earning|allowance|bonus|incentive|encash|fine|penalty|gross|basic|^net|_net|net_|payable|payout|paid_amount|pay_amount|total(?!_(rows|pages|count|employees|people|staff|days|steps|hours))|^sum|_sum|subtotal|cost|rate|fee|tax|fund|balance|outstanding|principal|install(ment)?_amount|arrear|advance|loan|overtime_pay|ot_pay|house_rent|medical|conveyance|food|mobile_bill|festival|difference|^diff|_diff)/i;
 
-// A count of days is never money (total_working_days, late_deduction_days).
-const isSafeKey = (key: string) => /(^|_)days$/i.test(key) || (SAFE_KEY.test(key) && !MONEY_KEY.test(key));
+// A count of days is never money (total_working_days, late_deduction_days),
+// nor is how many lates make one day (lates_per_deduction_day).
+const isSafeKey = (key: string) => /(^|_)days$/i.test(key) || /^(extreme_)?lates_per_deduction_day$/i.test(key) || (SAFE_KEY.test(key) && !MONEY_KEY.test(key));
 
 const NUMERIC_STRING = /^-?\d+(\.\d+)?$/;
 
