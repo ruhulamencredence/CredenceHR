@@ -526,6 +526,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
   // into "HR" below.
   const attendanceItems: NavItem[] = [
     { key: 'attendance', label: 'Remote Attendance', icon: Navigation, onClick: () => onGoToAdminModule('attendance'), href: adminHref('attendance') },
+    { key: 'timesheet_corrections', label: 'Timesheet Corrections', icon: ClipboardCheck, onClick: () => onGoToAdminModule('timesheet_corrections'), href: adminHref('timesheet_corrections') },
     { key: 'attendance_reports', label: 'Monthly Attendance Report', icon: Calendar, onClick: () => onGoToAdminModule('attendance_reports'), href: adminHref('attendance_reports') },
     { key: 'office_attendance', label: 'Office Attendance', icon: Fingerprint, onClick: () => onGoToAdminModule('office_attendance'), href: adminHref('office_attendance') },
     { key: 'duty_roster', label: 'Duty Roster', icon: CalendarRange, onClick: () => onGoToAdminModule('duty_roster'), href: adminHref('duty_roster') },
@@ -796,7 +797,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
       key: 'g_attendance',
       label: 'Attendance & Leave',
       icon: Fingerprint,
-      entries: pick('attendance', 'office_attendance', 'site_attendance', 'duty_roster', 'break_time', 'attendance_reports', 'leave_applications', 'leaveManagement', 'holidays')
+      entries: pick('attendance', 'timesheet_corrections', 'office_attendance', 'site_attendance', 'duty_roster', 'break_time', 'attendance_reports', 'leave_applications', 'leaveManagement', 'holidays')
     },
     { key: 'g_payroll', label: 'Payroll & Claims', icon: Banknote, entries: pick('payroll', 'claims', 'bill_claim', 'disbursement', 'bill_claim_policy') },
     {

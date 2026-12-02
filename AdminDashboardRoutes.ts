@@ -51,7 +51,7 @@ const STUCK_SOURCES: Record<string, { label: string; module: string; tab: string
 const EXTRAS_PART_MODULE: Record<string, string[]> = {
   birthdays: ["employees"],
   attendance_approvals: ["attendance"],
-  attendance_corrections: ["attendance"],
+  attendance_corrections: ["attendance", "timesheet_corrections"],
   documents: ["hr_operations"],
   status_effective: ["hr_operations"],
   alerts: ["employees", "hr_operations"]
@@ -185,7 +185,7 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
       const correctionChain = new Map<number, any>(
         approvals.filter((a: any) => a.source_type === "attendance_correction").map((a: any) => [Number(a.source_id), a])
       );
-      const canDecideCorrections = isSuper || mods.includes("attendance");
+      const canDecideCorrections = isSuper || mods.includes("attendance") || mods.includes("timesheet_corrections");
       const pendingCorrections = await Promise.all(
         corrections
           .filter((c: any) => c.status === "pending")
@@ -249,8 +249,8 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
       const count = (list: any[], ok: (r: any) => boolean) => list.filter(ok).length;
       const tasks = [
         { key: "leave", label: "Leave applications", count: count(leaves, (r) => r.status === "pending"), tab: "leave_applications" },
-        { key: "attendance", label: "Attendance approvals", count: pendingAttendance.length, tab: "approvals" },
-        { key: "corrections", label: "Attendance corrections", count: pendingCorrections.length, tab: null },
+        { key: "attendance", label: "Remote attendance", count: pendingAttendance.length, tab: "attendance" },
+        { key: "corrections", label: "Timesheet corrections", count: pendingCorrections.length, tab: "timesheet_corrections" },
         { key: "claims", label: "Bill Claim", count: count(claims, (r) => r.status === "pending"), tab: "bill_claim" },
         { key: "bills", label: "Bills to disburse", count: count(bills, (r) => !Number(r.is_disbursed || 0)), tab: "disbursement" },
         { key: "advances", label: "Advance salary", count: count(advances, (r) => r.status === "pending"), tab: null },
