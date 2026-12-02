@@ -21,6 +21,7 @@ import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
 import type { ChatMessage, ChatReaction, ChatRoom, ChatDirectoryUser } from '../../types';
 import { UserAvatar } from '../UserAvatar';
+import { EmojiPicker } from './EmojiPicker';
 
 // ---- Wallpapers ---------------------------------------------------------------
 // A light doodle tile (chat bubbles, a pencil, a hard hat, stars) like
@@ -183,6 +184,8 @@ export const MessageMenu: React.FC<{
 }> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  // The "+" after the six quick reactions: any emoji.
+  const [moreReactions, setMoreReactions] = useState(false);
   const mine = msg.sender_id === meId;
   const unsent = !!msg.unsent_at;
   const canUnsend = !unsent && ((mine && Date.now() - new Date(msg.created_at).getTime() < UNSEND_WINDOW_MS) || isRoomAdmin);
@@ -205,6 +208,13 @@ export const MessageMenu: React.FC<{
       return null;
     } finally {
       setBusy('');
+    }
+  };
+  const reactWith = async (e: string) => {
+    const data = await call(`react${e}`, `/api/chat/messages/${msg.id}/react`, { emoji: e });
+    if (data) {
+      onReacted(data.reactions || []);
+      onClose();
     }
   };
   const item = (key: string, icon: React.ReactNode, label: string, onClick: () => void, danger = false) => (
@@ -233,19 +243,30 @@ export const MessageMenu: React.FC<{
                 key={e}
                 type="button"
                 disabled={!!busy}
-                onClick={async () => {
-                  const data = await call(`react${e}`, `/api/chat/messages/${msg.id}/react`, { emoji: e });
-                  if (data) {
-                    onReacted(data.reactions || []);
-                    onClose();
-                  }
-                }}
+                onClick={() => void reactWith(e)}
                 className={`w-10 h-10 rounded-full text-2xl leading-none flex items-center justify-center transition-transform hover:scale-110 ${myReaction === e ? 'bg-violet-100 ring-1 ring-violet-300' : ''}`}
                 aria-label={`React ${e}`}
               >
                 {e}
               </button>
             ))}
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => setMoreReactions((v) => !v)}
+              className={`w-10 h-10 rounded-full text-xl leading-none flex items-center justify-center hover:bg-black/10 ${moreReactions ? 'bg-black/10' : ''}`}
+              aria-label="More reactions"
+              aria-expanded={moreReactions}
+              title="More reactions"
+              data-testid="more-reactions"
+            >
+              +
+            </button>
+          </div>
+        )}
+        {!unsent && moreReactions && (
+          <div className="liquid-glass-inset rounded-[20px] p-2">
+            <EmojiPicker onPick={(e) => void reactWith(e)} />
           </div>
         )}
         <div className="liquid-glass-inset rounded-[20px] overflow-hidden divide-y divide-slate-200/60">

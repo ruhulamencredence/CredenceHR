@@ -947,6 +947,8 @@ export interface User {
   can_use_disappearing?: boolean;
   // Chat: may send videos (Module Access -> Chat -> Send videos; off until given).
   can_send_chat_video?: boolean;
+  // Chat: link preview cards under messages with a link (off until given).
+  can_use_link_preview?: boolean;
   // Chat (ChatPanel.tsx) — Module Access switch, on unless turned off.
   can_use_chat?: boolean;
   can_use_mail?: boolean;

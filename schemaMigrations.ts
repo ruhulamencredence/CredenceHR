@@ -735,6 +735,14 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_send_chat_video column: " + err.message);
   }
   try {
+    // Chat -> link previews (ChatRoutes.ts GET /api/chat/link-preview): the
+    // server opens the pasted address to read its title and picture, so this is
+    // OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_link_preview TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_link_preview column: " + err.message);
+  }
+  try {
     // Chat audio/video calls (CallRoutes.ts) — a Self Service switch, OFF
     // until a Superadmin turns it on per account in Module Access.
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_calls TINYINT(1) NOT NULL DEFAULT 0`);

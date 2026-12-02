@@ -23,7 +23,7 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import {
   ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck,
-  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin, Clock, RotateCw, Play, Camera
+  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin, Clock, RotateCw, Play, Camera, Smile
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -33,6 +33,7 @@ import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatRea
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { getDraft, setDraft, useDraftsVersion } from '../lib/chatDrafts';
+import { EmojiPicker } from './chat/EmojiPicker';
 import { configureOutbox, sendText, sendFile, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { useKeyboardInset } from '../lib/useKeyboardInset';
@@ -117,17 +118,46 @@ function escapeRegExp(s: string): string {
 // Highlights "@FullName" occurrences that match a CURRENT room member's name
 // (inserted via the @mention picker — see insertMention in ChatPanel).
 // Longest names first so "@John" doesn't shadow a match for "@John Doe".
+// A web address in a message is a link (http / https only); a full stop or
+// bracket right after it is not part of it.
+const URL_RE = /https?:\/\/[^\s<>"']+/gi;
+function trimUrl(raw: string): string {
+  return raw.replace(/[.,;:!?)\]}]+$/, '');
+}
+export function firstLink(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const m = new RegExp(URL_RE.source, 'i').exec(text);
+  return m ? trimUrl(m[0]) : null;
+}
+function linkify(text: string, keyBase: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  let i = 0;
+  for (const m of text.matchAll(new RegExp(URL_RE.source, 'gi'))) {
+    const url = trimUrl(m[0]);
+    const at = m.index ?? 0;
+    if (at > last) out.push(text.slice(last, at));
+    out.push(
+      <a key={`${keyBase}-${i++}`} href={url} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline break-all" onClick={(e) => e.stopPropagation()}>
+        {url}
+      </a>
+    );
+    last = at + url.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
 function renderMessageContent(content: string, members: ChatRoomMember[]): React.ReactNode {
-  if (members.length === 0) return content;
   const names = [...new Set(members.map((m) => m.name))].sort((a, b) => b.length - a.length);
-  if (names.length === 0) return content;
+  if (names.length === 0) return linkify(content, 'l');
   const pattern = new RegExp(`@(${names.map(escapeRegExp).join('|')})`, 'g');
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
   while ((match = pattern.exec(content)) !== null) {
-    if (match.index > lastIndex) parts.push(content.slice(lastIndex, match.index));
+    if (match.index > lastIndex) parts.push(...linkify(content.slice(lastIndex, match.index), `t${key++}`));
     parts.push(
       <span key={key++} className="font-semibold text-blue-700">
         @{match[1]}
@@ -135,9 +165,55 @@ function renderMessageContent(content: string, members: ChatRoomMember[]): React
     );
     lastIndex = match.index + match[0].length;
   }
-  if (lastIndex < content.length) parts.push(content.slice(lastIndex));
+  if (lastIndex < content.length) parts.push(...linkify(content.slice(lastIndex), `t${key++}`));
   return parts;
 }
+
+// The card under a message with a web link (needs "Chat: link previews").
+// Asked once per address for the whole session; nothing shows while it loads
+// or when the address has nothing to show.
+interface LinkCard { url: string; title: string | null; description: string | null; siteName: string | null; image: string | null }
+const linkCards = new Map<string, Promise<LinkCard | null>>();
+const LinkPreviewCard: React.FC<{ token: string; url: string }> = ({ token, url }) => {
+  const [card, setCard] = useState<LinkCard | null>(null);
+  useEffect(() => {
+    let off = false;
+    try {
+      if (new URL(url).host === window.location.host) return; // our own pages have no card
+    } catch {
+      return;
+    }
+    let p = linkCards.get(url);
+    if (!p) {
+      p = fetch(apiUrl(`/api/chat/link-preview?url=${encodeURIComponent(url)}`), { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => (r.ok ? (r.json() as Promise<LinkCard>) : null))
+        .catch(() => null);
+      linkCards.set(url, p);
+    }
+    void p.then((c) => !off && setCard(c));
+    return () => {
+      off = true;
+    };
+  }, [url, token]);
+  if (!card || (!card.title && !card.description)) return null;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="chat-link-card"
+      onClick={(e) => e.stopPropagation()}
+      className="mt-1.5 flex w-60 max-w-full overflow-hidden rounded-xl bg-black/[0.05] border border-black/5 text-left no-underline"
+    >
+      {card.image && <img src={card.image} alt="" className="w-16 h-16 object-cover shrink-0" />}
+      <span className="min-w-0 px-2.5 py-1.5">
+        {card.title && <span className="block text-[13px] font-semibold text-slate-800 line-clamp-2">{card.title}</span>}
+        {card.description && <span className="block text-[11px] text-slate-500 line-clamp-2">{card.description}</span>}
+        {card.siteName && <span className="block text-[10px] text-slate-400 truncate mt-0.5">{card.siteName}</span>}
+      </span>
+    </a>
+  );
+};
 
 // Fetches one message's attachment (auth'd — <img src> can't send a Bearer
 // header, so this can't just be a plain <img src={apiUrl(...)}>) as an
@@ -497,8 +573,33 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  // The emoji picker over the message box; an emoji goes in where the cursor was.
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const caretRef = useRef<number | null>(null);
+  const emojiBoxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!emojiOpen) return;
+    const close = (ev: Event) => {
+      const t = ev.target as Node | null;
+      if (t && emojiBoxRef.current?.contains(t)) return;
+      if (t instanceof Element && t.closest('[data-emoji-toggle]')) return;
+      setEmojiOpen(false);
+    };
+    const esc = (ev: KeyboardEvent) => ev.key === 'Escape' && setEmojiOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('touchstart', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('touchstart', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [emojiOpen]);
+  useEffect(() => setEmojiOpen(false), [activeRoomId]);
   // Sending videos is a Module Access switch (Chat: send videos); watching needs none.
   const canSendVideo = user.role === 'superadmin' || !!user.can_send_chat_video;
+  // Link cards under messages (Module Access -> Chat: link previews).
+  const canLinkPreview = user.role === 'superadmin' || !!user.can_use_link_preview;
   const attachAccept = canSendVideo ? CHAT_ATTACH_ACCEPT_VIDEO : CHAT_ATTACH_ACCEPT;
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -746,6 +847,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchRooms, fetchMembers, user.id, patchMessage, fetchPins]);
+
+  const insertEmoji = (emoji: string) => {
+    const at = Math.min(caretRef.current ?? messageInput.length, messageInput.length);
+    const el = messageInputRef.current;
+    const end = el && document.activeElement === el ? Math.max(el.selectionEnd ?? at, at) : at;
+    const next = messageInput.slice(0, at) + emoji + messageInput.slice(end);
+    const pos = at + emoji.length;
+    caretRef.current = pos;
+    handleTyping(next, pos);
+    requestAnimationFrame(() => messageInputRef.current?.setSelectionRange(pos, pos));
+  };
 
   // Drafts (lib/chatDrafts.ts): each chat keeps its own unsent text. Opening a
   // chat puts its draft in the box; typing saves it; sending or emptying clears it.
@@ -2183,6 +2295,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               </div>
                             )}
                             {msg.content && <p className="whitespace-pre-wrap break-words">{renderMessageContent(msg.content, members)}</p>}
+                            {canLinkPreview && !msg._pending && msg.message_type === 'text' && firstLink(msg.content) && <LinkPreviewCard token={token} url={firstLink(msg.content)!} />}
                           </>
                         )}
                         <div className="flex justify-end items-center gap-1 mt-1 text-[10px] text-slate-400">
@@ -2340,9 +2453,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <button type="button" onClick={() => cameraInputRef.current?.click()} className="md:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
                     <Camera className="w-5 h-5" />
                   </button>
+                  <button
+                    type="button"
+                    data-emoji-toggle
+                    onClick={() => setEmojiOpen((v) => !v)}
+                    className={`p-2 rounded-full shrink-0 ${emojiOpen ? 'bg-slate-100 text-slate-800' : 'text-slate-500 hover:bg-slate-100'}`}
+                    aria-label="Emoji"
+                    aria-expanded={emojiOpen}
+                    title="Emoji"
+                  >
+                    <Smile className="w-5 h-5" />
+                  </button>
+                  {emojiOpen && (
+                    <div ref={emojiBoxRef} className="absolute bottom-full left-2 mb-2 z-20 w-[21rem] max-w-[calc(100%-1rem)]">
+                      <div className="liquid-glass liquid-glass-in rounded-[24px] p-3">
+                        <EmojiPicker onPick={insertEmoji} />
+                      </div>
+                    </div>
+                  )}
                   <textarea
                     ref={messageInputRef}
                     value={messageInput}
+                    onBlur={(e) => (caretRef.current = e.currentTarget.selectionStart)}
+                    onSelect={(e) => (caretRef.current = e.currentTarget.selectionStart)}
                     onChange={(e) => handleTyping(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                     onKeyDown={(e) => {
                       if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;

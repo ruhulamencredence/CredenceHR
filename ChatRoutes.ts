@@ -51,6 +51,7 @@ import type { Server as SocketIOServer } from "socket.io";
 import jwt from "jsonwebtoken";
 import { sendPushToRoomMembers } from "./PushNotificationService";
 import { accountOnboarding } from "./OnboardingSelfServiceRoutes";
+import { fetchLinkPreview, checkUrl, linkHash, type LinkPreview } from "./LinkPreviewService";
 import { saveChatFile, resolveChatPath, removeChatFileIfUnused, moveOldChatAttachments } from "./chatFiles";
 import fs from "fs";
 import crypto from "crypto";
@@ -284,6 +285,21 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
     }
     // Old attachments still in the database go to the folder, in the background.
     void moveOldChatAttachments(dbPool);
+    // What a pasted link looked like when last read (LinkPreviewService.ts): kept
+    // a week (a link with nothing to show, a day) so a link is opened once, not
+    // once per person who sees it.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_link_previews (
+        url_hash CHAR(40) NOT NULL PRIMARY KEY,
+        url VARCHAR(2048) NOT NULL,
+        found TINYINT(1) NOT NULL DEFAULT 0,
+        title VARCHAR(300) NULL,
+        description VARCHAR(600) NULL,
+        site_name VARCHAR(150) NULL,
+        image_data MEDIUMTEXT NULL,
+        fetched_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      ) DEFAULT CHARSET=utf8mb4
+    `);
     await dbPool.query(`
       CREATE TABLE IF NOT EXISTS chat_message_hidden (
         message_id INT NOT NULL,
@@ -1848,6 +1864,59 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           return { ...r, room_type: room?.type || "group", room_name: room?.type === "direct" ? room?.other_name || "Chat" : room?.title || "Group" };
         })
       );
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // GET /api/chat/link-preview?url= — the card under a message with a link:
+  // title, description, site and a small picture. Needs the "Chat: link
+  // previews" switch (Module Access; Superadmin always) because the server
+  // opens the address (LinkPreviewService.ts guards that against SSRF).
+  const linkRate = new Map<number, { n: number; reset: number }>();
+  const linkInflight = new Map<string, Promise<LinkPreview | null>>();
+  app.get("/api/chat/link-preview", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me: any[] = (await queryDB("SELECT role, can_use_link_preview FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.can_use_link_preview)) {
+        return res.status(403).json({ error: "Link previews are not turned on for your account.", code: "LINK_PREVIEW_NOT_ALLOWED" });
+      }
+      const now = Date.now();
+      const r = linkRate.get(req.user.id);
+      if (!r || r.reset < now) linkRate.set(req.user.id, { n: 1, reset: now + 60000 });
+      else if (++r.n > 40) return res.status(429).json({ error: "Too many link previews — try again in a minute." });
+      let u: URL;
+      try {
+        u = new URL(String(req.query.url || "").slice(0, 2048));
+      } catch {
+        return res.status(400).json({ error: "Not a link." });
+      }
+      const bad = checkUrl(u);
+      if (bad || u.host === req.headers.host) return res.status(404).json({ error: bad || "No preview for this site." });
+      const key = linkHash(u.toString());
+      const cached: any[] =
+        (await queryDB(
+          `SELECT found, url, title, description, site_name, image_data FROM chat_link_previews
+            WHERE url_hash = ? AND ((found = 1 AND fetched_at > NOW() - INTERVAL 7 DAY) OR (found = 0 AND fetched_at > NOW() - INTERVAL 1 DAY))`,
+          [key]
+        )) || [];
+      if (cached[0]) {
+        return Number(cached[0].found)
+          ? res.json({ url: cached[0].url, title: cached[0].title, description: cached[0].description, siteName: cached[0].site_name, image: cached[0].image_data })
+          : res.status(404).json({ error: "No preview." });
+      }
+      let work = linkInflight.get(key);
+      if (!work) {
+        work = fetchLinkPreview(u.toString()).catch(() => null);
+        linkInflight.set(key, work);
+        void work.finally(() => linkInflight.delete(key));
+      }
+      const got = await work;
+      await queryDB(
+        `REPLACE INTO chat_link_previews (url_hash, url, found, title, description, site_name, image_data, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [key, u.toString().slice(0, 2048), got ? 1 : 0, got?.title ?? null, got?.description ?? null, got?.siteName ?? null, got?.image ?? null]
+      ).catch(() => {});
+      return got ? res.json(got) : res.status(404).json({ error: "No preview." });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

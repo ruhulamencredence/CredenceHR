@@ -33,3 +33,10 @@ Result: ALL PASS (1.1 and 1.2 tests re-run, still ALL PASS).
 `scripts/chat-global-search.cjs`: API — messages/files/links each find their own, Bangla works, only chats the account is in, "Delete for me" / unsent / system notes left out, one letter finds nothing, `%`/`_` not wildcards, another account sees only its own chat, no sign-in = 401. UI — hits under the chat list with the chat's name and the match marked, Files / Links chips, tapping a hit opens the chat with the message in view, "Nothing found.".
 
 Result: ALL PASS (1.1–1.3 tests re-run, still ALL PASS).
+
+## Chat 2.1 — emoji picker, links, link preview cards
+
+- `scripts/chat-emoji-picker.cjs`: smile button opens the picker; emoji goes in at the cursor, picker stays open, Esc / outside closes; Recent first; search ("heart", "invoice"); "+" after the quick reactions opens it in the message menu and the chosen emoji is the reaction; an emoji-only message sends. ALL PASS.
+- `scripts/chat-link-preview.cjs`: 403 without the switch, Module Access turns it on; 12 unsafe addresses refused (404) with nothing local opened and nothing cached; a cached preview shows as a card (title, text, picture, site) only for an account with the switch, the link is clickable for both; a dead site leaves no card and is remembered as a miss. ALL PASS.
+- `tests/link_preview.test.ts` (`npm run test:link-preview`): blocked/allowed address tables incl. IPv6 and IPv4-mapped, `checkUrl` cases (numeric hosts, ports, credentials, schemes), page reading (OG / Twitter / title, entities), redirect, oversize page and picture, non-HTML, redirect loop; guard on = local server never reached; connect-time lookup refuses private answers. 6/6 pass.
+- Bug caught by the test on the way: a shared `/g` regex made the second use of `firstLink` skip the link in the text (stale `lastIndex`).

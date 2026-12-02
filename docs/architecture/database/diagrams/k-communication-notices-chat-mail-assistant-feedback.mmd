@@ -32,6 +32,15 @@ erDiagram
     varchar status
     varchar topic
   }
+  chat_link_previews {
+    char url_hash PK
+    varchar url
+    tinyint found
+    varchar title
+    varchar description
+    varchar site_name
+    mediumtext image_data
+  }
   chat_list_rooms {
     int list_id PK,FK
     int room_id PK,FK

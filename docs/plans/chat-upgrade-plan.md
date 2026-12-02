@@ -77,7 +77,7 @@ No message export / retention policy for compliance.
 - [x] 1.4 (2026-12-02, not live) Search across all chats (messages / files / links): `GET /api/chat/search`, chips under the list's search box, tap = open + jump. Test `chat-global-search.cjs`. Plain LIKE (no full-text index): fine for current volume; a FULLTEXT index is the next step if chats grow to millions of rows.
 
 ### Phase 2 — modern feel
-- [ ] 2.1 Emoji picker (+ "more" reactions), link preview.
+- [x] 2.1 (2026-12-02, not live) Emoji picker (message box + "+" more reactions; own ~600-emoji list `src/lib/emojiData.ts`, no package) and link preview (clickable links for everyone; cards behind switch `Chat: link previews` = `users.can_use_link_preview`, off by default; SSRF-guarded `LinkPreviewService.ts`, cache `chat_link_previews`). Tests `chat-emoji-picker.cjs`, `chat-link-preview.cjs`, `tests/link_preview.test.ts`. Not covered: no skin-tone variants; one card per message (first link); no card for our own site; real internet fetch not exercised in the sandbox (parse/redirect/limits tested against a local server with the guard off).
 - [ ] 2.2 Voice: waveform, 1x/1.5x/2x, hold-to-record, lock.
 - [ ] 2.3 Poll, location, contact card (each its own layer).
 
