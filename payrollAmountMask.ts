@@ -19,7 +19,7 @@ export const MASK = "*****";
 
 // Keys whose numbers are not money.
 const SAFE_KEY =
-  /(^id$|^runs$|^held$|^size$|_bytes$|_id$|^ids$|_ids$|^uid$|^pk$|_pk$|days?$|_days?_|^days|hours?$|_hours?_|minutes?$|mins?$|count$|_count|^count|^n$|^num_|_no$|^no$|month|year|date|_at$|time$|step|order|index|^idx|version|^page|limit|offset|^total_(rows|pages|count|employees|people|staff)|^is_|^has_|^can_|qty|quantity|pin$|employees$|headcount|people$|staff$|members$|percent|pct$|_pct|ratio|^late|_late|absent|present|leave|holiday|weekend|lwp|grade|level|^age$|attendance|^seq|sort|rank|priority|^status|_status$|layer|^total_steps|current_step|installments?_(left|total|count|paid|done)|^installments$|tenure|^months|^weeks)/i;
+  /(^id$|^runs$|^held$|^size$|_bytes$|(^|_)code$|phone|mobile|_id$|^ids$|_ids$|^uid$|^pk$|_pk$|days?$|_days?_|^days|hours?$|_hours?_|minutes?$|mins?$|count$|_count|^count|^n$|^num_|_no$|^no$|month|year|date|_at$|time$|step|order|index|^idx|version|^page|limit|offset|^total_(rows|pages|count|employees|people|staff)|^is_|^has_|^can_|qty|quantity|pin$|employees$|headcount|people$|staff$|members$|percent|pct$|_pct|ratio|^late|_late|absent|present|leave|holiday|weekend|lwp|grade|level|^age$|attendance|^seq|sort|rank|priority|^status|_status$|layer|^total_steps|current_step|installments?_(left|total|count|paid|done)|^installments$|tenure|^months|^weeks)/i;
 
 // A money word in the key wins over a safe one: late_deduction,
 // leave_encashment, absent_deduction, holiday_allowance… are money.

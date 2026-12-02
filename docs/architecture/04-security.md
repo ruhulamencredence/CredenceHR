@@ -368,4 +368,6 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 
 ২ ডিসেম্বর: "See salary amounts" ছাড়া HR-কে Run Payroll (ধাপ ১–২) আর "Attendance & OT" দেখানো হয় (`approval-access.prepare` = শুধু "Payroll" layer)। এতে নতুন কোনো লেখার পথ খোলেনি — server আগের মতোই শুধু `DAYS_WRITES` নেয়, উত্তরে টাকা `*****`; কয়টা দেরিতে এক দিন কাটা (`lates_per_deduction_day`) গোনা সংখ্যা, তাই দেখায়।
 
+২ ডিসেম্বর — অঙ্ক লুকানোর নিয়মে (`payrollAmountMask.ts`) Employee ID (`employee_code` / `…_code`), phone আর mobile টাকা নয় বলে দেখায় — আগে "See salary amounts" ছাড়া HR-এর Run Payroll-এ ID `*****` দেখাত। টাকার শব্দ থাকা কী (যেমন `salary_code_amount`) আগের মতোই লুকায়।
+
 ২ ডিসেম্বর — **Fixed / No late cut** (`payroll_attendance_rules`): বদলাতে Payroll-এর "Payroll" layer লাগে (`requireModuleLayer("payroll","read")`), UI-তে tab শুধু "Payroll" বা "Run Payroll — Adjustments…" layer-ওয়ালাকে দেখায়; Accounts দেখতে পারে, বদলাতে 403। এতে টাকা নেই, তাই `DAYS_WRITES`-এ। নিয়মটা server হিসাবের সময় নিজে লাগায় (`applySubmittedDays` → `applyAttendanceRule`), তাই browser থেকে Fixed কারো Absent পাঠালেও কাটা যায় না। কারণ বাধ্যতামূলক, `updated_by` / `updated_at` থাকে; সরানোর আগে confirmDialog। Attendance Sheet-এর Excel / PDF-এ শুধু দিন, কোনো টাকা নেই।
