@@ -28,6 +28,7 @@ export const ADMIN_TAB_PATH: Record<string, string[]> = {
   designations: [...HRM, 'Designations'],
 
   attendance: [...HRM, 'Attendance', 'Remote Attendance'],
+  timesheet_corrections: [...HRM, 'Attendance', 'Timesheet Corrections'],
   attendance_reports: [...HRM, 'Attendance', 'Monthly Attendance Report'],
   office_attendance: [...HRM, 'Attendance', 'Office Attendance'],
   duty_roster: [...HRM, 'Attendance', 'Duty Roster'],
