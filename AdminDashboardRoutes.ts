@@ -112,7 +112,7 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
           // step's approvers (getCurrentStepApprovers) for the Dashboard's
           // "Approve selected".
           rows("SELECT * FROM approval_requests WHERE status = 'pending'"),
-          rows("SELECT id, user_id, attendance_date, status, created_at FROM attendance_corrections WHERE status = 'pending'"),
+          rows("SELECT id, user_id, attendance_date, status, created_at, offsite_in, offsite_out FROM attendance_corrections WHERE status = 'pending'"),
           rows("SELECT id, employee_id, user_id, letter_type, status, created_at FROM hr_letter_requests"),
           rows("SELECT id, employee_id, user_id, item_type, doc_type, status, submitted_at FROM hr_info_requests"),
           rows("SELECT id, employee_id, action_type, effective_date, status, applied FROM hr_actions"),
@@ -186,20 +186,20 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
         approvals.filter((a: any) => a.source_type === "attendance_correction").map((a: any) => [Number(a.source_id), a])
       );
       const canDecideCorrections = isSuper || mods.includes("attendance") || mods.includes("timesheet_corrections");
+      const isOffsite = (c: any) => Number(c.offsite_in) === 1 || Number(c.offsite_out) === 1;
+      const decideCorrection = async (c: any): Promise<Approve> => {
+        const ar = correctionChain.get(Number(c.id));
+        if (Number(c.user_id) === me && !isSuper) return null;
+        return ar ? ((await onCurrentStep(ar)) ? { via: "chain", request_id: Number(ar.id) } : null) : canDecideCorrections ? { via: "correction", id: Number(c.id) } : null;
+      };
+      // An In / Out given outside the person's Project waits as a correction —
+      // it is counted with Remote Attendance, not Timesheet corrections.
+      for (const c of corrections.filter((c: any) => c.status === "pending" && isOffsite(c) && here.has(Number(c.user_id))))
+        pendingAttendance.push({ id: Number(c.id), correction: true, ...person(null, c.user_id), date: dateOnly(c.attendance_date), approve: await decideCorrection(c) } as any);
       const pendingCorrections = await Promise.all(
         corrections
-          .filter((c: any) => c.status === "pending")
-          .map(async (c: any) => {
-            const ar = correctionChain.get(Number(c.id));
-            const approve: Approve = ar
-              ? (await onCurrentStep(ar))
-                ? { via: "chain", request_id: Number(ar.id) }
-                : null
-              : canDecideCorrections
-                ? { via: "correction", id: Number(c.id) }
-                : null;
-            return { id: Number(c.id), ...person(null, c.user_id), date: dateOnly(c.attendance_date), approve };
-          })
+          .filter((c: any) => c.status === "pending" && !isOffsite(c))
+          .map(async (c: any) => ({ id: Number(c.id), ...person(null, c.user_id), date: dateOnly(c.attendance_date), approve: await decideCorrection(c) }))
       );
 
       const documents = [

@@ -4671,6 +4671,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
 
       {/* TAB: REMOTE ATTENDANCE — every Check In / Check Out a User has recorded,
           system-wide, with the exact distance from the Project's pin at the time. */}
+      {/* Remote Attendance: an In / Out given outside the person's Project waits
+          for approval as a correction — listed here, apart from Timesheet edits. */}
+      {activeTab === 'attendance' && canSee('attendance') && (
+        <div className="mb-6">
+          <TimesheetCorrectionsPanel token={token} kind="offsite" />
+        </div>
+      )}
       {activeTab === 'attendance' && (
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
           <div className="p-6 border-b border-slate-200 flex flex-col gap-4">
