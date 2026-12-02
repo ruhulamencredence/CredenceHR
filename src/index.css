@@ -1339,6 +1339,33 @@ html[data-dark] .liquid-glass-inset { background: rgba(255,255,255,.04); border-
 html[data-dark] .liquid-glass-chip { background: rgba(255,255,255,.07); border-color: rgba(255,255,255,.1); box-shadow: none; color: #c6cad0; }
 html[data-dark] .liquid-glass-button { border-color: rgba(255,255,255,.15); }
 
+/* Dark-mode text fixes (2 Dec): places whose background a component sets itself.
+   - Light hex panels (the pale bg-[#f…] ones, e.g. the notice popup, mail compose, dashboard
+     tiles) became light text on a light panel: they take the card colour. */
+html[data-dark] :is([class*="bg-[#f2f6fc]"], [class*="bg-[#f3f0fb]"], [class*="bg-[#f3f1f9]"], [class*="bg-[#f5f5f5]"], [class*="bg-[#f7f5fd]"], [class*="bg-[#fbfaff]"]):not(.gsidebar *) { background-color: #2f3237 !important; }
+html[data-dark] [class*="bg-[#e8f0fe]"] { background-color: var(--g-accent-soft) !important; }
+/* - The guided tour card sets a white glass inline. */
+html[data-dark] .tour-card { background: linear-gradient(160deg, rgba(52,55,61,.95), rgba(45,48,53,.95)) !important; }
+/* - A read-only field painted light grey inline. */
+html[data-dark] [data-readonly-well] { background: #26292e !important; }
+/* - A mail is shown as written: its own colours on a white sheet. */
+html[data-dark] iframe[data-mail-frame] { background: #ffffff; color-scheme: light; border-radius: 12px; box-shadow: 0 0 0 10px #ffffff; margin: 10px 0; }
+/* - Map popups and labels (Leaflet) stay white, so their text keeps the light
+     theme's dark greys instead of the turned-round ones. */
+html[data-dark] :is(.leaflet-popup, .leaflet-tooltip) {
+  --color-slate-400: #94a3b8; --color-slate-500: #64748b; --color-slate-600: #475569; --color-slate-700: #334155; --color-slate-800: #1e293b; --color-slate-900: #0f172a;
+  --color-gray-500: #6b7280; --color-gray-600: #4b5563; --color-gray-700: #374151; --color-gray-800: #1f2937; --color-gray-900: #111827;
+  color: #1e293b;
+}
+html[data-dark] :is(.leaflet-popup, .leaflet-tooltip) :is(h1, h2, h3, h4, b, strong) { color: #0f172a; }
+html[data-dark] :is(.leaflet-popup, .leaflet-tooltip) .bg-white { background-color: #ffffff !important; }
+/* - Screens painted with a dark slate gradient (the group call) are dark in
+     both modes: inside them the greys keep their light-mode values. */
+html[data-dark] [class*="bg-gradient-to"]:is([class*="from-slate-8"], [class*="from-slate-9"], [class*="via-slate-8"], [class*="via-slate-9"], [class*="to-slate-8"], [class*="to-slate-9"]) {
+  --color-slate-50: #f8fafc; --color-slate-100: #f1f5f9; --color-slate-200: #e2e8f0; --color-slate-300: #cbd5e1; --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b; --color-slate-600: #475569; --color-slate-700: #334155; --color-slate-800: #1e293b; --color-slate-900: #0f172a; --color-slate-950: #020617;
+}
+
 /* page backgrounds painted with the light theme's own gradient / pastel colours */
 html[data-dark] [class*="from-[#f"], html[data-dark] [class*="from-orange-50"], html[data-dark] [class*="from-violet-50"] { --tw-gradient-from: #282b30 !important; }
 html[data-dark] [class*="to-[#f"], html[data-dark] [class*="to-orange-50"], html[data-dark] [class*="to-white"] { --tw-gradient-to: #25282c !important; }
