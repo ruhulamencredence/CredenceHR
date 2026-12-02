@@ -34,7 +34,7 @@ import { EmailReportButton, emailReport, useCanEmailReports } from '../lib/repor
 import credenceLogo from '../assets/credence-logo.png';
 import { PayrollListPanel } from './PayrollListPanel';
 import { AttendanceRulesPanel } from './AttendanceRulesPanel';
-import { SalaryStructureSetupPanel } from './SalaryStructureSetupPanel';
+import { LatePolicyPanel, SalaryStructureSetupPanel } from './SalaryStructureSetupPanel';
 import { RunPayrollWizard } from './RunPayrollWizard';
 import { AttendanceOvertimeSummaryPanel } from './AttendanceOvertimeSummaryPanel';
 import { PayslipManagementPanel } from './PayslipManagementPanel';
@@ -585,7 +585,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
   usePayrollAmounts(token);
 
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'list' | 'attendance' | 'payslips' | 'loans' | 'bonus' | 'adjustments' | 'setup' | 'rules' | 'otRules' | 'approval' | 'activity'
+    'dashboard' | 'list' | 'attendance' | 'payslips' | 'loans' | 'bonus' | 'adjustments' | 'setup' | 'rules' | 'latePolicy' | 'otRules' | 'approval' | 'activity'
   >(() => {
     // A Loan / Advance alert opens Loans & Advances straight away.
     try {
@@ -877,6 +877,16 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
               Salary Setup
             </button>
           )}
+          {canPrepare && !canEdit && (
+            <button
+              onClick={() => setActiveTab('latePolicy')}
+              className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                activeTab === 'latePolicy' ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-blue-600'
+              }`}
+            >
+              Late Policy
+            </button>
+          )}
           {(canPrepare || canCalc) && (
             <button
               onClick={() => setActiveTab('rules')}
@@ -939,7 +949,9 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
         ) : activeTab === 'adjustments' ? (
           <PayrollAdjustmentsPanel token={token} canAdjust={canAdjust} canItems={canEdit} />
         ) : activeTab === 'setup' ? (
-          <SalaryStructureSetupPanel token={token} />
+          <SalaryStructureSetupPanel token={token} showLatePolicy={canPrepare} />
+        ) : activeTab === 'latePolicy' ? (
+          canPrepare && !canEdit ? <LatePolicyPanel authHeaders={authHeaders} /> : null
         ) : activeTab === 'rules' ? (
           canPrepare || canCalc ? <AttendanceRulesPanel token={token} canEdit={canPrepare} /> : null
         ) : activeTab === 'approval' ? (
