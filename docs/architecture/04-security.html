@@ -440,6 +440,9 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <p><strong>Disappearing messages:</strong> চালু করা আলাদা switch (<code>users.can_use_disappearing</code>, শুরুতে বন্ধ) ছাড়া হয় না — server নিজে যাচাই করে; কারণ সেই message চিরতরে মুছে যায়, কোম্পানি চাইলে কাউকেই না দিয়ে chat-এর রেকর্ড রাখতে পারে।</p>
 </li>
 <li>
+<p><strong>Chat-এ video পাঠানো:</strong> আলাদা switch (<code>users.can_send_chat_video</code>, শুরুতে বন্ধ; Module Access → Chat: send videos); server নিজে যাচাই করে (403) — video-কে <code>file</code> বা <code>octet-stream</code> বললেও ফাইলের MIME ও নাম দেখে ধরে, তাই UI লুকিয়ে বাইপাস হয় না। কারণ প্রতিটা video ৫০ MB পর্যন্ত server disk নেয়। দেখা সবার জন্য, forward-এ নতুন ফাইল জমে না বলে switch লাগে না। একই মেসেজ আবার পাঠালে (<code>client_id</code>) ডুপ্লিকেট জমে না।</p>
+</li>
+<li>
 <p><strong>Live all (Employee Tracking):</strong> <code>watch-many</code> / <code>unwatch-many</code> একক Live Follow-এর মতোই <code>tracking</code> module + <code>live</code> layer চায়, প্রতিটা id-কে অ্যাকাউন্টের Tracking সীমায় যাচাই করে, একবারে সর্বোচ্চ ১০০ জন (<code>LiveTrackingRoutes.ts</code>)।</p>
 </li>
 <li><strong>Nearest project / own branch (Employee Tracking):</strong> নতুন <code>GET /api/tracking/sites</code> (project-এর নাম, location, radius) আর <code>/api/tracking/live</code>-এর বাড়তি ঘর (Employee ID, পদবি, Department, কাছের project, নিজের branch ও দূরত্ব) — দুটোই আগের মতো <code>tracking</code> module + Read layer চায়; live-এর তালিকা আগের মতোই অ্যাকাউন্টের Tracking সীমায় ছাঁকা, তাই সীমার বাইরের কারও তথ্য আসে না (<code>EmployeeTrackingRoutes.ts</code>)।</li>
