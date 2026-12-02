@@ -34,6 +34,7 @@ import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { getDraft, setDraft, useDraftsVersion } from '../lib/chatDrafts';
 import { EmojiPicker } from './chat/EmojiPicker';
+import { VoiceNote } from './chat/VoiceNote';
 import { configureOutbox, sendText, sendFile, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { useKeyboardInset } from '../lib/useKeyboardInset';
@@ -215,38 +216,6 @@ const LinkPreviewCard: React.FC<{ token: string; url: string }> = ({ token, url 
   );
 };
 
-// Fetches one message's attachment (auth'd — <img src> can't send a Bearer
-// header, so this can't just be a plain <img src={apiUrl(...)}>) as an
-// object URL. Same fetch/blob/revoke pattern as useProfilePhoto.ts.
-// Shared by AttachmentImage and AudioAttachment below — auth'd fetch (an
-// <img>/<audio> src can't send a Bearer header on its own) turned into an
-// object URL. Same fetch/blob/revoke pattern as useProfilePhoto.ts.
-function useAttachmentUrl(token: string, messageId: number): string | null {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    let objectUrl: string | null = null;
-    (async () => {
-      try {
-        const res = await fetch(apiUrl(`/api/chat/messages/${messageId}/attachment`), {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (!res.ok || cancelled) return;
-        const blob = await res.blob();
-        objectUrl = URL.createObjectURL(blob);
-        if (!cancelled) setUrl(objectUrl);
-      } catch {
-        // Offline or attachment gone — bubble just stays a placeholder below.
-      }
-    })();
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [token, messageId]);
-  return url;
-}
-
 // A video in a bubble: a card first (it can be up to 50 MB, so it is not
 // fetched until asked); tapping it downloads with a percentage and then plays
 // right there. Same auth'd-fetch-to-object-URL idea as the photo and voice bubbles.
@@ -310,22 +279,6 @@ const AttachmentImage: React.FC<{ token: string; messageId: number; onOpen?: () 
       onClick={onOpen}
     />
   );
-};
-
-// Voice message bubble — the browser's own <audio controls> UI (play/pause,
-// scrubber, duration) rather than a hand-built player, same reasoning as
-// reusing native <input type="file"> elsewhere in this app instead of a
-// custom picker.
-const AudioAttachment: React.FC<{ token: string; messageId: number }> = ({ token, messageId }) => {
-  const url = useAttachmentUrl(token, messageId);
-  if (!url) {
-    return (
-      <div className="flex items-center gap-2 w-56 h-9 bg-slate-200 rounded-full animate-pulse px-3">
-        <Mic className="w-3.5 h-3.5 text-slate-400" />
-      </div>
-    );
-  }
-  return <audio controls src={url} className="w-56 max-w-full h-9" />;
 };
 
 export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile }) => {
@@ -430,6 +383,20 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const recordedChunksRef = useRef<Blob[]>([]);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Hold-to-record (the mic button): while the finger is down, what releasing
+  // will do — send ('hold'), cancel (slid left) or lock (slid up, keep recording).
+  const [holdUi, setHoldUi] = useState<null | 'hold' | 'cancel' | 'lock'>(null);
+  // How loud the voice is right now (browser recording only), newest last.
+  const [recLevels, setRecLevels] = useState<number[]>([]);
+  const levelTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const levelCtxRef = useRef<AudioContext | null>(null);
+  const stopLevels = useCallback(() => {
+    if (levelTimerRef.current) clearInterval(levelTimerRef.current);
+    levelTimerRef.current = null;
+    void levelCtxRef.current?.close().catch(() => {});
+    levelCtxRef.current = null;
+    setRecLevels([]);
+  }, []);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   // Swipe-to-reply on a phone: the message being pulled and how far.
   const swipeRef = useRef<{ id: number; x: number; y: number; dx: number; el: HTMLElement | null } | null>(null);
@@ -1270,6 +1237,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       };
       recorder.start();
       mediaRecorderRef.current = recorder;
+      try {
+        const AC = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx: AudioContext = new AC();
+        const an = ctx.createAnalyser();
+        an.fftSize = 512;
+        ctx.createMediaStreamSource(stream).connect(an);
+        const buf = new Uint8Array(an.fftSize);
+        levelCtxRef.current = ctx;
+        levelTimerRef.current = setInterval(() => {
+          an.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) sum += ((buf[i] - 128) / 128) ** 2;
+          const level = Math.min(1, Math.sqrt(sum / buf.length) * 4);
+          setRecLevels((prev) => [...prev.slice(-27), level]);
+        }, 90);
+      } catch {
+        // no level meter — recording itself is unaffected
+      }
       setIsRecording(true);
       setRecordingSeconds(0);
       recordingTimerRef.current = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
@@ -1281,6 +1266,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // send=false discards the recording (mic X button); send=true uploads it.
   const stopRecording = useCallback(
     (send: boolean) => {
+      stopLevels();
       if (Capacitor.isNativePlatform()) {
         if (recordingTimerRef.current) {
           clearInterval(recordingTimerRef.current);
@@ -1321,8 +1307,53 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       recorder.stop();
       mediaRecorderRef.current = null;
     },
-    [sendAudioMessage]
+    [sendAudioMessage, stopLevels]
   );
+
+  // Mic button, pressed: recording starts at once. A quick tap leaves it
+  // recording (the bar with Discard / Send, as before); holding it records
+  // while held — release sends, slide left cancels, slide up locks it on.
+  // A hold shorter than a second is dropped (like WhatsApp).
+  const onMicPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const t0 = Date.now();
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let mode: 'hold' | 'cancel' | 'lock' = 'hold';
+    const started = startRecording();
+    setHoldUi('hold');
+    const move = (ev: PointerEvent) => {
+      if (Date.now() - t0 < 350) return;
+      const dx = ev.clientX - x0;
+      const dy = ev.clientY - y0;
+      const next = dx < -80 ? 'cancel' : dy < -70 ? 'lock' : 'hold';
+      if (next !== mode) {
+        mode = next;
+        setHoldUi(next);
+      }
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      setHoldUi(null);
+      const held = Date.now() - t0;
+      if (held < 350 || mode === 'lock') return; // a tap, or locked: keeps recording
+      void started.then(() => {
+        if (mode === 'cancel') return stopRecording(false);
+        if (held < 1000) {
+          stopRecording(false);
+          setToast('Hold the mic to record, release to send.');
+          setTimeout(() => setToast(''), 2500);
+          return;
+        }
+        stopRecording(true);
+      });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
 
   // Never leave the microphone open if this page unmounts mid-recording
   // (e.g. the account taps Back while recording).
@@ -1330,6 +1361,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     return () => {
       recordingStreamRef.current?.getTracks().forEach((t) => t.stop());
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      if (levelTimerRef.current) clearInterval(levelTimerRef.current);
+      void levelCtxRef.current?.close().catch(() => {});
       if (Capacitor.isNativePlatform()) {
         VoiceRecorder.stopRecording().catch(() => {
           // Nothing was recording — expected the vast majority of the time.
@@ -2263,7 +2296,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               <AttachmentImage token={token} messageId={msg.id} onOpen={() => setPhotoViewer({ images: conversationPhotos(), startId: msg.id })} />
                             )}
                             {msg.message_type === 'video' && msg.has_attachment && <VideoAttachment token={token} messageId={msg.id} filename={msg.attachment_filename} />}
-                            {msg.message_type === 'audio' && msg.has_attachment && <AudioAttachment token={token} messageId={msg.id} />}
+                            {msg.message_type === 'audio' && msg.has_attachment && <VoiceNote token={token} messageId={msg.id} mine={isMe} />}
                             {msg.message_type === 'file' && msg.has_attachment && (
                               <a
                                 href="#"
@@ -2408,9 +2441,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   >
                     <Trash2 className="w-5 h-5" />
                   </button>
-                  <div className="flex-1 flex items-center gap-2 py-2.5 px-4 bg-slate-100 rounded-full text-sm text-slate-600">
+                  <div className={`flex-1 min-w-0 flex items-center gap-2 py-2.5 px-4 rounded-full text-sm ${holdUi === 'cancel' ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-600'}`} data-testid="chat-recording">
                     <span className="w-2.5 h-2.5 bg-rose-500 rounded-full animate-pulse shrink-0" />
-                    Recording... {formatRecordingTime(recordingSeconds)}
+                    <span className="tabular-nums shrink-0">{formatRecordingTime(recordingSeconds)}</span>
+                    {recLevels.length > 0 && (
+                      <span className="flex items-center gap-[2px] h-5 flex-1 min-w-0 overflow-hidden justify-end" data-testid="chat-rec-level" aria-hidden="true">
+                        {recLevels.map((l, i) => (
+                          <span key={i} className="w-[3px] rounded-full bg-rose-400 shrink-0" style={{ height: `${Math.max(12, Math.round(l * 100))}%` }} />
+                        ))}
+                      </span>
+                    )}
+                    {holdUi && (
+                      <span className="text-[11px] shrink-0 whitespace-nowrap" data-testid="chat-hold-hint">
+                        {holdUi === 'cancel' ? 'Release to cancel' : holdUi === 'lock' ? 'Release to lock' : '‹ slide to cancel · ↑ lock'}
+                      </span>
+                    )}
+                    {!holdUi && recLevels.length === 0 && <span className="text-xs">Recording…</span>}
                   </div>
                   <button
                     type="button"
@@ -2514,9 +2560,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   ) : (
                     <button
                       type="button"
-                      onClick={startRecording}
-                      className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 shrink-0"
+                      onPointerDown={onMicPointerDown}
+                      onClick={(e) => {
+                        if (e.detail === 0) void startRecording(); // the keyboard (Enter / Space)
+                      }}
+                      onContextMenu={(e) => e.preventDefault()}
+                      className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 shrink-0 touch-none select-none"
                       title="Record a voice message"
+                      aria-label="Record a voice message"
+                      data-testid="chat-mic"
                     >
                       <Mic className="w-4 h-4" />
                     </button>

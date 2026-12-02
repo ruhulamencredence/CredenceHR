@@ -78,7 +78,8 @@ No message export / retention policy for compliance.
 
 ### Phase 2 — modern feel
 - [x] 2.1 (2026-12-02, not live) Emoji picker (message box + "+" more reactions; own ~600-emoji list `src/lib/emojiData.ts`, no package) and link preview (clickable links for everyone; cards behind switch `Chat: link previews` = `users.can_use_link_preview`, off by default; SSRF-guarded `LinkPreviewService.ts`, cache `chat_link_previews`). Tests `chat-emoji-picker.cjs`, `chat-link-preview.cjs`, `tests/link_preview.test.ts`. Not covered: no skin-tone variants; one card per message (first link); no card for our own site; real internet fetch not exercised in the sandbox (parse/redirect/limits tested against a local server with the guard off).
-- [ ] 2.2 Voice: waveform, 1x/1.5x/2x, hold-to-record, lock.
+- [x] 2.2 (2026-12-02, not live) Voice: waveform player `VoiceNote.tsx` (real waveform by Web Audio decode, 1x/1.5x/2x shared + remembered, tap/drag to seek, one at a time), hold-to-record with slide-left cancel / slide-up lock / <1 s dropped, live level bars (browser). No new permission, no server change except the audio-vs-video fix below. Test `chat-voice-note.cjs`. Not covered: no level bars on the Android app (plugin gives none); no auto-play of the next voice; not tried on a real phone (touch events are pointer events, tested with a mouse); a voice over several minutes decodes in full (memory).
+      Bug found and fixed on the way: the 1.2 video gate treated browser-recorded `voice-message.webm` as video.
 - [ ] 2.3 Poll, location, contact card (each its own layer).
 
 ### Phase 3 — larger investments

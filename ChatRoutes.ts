@@ -1057,11 +1057,13 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       // disk with nothing to ask for it. Everyone can watch one.
       let mime = String(attachment_mimetype || "").toLowerCase();
       const videoExt = /\.(mp4|m4v|mov|webm|mkv|avi|3gp)$/i.exec(String(attachment_filename || ""))?.[1]?.toLowerCase();
-      if (type !== "text" && !mime.startsWith("video/") && videoExt) {
+      // A voice message recorded in a browser is a .webm too — audio stays audio.
+      const isAudio = type === "audio" || mime.startsWith("audio/");
+      if (type !== "text" && !isAudio && !mime.startsWith("video/") && videoExt) {
         // A phone that names a video but calls it "octet-stream": still a video.
         mime = ({ mov: "video/quicktime", webm: "video/webm", "3gp": "video/3gpp", mkv: "video/x-matroska", avi: "video/x-msvideo" } as Record<string, string>)[videoExt] || "video/mp4";
       }
-      if (type === "video" || (type !== "text" && mime.startsWith("video/"))) {
+      if (type === "video" || (type !== "text" && !isAudio && mime.startsWith("video/"))) {
         if (!mime.startsWith("video/")) return res.status(400).json({ error: "That file is not a video." });
         type = "video";
         const me: any[] = (await queryDB("SELECT role, can_send_chat_video FROM users WHERE id = ?", [req.user.id])) || [];

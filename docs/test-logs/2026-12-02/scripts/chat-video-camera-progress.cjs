@@ -55,6 +55,8 @@ const initFor = (auth) => ([t, u]) => {
   ok(r.status === 403, 'a video named .mp4 but called octet-stream is refused too');
   r = await post(a.auth.token, room, { messageType: 'image', filename: 'p.png', mimetype: 'image/png' }, Buffer.from('89504e470d0a1a0a', 'hex'));
   ok(r.status === 200, 'a photo still goes without the switch');
+  r = await post(a.auth.token, room, { messageType: 'audio', filename: 'voice-message.webm', mimetype: 'audio/webm' }, clip);
+  ok(r.status === 200 && (await r.json()).message_type === 'audio', 'a voice message recorded in a browser (.webm, audio/webm) is audio, not a video — no switch needed');
   ok(Number(sql(`SELECT COUNT(*) FROM chat_messages WHERE room_id=${room} AND message_type='video'`)) === 0, 'no video row stored');
   const put = await fetch(B + `/api/users/${a.uid}/chat-video-access`, { method: 'PUT', headers: { ...J, authorization: 'Bearer ' + SA.token }, body: JSON.stringify({ can_send_chat_video: true }) });
   ok(put.status === 200, 'Module Access can turn the switch on');

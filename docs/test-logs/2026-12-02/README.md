@@ -40,3 +40,12 @@ Result: ALL PASS (1.1–1.3 tests re-run, still ALL PASS).
 - `scripts/chat-link-preview.cjs`: 403 without the switch, Module Access turns it on; 12 unsafe addresses refused (404) with nothing local opened and nothing cached; a cached preview shows as a card (title, text, picture, site) only for an account with the switch, the link is clickable for both; a dead site leaves no card and is remembered as a miss. ALL PASS.
 - `tests/link_preview.test.ts` (`npm run test:link-preview`): blocked/allowed address tables incl. IPv6 and IPv4-mapped, `checkUrl` cases (numeric hosts, ports, credentials, schemes), page reading (OG / Twitter / title, entities), redirect, oversize page and picture, non-HTML, redirect loop; guard on = local server never reached; connect-time lookup refuses private answers. 6/6 pass.
 - Bug caught by the test on the way: a shared `/g` regex made the second use of `firstLink` skip the link in the text (stale `lastIndex`).
+
+## Chat 2.2 — voice waveform player, speed, hold-to-record
+
+`scripts/chat-voice-note.cjs` (Chromium with a fake microphone; ffmpeg voice 4 s: quiet 2 s then loud 2 s):
+
+1. Player: 36 bars that follow the voice (quiet start 15 %, loud end 99 %), length 0:04, play/pause, 1.5x and 2x really change the audio (2x moves ~2x real time), tapping 75 % of the waveform jumps to ~3 s, the second voice starts at the same speed, playing one stops the other, speed remembered after a reload.
+2. Recording: quick tap keeps recording (Discard/Send bar, live level bars); hold >= 1 s and release sends; slide left = "Release to cancel" and nothing is sent; hold < 1 s dropped with a hint; slide up = "Release to lock", stays recording, then Send.
+
+Result: ALL PASS. Found on the way: `voice-message.webm` (audio/webm) was caught by the 1.2 video gate -> fixed, covered in `chat-video-camera-progress.cjs`.
