@@ -21,3 +21,9 @@ Result: ALL PASS. Screenshots in `shots/`.
 5. Slow upload shows a percentage; Cancel removes the message and nothing is stored; re-sent at full speed it is stored once
 
 Result: ALL PASS (and `chat-reliable-send.cjs` still ALL PASS).
+
+## Chat 1.3 — drafts
+
+`scripts/chat-drafts.cjs`: text typed in one chat does not follow into another; the list shows "Draft: …"; kept after a reload; sending or emptying clears it; editing a sent message and cancelling brings the draft back; stored per account id.
+
+Result: ALL PASS (1.1 and 1.2 tests re-run, still ALL PASS).

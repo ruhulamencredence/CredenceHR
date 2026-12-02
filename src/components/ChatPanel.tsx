@@ -32,6 +32,7 @@ import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
+import { getDraft, setDraft, useDraftsVersion } from '../lib/chatDrafts';
 import { configureOutbox, sendText, sendFile, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { useKeyboardInset } from '../lib/useKeyboardInset';
@@ -299,6 +300,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     setIosPushMsg(r.status === 'denied' ? 'Blocked — open iPhone Settings → Notifications → CredenceHR and allow them.' : r.status === 'failed' ? (r as { reason: string }).reason : '');
   };
   const [messageInput, setMessageInput] = useState('');
+  // The unsent text that was in the box when a message edit began (put back after).
+  const editStashRef = useRef('');
+  useDraftsVersion(); // the chat list shows "Draft: …"; re-render when one changes
   const [sending, setSending] = useState(false);
   const [typingByRoom, setTypingByRoom] = useState<Record<number, Set<number>>>({});
   const [onlineUserIds, setOnlineUserIds] = useState<Set<number>>(new Set());
@@ -720,6 +724,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchRooms, fetchMembers, user.id, patchMessage, fetchPins]);
 
+  // Drafts (lib/chatDrafts.ts): each chat keeps its own unsent text. Opening a
+  // chat puts its draft in the box; typing saves it; sending or emptying clears it.
+  const draftRoomRef = useRef<number | null>(null);
+  const skipDraftSaveRef = useRef(false);
+  useEffect(() => {
+    if (draftRoomRef.current === activeRoomId) return;
+    draftRoomRef.current = activeRoomId;
+    skipDraftSaveRef.current = true; // the box still holds the other chat's text this render
+    setMessageInput(activeRoomId ? getDraft(user.id, activeRoomId) : '');
+  }, [activeRoomId, user.id]);
+  useEffect(() => {
+    if (skipDraftSaveRef.current) {
+      skipDraftSaveRef.current = false;
+      return;
+    }
+    if (!activeRoomId || draftRoomRef.current !== activeRoomId || editing) return;
+    setDraft(user.id, activeRoomId, messageInput);
+  }, [messageInput, activeRoomId, editing, user.id]);
+
   const openRoom = useCallback(
     async (roomId: number) => {
       setActiveRoomId(roomId);
@@ -967,7 +990,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           if (!res.ok) throw new Error(data.error || 'Could not edit the message');
           if (!data.unchanged) setMessages((prev) => prev.map((m) => (m.id === editing.id ? { ...m, content: data.content, edited_at: data.edited_at } : m)));
           setEditing(null);
-          setMessageInput('');
+          setMessageInput(editStashRef.current);
         })
         .catch((e) => setEditError(e.message))
         .finally(() => setSending(false));
@@ -1423,6 +1446,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           {filteredRooms.map((room) => {
             const name = roomDisplayName(room, user.id);
             const isOnline = room.type === 'direct' && room.other_participant && onlineUserIds.has(room.other_participant.id);
+            const roomDraft = room.id === activeRoomId ? '' : getDraft(user.id, room.id);
             const previewPrefix = room.last_message_sender_id === user.id && room.last_message_type !== 'system' ? 'You: ' : '';
             const previewText =
               room.last_message_type === 'image'
@@ -1522,7 +1546,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     {room.last_message_at && <span className="text-[11px] text-slate-400 shrink-0">{timeOnly(room.last_message_at)}</span>}
                   </div>
                   <div className="flex justify-between items-center gap-2">
-                    <span className="text-xs text-slate-500 truncate">{previewPrefix}{previewText}</span>
+                    <span className="text-xs text-slate-500 truncate">
+                      {roomDraft ? (
+                        <>
+                          <span className="text-emerald-600 font-semibold" data-testid="chat-draft-label">Draft: </span>
+                          {roomDraft.replace(/\s+/g, ' ')}
+                        </>
+                      ) : (
+                        <>
+                          {previewPrefix}
+                          {previewText}
+                        </>
+                      )}
+                    </span>
                     <span className="shrink-0 flex items-center gap-1">
                       {isMuted(room) && <BellOff className="w-3.5 h-3.5 text-slate-400" aria-label="Muted" />}
                       {room.pinned && !showArchived && <Pin className="w-3.5 h-3.5 text-slate-400 rotate-45" aria-label="Pinned" />}
@@ -2127,7 +2163,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   onClick={() => {
                     setEditing(null);
                     setEditError('');
-                    setMessageInput('');
+                    setMessageInput(editStashRef.current);
                   }}
                   className="p-1 text-slate-400 hover:text-slate-700"
                   aria-label="Cancel editing"
@@ -2597,6 +2633,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onEdit={() => {
             setReplyTo(null);
             setEditError('');
+            editStashRef.current = editing ? editStashRef.current : messageInput;
             setEditing(menuMsg);
             setMessageInput(menuMsg.content || '');
             setTimeout(() => messageInputRef.current?.focus(), 50);
