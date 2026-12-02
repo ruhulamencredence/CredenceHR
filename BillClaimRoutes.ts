@@ -455,6 +455,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
     try {
       const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit)) || 50));
       const page = Math.max(1, Math.floor(Number(req.query.page)) || 1);
+      const qs = (k: string) => String(req.query[k] ?? "").trim();
       const userId = req.query.user_id ? Number(req.query.user_id) : null;
       const isDate = (v: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
       const from = isDate(req.query.from) ? String(req.query.from) : null;
@@ -464,6 +465,9 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
       const billParams: any[] = [];
       const claimWhere: string[] = ["NOT EXISTS (SELECT 1 FROM conveyance_bill_items ci WHERE ci.bill_claim_id = uc.id)"];
       const claimParams: any[] = [];
+      // Filters that only a Claim (or only a Bill) can meet leave the other kind out.
+      let showBills = qs("type") !== "claim";
+      let showClaims = qs("type") !== "bill";
       if (userId) {
         billWhere.push("b.user_id = ?");
         billParams.push(userId);
@@ -482,9 +486,125 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
         claimWhere.push("uc.claim_date <= ?");
         claimParams.push(to);
       }
+      // The claimant as people know them (Department, Designation, Branch,
+      // Head Office / Project) — the same reading as Bill Disbursement.
+      const EMP = (u: string, col: string) => `(SELECT e.${col} FROM all_employees e WHERE e.user_id = ${u} ORDER BY e.id LIMIT 1)`;
+      const BRANCH = (u: string) => `(SELECT COALESCE(NULLIF(TRIM(e.branch), ''), (SELECT bb.branch_name FROM branches bb WHERE bb.id = e.branch_id)) FROM all_employees e WHERE e.user_id = ${u} ORDER BY e.id LIMIT 1)`;
+      const PLACE = (u: string) => `(SELECT CASE
+          WHEN br.branch_type = 'project_site' THEN 'project'
+          WHEN br.id IS NOT NULL THEN 'head_office'
+          WHEN LOWER(COALESCE(pe.division, '')) REGEXP 'project|site' THEN 'project'
+          WHEN LOWER(COALESCE(pe.division, '')) REGEXP 'head|corporate|office' THEN 'head_office'
+          ELSE 'none' END
+        FROM all_employees pe
+        LEFT JOIN branches br ON br.id = pe.branch_id OR (pe.branch_id IS NULL AND LOWER(TRIM(br.branch_name)) = LOWER(TRIM(pe.branch)))
+        WHERE pe.user_id = ${u} ORDER BY pe.id, (br.id = pe.branch_id) DESC LIMIT 1)`;
+      const both = (sqlOf: (u: string) => string, value: any) => {
+        billWhere.push(sqlOf("b.user_id"));
+        billParams.push(value);
+        claimWhere.push(sqlOf("uc.user_id"));
+        claimParams.push(value);
+      };
+      for (const col of ["department", "designation"]) if (qs(col)) both((u) => `${EMP(u, col)} = ?`, qs(col));
+      if (qs("branch")) both((u) => `${BRANCH(u)} = ?`, qs("branch"));
+      if (qs("place") === "head_office" || qs("place") === "project") both((u) => `${PLACE(u)} = ?`, qs("place"));
+      // Status: Pending / Approved / Rejected / Returned — a Claim's; Bills have none.
+      const st = qs("status");
+      if (["pending", "approved", "rejected", "returned"].includes(st)) {
+        showBills = false;
+        if (st === "returned") claimWhere.push("uc.edit_state = 'returned'");
+        else if (st === "pending") claimWhere.push("uc.status = 'pending' AND COALESCE(uc.edit_state, '') <> 'returned'");
+        else {
+          claimWhere.push("uc.status = ?");
+          claimParams.push(st);
+        }
+      }
+      if (qs("q")) {
+        const raw = qs("q").slice(0, 80);
+        const like = `%${raw.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+        const cb = /^cb-?(\d+)$/i.exec(raw);
+        const num = /^#?(\d+)$/.exec(raw);
+        billWhere.push(`(u.name LIKE ? OR ${EMP("b.user_id", "employee_id")} LIKE ? OR b.voucher_no LIKE ?
+          OR EXISTS (SELECT 1 FROM conveyance_bill_items i WHERE i.bill_id = b.id AND i.particulars LIKE ?)${cb ? " OR b.id = ?" : ""})`);
+        billParams.push(like, like, like, like, ...(cb ? [Number(cb[1])] : []));
+        // A Claim by its number (#12), an imported PiHR Claim No., its text or its bills' text.
+        claimWhere.push(`(u.name LIKE ? OR ${EMP("uc.user_id", "employee_id")} LIKE ? OR uc.description LIKE ? OR uc.admin_remarks LIKE ?
+          OR EXISTS (SELECT 1 FROM bill_claim_items bi WHERE bi.bill_claim_id = uc.id AND bi.description LIKE ?)${num ? " OR uc.id = ?" : ""})`);
+        claimParams.push(like, like, like, like, like, ...(num ? [Number(num[1])] : []));
+      }
+      if (qs("category")) {
+        // A category name, also inside a joined one ("Conveyance Bill, Food
+        // Allowance" — a claim imported with several bills on one line).
+        const c = qs("category");
+        const inList = `%, ${c.replace(/[\\%_]/g, (x) => "\\" + x)}, %`;
+        const IN = (col: string) => `CONCAT(', ', ${col}, ', ') LIKE ?`;
+        claimWhere.push(`(EXISTS (SELECT 1 FROM bill_claim_items bi WHERE bi.bill_claim_id = uc.id AND ${IN("bi.category_name")})
+          OR (${IN("uc.category")} AND NOT EXISTS (SELECT 1 FROM bill_claim_items bx WHERE bx.bill_claim_id = uc.id)))`);
+        claimParams.push(inList, inList);
+        billWhere.push(`EXISTS (SELECT 1 FROM conveyance_bill_items i WHERE i.bill_id = b.id AND (
+            (i.source <> 'bill_claim' AND ? = 'Conveyance')
+            OR (i.source = 'bill_claim' AND (
+              EXISTS (SELECT 1 FROM bill_claim_items ci WHERE ci.bill_claim_id = i.bill_claim_id AND ${IN("ci.category_name")})
+              OR EXISTS (SELECT 1 FROM bill_claims bc WHERE bc.id = i.bill_claim_id AND ${IN("bc.category")}
+                         AND NOT EXISTS (SELECT 1 FROM bill_claim_items cx WHERE cx.bill_claim_id = bc.id))))))`);
+        billParams.push(c, inList, inList);
+      }
+      // Submitted: when the Claim was first filed (a Bill: when it was made).
+      if (isDate(qs("sfrom"))) {
+        claimWhere.push("DATE(COALESCE(uc.first_submitted_at, uc.created_at)) >= ?");
+        claimParams.push(qs("sfrom"));
+        billWhere.push("DATE(b.created_at) >= ?");
+        billParams.push(qs("sfrom"));
+      }
+      if (isDate(qs("sto"))) {
+        claimWhere.push("DATE(COALESCE(uc.first_submitted_at, uc.created_at)) <= ?");
+        claimParams.push(qs("sto"));
+        billWhere.push("DATE(b.created_at) <= ?");
+        billParams.push(qs("sto"));
+      }
+      // Approved: the Claim's final approval (a Bill: its claims' last approval, else when it was made).
+      const BILL_APPROVED = `COALESCE((SELECT MAX(ar.updated_at) FROM conveyance_bill_items ai JOIN approval_requests ar ON ar.source_type = 'bill_claim' AND ar.source_id = ai.bill_claim_id AND ar.status = 'approved' WHERE ai.bill_id = b.id), b.created_at)`;
+      if (isDate(qs("afrom"))) {
+        claimWhere.push("uc.status = 'approved' AND DATE(uc.reviewed_at) >= ?");
+        claimParams.push(qs("afrom"));
+        billWhere.push(`DATE(${BILL_APPROVED}) >= ?`);
+        billParams.push(qs("afrom"));
+      }
+      if (isDate(qs("ato"))) {
+        claimWhere.push("uc.status = 'approved' AND DATE(uc.reviewed_at) <= ?");
+        claimParams.push(qs("ato"));
+        billWhere.push(`DATE(${BILL_APPROVED}) <= ?`);
+        billParams.push(qs("ato"));
+      }
+      if (Number(req.query.approved_by) > 0) {
+        const a = Number(req.query.approved_by);
+        claimWhere.push("uc.status = 'approved' AND uc.reviewed_by = ?");
+        claimParams.push(a);
+        billWhere.push("EXISTS (SELECT 1 FROM conveyance_bill_items i JOIN bill_claims bc ON bc.id = i.bill_claim_id WHERE i.bill_id = b.id AND bc.reviewed_by = ?)");
+        billParams.push(a);
+      }
+      // Waiting on: Claims whose current Layer is with this person.
+      if (Number(req.query.waiting_on) > 0) {
+        const who = Number(req.query.waiting_on);
+        showBills = false;
+        const pend: any[] = (await queryDB("SELECT * FROM approval_requests WHERE source_type = 'bill_claim' AND status = 'pending'").catch(() => [])) || [];
+        const ids: number[] = [];
+        for (const r of pend) if ((await getCurrentStepApprovers(r)).some((a) => Number(a.user_id) === who)) ids.push(Number(r.source_id));
+        claimWhere.push(ids.length ? `uc.id IN (${ids.map(() => "?").join(",")})` : "1 = 0");
+        claimParams.push(...ids);
+      }
+      const TOTAL = "(SELECT COALESCE(SUM(i.amount), 0) FROM conveyance_bill_items i WHERE i.bill_id = b.id)";
+      for (const [k, op] of [["min", ">="], ["max", "<="]] as const) {
+        if (qs(k) !== "" && Number.isFinite(Number(qs(k)))) {
+          billWhere.push(`${TOTAL} ${op} ?`);
+          billParams.push(Number(qs(k)));
+          claimWhere.push(`uc.amount ${op} ?`);
+          claimParams.push(Number(qs(k)));
+        }
+      }
 
       const modules = req.user.role === "superadmin" ? ["bill_claim"] : await getAdminModules(req.user.id);
-      let includeClaims = modules.includes("bill_claim");
+      let includeClaims = modules.includes("bill_claim") && showClaims;
       if (includeClaims && req.user.role !== "superadmin") {
         const scope = await getBillClaimDeptScope(req.user.id);
         if (scope) {
@@ -496,13 +616,23 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
         }
       }
 
-      const billSql = `SELECT 'bill' AS kind, b.id AS id, b.bill_date AS d FROM conveyance_bills b ${billWhere.length ? "WHERE " + billWhere.join(" AND ") : ""}`;
-      const claimSql = `SELECT 'claim' AS kind, uc.id AS id, uc.claim_date AS d FROM bill_claims uc WHERE ${claimWhere.join(" AND ")}`;
-      const unionSql = includeClaims ? `${billSql} UNION ALL ${claimSql}` : billSql;
-      const unionParams = includeClaims ? [...billParams, ...claimParams] : billParams;
+      const billSql = `SELECT 'bill' AS kind, b.id AS id, b.bill_date AS d, ${TOTAL} AS amt FROM conveyance_bills b LEFT JOIN users u ON u.id = b.user_id ${billWhere.length ? "WHERE " + billWhere.join(" AND ") : ""}`;
+      const claimSql = `SELECT 'claim' AS kind, uc.id AS id, uc.claim_date AS d, uc.amount AS amt FROM bill_claims uc LEFT JOIN users u ON u.id = uc.user_id WHERE ${claimWhere.join(" AND ")}`;
+      const parts: string[] = [];
+      const unionParams: any[] = [];
+      if (showBills) {
+        parts.push(billSql);
+        unionParams.push(...billParams);
+      }
+      if (includeClaims) {
+        parts.push(claimSql);
+        unionParams.push(...claimParams);
+      }
+      if (!parts.length) return res.json({ total: 0, page, limit, summary: { count: 0, amount: 0 }, bills: [], claims: [] });
+      const unionSql = parts.join(" UNION ALL ");
 
       const [totalRows, pageRows]: any[] = await Promise.all([
-        queryDB(`SELECT COUNT(*) AS n FROM (${unionSql}) x`, unionParams),
+        queryDB(`SELECT COUNT(*) AS n, COALESCE(SUM(x.amt), 0) AS amount FROM (${unionSql}) x`, unionParams),
         queryDB(`SELECT kind, id, d FROM (${unionSql}) x ORDER BY d DESC, id DESC LIMIT ? OFFSET ?`, [...unionParams, limit, (page - 1) * limit])
       ]);
       const billIds = pageRows.filter((r: any) => r.kind === "bill").map((r: any) => Number(r.id));
@@ -561,12 +691,96 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
         claimById = new Map<number, any>(full.map((c: any) => [Number(c.id), c]));
       }
 
+      // Employee ID · Designation · Department under each name.
+      const pageUserIds = [...new Set([...billById.values(), ...claimById.values()].map((r: any) => Number(r.user_id)).filter((x) => x > 0))];
+      const empRows: any[] = pageUserIds.length
+        ? (await queryDB(`SELECT user_id, employee_id, designation, department FROM all_employees WHERE user_id IN (${pageUserIds.map(() => "?").join(",")}) ORDER BY id`, pageUserIds).catch(() => [])) || []
+        : [];
+      const empOf = new Map<number, any>();
+      for (const e of empRows) if (!empOf.has(Number(e.user_id))) empOf.set(Number(e.user_id), e);
+      const withEmp = (r: any) => {
+        const e = empOf.get(Number(r.user_id));
+        return { ...r, employee_code: e?.employee_id || null, designation: e?.designation || null, department: r.department || e?.department || null };
+      };
+      for (const [k, v] of billById) billById.set(k, withEmp(v));
+      for (const [k, v] of claimById) claimById.set(k, withEmp(v));
+
       res.json({
         total: Number(totalRows[0]?.n || 0),
         page,
         limit,
+        summary: { count: Number(totalRows[0]?.n || 0), amount: Number(totalRows[0]?.amount || 0) },
         bills: pageRows.filter((r: any) => r.kind === "bill").map((r: any) => billById.get(Number(r.id))).filter(Boolean),
         claims: pageRows.filter((r: any) => r.kind === "claim").map((r: any) => claimById.get(Number(r.id))).filter(Boolean)
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The choices for the Bill Claim tab's filters: the departments,
+  // designations and branches of everyone with a Claim or a Bill (Claims
+  // inside the account's Department scope), every category, who approved
+  // Claims, and who pending Claims are waiting on. Same access as the list.
+  app.get("/api/conveyance-bills/combined/filter-options", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), async (req: any, res) => {
+    try {
+      const modules = req.user.role === "superadmin" ? ["bill_claim"] : await getAdminModules(req.user.id);
+      let claimScope = "";
+      const scopeParams: any[] = [];
+      let withClaims = modules.includes("bill_claim");
+      if (withClaims && req.user.role !== "superadmin") {
+        const scope = await getBillClaimDeptScope(req.user.id);
+        if (scope) {
+          if (scope.length === 0) withClaims = false;
+          else {
+            claimScope = ` AND uc.user_id IN (SELECT user_id FROM all_employees WHERE user_id IS NOT NULL AND department IN (${scope.map(() => "?").join(",")}))`;
+            scopeParams.push(...scope);
+          }
+        }
+      }
+      const claimUsers = withClaims ? `SELECT DISTINCT uc.user_id FROM bill_claims uc WHERE 1 = 1${claimScope}` : "SELECT NULL AS user_id FROM DUAL WHERE 1 = 0";
+      const [emp, cats, itemCats, plainCats, plain, approvers, pending, brs]: any[] = await Promise.all([
+        queryDB(
+          `SELECT e.department, e.designation, COALESCE(NULLIF(TRIM(e.branch), ''), (SELECT bb.branch_name FROM branches bb WHERE bb.id = e.branch_id)) AS branch
+           FROM all_employees e WHERE e.user_id IN (SELECT user_id FROM conveyance_bills UNION ${claimUsers})`,
+          scopeParams
+        ),
+        queryDB("SELECT name FROM bill_claim_categories WHERE deleted_at IS NULL").catch(() => []),
+        withClaims ? queryDB(`SELECT DISTINCT bi.category_name AS category FROM bill_claim_items bi JOIN bill_claims uc ON uc.id = bi.bill_claim_id WHERE 1 = 1${claimScope}`, scopeParams) : [],
+        withClaims ? queryDB(`SELECT DISTINCT uc.category FROM bill_claims uc WHERE NOT EXISTS (SELECT 1 FROM bill_claim_items bx WHERE bx.bill_claim_id = uc.id)${claimScope}`, scopeParams) : [],
+        queryDB("SELECT COUNT(*) AS n FROM conveyance_bill_items WHERE source <> 'bill_claim'"),
+        withClaims
+          ? queryDB(`SELECT DISTINCT u.id, u.name FROM bill_claims uc JOIN users u ON u.id = uc.reviewed_by WHERE uc.status = 'approved'${claimScope} ORDER BY u.name`, scopeParams)
+          : [],
+        withClaims
+          ? queryDB(
+              `SELECT ar.* FROM approval_requests ar JOIN bill_claims uc ON uc.id = ar.source_id
+               WHERE ar.source_type = 'bill_claim' AND ar.status = 'pending'${claimScope}`,
+              scopeParams
+            ).catch(() => [])
+          : [],
+        queryDB("SELECT branch_name, branch_type FROM branches").catch(() => [])
+      ]);
+      const waiting = new Map<number, string>();
+      for (const r of pending || []) for (const a of await getCurrentStepApprovers(r)) waiting.set(Number(a.user_id), a.user_name || `User #${a.user_id}`);
+      const branchPlace: Record<string, string> = {};
+      for (const b of brs || []) if (b.branch_name) branchPlace[String(b.branch_name).trim()] = b.branch_type === "project_site" ? "project" : "head_office";
+      const uniq = (xs: any[]) => [...new Set(xs.map((x) => (x == null ? "" : String(x).trim())).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      // "Conveyance Bill, Food Allowance" (imported, several bills on one line) counts as both.
+      const split = (rows: any[]) => (rows || []).flatMap((r: any) => String(r.category ?? "").split(","));
+      res.json({
+        departments: uniq(emp.map((r: any) => r.department)),
+        designations: uniq(emp.map((r: any) => r.designation)),
+        branches: uniq(emp.map((r: any) => r.branch)),
+        branch_place: branchPlace,
+        categories: uniq([
+          ...(Number(plain[0]?.n) > 0 ? ["Conveyance"] : []),
+          ...(cats || []).map((r: any) => r.name),
+          ...split(itemCats),
+          ...split(plainCats)
+        ]),
+        approvers: (approvers || []).map((r: any) => ({ id: Number(r.id), name: r.name })),
+        waiting_on: [...waiting.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1220,7 +1434,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
       }
 
       const refsTotal = refs.reduce((sum, r) => sum + r.amount, 0);
-      const desc = typeof description === "string" ? description.trim().slice(0, 1000) : null;
+      const desc = typeof description === "string" ? description.trim().slice(0, 2000) : null;
 
       let fileBuffer: Buffer | null = null;
       if (file_base64 && typeof file_base64 === "string") {
@@ -1893,7 +2107,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
           return res.status(400).json({ error: "The amount can only be lowered here, not raised." });
         }
       }
-      const desc = typeof description === "string" ? description.trim().slice(0, 1000) : null;
+      const desc = typeof description === "string" ? description.trim().slice(0, 2000) : null;
 
       await queryDB(
         "UPDATE bill_claims SET claim_date = ?, from_date = ?, to_date = ?, category = ?, amount = ?, description = ?, version = version + 1 WHERE id = ?",

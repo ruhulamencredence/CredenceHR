@@ -49,6 +49,7 @@ import { ProjectMatchPopup, type UnknownProject } from './ProjectMatchPopup';
 import { DepartmentTeamsEditor, type DepartmentTeamsEditorHandle } from './DepartmentTeamsEditor';
 import { Combobox } from './Combobox';
 import { personLabel } from '../lib/personLabel';
+import { DeptHeaderRow, GroupByBar, NO_DEPARTMENT, statsText, useDeptGrouping } from './DeptGroupRows';
 
 // Each module's page is downloaded only when it is opened, not all at once
 // with the Admin Panel: an account with many modules (a Superadmin) used to
@@ -829,13 +830,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     openManageModules(u, 'employees');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingModuleAccessUser, activeTab, users]);
+  // Department by Department (DeptGroupRows.tsx), like the Monthly Attendance Report.
+  const userGrouping = useDeptGrouping('users');
   const filteredUsers = useMemo(() => {
     const q = userSearchText.trim().toLowerCase();
     const accessFilter = USER_ACCESS_FILTERS.find((f) => f.key === userAccessFilter);
     // Your own account, then the Superadmin, at the top — not on whichever
     // page the alphabetical order happens to put them.
     const pin = (u: (typeof users)[number]) => (u.id === user.id ? 0 : u.role === 'superadmin' ? 1 : 2);
-    return [...users].sort((a, b) => pin(a) - pin(b)).filter((u) => {
+    const dk = (u: (typeof users)[number]) => (u.department || '').trim();
+    const byDept = (a: (typeof users)[number], b: (typeof users)[number]) =>
+      userGrouping.grouped ? (dk(a) ? 0 : 1) - (dk(b) ? 0 : 1) || dk(a).localeCompare(dk(b)) : 0;
+    return [...users].sort((a, b) => byDept(a, b) || pin(a) - pin(b)).filter((u) => {
       if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
       if (accessFilter && !accessFilter.match(u)) return false;
       if (userDeptFilter) {
@@ -849,13 +855,63 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
         (u.username || '').toLowerCase().includes(q)
       );
     });
-  }, [users, userSearchText, userRoleFilter, userAccessFilter, userDeptFilter, user.id]);
+  }, [users, userSearchText, userRoleFilter, userAccessFilter, userDeptFilter, user.id, userGrouping.grouped]);
+  // Each Department's totals over every filtered account (not only this page).
+  const userDeptGroups = useMemo(() => {
+    const m = new Map<string, { department: string; ids: number[]; superadmin: number; admin: number; user: number; never: number }>();
+    for (const u of filteredUsers) {
+      const k = (u.department || '').trim();
+      const g = m.get(k) || { department: k, ids: [], superadmin: 0, admin: 0, user: 0, never: 0 };
+      g.ids.push(u.id);
+      if (u.role === 'superadmin') g.superadmin++;
+      else if (u.role === 'admin') g.admin++;
+      else g.user++;
+      if (u.last_login_at == null) g.never++;
+      m.set(k, g);
+    }
+    return m;
+  }, [filteredUsers]);
+  const userDeptStats = (k: string) => {
+    const g = userDeptGroups.get(k);
+    if (!g) return '';
+    return statsText(`${g.ids.length.toLocaleString()} ${g.ids.length === 1 ? 'user' : 'users'}`, [
+      ['Superadmin', g.superadmin],
+      ['Admin', g.admin],
+      ['User', g.user],
+      ['Never logged in', g.never]
+    ]);
+  };
+  const allUserDeptsFolded = userDeptGroups.size > 0 && [...userDeptGroups.keys()].every((k) => userGrouping.folded.has(k));
+  // A Department header's checkbox: everyone in it (that this Admin may edit) at once.
+  const deptSelectBox = (k: string) => {
+    const ids = (userDeptGroups.get(k)?.ids || []).filter((id) => {
+      const x = users.find((y) => y.id === id);
+      return !!x && canEditUserFeatures(x, { isSuperAdmin, canGrantModuleAccess });
+    });
+    const all = ids.length > 0 && ids.every((id) => selectedUserIds.has(id));
+    return (
+      <input
+        type="checkbox"
+        aria-label={`Select everyone in ${k || NO_DEPARTMENT}`}
+        title={`Select everyone in ${k || NO_DEPARTMENT}`}
+        checked={all}
+        disabled={ids.length === 0}
+        onChange={() =>
+          setSelectedUserIds((prev) => {
+            const next = new Set(prev);
+            ids.forEach((id) => (all ? next.delete(id) : next.add(id)));
+            return next;
+          })
+        }
+      />
+    );
+  };
   // Only one page of the (filtered) accounts is drawn at a time.
   const [userPage, setUserPage] = useState(1);
   const [userPageSize, setUserPageSize] = useState(50);
   useEffect(() => {
     setUserPage(1);
-  }, [userSearchText, userRoleFilter, userAccessFilter, userDeptFilter]);
+  }, [userSearchText, userRoleFilter, userAccessFilter, userDeptFilter, userGrouping.grouped]);
   const pagedUsers = useMemo(
     () => filteredUsers.slice((userPage - 1) * userPageSize, userPage * userPageSize),
     [filteredUsers, userPage, userPageSize]
@@ -7470,6 +7526,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
             onDone={() => fetchAllData()}
           />
 
+          <div className="flex flex-col-reverse sm:flex-row items-start sm:items-center justify-between gap-2 px-5 py-2 border-b border-slate-100">
+            <span className="text-[11.5px] text-slate-500">
+              {filteredUsers.length.toLocaleString()} {filteredUsers.length === 1 ? 'user' : 'users'}
+              {userGrouping.grouped && userDeptGroups.size > 0 ? ` in ${userDeptGroups.size} ${userDeptGroups.size === 1 ? 'department' : 'departments'}` : ''}
+            </span>
+            <GroupByBar
+              mode={userGrouping.mode}
+              onMode={userGrouping.setMode}
+              allFolded={allUserDeptsFolded}
+              onFoldAll={() => userGrouping.foldAll([...userDeptGroups.keys()])}
+              onUnfoldAll={userGrouping.unfoldAll}
+            />
+          </div>
+
           {selectedUserIds.size > 0 && (
             <UserBulkBar
               token={token}
@@ -7524,9 +7594,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {pagedUsers.map((u) => (
+                  {pagedUsers.map((u, i) => {
+                    const dk = (u.department || '').trim();
+                    const head = userGrouping.grouped && (i === 0 || (pagedUsers[i - 1].department || '').trim() !== dk);
+                    const folded = userGrouping.grouped && userGrouping.folded.has(dk);
+                    return (
+                    <React.Fragment key={u.id}>
+                    {head && (
+                      <DeptHeaderRow
+                        colSpan={canSeeLoginLocation ? 7 : 6}
+                        department={dk}
+                        stats={userDeptStats(dk)}
+                        folded={folded}
+                        onToggle={() => userGrouping.toggle(dk)}
+                        lead={deptSelectBox(dk)}
+                      />
+                    )}
+                    {!folded && (
                     <tr
-                      key={u.id}
                       onClick={() => openManageUser(u.id)}
                       className={`transition-colors cursor-pointer ${selectedUserIds.has(u.id) ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'}`}
                     >
@@ -7603,15 +7688,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    )}
+                    </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
 
               {/* Phone: one card per user instead of a wide table. */}
               <div className="md:hidden divide-y divide-slate-100">
-                {pagedUsers.map((u) => (
+                {pagedUsers.map((u, i) => {
+                  const dk = (u.department || '').trim();
+                  const head = userGrouping.grouped && (i === 0 || (pagedUsers[i - 1].department || '').trim() !== dk);
+                  const folded = userGrouping.grouped && userGrouping.folded.has(dk);
+                  return (
+                  <React.Fragment key={u.id}>
+                  {head && (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={!folded}
+                      onClick={() => userGrouping.toggle(dk)}
+                      className={`sticky top-14 z-[1] flex items-center gap-2 px-3 py-2 border-l-4 ${folded ? 'bg-orange-50/90 border-orange-300' : 'bg-orange-50 border-orange-500'}`}
+                    >
+                      <span onClick={(e) => e.stopPropagation()}>{deptSelectBox(dk)}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-bold text-orange-700 text-[13px] truncate">{folded ? '▸' : '▾'} {dk || NO_DEPARTMENT}</span>
+                        <span className="block text-[11px] text-slate-600">{userDeptStats(dk)}</span>
+                      </span>
+                    </div>
+                  )}
+                  {!folded && (
                   <div
-                    key={u.id}
                     role="button"
                     tabIndex={0}
                     onClick={() => openManageUser(u.id)}
@@ -7659,7 +7767,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                       )}
                     </div>
                   </div>
-                ))}
+                  )}
+                  </React.Fragment>
+                  );
+                })}
               </div>
               <PagerBar page={userPage} pageSize={userPageSize} total={filteredUsers.length} onPage={setUserPage} onPageSize={(n) => { setUserPageSize(n); setUserPage(1); }} />
             </>
@@ -7874,6 +7985,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                                 <span key={t.id}>
                                   <b>{t.name}</b> · {t.supervisor_name || '—'} · {t.everyone_else ? `${t.members} + everyone else` : t.members}
                                   {t.skip_head && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 text-[10.5px] font-semibold">skips Head</span>}
+                                  {t.supervisor_skip_head && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10.5px] font-semibold" title="The Supervisor's own requests skip the Head too">Supervisor skips Head</span>}
                                 </span>
                               ))}
                             </span>

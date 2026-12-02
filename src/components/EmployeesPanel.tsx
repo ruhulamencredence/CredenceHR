@@ -22,6 +22,7 @@ import { DateInput } from './DateInput';
 import { SearchSelect, Combobox } from './Combobox';
 import { UnlinkedLoginsPopup } from './UnlinkedLoginsPopup';
 import { EmployeeHeadcountSheet, employeeLayer, exportEmployees } from './EmployeeHeadcountSheet';
+import { DeptHeaderRow, GroupByBar, statsText, useDeptGrouping } from './DeptGroupRows';
 import { EmployeeFilterBar } from './EmployeeFilterBar';
 // Add/Edit Employee modal tabs — Basic + Employee Info fields live under
 // "info", the rest mirror the reference HR system's own tab split (Status /
@@ -380,7 +381,11 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   // Who's who for the Supervisor / Transfer pickers (light: id, code, name…).
   const [pickerEmployees, setPickerEmployees] = useState<Employee[]>([]);
   const empReq = useRef(0);
-  const listQuery = useRef<{ page: number; pageSize: number; q: string; status: string; department: string; filters: Record<string, string> }>({ page: 1, pageSize: 50, q: '', status: 'all', department: '', filters: {} });
+  const listQuery = useRef<{ page: number; pageSize: number; q: string; status: string; department: string; filters: Record<string, string>; group: boolean }>({ page: 1, pageSize: 50, q: '', status: 'all', department: '', filters: {}, group: true });
+  // Department by Department (DeptGroupRows.tsx): header rows with each
+  // Department's totals over the whole filtered list (from the API).
+  const grouping = useDeptGrouping('employees');
+  const [deptGroups, setDeptGroups] = useState<{ department: string; count: number; active: number; inactive: number; has_login: number }[]>([]);
   // Directory (the employee table) vs. all-employees Change History.
   const [view, setView] = useState<'directory' | 'history'>('directory');
 
@@ -533,11 +538,12 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   // One page of the directory, as the search / status / page currently say.
   const fetchEmployees = useCallback(async () => {
     const req = ++empReq.current;
-    const { page: p, pageSize: size, q, status, department, filters: fl } = listQuery.current;
+    const { page: p, pageSize: size, q, status, department, filters: fl, group } = listQuery.current;
     setLoading(true);
     try {
       const params = new URLSearchParams({ page: String(p), limit: String(size), q, status, options: '1', ...fl });
       if (department) params.set('department', department);
+      if (group) params.set('group', 'department');
       const res = await fetch(apiUrl(`/api/employees?${params.toString()}`), { headers: authHeaders });
       if (req !== empReq.current) return; // a newer request is on its way
       if (res.ok) {
@@ -545,6 +551,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
         setEmployees(Array.isArray(data) ? data : data.rows || []);
         setTotal(Array.isArray(data) ? data.length : Number(data.total) || 0);
         if (data.counts) setCounts(data.counts);
+        setDeptGroups(Array.isArray(data.groups) ? data.groups : []);
         if (data.options) setFilterOptions(data.options);
       }
     } catch {
@@ -1304,7 +1311,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
       return;
     }
     setPage(1);
-  }, [appliedSearch, statusFilter, deptFilter, filters, pageSize]);
+  }, [appliedSearch, statusFilter, deptFilter, filters, pageSize, grouping.grouped]);
   // Back at the same place in the list once it has loaded.
   const restoreScroll = useRef(rv?.scrollY ?? 0);
   useEffect(() => {
@@ -1314,13 +1321,16 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     requestAnimationFrame(() => window.scrollTo({ top: y }));
   }, [loading]);
   useEffect(() => {
-    listQuery.current = { page, pageSize, q: appliedSearch, status: statusFilter, department: deptFilter, filters };
+    listQuery.current = { page, pageSize, q: appliedSearch, status: statusFilter, department: deptFilter, filters, group: grouping.grouped };
     fetchEmployees();
-  }, [page, pageSize, appliedSearch, statusFilter, deptFilter, filters, fetchEmployees]);
+  }, [page, pageSize, appliedSearch, statusFilter, deptFilter, filters, grouping.grouped, fetchEmployees]);
   const filtered = employees;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pageRows = employees;
+  const deptOf = (e: { department?: string | null }) => String(e.department || '').trim();
+  const groupOf = new Map(deptGroups.map((g) => [g.department, g]));
+  const allFolded = deptGroups.length > 0 && deptGroups.every((g) => grouping.folded.has(g.department));
 
   return (
     <div className="space-y-5">
@@ -1353,7 +1363,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
               onClick={async () => {
                 setExporting(true);
                 try {
-                  const n = await exportEmployees(token, 'employees', statusFilter, deptFilter, { ...filters, ...(appliedSearch ? { q: appliedSearch } : {}) });
+                  const n = await exportEmployees(token, 'employees', statusFilter, deptFilter, { ...filters, ...(appliedSearch ? { q: appliedSearch } : {}) }, grouping.grouped);
                   setMessage({ type: 'success', text: `Exported ${n} employees.` });
                 } catch (e: any) {
                   setMessage({ type: 'error', text: e.message });
@@ -1453,6 +1463,19 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
         </div>
       ) : (
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-clip">
+          <div className="flex flex-col-reverse sm:flex-row items-start sm:items-center justify-between gap-2 px-3 py-2 border-b border-slate-100">
+            <span className="text-[11.5px] text-slate-500">
+              {total.toLocaleString()} {total === 1 ? 'person' : 'people'}
+              {grouping.grouped && deptGroups.length > 0 ? ` in ${deptGroups.length} ${deptGroups.length === 1 ? 'department' : 'departments'}` : ''}
+            </span>
+            <GroupByBar
+              mode={grouping.mode}
+              onMode={grouping.setMode}
+              allFolded={allFolded}
+              onFoldAll={() => grouping.foldAll(deptGroups.map((g) => g.department))}
+              onUnfoldAll={grouping.unfoldAll}
+            />
+          </div>
           {/* Wide screens: no side-scroll box, so the column titles stick to the
               page right under the sticky filter bar. Phones show cards. */}
           <div className="overflow-x-auto xl:overflow-x-visible">
@@ -1470,8 +1493,25 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {pageRows.map((emp) => (
-                  <tr key={emp.id} className="group hover:bg-slate-50 transition-colors">
+                {pageRows.map((emp, i) => {
+                  const dept = deptOf(emp);
+                  const head = grouping.grouped && (i === 0 || deptOf(pageRows[i - 1]) !== dept);
+                  const g = groupOf.get(dept);
+                  const folded = grouping.grouped && grouping.folded.has(dept);
+                  return (
+                  <React.Fragment key={emp.id}>
+                  {head && (
+                    <DeptHeaderRow
+                      colSpan={8}
+                      department={dept}
+                      continued={i === 0 && currentPage > 1 && (g?.count || 0) > 0 && !!pageRows.length && (() => { const prev = (currentPage - 1) * pageSize; let before = 0; for (const x of deptGroups) { if (x.department === dept) break; before += x.count; } return prev > before; })()}
+                      stats={g ? statsText(`${g.count.toLocaleString()} ${g.count === 1 ? 'person' : 'people'}`, [['Active', g.active], ['Inactive', g.inactive], ['Has login', g.has_login]]) : ''}
+                      folded={folded}
+                      onToggle={() => grouping.toggle(dept)}
+                    />
+                  )}
+                  {!folded && (
+                  <tr className="group hover:bg-slate-50 transition-colors">
                     <td className="px-2.5 py-3 min-w-[160px]">
                       <div className="flex items-center gap-2.5">
                       {/* Their profile photo (Self Service -> Personal Data), or
@@ -1626,7 +1666,10 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                       </div>
                     </td>
                   </tr>
-                ))}
+                  )}
+                  </React.Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>

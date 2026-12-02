@@ -11,7 +11,7 @@ pre.mermaid{background:#fff;border:1px solid #e5defa;text-align:center;overflow:
 img{max-width:100%;height:auto;border:1px solid #e5defa;border-radius:8px}blockquote{border-left:4px solid #a78bfa;margin:12px 0;padding:4px 14px;background:#faf8ff}
 details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href="../index.html">সূচি</a><a class="" href="../database/README.html">ডাটাবেস ডায়াগ্রাম</a><a class="on" href="../database/data-dictionary.html">Data Dictionary</a><a class="" href="../02-application-workflow.html">Application Workflow</a><a class="" href="../03-technology-and-libraries.html">প্রযুক্তি ও লাইব্রেরি</a><a class="" href="../04-security.html">Security</a><a class="" href="../security/access-control-matrix.html">Access Matrix</a><a class="" href="../05-security-questions-and-answers.html">প্রশ্ন-উত্তর</a></nav><main><h1 id="data-dictionary-credencehr">Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)</h1>
 <blockquote>
-<p>স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের <code>information_schema</code> থেকে (MariaDB, ২৭৯টি টেবিল, ৩০৩৯টি কলাম)।
+<p>স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের <code>information_schema</code> থেকে (MariaDB, ২৮১টি টেবিল, ৩০৬৪টি কলাম)।
 <code>PK</code> = প্রাইমারি কী, <code>FK</code> = ঘোষিত foreign key (→ কোন টেবিল), <code>logical</code> = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।</p>
 </blockquote>
 <h2 id="k-communication-notices-chat-mail-assistant-feedback">K. Communication: Notices, Chat, Mail, Assistant, Feedback</h2>
@@ -3088,6 +3088,13 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td><code>reminded_at</code></td>
 <td>datetime</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>link_previews</code></td>
+<td>text</td>
 <td>হ্যাঁ</td>
 <td></td>
 <td></td>
@@ -11483,6 +11490,13 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td></td>
 </tr>
 <tr>
+<td><code>can_view_team_checkinout</code></td>
+<td>tinyint(1)</td>
+<td>না</td>
+<td>default 0</td>
+<td></td>
+</tr>
+<tr>
 <td><code>can_take_break</code></td>
 <td>tinyint(1)</td>
 <td>না</td>
@@ -13341,6 +13355,13 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td></td>
 </tr>
 <tr>
+<td><code>vehicle_type</code></td>
+<td>varchar(10)</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
 <td><code>po_status</code></td>
 <td>varchar(40)</td>
 <td>হ্যাঁ</td>
@@ -14243,7 +14264,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 </tr>
 <tr>
 <td><code>description</code></td>
-<td>varchar(500)</td>
+<td>text</td>
 <td>হ্যাঁ</td>
 <td></td>
 <td></td>
@@ -21873,6 +21894,77 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 </tbody>
 </table>
 <p>Unique: <code>ucompany_unique_grade_name</code>(company_id,grade_name)</p>
+<h3 id="payroll_attendance_rules"><code>payroll_attendance_rules</code></h3>
+<table>
+<thead>
+<tr>
+<th>কলাম</th>
+<th>ধরন</th>
+<th>Null</th>
+<th>মান/কী</th>
+<th>সম্পর্ক</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id</code></td>
+<td>int(11)</td>
+<td>না</td>
+<td>PK auto_increment</td>
+<td></td>
+</tr>
+<tr>
+<td><code>company_id</code></td>
+<td>int(11)</td>
+<td>না</td>
+<td>default 1</td>
+<td>কোম্পানি-মালিকানা (code-level scope)</td>
+</tr>
+<tr>
+<td><code>employee_id</code></td>
+<td>int(11)</td>
+<td>না</td>
+<td></td>
+<td>logical → <code>all_employees</code></td>
+</tr>
+<tr>
+<td><code>fixed_salary</code></td>
+<td>tinyint(1)</td>
+<td>না</td>
+<td>default 0</td>
+<td></td>
+</tr>
+<tr>
+<td><code>no_late_cut</code></td>
+<td>tinyint(1)</td>
+<td>না</td>
+<td>default 0</td>
+<td></td>
+</tr>
+<tr>
+<td><code>reason</code></td>
+<td>varchar(500)</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>updated_by</code></td>
+<td>int(11)</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>updated_at</code></td>
+<td>timestamp</td>
+<td>হ্যাঁ</td>
+<td>default current_timestamp() on update current_timestamp()</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Unique: <code>uq_payroll_attendance_rule</code>(company_id,employee_id)</p>
 <h3 id="payroll_batch_events"><code>payroll_batch_events</code></h3>
 <table>
 <thead>
@@ -21971,7 +22063,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 </tr>
 <tr>
 <td><code>status</code></td>
-<td>enum('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid')</td>
+<td>enum('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid','accounts_check')</td>
 <td>না</td>
 <td>default 'draft'</td>
 <td></td>
@@ -22588,6 +22680,119 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 </tr>
 </tbody>
 </table>
+<h3 id="payroll_run_drafts"><code>payroll_run_drafts</code></h3>
+<table>
+<thead>
+<tr>
+<th>কলাম</th>
+<th>ধরন</th>
+<th>Null</th>
+<th>মান/কী</th>
+<th>সম্পর্ক</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id</code></td>
+<td>int(11)</td>
+<td>না</td>
+<td>PK auto_increment</td>
+<td></td>
+</tr>
+<tr>
+<td><code>company_id</code></td>
+<td>int(11)</td>
+<td>না</td>
+<td>default 1</td>
+<td>কোম্পানি-মালিকানা (code-level scope)</td>
+</tr>
+<tr>
+<td><code>month_year</code></td>
+<td>varchar(7)</td>
+<td>না</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td>enum('submitted','returned','done')</td>
+<td>না</td>
+<td>default 'submitted'</td>
+<td></td>
+</tr>
+<tr>
+<td><code>rows_json</code></td>
+<td>mediumtext</td>
+<td>না</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>employee_count</code></td>
+<td>int(11)</td>
+<td>না</td>
+<td>default 0</td>
+<td></td>
+</tr>
+<tr>
+<td><code>submitted_by</code></td>
+<td>int(11)</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>submitted_at</code></td>
+<td>timestamp</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>returned_by</code></td>
+<td>int(11)</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>returned_at</code></td>
+<td>timestamp</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>return_note</code></td>
+<td>varchar(1000)</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>done_by</code></td>
+<td>int(11)</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>done_at</code></td>
+<td>timestamp</td>
+<td>হ্যাঁ</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>updated_at</code></td>
+<td>timestamp</td>
+<td>হ্যাঁ</td>
+<td>default current_timestamp() on update current_timestamp()</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Unique: <code>uq_payroll_run_draft</code>(company_id,month_year)</p>
 <h3 id="payrolls"><code>payrolls</code></h3>
 <table>
 <thead>

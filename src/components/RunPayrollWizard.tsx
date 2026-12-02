@@ -21,17 +21,54 @@
 import { lateDeductions, latesCombined } from '../lib/lateDeduction';
 import { maskMoney } from '../lib/payrollAmounts';
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, ChevronRight, ChevronLeft, RefreshCw, CheckCircle2, AlertTriangle, Info, Clock, Undo2, Search, Paperclip } from 'lucide-react';
+import { X, ChevronRight, ChevronLeft, RefreshCw, CheckCircle2, AlertTriangle, Info, Clock, Undo2, Search, Paperclip, Download } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { Spinner } from './Spinner';
 import { LoadingBlock } from './LoadingBlock';
 import { SearchSelect } from './Combobox';
+import { DeptHeaderRow, GroupByBar, NO_DEPARTMENT, statsText, useDeptGrouping } from './DeptGroupRows';
+import { downloadAttendanceExcel, downloadAttendancePdf, PAY_BASIS, SHEETS, type SheetKey, type SheetRow } from '../lib/attendanceSheetExport';
 
 interface RunPayrollWizardProps {
   token: string;
   initialMonthYear: string;
+  // HR / Accounts split (PayrollRunDrafts.ts): canPrepare = HR's "Payroll"
+  // layer (steps 1–2, then Submit to Accounts); canCalculate = Accounts'
+  // "Run Payroll — Adjustments, Calculate & Submit" (steps 3–5 on the month
+  // HR submitted). Both (Superadmin) = the whole wizard as before.
+  canPrepare?: boolean;
+  canCalculate?: boolean;
   onClose: () => void;
   onCompleted: () => void;
+}
+
+// The month as HR submitted it (GET /api/payroll/run-drafts/:month).
+interface RunDraft {
+  month_year: string;
+  status: 'submitted' | 'returned' | 'done';
+  employee_count: number;
+  submitted_by_name: string | null;
+  submitted_at: string | null;
+  returned_by_name: string | null;
+  return_note: string | null;
+  employees: {
+    employee_id: number;
+    total_working_days: number;
+    present_days: number;
+    absent_days: number;
+    leave_days: number;
+    lwp_days: number;
+    late_count: number;
+    late_deduction_days: number;
+    extreme_late_count: number;
+    extreme_late_deduction_days: number;
+    weekly_holidays?: number;
+    govt_holidays?: number;
+    cl_days?: number;
+    sl_days?: number;
+    other_leave_days?: number;
+    remarks?: string;
+  }[];
 }
 
 interface WizardRow {
@@ -56,6 +93,16 @@ interface WizardRow {
   bonus_amount: number;
   other_deduction: number;
   remarks: string;
+  // Attendance Sheet (step 2): the paper sheet's own columns.
+  weekly_holidays: number;
+  govt_holidays: number;
+  cl_days: number;
+  sl_days: number;
+  other_leave_days: number;
+  sheet?: SheetKey;
+  site?: string | null;
+  fixed_salary?: boolean;
+  no_late_cut?: boolean;
   has_attendance_data: boolean;
   has_salary_structure: boolean;
   already_generated: boolean;
@@ -147,8 +194,20 @@ const dateLabel = (iso: string) => {
   return d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
 };
 
-export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initialMonthYear, onClose, onCompleted }) => {
+export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initialMonthYear, canPrepare = true, canCalculate = true, onClose, onCompleted }) => {
   const authHeaders = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
+  // HR only: steps 1–2 then Submit to Accounts. Accounts only: steps 3–5.
+  const prepOnly = canPrepare && !canCalculate;
+  const calcOnly = canCalculate && !canPrepare;
+  const split = prepOnly || calcOnly;
+  const [draft, setDraft] = useState<RunDraft | null>(null);
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [sendingDraft, setSendingDraft] = useState(false);
+  const [draftError, setDraftError] = useState('');
+  const [draftSent, setDraftSent] = useState(false);
+  const [showReturn, setShowReturn] = useState(false);
+  const [returnNote, setReturnNote] = useState('');
+  const [returned, setReturned] = useState(false);
 
   const [step, setStep] = useState(1);
   const [monthYear, setMonthYear] = useState(initialMonthYear);
@@ -173,13 +232,60 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
   // The salary month's own dates (Salary Setup -> Salary Month), e.g.
   // 26 Aug – 25 Sep for September with a 26th start.
   const [period, setPeriod] = useState<{ start: string; end: string } | null>(null);
+  const [daysInMonth, setDaysInMonth] = useState(30);
+  const [attSheet, setAttSheet] = useState<SheetKey>('head_office');
+  const [exporting, setExporting] = useState<'' | 'excel' | 'pdf'>('');
 
   const [paymentMethod, setPaymentMethod] = useState('Bank Transfer');
   const [submitting, setSubmitting] = useState(false);
   const [submitResults, setSubmitResults] = useState<SubmitResult[] | null>(null);
   const [submitError, setSubmitError] = useState('');
 
-  const fetchSummary = async () => {
+  const loadDraft = async (month: string): Promise<RunDraft | null> => {
+    try {
+      const res = await fetch(apiUrl(`/api/payroll/run-drafts/${month}`), { headers: authHeaders });
+      const d = res.ok ? await res.json() : null;
+      setDraft(d || null);
+      return d || null;
+    } catch {
+      setDraft(null);
+      return null;
+    } finally {
+      setDraftLoaded(true);
+    }
+  };
+
+  // HR's submitted days over the freshly loaded month: only the people HR
+  // included, with HR's numbers (Accounts sees them read-only).
+  const withDraft = (list: WizardRow[], d: RunDraft | null): WizardRow[] => {
+    if (!d || !Array.isArray(d.employees) || d.employees.length === 0) return list;
+    const byId = new Map(d.employees.map((e) => [Number(e.employee_id), e]));
+    return list.map((r) => {
+      const e = byId.get(r.employee_id);
+      if (!e) return { ...r, included: false };
+      return {
+        ...r,
+        included: selectable(r),
+        total_working_days: e.total_working_days,
+        present_days: e.present_days,
+        absent_days: e.absent_days,
+        leave_days: e.leave_days,
+        lwp_days: e.lwp_days,
+        late_count: e.late_count,
+        late_deduction_days: e.late_deduction_days,
+        extreme_late_count: e.extreme_late_count,
+        extreme_late_deduction_days: e.extreme_late_deduction_days,
+        weekly_holidays: e.weekly_holidays ?? r.weekly_holidays,
+        govt_holidays: e.govt_holidays ?? r.govt_holidays,
+        cl_days: e.cl_days ?? r.cl_days,
+        sl_days: e.sl_days ?? r.sl_days,
+        other_leave_days: e.other_leave_days ?? r.other_leave_days,
+        remarks: e.remarks ?? r.remarks
+      };
+    });
+  };
+
+  const fetchSummary = async (overlay?: RunDraft | null) => {
     setLoadingSummary(true);
     setSummaryError('');
     try {
@@ -192,8 +298,8 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
       setLatePolicy(data.late_policy || null);
       setOtPendingTotal(Number(data.ot_pending_total) || 0);
       setPeriod(data.period_start && data.period_end ? { start: data.period_start, end: data.period_end } : null);
-      setRows(
-        (data.employees || []).map((e: any) => ({
+      setDaysInMonth(Number(data.days_in_month) || 30);
+      const loaded: WizardRow[] = (data.employees || []).map((e: any) => ({
           ...e,
           overtime_hours: Number(e.overtime_hours) || 0,
           overtime_rate: Number(e.overtime_rate) || 0,
@@ -208,10 +314,15 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
           // consumed server-side once this run is actually generated.
           bonus_amount: Number(e.pending_bonus_amount) || 0,
           other_deduction: 0,
+          weekly_holidays: Number(e.weekly_holidays) || 0,
+          govt_holidays: Number(e.govt_holidays) || 0,
+          cl_days: Number(e.cl_days) || 0,
+          sl_days: Number(e.sl_days) || 0,
+          other_leave_days: Number(e.other_leave_days) || 0,
           remarks: '',
           included: e.has_salary_structure && !e.already_generated
-        }))
-      );
+        }));
+      setRows(overlay ? withDraft(loaded, overlay) : loaded);
     } catch {
       setSummaryError('Failed to load attendance summary.');
     } finally {
@@ -221,7 +332,95 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
 
   const goToStep2 = async () => {
     setStep(2);
-    await fetchSummary();
+    // HR sees what they submitted before (or what Accounts returned).
+    const d = split ? await loadDraft(monthYear) : null;
+    await fetchSummary(d && d.status !== 'done' ? d : null);
+  };
+
+  // Accounts: open the month HR submitted at step 3.
+  const openSubmitted = async () => {
+    const d = await loadDraft(monthYear);
+    if (!d || d.status !== 'submitted') return;
+    setStep(3);
+    await fetchSummary(d);
+  };
+  useEffect(() => {
+    if (calcOnly) void openSubmitted();
+    // HR: a month Accounts returned opens on its days, with Accounts' note.
+    if (prepOnly)
+      void loadDraft(monthYear).then((d) => {
+        if (d?.status === 'returned') void goToStep2();
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // HR: Submit to Accounts (steps 1–2 done).
+  const sendToAccounts = async () => {
+    setSendingDraft(true);
+    setDraftError('');
+    try {
+      const res = await fetch(apiUrl('/api/payroll/run-drafts'), {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          month_year: monthYear,
+          employees: includedRows.map((r) => ({
+            employee_id: r.employee_id,
+            total_working_days: r.total_working_days,
+            present_days: r.present_days,
+            absent_days: r.absent_days,
+            leave_days: r.leave_days,
+            lwp_days: r.lwp_days,
+            late_count: r.late_count,
+            late_deduction_days: r.late_deduction_days,
+            extreme_late_count: r.extreme_late_count,
+            extreme_late_deduction_days: r.extreme_late_deduction_days,
+            weekly_holidays: r.weekly_holidays,
+            govt_holidays: r.govt_holidays,
+            cl_days: r.cl_days,
+            sl_days: r.sl_days,
+            other_leave_days: r.other_leave_days,
+            remarks: r.remarks
+          }))
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDraftError(data.error || 'Could not submit to Accounts.');
+        return;
+      }
+      setDraftSent(true);
+      onCompleted();
+    } catch {
+      setDraftError('Could not submit to Accounts.');
+    } finally {
+      setSendingDraft(false);
+    }
+  };
+
+  // Accounts: send the month back to HR with a note.
+  const returnToHr = async () => {
+    setSendingDraft(true);
+    setDraftError('');
+    try {
+      const res = await fetch(apiUrl(`/api/payroll/run-drafts/${monthYear}/return`), {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: returnNote })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDraftError(data.error || 'Could not return it to HR.');
+        return;
+      }
+      setShowReturn(false);
+      setReturned(true);
+      onCompleted();
+    } catch {
+      setDraftError('Could not return it to HR.');
+    } finally {
+      setSendingDraft(false);
+    }
   };
 
   const updateRow = (employeeId: number, patch: Partial<WizardRow>) => {
@@ -247,6 +446,84 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
   const selectable = (r: WizardRow) => r.has_salary_structure && !r.already_generated;
   const shownSelectable = shownRows.filter(selectable);
   const shownSelected = shownSelectable.filter((r) => r.included).length;
+  // Step 2 Department by Department, like Admin Panel -> Users: an orange
+  // header per Department (its counts, a checkbox for its people), foldable.
+  const attGrouping = useDeptGrouping('run-payroll-attendance');
+  // Step 2 is the company's Attendance Sheet: Head Office (by Department),
+  // Project and Security (by site), each with its own columns — one Submit.
+  const sheetOf = (r: WizardRow): SheetKey => r.sheet || 'head_office';
+  const groupKey = (r: WizardRow) => ((sheetOf(r) === 'head_office' ? r.department : r.site || r.department) || '').trim();
+  const lateDaysOf = (r: WizardRow) => (r.fixed_salary || r.no_late_cut ? 0 : r.late_deduction_days + r.extreme_late_deduction_days);
+  const payableDays = (r: WizardRow) => (r.fixed_salary ? PAY_BASIS : Math.max(0, PAY_BASIS - r.absent_days - r.lwp_days - lateDaysOf(r)));
+  const daysSum = (r: WizardRow) => r.present_days + r.weekly_holidays + r.govt_holidays + r.leave_days + r.absent_days + r.lwp_days;
+  const daysAddUp = (r: WizardRow) => !!r.fixed_salary || daysSum(r) === daysInMonth;
+  const badRows = includedRows.filter((r) => !daysAddUp(r));
+  const badBySheet = SHEETS.reduce((m, s) => ({ ...m, [s.key]: badRows.filter((r) => sheetOf(r) === s.key).length }), {} as Record<SheetKey, number>);
+  const attShown = shownRows.filter((r) => sheetOf(r) === attSheet);
+  const attSelectable = attShown.filter(selectable);
+  const attSelected = attSelectable.filter((r) => r.included).length;
+  const attRows = attGrouping.grouped
+    ? [...attShown].sort((a, b) => (groupKey(a) ? 0 : 1) - (groupKey(b) ? 0 : 1) || groupKey(a).localeCompare(groupKey(b)))
+    : attShown;
+  const attDeptKeys = [...new Set(attRows.map((r) => `${attSheet}:${groupKey(r)}`))];
+  const allAttDeptsFolded = attDeptKeys.length > 0 && attDeptKeys.every((k) => attGrouping.folded.has(k));
+  const showOther = attShown.some((r) => r.other_leave_days > 0);
+  const attCols = (attSheet === 'head_office' ? 13 : 12) + (showOther ? 1 : 0);
+  // A day cell on the sheet. Holidays move the working days with them, leave
+  // kinds add up to Leave; on Project / Security (no Present column) Present
+  // is what is left, and LWP stands for every unpaid day.
+  const setDays = (r: WizardRow, key: keyof WizardRow, v: number) => {
+    const n: WizardRow = { ...r, [key]: Math.max(0, Math.round(v) || 0) } as WizardRow;
+    if (key === 'lwp_days' && sheetOf(r) !== 'head_office') n.absent_days = 0;
+    n.total_working_days = Math.max(1, daysInMonth - n.weekly_holidays - n.govt_holidays);
+    n.leave_days = n.cl_days + n.sl_days + n.other_leave_days;
+    if (sheetOf(r) !== 'head_office') n.present_days = Math.max(0, n.total_working_days - n.leave_days - n.absent_days - n.lwp_days);
+    updateRow(r.employee_id, n);
+  };
+  const dayInput = (r: WizardRow, key: keyof WizardRow) => (
+    <input
+      type="number"
+      min={0}
+      value={r[key] as number}
+      disabled={!r.included || !!r.fixed_salary}
+      onChange={(e) => setDays(r, key, Number(e.target.value))}
+      aria-label={`${r.employee_name} ${String(key).replace(/_/g, ' ')}`}
+      className="w-12 px-1 py-1 text-xs border border-slate-200 rounded-md text-right focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-slate-50 disabled:text-slate-400"
+    />
+  );
+  const exportSheet = async (kind: 'excel' | 'pdf') => {
+    setExporting(kind);
+    try {
+      const toRow = (r: WizardRow): SheetRow => ({
+        employee_code: r.employee_code,
+        employee_name: r.employee_name,
+        designation: r.designation,
+        group: groupKey(r) || NO_DEPARTMENT,
+        present_days: r.present_days,
+        weekly_holidays: r.weekly_holidays,
+        govt_holidays: r.govt_holidays,
+        cl_days: r.cl_days,
+        sl_days: r.sl_days,
+        other_leave_days: r.other_leave_days,
+        absent_days: r.absent_days,
+        lwp_days: r.lwp_days,
+        late_count: r.late_count + r.extreme_late_count,
+        late_days: lateDaysOf(r),
+        payable: payableDays(r),
+        remarks: r.remarks,
+        fixed_salary: !!r.fixed_salary,
+        no_late_cut: !!r.no_late_cut
+      });
+      const list = (includedRows.length ? includedRows : rows).filter((r) => r.has_salary_structure || includedRows.length === 0);
+      const sorted = [...list].sort((a, b) => groupKey(a).localeCompare(groupKey(b)) || a.employee_name.localeCompare(b.employee_name));
+      const bySheet = SHEETS.reduce((m, s) => ({ ...m, [s.key]: sorted.filter((r) => sheetOf(r) === s.key).map(toRow) }), {} as Record<SheetKey, SheetRow[]>);
+      const monthText = monthLabel(monthYear);
+      if (kind === 'excel') await downloadAttendanceExcel(token, bySheet, monthText, monthText);
+      else await downloadAttendancePdf(token, bySheet, monthText, monthText);
+    } finally {
+      setExporting('');
+    }
+  };
   const setIncludedFor = (list: WizardRow[], on: boolean) => {
     const ids = new Set(list.filter(selectable).map((r) => r.employee_id));
     setRows((prev) => prev.map((r) => (ids.has(r.employee_id) ? { ...r, included: on } : r)));
@@ -462,6 +739,11 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                     {done ? <CheckCircle2 className="w-3 h-3" /> : num}
                   </div>
                   <span className={`text-[11px] font-medium whitespace-nowrap ${active ? 'text-slate-800' : 'text-slate-400'}`}>{label}</span>
+                  {split && (
+                    <span className={`text-[9px] font-bold rounded px-1 py-px ${num <= 2 ? 'bg-violet-100 text-violet-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                      {num <= 2 ? 'HR' : 'Accounts'}
+                    </span>
+                  )}
                 </div>
                 {num < STEPS.length && <div className="w-6 h-px bg-slate-200 shrink-0" />}
               </React.Fragment>
@@ -471,20 +753,72 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5">
-          {step === 1 && (
+          {(draftSent || returned) && (
+            <div className="max-w-md mx-auto py-14 text-center space-y-3">
+              <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
+              <p className="text-sm font-semibold text-slate-800">
+                {draftSent ? `${monthLabel(monthYear)} was submitted to Accounts` : `${monthLabel(monthYear)} was returned to HR`}
+              </p>
+              <p className="text-xs text-slate-500">
+                {draftSent
+                  ? `Accounts was told. They add OT, Bonus and Fine, calculate and submit it. You can still change the days and submit again until they do.`
+                  : 'HR was told, with your note. When they submit it again it comes back to you.'}
+              </p>
+              <button type="button" onClick={onClose} className="mt-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg">
+                Close
+              </button>
+            </div>
+          )}
+          {!draftSent && !returned && step === 1 && (
             <div className="max-w-sm mx-auto py-10 text-center space-y-4">
-              <p className="text-sm text-slate-600">Select the month you want to run Payroll for.</p>
+              <p className="text-sm text-slate-600">
+                {calcOnly ? 'Select the month HR submitted for calculation.' : 'Select the month you want to run Payroll for.'}
+              </p>
               <input
                 type="month"
                 value={monthYear}
-                onChange={(e) => setMonthYear(e.target.value)}
+                onChange={(e) => {
+                  setMonthYear(e.target.value);
+                  setDraftLoaded(false);
+                  setDraft(null);
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg text-center focus:outline-none focus:ring-2 focus:ring-blue-400"
               />
+              {calcOnly && draftLoaded && (!draft || draft.status !== 'submitted') && (
+                <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
+                  {draft?.status === 'done'
+                    ? `${monthLabel(monthYear)} has already been calculated and submitted.`
+                    : draft?.status === 'returned'
+                      ? `${monthLabel(monthYear)} was returned to HR — it comes back when HR submits it again.`
+                      : `HR hasn't submitted ${monthLabel(monthYear)}'s attendance & leave yet.`}
+                </p>
+              )}
+              {prepOnly && (
+                <p className="text-[11px] text-slate-500">You check the attendance & leave days and submit them to Accounts; Accounts adds OT, Bonus and Fine, calculates and submits.</p>
+              )}
             </div>
           )}
 
-          {step === 2 && (
+          {!draftSent && !returned && step === 2 && (
             <div>
+              {prepOnly && draft && draft.status !== 'done' && (
+                <div
+                  className={`mb-3 text-xs px-3 py-2 rounded-xl ${draft.status === 'returned' ? 'bg-amber-50 text-amber-900 border border-amber-200' : 'bg-emerald-50 text-emerald-900 border border-emerald-200'}`}
+                >
+                  {draft.status === 'returned' ? (
+                    <>
+                      <b>Returned by {draft.returned_by_name || 'Accounts'}:</b> {draft.return_note} — fix it below and submit again.
+                    </>
+                  ) : (
+                    <>Already submitted to Accounts by {draft.submitted_by_name || 'HR'}. These are the days you sent; submitting again replaces them.</>
+                  )}
+                </div>
+              )}
+              {prepOnly && draft?.status === 'done' && (
+                <div className="mb-3 text-xs px-3 py-2 rounded-xl bg-slate-50 text-slate-700 border border-slate-200">
+                  Accounts has already calculated and submitted {monthLabel(monthYear)} — it can't be submitted again.
+                </div>
+              )}
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <p className="text-xs text-slate-500">
@@ -514,30 +848,72 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                   )}
                 </div>
                 <button
-                  onClick={fetchSummary}
+                  onClick={() => fetchSummary()}
                   className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-500 hover:text-blue-600 border border-slate-200 rounded-lg shrink-0"
                 >
                   <RefreshCw className="w-3.5 h-3.5" /> Re-sync
                 </button>
               </div>
+              {!loadingSummary && !summaryError && rows.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  <div className="flex bg-slate-100 rounded-lg p-0.5" role="group" aria-label="Sheet">
+                    {SHEETS.map((s) => (
+                      <button
+                        key={s.key}
+                        type="button"
+                        aria-pressed={attSheet === s.key}
+                        onClick={() => setAttSheet(s.key)}
+                        className={`px-3 py-1 rounded-md text-xs font-semibold whitespace-nowrap ${attSheet === s.key ? 'bg-white text-orange-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                      >
+                        {s.label} ({rows.filter((r) => sheetOf(r) === s.key).length})
+                        {badBySheet[s.key] > 0 && <span className="ml-1 text-rose-600">· {badBySheet[s.key]} to fix</span>}
+                      </button>
+                    ))}
+                  </div>
+                  <GroupByBar
+                    mode={attGrouping.mode}
+                    onMode={attGrouping.setMode}
+                    allFolded={allAttDeptsFolded}
+                    onFoldAll={() => attGrouping.foldAll(attDeptKeys)}
+                    onUnfoldAll={attGrouping.unfoldAll}
+                  />
+                  <span className="flex-1" />
+                  <button
+                    type="button"
+                    onClick={() => exportSheet('excel')}
+                    disabled={exporting !== ''}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    <Download className="w-3.5 h-3.5" /> {exporting === 'excel' ? 'Preparing…' : 'Excel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportSheet('pdf')}
+                    disabled={exporting !== ''}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    <Download className="w-3.5 h-3.5" /> {exporting === 'pdf' ? 'Preparing…' : 'PDF'}
+                  </button>
+                </div>
+              )}
               {!loadingSummary &&
                 !summaryError &&
                 filterBar(
-                  shownRows.length,
-                  rows.length,
+                  attShown.length,
+                  rows.filter((r) => sheetOf(r) === attSheet).length,
                   <span className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setIncludedFor(shownRows, true)}
-                      disabled={shownSelectable.length === 0 || shownSelected === shownSelectable.length}
+                      onClick={() => setIncludedFor(attShown, true)}
+                      disabled={attSelectable.length === 0 || attSelected === attSelectable.length}
                       className="px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-40"
                     >
-                      {filtering ? `Select shown (${shownSelectable.length})` : 'Select all'}
+                      {filtering ? `Select shown (${attSelectable.length})` : 'Select all'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setIncludedFor(shownRows, false)}
-                      disabled={shownSelected === 0}
+                      onClick={() => setIncludedFor(attShown, false)}
+                      disabled={attSelected === 0}
                       className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40"
                     >
                       {filtering ? 'Unselect shown' : 'Unselect all'}
@@ -546,8 +922,12 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                 )}
               {!loadingSummary && !summaryError && (
                 <p className="text-[11px] text-slate-500 -mt-1 mb-2">
-                  <span className="font-semibold text-slate-700">{includedRows.length}</span> of {rows.filter(selectable).length} employees included in this run
-                  {filtering ? ` · ${shownSelected} of the ${shownSelectable.length} shown` : ''}
+                  <span className="font-semibold text-slate-700">{includedRows.length}</span> of {rows.filter(selectable).length} employees included in this run (all
+                  sheets) · Total Payable = {PAY_BASIS} − Absent / LWP − days for lates; <span className="font-semibold text-emerald-700">Fixed</span> and{' '}
+                  <span className="font-semibold text-slate-700">No late cut</span> come from Salary Setup.
+                  {badRows.length > 0 && (
+                    <span className="text-rose-600 font-semibold"> {badRows.length} included {badRows.length === 1 ? "person's days don't" : "people's days don't"} add up to the month — fix the red cells.</span>
+                  )}
                 </p>
               )}
               {loadingSummary ? (
@@ -563,99 +943,179 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                           <label className="inline-flex items-center gap-1.5 cursor-pointer">
                             <input
                               type="checkbox"
-                              aria-label={filtering ? 'Include every employee shown' : 'Include every employee'}
-                              checked={shownSelectable.length > 0 && shownSelected === shownSelectable.length}
+                              aria-label={filtering ? 'Include every employee shown' : 'Include every employee on this sheet'}
+                              checked={attSelectable.length > 0 && attSelected === attSelectable.length}
                               ref={(el) => {
-                                if (el) el.indeterminate = shownSelected > 0 && shownSelected < shownSelectable.length;
+                                if (el) el.indeterminate = attSelected > 0 && attSelected < attSelectable.length;
                               }}
-                              disabled={shownSelectable.length === 0}
-                              onChange={(e) => setIncludedFor(shownRows, e.target.checked)}
+                              disabled={attSelectable.length === 0}
+                              onChange={(e) => setIncludedFor(attShown, e.target.checked)}
                             />
                             Include
                           </label>
                         </th>
                         <th className="px-3 py-2 text-left">Employee</th>
-                        <th className="px-3 py-2 text-right">Working Days</th>
-                        <th className="px-3 py-2 text-right">Present</th>
-                        <th className="px-3 py-2 text-right">Absent</th>
-                        <th className="px-3 py-2 text-right">Leave</th>
-                        <th className="px-3 py-2 text-right">LWP</th>
-                        <th className="px-3 py-2 text-right">Late</th>
-                        <th className="px-3 py-2 text-left">Note</th>
+                        {attSheet === 'head_office' ? (
+                          <>
+                            <th className="px-2 py-2 text-right">Working</th>
+                            <th className="px-2 py-2 text-right">Weekly Holiday</th>
+                            <th className="px-2 py-2 text-right">Govt. Holiday / SPL</th>
+                            <th className="px-2 py-2 text-right">CL</th>
+                            <th className="px-2 py-2 text-right">SL</th>
+                            {showOther && <th className="px-2 py-2 text-right">Other leave</th>}
+                            <th className="px-2 py-2 text-right">Absent</th>
+                          </>
+                        ) : (
+                          <>
+                            <th className="px-2 py-2 text-right">Working Day</th>
+                            <th className="px-2 py-2 text-right">CL</th>
+                            <th className="px-2 py-2 text-right">SL</th>
+                            {showOther && <th className="px-2 py-2 text-right">Other leave</th>}
+                            <th className="px-2 py-2 text-right">Govt. / Eid Holiday</th>
+                            <th className="px-2 py-2 text-right">LWP</th>
+                          </>
+                        )}
+                        <th className="px-2 py-2 text-right">Late</th>
+                        <th className="px-2 py-2 text-right">{attSheet === 'head_office' ? 'Total Deduction Days' : 'Late Deduction'}</th>
+                        <th className="px-2 py-2 text-right">{attSheet === 'head_office' ? 'Total Payable Days' : 'Payable Working Days'}</th>
+                        <th className="px-3 py-2 text-left">Remarks</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {shownRows.length === 0 && (
+                      {attShown.length === 0 && (
                         <tr>
-                          <td colSpan={9} className="px-3 py-8 text-center text-slate-400">
-                            No employee matches the search.
+                          <td colSpan={attCols} className="px-3 py-8 text-center text-slate-400">
+                            {rows.some((r) => sheetOf(r) === attSheet) ? 'No employee matches the search.' : 'Nobody is on this sheet.'}
                           </td>
                         </tr>
                       )}
-                      {shownRows.map((r) => (
-                        <tr key={r.employee_id} className={!r.included ? 'bg-slate-50/60' : ''}>
-                          <td className="px-3 py-2">
-                            <input
-                              type="checkbox"
-                              checked={r.included}
-                              disabled={!r.has_salary_structure || r.already_generated}
-                              onChange={(e) => updateRow(r.employee_id, { included: e.target.checked })}
-                            />
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            <p className="font-medium text-slate-800">{r.employee_name}</p>
-                            <p className="text-[10px] text-slate-400">{[r.employee_code || '—', r.designation, r.department || '—'].filter(Boolean).join(' · ')}</p>
-                          </td>
-                          <td className="px-3 py-2 text-right">{numInput(r, 'total_working_days')}</td>
-                          <td className="px-3 py-2 text-right">{numInput(r, 'present_days')}</td>
-                          <td className="px-3 py-2 text-right">{numInput(r, 'absent_days')}</td>
-                          <td className="px-3 py-2 text-right">{numInput(r, 'leave_days')}</td>
-                          <td className="px-3 py-2 text-right">{numInput(r, 'lwp_days')}</td>
-                          <td className="px-3 py-2 text-right whitespace-nowrap">
-                            <button
-                              onClick={() => setViewingLateFor(r)}
-                              disabled={!r.late_count && !r.extreme_late_count}
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold ${
-                                r.late_count > 0
-                                  ? 'text-amber-700 bg-amber-50 hover:bg-amber-100'
-                                  : 'text-slate-300 cursor-default'
-                              }`}
-                              title={r.late_count ? 'View / waive late days' : 'No late days this month'}
-                            >
-                              <Clock className="w-3 h-3" /> {r.late_count || 0}
-                            </button>
-                            {r.extreme_late_count > 0 && (
-                              <button
-                                onClick={() => setViewingLateFor(r)}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 ml-1 rounded-md text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100"
-                                title="View / waive Extreme Delay days"
-                              >
-                                <Clock className="w-3 h-3" /> {r.extreme_late_count}
-                              </button>
+                      {attRows.map((r, i) => {
+                        const dk = groupKey(r);
+                        const head = attGrouping.grouped && (i === 0 || groupKey(attRows[i - 1]) !== dk);
+                        const fk = `${attSheet}:${dk}`;
+                        const folded = attGrouping.grouped && attGrouping.folded.has(fk);
+                        const members = head ? attRows.filter((x) => groupKey(x) === dk) : [];
+                        const mSel = members.filter(selectable);
+                        const mOn = mSel.filter((x) => x.included).length;
+                        const bad = r.included && !daysAddUp(r);
+                        const cell = (key: keyof WizardRow) => <td className="px-2 py-1.5 text-right">{dayInput(r, key)}</td>;
+                        return (
+                          <React.Fragment key={r.employee_id}>
+                            {head && (
+                              <DeptHeaderRow
+                                colSpan={attCols}
+                                department={dk}
+                                stats={statsText(`${members.length} employee${members.length === 1 ? '' : 's'}`, [
+                                  ['Included', mOn],
+                                  ['Payable days', members.filter((x) => x.included).reduce((a, x) => a + payableDays(x), 0)],
+                                  ['Absent', members.filter((x) => x.absent_days + x.lwp_days > 0).length],
+                                  ['Late', members.filter((x) => x.late_count + x.extreme_late_count > 0).length],
+                                  ['No salary setup', members.filter((x) => !x.has_salary_structure).length]
+                                ])}
+                                folded={folded}
+                                onToggle={() => attGrouping.toggle(fk)}
+                                lead={
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`Include everyone in ${dk || NO_DEPARTMENT}`}
+                                    checked={mSel.length > 0 && mOn === mSel.length}
+                                    ref={(el) => {
+                                      if (el) el.indeterminate = mOn > 0 && mOn < mSel.length;
+                                    }}
+                                    disabled={mSel.length === 0}
+                                    onChange={(e) => setIncludedFor(members, e.target.checked)}
+                                  />
+                                }
+                              />
                             )}
-                            {latesCombined(latePolicy) && r.extreme_late_count > 0 && (
-                              <p className="text-[9px] text-slate-500 mt-0.5">{r.late_count + r.extreme_late_count} lates together</p>
+                            {!folded && (
+                              <tr className={!r.included ? 'bg-slate-50/60' : ''}>
+                                <td className="px-3 py-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={r.included}
+                                    disabled={!r.has_salary_structure || r.already_generated}
+                                    onChange={(e) => updateRow(r.employee_id, { included: e.target.checked })}
+                                    aria-label={`Include ${r.employee_name}`}
+                                  />
+                                </td>
+                                <td className="px-3 py-2 whitespace-nowrap">
+                                  <p className="font-medium text-slate-800">
+                                    {r.employee_name}
+                                    {r.fixed_salary && <span className="ml-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">Fixed</span>}
+                                    {r.no_late_cut && <span className="ml-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">No late cut</span>}
+                                  </p>
+                                  <p className="text-[10px] text-slate-400">{[r.employee_code || '—', r.designation, attSheet === 'head_office' ? r.department : r.site || r.department].filter(Boolean).join(' · ')}</p>
+                                  {r.already_generated ? (
+                                    <p className="text-[10px] font-semibold text-amber-600">Already generated</p>
+                                  ) : !r.has_salary_structure ? (
+                                    <p className="text-[10px] font-semibold text-rose-600">No Salary Structure</p>
+                                  ) : !r.has_attendance_data && !r.fixed_salary ? (
+                                    <p className="text-[10px] text-slate-400">No attendance source — defaulted full present</p>
+                                  ) : null}
+                                </td>
+                                {attSheet === 'head_office' ? (
+                                  <>
+                                    {cell('present_days')}
+                                    {cell('weekly_holidays')}
+                                    {cell('govt_holidays')}
+                                    {cell('cl_days')}
+                                    {cell('sl_days')}
+                                    {showOther && cell('other_leave_days')}
+                                    {cell('absent_days')}
+                                  </>
+                                ) : (
+                                  <>
+                                    <td className="px-2 py-1.5 text-right text-slate-400">{PAY_BASIS}</td>
+                                    {cell('cl_days')}
+                                    {cell('sl_days')}
+                                    {showOther && cell('other_leave_days')}
+                                    {cell('govt_holidays')}
+                                    {cell('lwp_days')}
+                                  </>
+                                )}
+                                <td className="px-2 py-2 text-right whitespace-nowrap">
+                                  <button
+                                    onClick={() => setViewingLateFor(r)}
+                                    disabled={!r.late_count && !r.extreme_late_count}
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold ${
+                                      r.late_count > 0 ? 'text-amber-700 bg-amber-50 hover:bg-amber-100' : 'text-slate-300 cursor-default'
+                                    }`}
+                                    title={r.late_count ? 'View / waive late days' : 'No late days this month'}
+                                  >
+                                    <Clock className="w-3 h-3" /> {r.late_count || 0}
+                                  </button>
+                                  {r.extreme_late_count > 0 && (
+                                    <button
+                                      onClick={() => setViewingLateFor(r)}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 ml-1 rounded-md text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100"
+                                      title="View / waive Extreme Delay days"
+                                    >
+                                      <Clock className="w-3 h-3" /> {r.extreme_late_count}
+                                    </button>
+                                  )}
+                                </td>
+                                <td className="px-2 py-2 text-right font-semibold text-rose-600">{lateDaysOf(r) || ''}</td>
+                                <td
+                                  className={`px-2 py-2 text-right font-bold ${bad ? 'bg-rose-50 text-rose-700' : 'text-slate-800'}`}
+                                  title={bad ? `Working + holidays + leave + absent = ${daysSum(r)}, the month has ${daysInMonth} days` : undefined}
+                                >
+                                  {payableDays(r)}
+                                </td>
+                                <td className="px-3 py-1.5">
+                                  <input
+                                    value={r.remarks}
+                                    onChange={(e) => updateRow(r.employee_id, { remarks: e.target.value.slice(0, 300) })}
+                                    placeholder="—"
+                                    aria-label={`Remarks for ${r.employee_name}`}
+                                    className="w-40 px-1.5 py-1 text-xs border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-400"
+                                  />
+                                </td>
+                              </tr>
                             )}
-                            {(r.late_deduction_days > 0 || r.extreme_late_deduction_days > 0) && (
-                              <p className="text-[9px] text-rose-500 mt-0.5">
-                                −{r.late_deduction_days + r.extreme_late_deduction_days} day
-                                {r.late_deduction_days + r.extreme_late_deduction_days === 1 ? '' : 's'} pay
-                              </p>
-                            )}
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            {r.already_generated ? (
-                              <span className="text-[10px] font-semibold text-amber-600">Already generated</span>
-                            ) : !r.has_salary_structure ? (
-                              <span className="text-[10px] font-semibold text-rose-600">No Salary Structure</span>
-                            ) : !r.has_attendance_data ? (
-                              <span className="text-[10px] text-slate-400">No attendance source — defaulted full present</span>
-                            ) : (
-                              <span className="text-[10px] text-emerald-600">Synced</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                          </React.Fragment>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -663,11 +1123,11 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
             </div>
           )}
 
-          {step === 3 && (
+          {!draftSent && !returned && step === 3 && (
             <div>
               <p className="text-xs text-slate-500 mb-3">
                 Add any manual Bonus/Incentive, Overtime, or Fine for this run — only for the {includedRows.length} employee
-                {includedRows.length === 1 ? '' : 's'} included from Step 2.
+                {includedRows.length === 1 ? '' : 's'} included from Step 2{split && draft?.submitted_by_name ? ` (submitted by ${draft.submitted_by_name})` : ''}.
               </p>
               {otPendingTotal > 0 && (
                 <div className="mb-3 text-xs px-3 py-2 rounded-xl bg-amber-50 text-amber-800">
@@ -688,6 +1148,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                   <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase tracking-wider">
                     <tr>
                       <th className="px-3 py-2 text-left">Employee</th>
+                      {split && <th className="px-3 py-2 text-right">Days P / A / L (HR)</th>}
                       <th className="px-3 py-2 text-right">OT Hours</th>
                       <th className="px-3 py-2 text-right">OT Amount (per hour)</th>
                       <th className="px-3 py-2 text-right">Total OT Amount</th>
@@ -703,6 +1164,12 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                           <p className="font-medium text-slate-800">{r.employee_name}</p>
                           <p className="text-[10px] text-slate-400">{[r.employee_code || '—', r.department || '—'].join(' · ')}</p>
                         </td>
+                        {split && (
+                          <td className="px-3 py-2 text-right whitespace-nowrap text-slate-600" title="Submitted by HR — only HR changes the days">
+                            {r.present_days} / {r.absent_days} / {r.leave_days}
+                            {r.lwp_days > 0 ? ` · LWP ${r.lwp_days}` : ''}
+                          </td>
+                        )}
                         <td className="px-3 py-2 text-right">
                           {numInput(r, 'overtime_hours')}
                           {r.ot_from_approval && <p className="text-[9px] text-emerald-700 mt-0.5">From OT Approval{r.ot_off_minutes ? ` · ${Math.round((r.ot_off_minutes / 60) * 100) / 100} h Off day` : ''}</p>}
@@ -761,7 +1228,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
             </div>
           )}
 
-          {step === 4 && (
+          {!draftSent && !returned && step === 4 && (
             <div>
               <div className="flex items-center justify-between mb-3">
                 <p className="text-xs text-slate-500">Final calculation before submitting — nothing is saved yet.</p>
@@ -886,7 +1353,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
             </div>
           )}
 
-          {step === 5 && (
+          {!draftSent && !returned && step === 5 && (
             <div className="max-w-lg mx-auto py-6 space-y-4">
               {!submitResults ? (
                 <>
@@ -943,23 +1410,53 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
         </div>
 
         {/* Footer nav */}
-        {!(step === 5 && submitResults) && (
-          <div className="flex items-center justify-between px-5 py-4 border-t border-slate-200 shrink-0">
-            <button
-              onClick={() => setStep((s) => Math.max(1, s - 1))}
-              disabled={step === 1}
-              className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 disabled:opacity-30"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" /> Back
-            </button>
-            {step < 5 ? (
+        {!(step === 5 && submitResults) && !draftSent && !returned && (
+          <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-slate-200 shrink-0">
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setStep((s) => Math.max(1, s - 1))}
+                disabled={step === 1 || (calcOnly && step === 3)}
+                className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 disabled:opacity-30"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Back
+              </button>
+              {calcOnly && (step === 3 || step === 4) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftError('');
+                    setShowReturn(true);
+                  }}
+                  className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100"
+                >
+                  <Undo2 className="w-3.5 h-3.5" /> Return to HR
+                </button>
+              )}
+            </div>
+            {draftError && <span className="text-[11px] text-rose-600 flex-1 text-right">{draftError}</span>}
+            {prepOnly && step === 2 ? (
+              <button
+                onClick={sendToAccounts}
+                disabled={sendingDraft || loadingSummary || includedRows.length === 0 || badRows.length > 0 || draft?.status === 'done'}
+                className="flex items-center gap-1.5 px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg disabled:opacity-50"
+              >
+                {sendingDraft ? <Spinner size={14} /> : <CheckCircle2 className="w-3.5 h-3.5" />} Submit to Accounts
+              </button>
+            ) : calcOnly && step === 1 ? (
+              <button
+                onClick={openSubmitted}
+                className="flex items-center gap-1 px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg disabled:opacity-50"
+              >
+                Open <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            ) : step < 5 ? (
               <button
                 onClick={() => {
                   if (step === 1) goToStep2();
                   else if (step === 3) goToStep4();
                   else setStep((s) => s + 1);
                 }}
-                disabled={(step === 2 && (loadingSummary || includedRows.length === 0)) || (step === 3 && otReasonMissing.length > 0) || (step === 4 && calculating)}
+                disabled={(step === 2 && (loadingSummary || includedRows.length === 0 || badRows.length > 0)) || (step === 3 && otReasonMissing.length > 0) || (step === 4 && calculating)}
                 title={step === 3 && otReasonMissing.length > 0 ? 'Give the reason for each changed overtime' : undefined}
                 className="flex items-center gap-1 px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg disabled:opacity-50"
               >
@@ -970,6 +1467,41 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
         )}
       </div>
     </div>
+    {showReturn && (
+      <div className="fixed inset-0 z-[80] liquid-glass-backdrop flex items-center justify-center p-4" onClick={() => !sendingDraft && setShowReturn(false)}>
+        <div className="liquid-glass liquid-glass-in rounded-[32px] w-full max-w-md p-5" role="dialog" aria-label="Return to HR" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Return {monthLabel(monthYear)} to HR</h3>
+              <p className="text-xs text-slate-600 mt-1">HR gets this note, fixes the days and submits again. Nothing is calculated or saved for the month now.</p>
+            </div>
+            <button type="button" aria-label="Close" onClick={() => setShowReturn(false)} className="liquid-glass-chip w-8 h-8 rounded-full flex items-center justify-center text-slate-600 shrink-0">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <label className="block mt-4 text-xs font-semibold text-slate-700">
+            What should HR check?
+            <textarea
+              value={returnNote}
+              onChange={(e) => setReturnNote(e.target.value)}
+              rows={3}
+              maxLength={1000}
+              placeholder="e.g. Durjoy Barai's leave on 12 Dec looks wrong"
+              className="liquid-glass-inset mt-1.5 w-full rounded-2xl px-3 py-2 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-blue-400"
+            />
+          </label>
+          {draftError && <p className="text-xs text-rose-600 mt-2">{draftError}</p>}
+          <button
+            type="button"
+            onClick={returnToHr}
+            disabled={sendingDraft || returnNote.trim().length < 3}
+            className="liquid-glass-button rounded-full w-full mt-4 py-2.5 bg-rose-600 text-white text-sm font-semibold disabled:opacity-40"
+          >
+            {sendingDraft ? 'Returning…' : 'Return to HR'}
+          </button>
+        </div>
+      </div>
+    )}
     {viewingLateFor && (
       <LateDaysModal
         authHeaders={authHeaders}

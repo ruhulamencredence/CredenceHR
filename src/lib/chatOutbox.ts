@@ -100,6 +100,7 @@ async function viaRest(it: OutboxItem): Promise<ChatMessage> {
       });
     } else {
       const qs = new URLSearchParams({ messageType: it.messageType || 'file', filename: it.filename || 'file', mimetype: it.mimetype || 'application/octet-stream', clientId: it.clientId });
+      if (it.content) qs.set('caption', it.content);
       if (it.replyToId) qs.set('replyToId', String(it.replyToId));
       res = await fetch(apiUrl(`/api/chat/rooms/${it.roomId}/messages?${qs}`), {
         method: 'POST',
@@ -167,9 +168,10 @@ export function sendText(roomId: number, content: string, replyTo?: ChatMessage 
   void transmit(it);
 }
 
-export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio'; filename: string; mimetype: string }) {
+export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio'; filename: string; mimetype: string; caption?: string; replyToId?: number | null }) {
+  const { caption, ...rest } = f;
   const it: OutboxItem = {
-    clientId: newId(), localId: -(++counter), roomId, kind: 'file', ...f,
+    clientId: newId(), localId: -(++counter), roomId, kind: 'file', ...rest, content: caption?.trim() || undefined,
     state: 'sending', retryable: true, createdAt: new Date().toISOString()
   };
   items = [...items, it];

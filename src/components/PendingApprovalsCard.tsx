@@ -18,6 +18,7 @@ import { ClaimChangesNotice, ClaimReviewFields, ReclaimTick, ReturnButton } from
 
 import { SearchSelect } from './Combobox';
 import { personLabel } from '../lib/personLabel';
+import { UserAvatar } from './UserAvatar';
 import { DriverOption, driverOptionLabel, sortDrivers, driverBusy } from '../lib/driverPicker';
 import { rideTimeOf, vehicleChoices, type SlotVehicle } from '../lib/vehicleSlots';
 // One row from GET /api/my-approvals — a trimmed-down ApprovalRequest, just
@@ -30,6 +31,8 @@ interface MyApprovalItem extends ClaimReviewFields {
   source_amount: number | null;
   requested_by: number;
   requested_by_name: string | null;
+  // Employee ID · Designation · Department of who asked (GET /api/my-approvals).
+  requested_by_info?: { employee_code: string | null; designation: string | null; department: string | null } | null;
   current_step: number;
   total_steps: number;
   created_at: string;
@@ -447,6 +450,13 @@ useLiveRefresh(() => load());
                         ? 'Conveyance — Disburse'
                         : sourceTitle(cat)}
                 </span>
+                {/* Who is waiting, so the right one is found without opening it. */}
+                <span className="text-[11.5px] text-slate-600 leading-snug line-clamp-2">
+                  {(() => {
+                    const names = Array.from(new Set(list.map((i) => i.requested_by_name || `User #${i.requested_by}`)));
+                    return names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3} more` : names.join(', ');
+                  })()}
+                </span>
               </button>
             );
           })}
@@ -484,6 +494,23 @@ useLiveRefresh(() => load());
                   onClick={isAssetRequisition ? () => setViewingAssetRequisition(item) : undefined}
                 >
                   <div>
+                    {/* Who asked — big, first: name, then Employee ID · Designation · Department. */}
+                    <div className="flex items-center gap-3 mb-2">
+                      <UserAvatar userId={item.requested_by} name={item.requested_by_name || '?'} token={token} className="w-10 h-10 text-sm shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[15px] font-bold text-slate-900 leading-tight truncate">{item.requested_by_name || `User #${item.requested_by}`}</div>
+                        {(() => {
+                          const inf = item.requested_by_info;
+                          const line = [inf?.employee_code, inf?.designation, inf?.department].filter(Boolean).join(' · ');
+                          return line ? <div className="text-xs text-slate-600 truncate mt-0.5">{line}</div> : null;
+                        })()}
+                      </div>
+                      {item.total_steps ? (
+                        <span className="shrink-0 text-[10.5px] font-semibold text-slate-600 bg-slate-100 rounded-full px-2 py-0.5">
+                          Layer {item.current_step}/{item.total_steps}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="text-xs text-slate-500 mt-0.5">
                       {item.source_label}
                       {!editable && item.source_amount != null && (
@@ -492,11 +519,7 @@ useLiveRefresh(() => load());
                     </div>
                     {/* The request itself, right here (RequestDetails.tsx). */}
                     <RequestDetailsInline token={token} type={item.source_type} id={item.source_id} noTable={item.source_type === 'bill_claim'} />
-                    <div className="text-[11px] text-slate-400 mt-1">
-                      From {item.requested_by_name || `User #${item.requested_by}`}
-                      {item.total_steps ? <> &middot; Layer {item.current_step} of {item.total_steps}</> : null}
-                      {isAssetRequisition && <span className="text-blue-500 font-medium"> &middot; Tap to view details</span>}
-                    </div>
+                    {isAssetRequisition && <div className="text-[11px] text-blue-500 font-medium mt-1">Tap to view details</div>}
 
                     {item.source_type === 'bill_claim' && <ClaimBillLines items={item.claim_items} compact token={token} fileSrc={(f) => `/api/approval-details/file?type=bill_claim&id=${item.source_id}&file=${f}`} />}
                     {item.source_type === 'bill_claim' && item.claim_refs && item.claim_refs.length > 0 && (

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { User, chatAllowed } from './types';
 import { CallLayer } from './components/CallLayer';
 import { GroupCallLayer } from './components/GroupCallLayer';
@@ -22,6 +22,7 @@ const ChatPanel = lazy(() => import('./components/ChatPanel').then(m => ({ defau
 // its own login screen; ChatPanel itself opens its own Socket.IO connection
 // (see chatSocket.ts), so this tab works fully independently once mounted.
 export default function ChatStandalone() {
+  const [roomFromUrl, setRoomFromUrl] = useState<number | null>(() => Number(new URLSearchParams(window.location.search).get('room')) || null);
   const token = localStorage.getItem('mpr_token');
   const savedUser = localStorage.getItem('mpr_user');
   let user: User | null = null;
@@ -80,6 +81,14 @@ export default function ChatStandalone() {
         <ChatPanel
           user={user}
           token={token}
+          // ?room=<id>: moved here from the Chat popup's "Open in a new tab"
+          // (ChatPanel.tsx) — opens that conversation (only if it is one of
+          // this user's rooms), then drops it from the address.
+          initialRoomId={roomFromUrl}
+          onInitialRoomHandled={() => {
+            setRoomFromUrl(null);
+            window.history.replaceState(null, '', '/chat');
+          }}
           onBack={() => {
             // This tab only ever exists because the main app opened it via
             // window.open (see App.tsx's openChat) — closing itself is the

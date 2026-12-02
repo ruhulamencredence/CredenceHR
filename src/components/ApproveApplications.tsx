@@ -1097,7 +1097,12 @@ useLiveRefresh(() => load(true));
                         </div>
                       )}
                       <div className="min-w-0 max-w-full lg:flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
+                        {/* Who asked — big, first (it was a small grey "From …" line). */}
+                        <div className="text-[15px] font-bold text-slate-900 leading-tight">{item.requested_by_name || `User #${item.requested_by}`}</div>
+                        {[item.requested_by_code, item.requested_by_designation, item.requested_by_department].some(Boolean) && (
+                          <div className="text-xs text-slate-600 mt-0.5">{[item.requested_by_code, item.requested_by_designation, item.requested_by_department].filter(Boolean).join(' · ')}</div>
+                        )}
+                        <div className="flex items-center gap-2 flex-wrap mt-1.5">
                           <span className="text-sm font-semibold text-slate-800">
                             {item.vehicle_maintainer_bypass
                               ? 'Ride Request — Assign Vehicle'
@@ -1149,16 +1154,12 @@ useLiveRefresh(() => load(true));
                           </div>
                         )}
                         <p className="text-[11px] text-slate-400 mt-1">
-                          From {item.requested_by_name || `User #${item.requested_by}`}
                           {item.no_approver ? (
-                            <span className="text-amber-700 font-medium"> &middot; No approver set — you decide as Superadmin</span>
+                            <span className="text-amber-700 font-medium">No approver set — you decide as Superadmin</span>
                           ) : item.layer_stuck ? (
-                            <span className="text-amber-700 font-medium">
-                              {' '}
-                              &middot; Layer {item.current_step} of {item.total_steps} has nobody active — you decide as Superadmin
-                            </span>
+                            <span className="text-amber-700 font-medium">Layer {item.current_step} of {item.total_steps} has nobody active — you decide as Superadmin</span>
                           ) : item.total_steps ? (
-                            <> &middot; Layer {item.current_step} of {item.total_steps}</>
+                            <>Layer {item.current_step} of {item.total_steps}</>
                           ) : null}
                           {isAssetRequisition && <span className="text-blue-500 font-medium"> &middot; Tap to view details</span>}
                         </p>

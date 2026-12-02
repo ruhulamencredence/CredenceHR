@@ -43,6 +43,8 @@ interface Team {
   everyone_else: boolean;
   // Requests of this team skip the Head of Department step.
   skip_head: boolean;
+  // The Supervisor's own requests skip the Head too.
+  supervisor_skip_head: boolean;
   member_ids: number[];
   auto: AutoRule[];
 }
@@ -94,6 +96,7 @@ export const DepartmentTeamsEditor = forwardRef<
             supervisor_user_id: t.supervisor_user_id ? String(t.supervisor_user_id) : '',
             everyone_else: !!t.everyone_else,
             skip_head: !!t.skip_head,
+            supervisor_skip_head: !!t.supervisor_skip_head,
             member_ids: t.member_ids || [],
             auto: t.auto || []
           }));
@@ -114,7 +117,7 @@ export const DepartmentTeamsEditor = forwardRef<
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           head_user_id: headUserId,
-          teams: teams.map((t) => ({ id: t.id, name: t.name.trim(), supervisor_user_id: t.supervisor_user_id ? Number(t.supervisor_user_id) : null, everyone_else: t.everyone_else, skip_head: t.skip_head, member_ids: t.member_ids, auto: t.auto }))
+          teams: teams.map((t) => ({ id: t.id, name: t.name.trim(), supervisor_user_id: t.supervisor_user_id ? Number(t.supervisor_user_id) : null, everyone_else: t.everyone_else, skip_head: t.skip_head, supervisor_skip_head: t.supervisor_skip_head, member_ids: t.member_ids, auto: t.auto }))
         })
       });
       const data = await res.json().catch(() => null);
@@ -175,7 +178,7 @@ export const DepartmentTeamsEditor = forwardRef<
             onClick={() => {
               const key = `n${++seq}`;
               // On top, open, and the name box focused — no scrolling down to find it.
-              setTeams((ts) => [{ key, id: null, name: '', supervisor_user_id: '', everyone_else: false, skip_head: false, member_ids: [], auto: [] }, ...(ts || [])]);
+              setTeams((ts) => [{ key, id: null, name: '', supervisor_user_id: '', everyone_else: false, skip_head: false, supervisor_skip_head: false, member_ids: [], auto: [] }, ...(ts || [])]);
               setOpenKeys((o) => new Set([...o, key]));
               setFocusKey(key);
             }}
@@ -205,6 +208,7 @@ export const DepartmentTeamsEditor = forwardRef<
                     {t.auto.length > 0 && ` · new joiners at ${t.auto.length} ${t.auto.length === 1 ? 'project' : 'projects'}`}
                     {t.everyone_else && ' · everyone else'}
                     {t.skip_head && <span className="text-orange-700 font-semibold"> · skips Head</span>}
+                    {t.supervisor_skip_head && <span className="text-amber-700 font-semibold"> · Supervisor skips Head</span>}
                   </span>
                 </span>
               </button>
@@ -332,6 +336,18 @@ export const DepartmentTeamsEditor = forwardRef<
               />
               <span>
                 <b>Skip the Head of Department</b> — this team's requests go from its Supervisor straight to the Approval Template
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-amber-600"
+                aria-label={`The Supervisor of ${t.name || 'this team'} skips the Head of Department`}
+                checked={t.supervisor_skip_head}
+                onChange={(e) => set(t.key, { supervisor_skip_head: e.target.checked })}
+              />
+              <span>
+                <b>Its Supervisor skips the Head too</b> — {sup || 'the Supervisor'}'s own requests (leave, claims…) go straight to the Approval Template, not to the Head of Department
               </span>
             </label>
             </>)}

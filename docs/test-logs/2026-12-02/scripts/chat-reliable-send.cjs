@@ -112,6 +112,18 @@ const rowsOf = (room, text) => Number(sql(`SELECT COUNT(*) FROM chat_messages WH
   await p.waitForTimeout(12000);
   ok(await p.getByText('said while you were away').count() === 1, 'the socket is back: the message appears by itself, no reload');
 
+  // ---- 5 a file with a caption goes through the outbox too
+  console.log('--- 5 file with caption');
+  await p.reload(); await p.waitForTimeout(3000);
+  await p.getByText(bb.name).first().click(); await p.waitForTimeout(1500);
+  await p.locator('input[type=file]').first().setInputFiles({ name: 'site-note.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') });
+  const dlgF = p.getByRole('dialog', { name: 'Send files' }); await dlgF.waitFor({ timeout: 10000 });
+  await dlgF.getByPlaceholder('Add a caption…').fill('see page 2');
+  await dlgF.getByRole('button', { name: /Send 1 file/ }).click(); await p.waitForTimeout(3500);
+  ok(Number(sql(`SELECT COUNT(*) FROM chat_messages WHERE room_id=${direct} AND content='see page 2' AND attachment_filename='site-note.pdf' AND client_id IS NOT NULL`)) === 1, 'the file and its caption were stored once, with an id');
+  ok(await p.getByText('see page 2').count() === 1 && await p.getByText('site-note.pdf').count() === 1, 'one bubble with the file name and the caption');
+  ok(await p.getByLabel('Sending').count() === 0, 'no clock left');
+
   ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs.slice(0, 2)));
   console.log('index:', sql("SELECT GROUP_CONCAT(index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='chat_messages' AND index_name='uniq_chat_client'"));
   await b.close();

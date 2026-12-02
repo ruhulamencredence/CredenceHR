@@ -3339,7 +3339,7 @@ export const UserPanel: React.FC<UserPanelProps> = ({ token, user, claimsNavRequ
         <TodayOverviewCard token={token} />
 
         {/* My Team (MyTeam.tsx) — only for an account with people under it. */}
-        <MyTeamCard token={token} className="flex flex-col [&>*]:flex-1" />
+        <MyTeamCard token={token} canSeeCheckInOut={user.role === 'superadmin' || !!user.can_view_team_checkinout} className="flex flex-col [&>*]:flex-1" />
 
         {/* Book a Ride + My Asset quick access — web only; the app's own
             Dashboard has the mobile tiles above. */}
@@ -3624,7 +3624,7 @@ export const UserPanel: React.FC<UserPanelProps> = ({ token, user, claimsNavRequ
 
       {/* My Team — a Head / Supervisor's own people today (MyTeam.tsx);
           renders nothing for an account with nobody under it. */}
-      {mobileActiveSection === null && !isDesktop && <MyTeamCard token={token} className="md:hidden" />}
+      {mobileActiveSection === null && !isDesktop && <MyTeamCard token={token} canSeeCheckInOut={user.role === 'superadmin' || !!user.can_view_team_checkinout} className="md:hidden" />}
 
       {/* Global Calendar (Admin Panel -> Holidays) — read-only "pocket
           calendar" of every set Weekend/Holiday date, same widget every role

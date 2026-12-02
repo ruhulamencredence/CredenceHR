@@ -25,11 +25,12 @@ import { confirmDialog } from '../lib/confirmDialog';
 import { PayrollPaymentVouchers } from './PayrollPaymentVouchers';
 import { LoadingBlock } from './LoadingBlock';
 import { PayrollSalarySheet } from './PayrollSalarySheet';
+import { PayrollDaysSheet } from './PayrollDaysSheet';
 import { PayrollMonthCompare } from './PayrollMonthCompare';
 import { PayrollTopSheet } from './PayrollTopSheet';
 import { saveWorkbookCrossPlatform } from '../lib/saveFile';
 
-type Status = 'draft' | 'submitted' | 'hrd_review' | 'md_review' | 'corrections' | 'approved' | 'returned' | 'paid';
+type Status = 'draft' | 'submitted' | 'hrd_review' | 'md_review' | 'corrections' | 'approved' | 'returned' | 'paid' | 'accounts_check';
 interface ReviewFile {
   id: number;
   stage: 'hrd' | 'md';
@@ -107,6 +108,11 @@ interface ApprovalState {
   open_corrections: number;
   can: {
     submit: boolean;
+    // HR / Accounts split: HR sends a returned month (days fixed) to Accounts;
+    // Accounts checks the recalculated salaries and sends it on.
+    recalc?: boolean;
+    recalc_done?: boolean;
+    days_edit?: boolean;
     hrd_review: boolean;
     hrd_paper: boolean;
     md_back: boolean;
@@ -122,6 +128,8 @@ interface ApprovalState {
   md_files: number;
   hrd_files: number;
   is_submitter: boolean;
+  // false = this account works without amounts (HR): days only.
+  amounts?: boolean;
   // Why this account can't review / pay / audit (it ran, sent or paid it).
   conflict?: string | null;
 }
@@ -136,6 +144,9 @@ const thisMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
 const ACTION_LABEL: Record<string, string> = {
   submitted: 'Sent to HR Director',
+  to_recalc: 'Days fixed by HR — sent to Accounts to recalculate',
+  recalculated: 'Recalculated by Accounts — sent to HR Director',
+  days_changed: 'Days changed',
   hrd_reviewed: 'Reviewed by HR Director — sent to MD',
   hrd_paper: "HR Director's signed copy recorded — sent to MD",
   md_ok: "MD's copy back — no changes, sent to Accounts",
@@ -157,7 +168,7 @@ const STEPS = [
   { key: 'approved', label: 'Accounts' },
   { key: 'paid', label: 'Disburse' }
 ];
-const stepOf = (st: Status) => (st === 'returned' || st === 'draft' ? 0 : st === 'submitted' ? 1 : Math.max(0, STEPS.findIndex((x) => x.key === st)));
+const stepOf = (st: Status) => (st === 'returned' || st === 'draft' || st === 'accounts_check' ? 0 : st === 'submitted' ? 1 : Math.max(0, STEPS.findIndex((x) => x.key === st)));
 const KIND_LABEL: Record<Correction['kind'], string> = {
   waive_late: 'Waive late cut',
   waive_fine: 'Waive fine',
@@ -169,6 +180,7 @@ const KIND_LABEL: Record<Correction['kind'], string> = {
 const NEXT: Record<Status, string> = {
   draft: 'HR checks the sheet and sends it to the HR Director.',
   returned: 'Correct what was asked and send it again.',
+  accounts_check: 'With Accounts — checking the salaries after HR fixed the days, then on to the HR Director.',
   submitted: 'With the HR Director.',
   hrd_review: 'The HR Director checks it here — or HR prints it, gets it signed and attaches the signed copy.',
   md_review: "Print the sheet for the MD. When it comes back, attach the scan / photo and record whether he changed anything.",
@@ -355,13 +367,19 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
             )}
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-4">
-              {[
-                ['Employees', s!.runs],
-                ['Net total', tk(s!.total_net)],
-                ['To pay', tk(s!.payable_net)],
-                ['Fines', tk(data.people.reduce((a, p) => a + (p.fine || 0), 0))],
-                ['Disbursed', s!.paid]
-              ].map(([k, v]) => (
+              {(data.amounts === false
+                ? [
+                    ['Employees', s!.runs],
+                    ['On hold', s!.held]
+                  ]
+                : [
+                    ['Employees', s!.runs],
+                    ['Net total', tk(s!.total_net)],
+                    ['To pay', tk(s!.payable_net)],
+                    ['Fines', tk(data.people.reduce((a, p) => a + (p.fine || 0), 0))],
+                    ['Disbursed', s!.paid]
+                  ]
+              ).map(([k, v]) => (
                 <div key={k as string} className="rounded-xl border border-slate-200 px-3 py-2">
                   <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{k}</div>
                   <div className="text-sm font-bold text-slate-800">{v}</div>
@@ -379,6 +397,32 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
               {data.can.submit && (
                 <button type="button" onClick={() => setDialog('submit')} className={`${btn} bg-blue-600 text-white hover:bg-blue-700`}>
                   <Send className="w-3.5 h-3.5" /> Send to HR Director
+                </button>
+              )}
+              {data.can.recalc && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (await confirmDialog(`Send the ${month} salary to Accounts to recalculate? Accounts checks the salaries with your fixed days and sends it to the HR Director.`))
+                      void act('recalc', {}, 'Sent to Accounts to recalculate. Accounts has been told.');
+                  }}
+                  className={`${btn} bg-blue-600 text-white hover:bg-blue-700`}
+                >
+                  <Send className="w-3.5 h-3.5" /> Send to Accounts to recalculate
+                </button>
+              )}
+              {data.can.recalc_done && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (await confirmDialog(`The ${month} salaries are recalculated with HR's days (${tk(s!.total_net)}). Send it to the HR Director?`))
+                      void act('recalc-done', {}, 'Sent to the HR Director.');
+                  }}
+                  className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5" /> Recalculated — send to HR Director
                 </button>
               )}
               {data.can.hrd_review && (
@@ -452,7 +496,11 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
           )}
 
           {/* Every employee's salary on screen, to check before reviewing / paying. */}
-          {canSheet && s!.runs > 0 && <PayrollSalarySheet key={`${month}-${data.corrections.filter((c) => c.status === 'applied').length}`} token={token} month={month} />}
+          {/* HR without amounts: the month's days only, with Edit while it is HR's. */}
+          {data.amounts === false && s!.runs > 0 && (
+            <PayrollDaysSheet token={token} month={month} canEdit={!!data.can.days_edit} returnNote={data.status === 'returned' ? data.batch?.audit_note || null : null} onSaved={load} />
+          )}
+          {canSheet && data.amounts !== false && s!.runs > 0 && <PayrollSalarySheet key={`${month}-${data.corrections.filter((c) => c.status === 'applied').length}`} token={token} month={month} />}
 
           {/* This month against last month: who is new, who left, and why each salary changed. */}
           {canCompare && s!.runs > 0 && <PayrollMonthCompare token={token} month={month} />}
@@ -866,7 +914,9 @@ const CorrectionDialog: React.FC<{ people: Person[]; busy: boolean; onClose: () 
 
 const PrintDialog: React.FC<{ token: string; month: string; data: ApprovalState; onClose: () => void; onDone: (version: number) => void }> = ({ token, month, data, onClose, onDone }) => {
   const suggested: PrintFor = data.status === 'hrd_review' || data.status === 'draft' || data.status === 'returned' ? 'hrd' : data.status === 'md_review' ? 'md' : 'final';
-  const [forWho, setFor] = useState<PrintFor>(suggested);
+  // HR without amounts prints only the MD's copy (the amounts are on the paper).
+  const mdOnly = data.amounts === false;
+  const [forWho, setFor] = useState<PrintFor>(mdOnly ? 'md' : suggested);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   return (
@@ -897,7 +947,7 @@ const PrintDialog: React.FC<{ token: string; month: string; data: ApprovalState;
       }
     >
       <div className="liquid-glass-inset rounded-2xl p-3 mt-4 space-y-2">
-        {(Object.keys(PRINT_FOR_LABEL) as PrintFor[]).map((k) => (
+        {(Object.keys(PRINT_FOR_LABEL) as PrintFor[]).filter((k) => !mdOnly || k === 'md').map((k) => (
           <label key={k} className="flex items-center gap-2 text-sm text-slate-700">
             <input type="radio" name="print-for" checked={forWho === k} onChange={() => setFor(k)} /> {PRINT_FOR_LABEL[k]}
           </label>

@@ -98,7 +98,7 @@ export const ADMIN_MODULES: { key: AdminModuleKey; label: string }[] = [
 // combination of these per (Admin/User account, module) via Admin Panel ->
 // Users -> Module Access. Independent checkboxes, not hierarchical: having
 // 'delete_trash' does NOT imply 'edit_add' is also granted.
-export type PermissionLayerKey = 'read' | 'edit_add' | 'entry_upload' | 'delete_trash' | 'permanent_delete' | 'submission_status' | 'dispatch_material' | 'dispatch_all' | 'po_import' | 'stay_report' | 'salary_month' | 'salary_hold' | 'block_account' | 'merge_accounts' | 'merge_projects' | 'limit_history' | 'link_pins' | 'audit_approve' | 'accounts_pay' | 'access_log' | 'payroll_view' | 'live' | 'on_behalf' | 'rules_readers' | 'onboarding_create' | 'onboarding_review' | 'onboarding_approve' | 'exit_dues' | 'exit_pdf' | 'reminders_receive' | 'salary_bulk_upload' | 'target_export' | 'target_cancel' | 'exit_clearance_setup' | 'late_list' | 'mail_open' | 'mail_password' | 'mail_settings' | 'mail_groups' | 'mail_signature' | 'roster_manage' | 'break_manage' | 'feedback_resolve' | 'punch_rules' | 'password_requests' | 'sign_request' | 'esign_settings' | 'employee_delete' | 'requisitions' | 'email_candidates' | 'edit_candidates' | 'import_employees' | 'import_leave' | 'import_movement_claims' | 'import_bill_claims' | 'import_attendance' | 'import_office_attendance' | 'manage_drivers' | 'manage_vehicles' | 'dept_summary' | 'approval_sheet' | 'month_compare' | 'top_sheet' | 'custom_report' | 'notice_read_report' | 'notice_create' | 'notice_edit' | 'notice_publish' | 'notice_delete' | 'notice_email' | 'hrd_review' | 'notice_animations' | 'md_people' | 'md_attendance' | 'md_money' | 'md_approvals' | 'md_projects' | 'md_recruitment' | 'md_fleet' | 'md_calendar' | 'salary_amounts' | 'ot_rules' | 'ot_approve' | 'guard_posts' | 'quick_reports' | 'quick_ot' | 'tracking_schedule' | 'emp_headcount' | 'emp_export' | 'hr_headcount' | 'hr_emp_export' | 'sim_inventory' | 'attendance_edit' | 'close_short' | 'mpr_followup' | 'pickups' | 'trip_report' | 'p360_access';
+export type PermissionLayerKey = 'read' | 'edit_add' | 'entry_upload' | 'delete_trash' | 'permanent_delete' | 'submission_status' | 'dispatch_material' | 'dispatch_all' | 'po_import' | 'stay_report' | 'salary_month' | 'salary_hold' | 'block_account' | 'merge_accounts' | 'merge_projects' | 'limit_history' | 'link_pins' | 'audit_approve' | 'accounts_pay' | 'access_log' | 'payroll_view' | 'live' | 'on_behalf' | 'rules_readers' | 'onboarding_create' | 'onboarding_review' | 'onboarding_approve' | 'exit_dues' | 'exit_pdf' | 'reminders_receive' | 'salary_bulk_upload' | 'target_export' | 'target_cancel' | 'exit_clearance_setup' | 'late_list' | 'mail_open' | 'mail_password' | 'mail_settings' | 'mail_groups' | 'mail_signature' | 'roster_manage' | 'break_manage' | 'feedback_resolve' | 'punch_rules' | 'password_requests' | 'sign_request' | 'esign_settings' | 'employee_delete' | 'requisitions' | 'email_candidates' | 'edit_candidates' | 'import_employees' | 'import_leave' | 'import_movement_claims' | 'import_bill_claims' | 'import_attendance' | 'import_office_attendance' | 'manage_drivers' | 'manage_vehicles' | 'dept_summary' | 'approval_sheet' | 'month_compare' | 'top_sheet' | 'custom_report' | 'notice_read_report' | 'notice_create' | 'notice_edit' | 'notice_publish' | 'notice_delete' | 'notice_email' | 'hrd_review' | 'notice_animations' | 'md_people' | 'md_attendance' | 'md_money' | 'md_approvals' | 'md_projects' | 'md_recruitment' | 'md_fleet' | 'md_calendar' | 'salary_amounts' | 'ot_rules' | 'ot_approve' | 'guard_posts' | 'quick_reports' | 'quick_ot' | 'tracking_schedule' | 'emp_headcount' | 'emp_export' | 'hr_headcount' | 'hr_emp_export' | 'sim_inventory' | 'attendance_edit' | 'close_short' | 'mpr_followup' | 'pickups' | 'trip_report' | 'p360_access' | 'salary_adjust' | 'loans_manage' | 'bonus_manage' | 'payroll_calculate' | 'salary_setup';
 
 export const PERMISSION_LAYERS: { key: PermissionLayerKey; label: string }[] = [
   { key: 'read', label: 'Read Only' },
@@ -173,6 +173,14 @@ export const MODULE_LAYER_OPTIONS: Partial<Record<AdminModuleKey, { key: Permiss
     { key: 'hrd_review', label: 'HR Director review' },
     { key: 'audit_approve', label: 'Audit (after payment)' },
     { key: 'accounts_pay', label: 'Accounts Pay' },
+    // HR / Accounts split: given to Accounts; HR's "Payroll" only sees these.
+    { key: 'salary_adjust', label: 'Salary Adjustment — add / change' },
+    { key: 'loans_manage', label: 'Loans & Advances — add / change' },
+    { key: 'bonus_manage', label: 'Bonus — add / change' },
+    // Run Payroll steps 3–5 on the month HR submitted (steps 1–2 stay with "Payroll").
+    { key: 'payroll_calculate', label: 'Run Payroll — Adjustments, Calculate & Submit' },
+    // Payroll -> Salary Setup (structures, components, pay grades) — Accounts'.
+    { key: 'salary_setup', label: 'Salary Setup — add / change' },
     // Payroll -> Activity Log: who opened Payroll and what they did.
     { key: 'access_log', label: 'Activity Log' },
     // Salary Setup -> Bulk Upload (and HR Data Import -> Salary Structure).
@@ -360,7 +368,7 @@ export const MODULE_LAYER_OPTIONS: Partial<Record<AdminModuleKey, { key: Permiss
 };
 // Layers an account has only when explicitly ticked — never part of the
 // "module granted, no layers saved yet" default (requireModuleLayer).
-export const EXPLICIT_ONLY_LAYERS: PermissionLayerKey[] = ['notice_create', 'notice_edit', 'notice_publish', 'notice_delete', 'permanent_delete', 'submission_status', 'dispatch_material', 'dispatch_all', 'po_import', 'salary_month', 'salary_hold', 'block_account', 'merge_accounts', 'merge_projects', 'link_pins', 'audit_approve', 'accounts_pay', 'access_log', 'live', 'on_behalf', 'onboarding_create', 'onboarding_review', 'onboarding_approve', 'exit_dues', 'exit_pdf', 'reminders_receive', 'salary_bulk_upload', 'target_export', 'target_cancel', 'exit_clearance_setup', 'late_list', 'mail_open', 'mail_password', 'mail_settings', 'mail_groups', 'mail_signature', 'roster_manage', 'break_manage', 'feedback_resolve', 'punch_rules', 'password_requests', 'sign_request', 'esign_settings', 'employee_delete', 'requisitions', 'email_candidates', 'edit_candidates', 'import_employees', 'import_leave', 'import_movement_claims', 'import_bill_claims', 'import_attendance', 'import_office_attendance', 'manage_drivers', 'manage_vehicles', 'notice_read_report', 'notice_email', 'hrd_review', 'notice_animations', 'md_money', 'salary_amounts', 'ot_rules', 'ot_approve', 'guard_posts', 'tracking_schedule', 'emp_export', 'hr_emp_export', 'attendance_edit', 'close_short', 'mpr_followup', 'pickups', 'trip_report', 'p360_access'];
+export const EXPLICIT_ONLY_LAYERS: PermissionLayerKey[] = ['notice_create', 'notice_edit', 'notice_publish', 'notice_delete', 'permanent_delete', 'submission_status', 'dispatch_material', 'dispatch_all', 'po_import', 'salary_month', 'salary_hold', 'block_account', 'merge_accounts', 'merge_projects', 'link_pins', 'audit_approve', 'accounts_pay', 'access_log', 'live', 'on_behalf', 'onboarding_create', 'onboarding_review', 'onboarding_approve', 'exit_dues', 'exit_pdf', 'reminders_receive', 'salary_bulk_upload', 'target_export', 'target_cancel', 'exit_clearance_setup', 'late_list', 'mail_open', 'mail_password', 'mail_settings', 'mail_groups', 'mail_signature', 'roster_manage', 'break_manage', 'feedback_resolve', 'punch_rules', 'password_requests', 'sign_request', 'esign_settings', 'employee_delete', 'requisitions', 'email_candidates', 'edit_candidates', 'import_employees', 'import_leave', 'import_movement_claims', 'import_bill_claims', 'import_attendance', 'import_office_attendance', 'manage_drivers', 'manage_vehicles', 'notice_read_report', 'notice_email', 'hrd_review', 'notice_animations', 'md_money', 'salary_amounts', 'ot_rules', 'ot_approve', 'guard_posts', 'tracking_schedule', 'emp_export', 'hr_emp_export', 'attendance_edit', 'close_short', 'mpr_followup', 'pickups', 'trip_report', 'p360_access', 'salary_adjust', 'loans_manage', 'bonus_manage', 'payroll_calculate', 'salary_setup'];
 export const layersFor = (moduleKey: AdminModuleKey) => MODULE_LAYER_OPTIONS[moduleKey] || PERMISSION_LAYERS;
 
 // Leave Manage's own operation-specific layers — same independent-checkbox
@@ -659,7 +667,7 @@ export interface Department {
   // Supervisor, then the Head, then the workflow.
   head_user_id?: number | null;
   head_name?: string | null;
-  teams?: { id: number; name: string; supervisor_user_id: number | null; supervisor_name: string | null; everyone_else: boolean; skip_head?: boolean; members: number }[];
+  teams?: { id: number; name: string; supervisor_user_id: number | null; supervisor_name: string | null; everyone_else: boolean; skip_head?: boolean; supervisor_skip_head?: boolean; members: number }[];
 }
 
 
@@ -955,6 +963,7 @@ export interface User {
   // "New accounts get the Mobile App" — AppAccess.ts). Users list only.
   app_on?: boolean;
   can_approve_team_ot?: boolean;
+  can_view_team_checkinout?: boolean;
   // Self Service -> Break Time (BreakRoutes.ts) — off by default.
   can_take_break?: boolean;
   // Book a Ride -> save places (Home / Work…) with a note for the driver — off by default.
@@ -1192,6 +1201,8 @@ export interface LeaveApplication {
   total_steps?: number | null;
   // Pending with nobody: no Supervisor and no Approval Template set yet.
   no_approver?: boolean;
+  // On an Approval Layer with nobody active on it (HR must add someone).
+  stuck?: boolean;
   // Reliever workflow — picked by the applicant at submission (ANY account,
   // required); the request sits waiting on the Reliever's own Approve/Reject
   // BEFORE it ever reaches the Dynamic Approval Engine. See POST
@@ -2010,6 +2021,19 @@ export interface Notice {
   new_joiners?: boolean;
   cover?: NoticeFile | null;
   files?: NoticeFile[];
+  link_previews?: NoticeLinkPreview[];
+}
+
+// A card for a link in a notice's message (NoticeLinkPreview.ts): a YouTube
+// video's thumbnail + title, or a web page's own picture, title and description.
+export interface NoticeLinkPreview {
+  kind: 'youtube' | 'web';
+  url: string;
+  title: string | null;
+  description: string | null;
+  image: string | null;
+  site: string | null;
+  video_id?: string;
 }
 
 export type NoticePriority = 'normal' | 'important' | 'urgent';
@@ -2152,8 +2176,11 @@ export interface ActiveNotice {
   pinned?: boolean;
   cover?: NoticeFile | null;
   attachments?: NoticeFile[];
+  link_previews?: NoticeLinkPreview[];
   opened_at?: string | null;
   acknowledged_at?: string | null;
+  /** Posted by this account (Notice Board): already counts as read. */
+  mine?: boolean;
   // Who posted it.
   from_name?: string | null;
 }
@@ -2337,6 +2364,10 @@ export interface ChatDirectoryUser {
   department?: string | null;
   designation?: string | null;
   employee_code?: string | null;
+  // Head Office / Project, by the type of their Branch (blank when not set).
+  place?: 'head_office' | 'project' | null;
+  // Branch / Project · Division · Unit (blank when not set) — searchable in New Chat.
+  location?: string | null;
 }
 
 export interface ChatRoom {

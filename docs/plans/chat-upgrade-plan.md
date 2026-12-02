@@ -67,9 +67,9 @@ No message export / retention policy for compliance.
       `docs/test-logs/2026-12-02/scripts/chat-reliable-send.cjs` (all pass).
       Not covered: a picked file does not survive closing the app; the
       reconnect catch-up reloads the newest 50 messages of the open chat.
-- [ ] 1.2 Video + camera + several files at once + caption + upload progress/cancel.
+- [ ] 1.2 (several files + captions + paste/drop already done by another session: ChatAttachPreview) Video + camera + several files at once + caption + upload progress/cancel.
       (permission: new chat layer `send_video`; images/files unchanged)
-- [ ] 1.3 Desktop Enter sends (Shift+Enter newline), per-chat drafts.
+- [ ] 1.3 per-chat drafts. (Desktop Enter-sends was done by another session.)
 - [ ] 1.4 Search across all chats (messages / files / links).
 
 ### Phase 2 — modern feel

@@ -20,7 +20,9 @@
 //      no team has no Supervisor step.
 //   2. Head of Department — when the Department has a Head (not when the Head
 //      is the requester or already the Supervisor step, and not when the
-//      person's own team has "Skip the Head of Department" on, skip_head).
+//      person's own team has "Skip the Head of Department" on, skip_head,
+//      nor when the person is the Supervisor of a team that has "Its
+//      Supervisor skips the Head too" on, supervisor_skip_head).
 //   3. The Approval Template's layers, as before.
 //
 // Once (startup marker department_teams_from_supervisor): every Department
@@ -67,6 +69,8 @@ export async function ensureDepartmentTeamsSchema(dbPool: any): Promise<void> {
   // 1 = this team's requests skip the Head of Department step (Supervisor,
   // then straight to the Approval Template). Per team, off by default.
   await run("department_teams.skip_head", "ALTER TABLE department_teams ADD COLUMN skip_head TINYINT(1) NOT NULL DEFAULT 0", dup);
+  // The team's Supervisor's OWN requests also skip their Head (30 Nov).
+  await run("department_teams.supervisor_skip_head", "ALTER TABLE department_teams ADD COLUMN supervisor_skip_head TINYINT(1) NOT NULL DEFAULT 0", dup);
   await run("departments.head_user_id", "ALTER TABLE departments ADD COLUMN head_user_id INT NULL", dup);
   await run("approval_requests.head_step_user_id", "ALTER TABLE approval_requests ADD COLUMN head_step_user_id INT NULL", dup);
   await run(
@@ -241,7 +245,10 @@ export async function teamSkipsHead(queryDB: QueryDB, employeeUserId: number): P
     const team =
       own ||
       ((await queryDB("SELECT skip_head FROM department_teams WHERE department_id = ? AND everyone_else = 1 AND is_active = 1 LIMIT 1", [e.department_id])) || [])[0];
-    return Number(team?.skip_head) === 1;
+    if (Number(team?.skip_head) === 1) return true;
+    // They lead a team whose Supervisor skips the Head too.
+    const leads = ((await queryDB("SELECT id FROM department_teams WHERE supervisor_user_id = ? AND supervisor_skip_head = 1 AND is_active = 1 LIMIT 1", [employeeUserId])) || [])[0];
+    return !!leads;
   } catch {
     return false;
   }
@@ -289,7 +296,7 @@ export async function reportingLineByEmployee(queryDB: QueryDB): Promise<Map<num
   try {
     const [emps, teams, members, depts]: any[] = await Promise.all([
       queryDB("SELECT id, department_id, user_id FROM all_employees"),
-      queryDB("SELECT id, department_id, supervisor_user_id, everyone_else, skip_head FROM department_teams WHERE is_active = 1"),
+      queryDB("SELECT id, department_id, supervisor_user_id, everyone_else, skip_head, supervisor_skip_head FROM department_teams WHERE is_active = 1"),
       queryDB("SELECT team_id, employee_id FROM department_team_members"),
       queryDB("SELECT id, head_user_id FROM departments WHERE is_active = 1")
     ]);
@@ -303,6 +310,9 @@ export async function reportingLineByEmployee(queryDB: QueryDB): Promise<Map<num
     }
     const headOf = new Map<number, number>();
     for (const d of depts || []) if (d.head_user_id) headOf.set(Number(d.id), Number(d.head_user_id));
+    // Supervisors whose own requests skip the Head (supervisor_skip_head).
+    const supSkips = new Set<number>();
+    for (const t of teams || []) if (Number(t.supervisor_skip_head) === 1 && t.supervisor_user_id) supSkips.add(Number(t.supervisor_user_id));
     for (const e of emps || []) {
       const self = Number(e.user_id) || 0;
       const t = memberOf.get(Number(e.id)) || (e.department_id != null ? catchAll.get(Number(e.department_id)) : undefined);
@@ -311,7 +321,7 @@ export async function reportingLineByEmployee(queryDB: QueryDB): Promise<Map<num
         out.set(Number(e.id), sup);
         continue;
       }
-      if (Number(t?.skip_head) === 1) continue;
+      if (Number(t?.skip_head) === 1 || (self && supSkips.has(self))) continue;
       const head = e.department_id != null ? headOf.get(Number(e.department_id)) || 0 : 0;
       if (head && head !== self) out.set(Number(e.id), head);
     }
@@ -388,6 +398,7 @@ export function registerDepartmentTeamsRoutes(app: Express, deps: RegisterDepart
           supervisor_name: t.supervisor_user_id ? userName.get(Number(t.supervisor_user_id)) || null : null,
           everyone_else: Number(t.everyone_else) === 1,
           skip_head: Number(t.skip_head) === 1,
+          supervisor_skip_head: Number(t.supervisor_skip_head) === 1,
           member_ids: (members || []).filter((m: any) => Number(m.team_id) === Number(t.id) && poolIds.has(Number(m.employee_id))).map((m: any) => Number(m.employee_id)),
           auto: (rules || []).filter((r: any) => Number(r.team_id) === Number(t.id)).map((r: any) => ({ branch: r.branch, department_id: r.department_id == null ? null : Number(r.department_id) }))
         }));
@@ -444,6 +455,7 @@ export function registerDepartmentTeamsRoutes(app: Express, deps: RegisterDepart
         if (!userIds.has(sup)) throw bad(`The Supervisor of "${name}" was not found.`);
         const everyoneElse = !!t?.everyone_else;
         const skipHead = !!t?.skip_head;
+        const supSkipHead = !!t?.supervisor_skip_head;
         if (everyoneElse) catchAll++;
         const ids: number[] = (Array.isArray(t?.member_ids) ? t.member_ids : []).map(Number);
         if (ids.length > 2000) throw bad(`Too many people in "${name}".`);
@@ -460,7 +472,7 @@ export function registerDepartmentTeamsRoutes(app: Express, deps: RegisterDepart
           if (dep && !deptIds.has(dep)) throw bad(`A new-joiner rule of "${name}" names a Department that was not found.`);
           if (!auto.some((x) => x.branch.toLowerCase() === branch.toLowerCase() && x.department_id === dep)) auto.push({ branch, department_id: dep });
         }
-        return { id: t?.id ? Number(t.id) : null, name, sup, everyoneElse, skipHead, ids, auto };
+        return { id: t?.id ? Number(t.id) : null, name, sup, everyoneElse, skipHead, supSkipHead, ids, auto };
       });
       if (catchAll > 1) throw bad('Only one team can hold "everyone else in the Department".');
       const existing: any[] = (await queryDB("SELECT id FROM department_teams WHERE department_id = ?", [d.id])) || [];
@@ -471,8 +483,8 @@ export function registerDepartmentTeamsRoutes(app: Express, deps: RegisterDepart
       for (const x of existing) if (!keep.has(Number(x.id))) await queryDB("DELETE FROM department_teams WHERE id = ?", [x.id]);
       for (const t of clean) {
         let id = t.id;
-        if (id) await queryDB("UPDATE department_teams SET name = ?, supervisor_user_id = ?, everyone_else = ?, skip_head = ?, is_active = 1 WHERE id = ?", [t.name, t.sup, t.everyoneElse ? 1 : 0, t.skipHead ? 1 : 0, id]);
-        else id = Number(((await queryDB("INSERT INTO department_teams (department_id, name, supervisor_user_id, everyone_else, skip_head) VALUES (?, ?, ?, ?, ?)", [d.id, t.name, t.sup, t.everyoneElse ? 1 : 0, t.skipHead ? 1 : 0])) as any).insertId);
+        if (id) await queryDB("UPDATE department_teams SET name = ?, supervisor_user_id = ?, everyone_else = ?, skip_head = ?, supervisor_skip_head = ?, is_active = 1 WHERE id = ?", [t.name, t.sup, t.everyoneElse ? 1 : 0, t.skipHead ? 1 : 0, t.supSkipHead ? 1 : 0, id]);
+        else id = Number(((await queryDB("INSERT INTO department_teams (department_id, name, supervisor_user_id, everyone_else, skip_head, supervisor_skip_head) VALUES (?, ?, ?, ?, ?, ?)", [d.id, t.name, t.sup, t.everyoneElse ? 1 : 0, t.skipHead ? 1 : 0, t.supSkipHead ? 1 : 0])) as any).insertId);
         await queryDB("DELETE FROM department_team_members WHERE team_id = ?", [id]);
         if (t.ids.length) {
           // A person moved here from a team of another Department leaves it.

@@ -28,7 +28,45 @@ import { UserAvatar } from '../UserAvatar';
 const DOODLE =
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cg fill='none' stroke='%23d6cfc4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 18h28a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6H26l-8 7v-7h-4a6 6 0 0 1-6-6V24a6 6 0 0 1 6-6z'/%3E%3Cpath d='M92 12l14 14-26 26H66V38z'/%3E%3Cpath d='M20 96a22 22 0 0 1 44 0z M16 96h52 M42 74v-6'/%3E%3Cpath d='M104 80l4 9 10 1-7 7 2 10-9-5-9 5 2-10-7-7 10-1z'/%3E%3Ccircle cx='112' cy='126' r='5'/%3E%3Ccircle cx='70' cy='126' r='2'/%3E%3Cpath d='M118 40c6 0 10 4 10 10'/%3E%3C/g%3E%3C/svg%3E\")";
 
-export const CHAT_WALLPAPERS: { id: string; label: string; css: string; swatch: string }[] = [
+// Arabic geometric outline tiles (seamless), as inline SVG.
+const svgTile = (w: number, h: number, body: string, bg: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'>${body}</svg>`)}") 0 0 / ${w}px ${h}px repeat, ${bg}`;
+const closed = (pts: number[][]) => pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(2)} ${p[1].toFixed(2)}`).join('') + 'Z';
+const polygon = (cx: number, cy: number, r: number, n: number, rot = 0) =>
+  closed([...Array(n)].map((_, i) => { const a = rot + (i * 2 * Math.PI) / n; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }));
+const starPath = (cx: number, cy: number, R: number, r: number, n: number, rot = -Math.PI / 2) =>
+  closed([...Array(2 * n)].map((_, i) => { const a = rot + (i * Math.PI) / n, q = i % 2 ? r : R; return [cx + q * Math.cos(a), cy + q * Math.sin(a)]; }));
+const strokePath = (color: string, d: string, w = 1.2) => `<path d='${d}' fill='none' stroke='${color}' stroke-width='${w}' stroke-linejoin='round'/>`;
+const atPoints = (pts: number[][], f: (x: number, y: number) => string) => pts.map(([x, y]) => f(x, y)).join('');
+// 8-point stars (two squares) on a grid, joined into a lattice.
+function geoKhatam(c: string, bg: string) {
+  const W = 64, h = 16 * Math.SQRT2;
+  const one = (x: number, y: number) => polygon(x, y, h, 4, Math.PI / 4) + polygon(x, y, h, 4, 0) + polygon(x, y, 5, 8, Math.PI / 8);
+  const d = atPoints([[0, 0], [W, 0], [0, W], [W, W], [W / 2, W / 2]], one) + `M${W / 2} 0V${W / 2 - h}M${W / 2} ${W / 2 + h}V${W}M0 ${W / 2}H${W / 2 - h}M${W / 2 + h} ${W / 2}H${W}`;
+  return svgTile(W, W, strokePath(c, d), bg);
+}
+// Octagons with an 8-point star in each.
+function geoGirih(c: string, bg: string) {
+  const W = 72, R = W / 2 / Math.cos(Math.PI / 8);
+  const one = (x: number, y: number) => polygon(x, y, R, 8, Math.PI / 8) + starPath(x, y, R * 0.78, R * 0.42, 8, Math.PI / 8);
+  return svgTile(W, W, strokePath(c, atPoints([[W / 2, W / 2], [0, 0], [W, 0], [0, W], [W, W]], one)), bg);
+}
+// 6-point stars on a hexagon grid.
+function geoHexagram(c: string, bg: string) {
+  const r = 22, W = +(r * Math.sqrt(3)).toFixed(2), H = r * 3;
+  const one = (x: number, y: number) => polygon(x, y, r, 6, Math.PI / 6) + starPath(x, y, r * 0.8, r * 0.46, 6);
+  return svgTile(W, H, strokePath(c, atPoints([[W / 2, H / 2], [0, 0], [W, 0], [0, H], [W, H]], one)), bg);
+}
+// Overlapping circles (petals).
+function geoPetals(c: string, bg: string) {
+  const W = 48, r = W / 2;
+  const d = atPoints([[0, 0], [W, 0], [0, W], [W, W], [W / 2, W / 2], [W / 2, 0], [0, W / 2], [W, W / 2], [W / 2, W]], (x, y) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`);
+  return svgTile(W, W, strokePath(c, d, 1), bg);
+}
+
+// thumb: what the picker's small square shows, when the full-size tile
+// would only show a blurry corner there.
+export const CHAT_WALLPAPERS: { id: string; label: string; css: string; swatch: string; thumb?: string }[] = [
   {
     // The default: an almost white page with a soft lavender wash in two
     // corners. (Replaced "Frosted", the Frosted Glass look, which was
@@ -45,7 +83,31 @@ export const CHAT_WALLPAPERS: { id: string; label: string; css: string; swatch: 
   { id: 'blush', label: 'Blush', swatch: '#fbe3e8', css: 'linear-gradient(180deg, #fdf0f2 0%, #f8dfe5 100%)' },
   { id: 'lavender', label: 'Lavender', swatch: '#e8e1fb', css: 'linear-gradient(180deg, #f4f0fe 0%, #e5ddfa 100%)' },
   { id: 'sand', label: 'Sand', swatch: '#f3ead9', css: 'linear-gradient(180deg, #faf5ea 0%, #efe4cf 100%)' },
-  { id: 'slate', label: 'Slate', swatch: '#dfe5ec', css: 'linear-gradient(180deg, #eef2f6 0%, #dbe2ea 100%)' }
+  { id: 'slate', label: 'Slate', swatch: '#dfe5ec', css: 'linear-gradient(180deg, #eef2f6 0%, #dbe2ea 100%)' },
+  // Patterns (29 Nov 2026), in the style the user sent: a maze outline and
+  // organic "Turing" lines (seamless tiles in public/chat-wallpapers, drawn
+  // from a reaction-diffusion run, not stock images), and Arabic geometric
+  // outlines drawn as SVG here.
+  ...([
+    ['maze-green', 'Maze Green', '#ffffff', 420],
+    ['maze-grey', 'Maze Grey', '#f8f9fb', 420],
+    ['maze-orange', 'Maze Orange', '#fffaf5', 420],
+    ['maze-night', 'Maze Night', '#172238', 420],
+    ['organic-beige', 'Organic Beige', '#fbfaf8', 300],
+    ['organic-grey', 'Organic Grey', '#f7f8fa', 300],
+    ['organic-mint', 'Organic Mint', '#f3faf6', 300],
+    ['organic-lavender', 'Organic Lavender', '#f8f5ff', 300]
+  ] as const).map(([id, label, bg, size]) => ({
+    id,
+    label,
+    swatch: bg,
+    css: `url("/chat-wallpapers/${id}.png") 0 0 / ${size}px ${size}px repeat, ${bg}`,
+    thumb: `url("/chat-wallpapers/${id}.png") 0 0 / ${size / 3}px ${size / 3}px repeat, ${bg}`
+  })),
+  { id: 'khatam', label: 'Khatam', swatch: '#faf6ef', css: geoKhatam('#e2d6c3', '#faf6ef') },
+  { id: 'girih', label: 'Girih', swatch: '#f7f9fb', css: geoGirih('#dde2e9', '#f7f9fb') },
+  { id: 'hexagram', label: 'Hexagram', swatch: '#f2faf5', css: geoHexagram('#cbe5d6', '#f2faf5') },
+  { id: 'petals', label: 'Petals', swatch: '#fdf5f6', css: geoPetals('#f1d2d8', '#fdf5f6') }
 ];
 export const wallpaperCss = (id?: string | null) => (CHAT_WALLPAPERS.find((w) => w.id === id) || CHAT_WALLPAPERS[0]).css;
 
@@ -80,7 +142,7 @@ export const WallpaperPicker: React.FC<{ token: string; roomId: number; current?
             onClick={() => void pick(w.id)}
             title={w.label}
             className={`h-14 rounded-xl border ${on === w.id ? 'ring-2 ring-offset-1 ring-violet-500 border-transparent' : 'border-slate-200'}`}
-            style={{ background: w.css }}
+            style={{ background: w.thumb || w.css }}
             aria-label={`${w.label} wallpaper`}
           />
         ))}

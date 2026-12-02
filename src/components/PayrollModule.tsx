@@ -33,7 +33,8 @@ import { savePdfCrossPlatform, saveWorkbookCrossPlatform } from '../lib/saveFile
 import { EmailReportButton, emailReport, useCanEmailReports } from '../lib/reportEmail';
 import credenceLogo from '../assets/credence-logo.png';
 import { PayrollListPanel } from './PayrollListPanel';
-import { SalaryStructureSetupPanel } from './SalaryStructureSetupPanel';
+import { AttendanceRulesPanel } from './AttendanceRulesPanel';
+import { LatePolicyPanel, SalaryStructureSetupPanel } from './SalaryStructureSetupPanel';
 import { RunPayrollWizard } from './RunPayrollWizard';
 import { AttendanceOvertimeSummaryPanel } from './AttendanceOvertimeSummaryPanel';
 import { PayslipManagementPanel } from './PayslipManagementPanel';
@@ -584,7 +585,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
   usePayrollAmounts(token);
 
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'list' | 'attendance' | 'payslips' | 'loans' | 'bonus' | 'adjustments' | 'setup' | 'otRules' | 'approval' | 'activity'
+    'dashboard' | 'list' | 'attendance' | 'payslips' | 'loans' | 'bonus' | 'adjustments' | 'setup' | 'rules' | 'latePolicy' | 'otRules' | 'approval' | 'activity'
   >(() => {
     // A Loan / Advance alert opens Loans & Advances straight away.
     try {
@@ -647,15 +648,33 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
   // Dashboard, the list, Approval and the log — no tab that changes salaries.
   const [canSeeLog, setCanSeeLog] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
+  // The "Payroll" layer alone (no amounts): Run Payroll steps 1–2 and Attendance & OT.
+  const [canPrepare, setCanPrepare] = useState(false);
   // Payroll -> OT Rules: only for the "ot_rules" layer.
   const [canOtRules, setCanOtRules] = useState(false);
+  // HR / Accounts split (Accounts' layers): Salary Adjustment, Loans &
+  // Advances, Bonus, and Run Payroll steps 3–5 (PayrollRunDrafts.ts).
+  const [canAdjust, setCanAdjust] = useState(false);
+  const [canLoans, setCanLoans] = useState(false);
+  const [canBonus, setCanBonus] = useState(false);
+  const [canCalc, setCanCalc] = useState(false);
+  // Accounts' "Salary Setup — add / change".
+  const [canSetup, setCanSetup] = useState(false);
+  // Months HR submitted (waiting on Accounts) or Accounts returned to HR.
+  const [runDrafts, setRunDrafts] = useState<{ month_year: string; status: 'submitted' | 'returned'; employee_count: number; submitted_by_name: string | null; returned_by_name: string | null; return_note: string | null }[]>([]);
   useEffect(() => {
     fetch(apiUrl('/api/payroll/approval-access'), { headers: authHeaders })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         setCanSeeLog(!!d?.access_log);
         setCanEdit(!!d?.edit);
+        setCanPrepare(!!d?.prepare);
         setCanOtRules(!!d?.ot_rules);
+        setCanAdjust(!!d?.salary_adjust);
+        setCanLoans(!!d?.loans_manage);
+        setCanBonus(!!d?.bonus_manage);
+        setCanCalc(!!d?.payroll_calculate);
+        setCanSetup(!!d?.salary_setup);
       })
       .catch(() => {});
   }, [authHeaders]);
@@ -685,6 +704,18 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
   useEffect(() => {
     fetchSummary();
   }, [fetchSummary]);
+
+  const loadRunDrafts = useCallback(() => {
+    fetch(apiUrl('/api/payroll/run-drafts'), { headers: authHeaders })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => setRunDrafts(Array.isArray(d) ? d : []))
+      .catch(() => {});
+  }, [authHeaders]);
+  useEffect(() => {
+    loadRunDrafts();
+  }, [loadRunDrafts]);
+  // Open Run Payroll on a month (the notice's button).
+  const [wizardMonth, setWizardMonth] = useState<string | null>(null);
 
   const totalEmployeesPayrolled = (summary?.paid.count || 0) + (summary?.unpaid.count || 0) + (summary?.processed.count || 0);
   const paidAmount = summary?.paid.amount || 0;
@@ -729,6 +760,45 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
           </div>
         </div>
 
+        {/* Run Payroll split: a month waiting on Accounts (submitted by HR) or
+            sent back to HR — whoever's turn it is sees it, with its button. */}
+        {runDrafts
+          .filter((d) => (d.status === 'submitted' ? canCalc : canPrepare))
+          .map((d) => {
+            const [yy, mm] = d.month_year.split('-').map(Number);
+            const name = new Date(yy, mm - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+            const waiting = d.status === 'submitted';
+            return (
+              <div
+                key={d.month_year}
+                role="status"
+                className={`mb-3 flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border px-4 py-3 ${waiting ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}
+              >
+                <div className="flex-1 min-w-0 text-sm">
+                  <p className={`font-semibold ${waiting ? 'text-emerald-900' : 'text-amber-900'}`}>
+                    {waiting ? `${name} is ready to calculate` : `${name} was returned to HR`}
+                  </p>
+                  <p className={`text-xs mt-0.5 ${waiting ? 'text-emerald-800' : 'text-amber-800'}`}>
+                    {waiting
+                      ? `${d.submitted_by_name || 'HR'} submitted attendance & leave for ${d.employee_count} employees. Add OT, Bonus and Fine, then calculate and submit.`
+                      : `${d.returned_by_name || 'Accounts'}: ${d.return_note || ''}`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWizardMonth(d.month_year);
+                    setShowProcessModal(true);
+                    logVisit('view', 'Run Payroll window', d.month_year);
+                  }}
+                  className={`shrink-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold text-white ${waiting ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700'}`}
+                >
+                  <PlayCircle className="w-4 h-4" /> {waiting ? 'Open Run Payroll' : 'Fix and submit again'}
+                </button>
+              </div>
+            );
+          })}
+
         {/* Dashboard / Payroll List tabs */}
         <div className="flex items-center gap-1 mb-4 bg-white border border-slate-200 rounded-xl p-1 w-fit max-w-full overflow-x-auto [&>button]:whitespace-nowrap [&>button]:shrink-0">
           <button
@@ -747,7 +817,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
           >
             Payroll List
           </button>
-          {canEdit && (
+          {canPrepare && (
             <button
               onClick={() => setActiveTab('attendance')}
               className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -767,7 +837,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
               Payslips
             </button>
           )}
-          {canEdit && (
+          {(canEdit || canLoans) && (
             <button
               onClick={() => setActiveTab('loans')}
               className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -777,7 +847,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
               Loans & Advances
             </button>
           )}
-          {canEdit && (
+          {(canEdit || canBonus) && (
             <button
               onClick={() => setActiveTab('bonus')}
               className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -787,7 +857,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
               Bonus & Incentive
             </button>
           )}
-          {canEdit && (
+          {(canEdit || canAdjust) && (
             <button
               onClick={() => setActiveTab('adjustments')}
               className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -797,7 +867,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
               Allowance & Adjustment
             </button>
           )}
-          {canEdit && (
+          {(canEdit || canSetup) && (
             <button
               onClick={() => setActiveTab('setup')}
               className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -805,6 +875,26 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
               }`}
             >
               Salary Setup
+            </button>
+          )}
+          {canPrepare && !canEdit && (
+            <button
+              onClick={() => setActiveTab('latePolicy')}
+              className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                activeTab === 'latePolicy' ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-blue-600'
+              }`}
+            >
+              Late Policy
+            </button>
+          )}
+          {(canPrepare || canCalc) && (
+            <button
+              onClick={() => setActiveTab('rules')}
+              className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                activeTab === 'rules' ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-blue-600'
+              }`}
+            >
+              Fixed / No late cut
             </button>
           )}
           {canOtRules && (
@@ -841,20 +931,29 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
           <PayrollListPanel token={token} canEdit={canEdit} />
         ) : activeTab === 'otRules' && canOtRules ? (
           <OtRulesPanel token={token} />
-        ) : !canEdit && ['attendance', 'payslips', 'loans', 'bonus', 'adjustments', 'setup'].includes(activeTab) ? (
+        ) : (!canEdit && activeTab === 'payslips') ||
+          (activeTab === 'setup' && !canEdit && !canSetup) ||
+          (activeTab === 'attendance' && !canPrepare) ||
+          (activeTab === 'loans' && !canEdit && !canLoans) ||
+          (activeTab === 'bonus' && !canEdit && !canBonus) ||
+          (activeTab === 'adjustments' && !canEdit && !canAdjust) ? (
           <PayrollApprovalPanel token={token} monthYear={monthYear} />
         ) : activeTab === 'attendance' ? (
           <AttendanceOvertimeSummaryPanel token={token} />
         ) : activeTab === 'payslips' ? (
           <PayslipManagementPanel token={token} />
         ) : activeTab === 'loans' ? (
-          <LoanAdvanceManagementPanel token={token} />
+          <LoanAdvanceManagementPanel token={token} canManage={canLoans} />
         ) : activeTab === 'bonus' ? (
-          <BonusIncentiveManagementPanel token={token} />
+          <BonusIncentiveManagementPanel token={token} canManage={canBonus} />
         ) : activeTab === 'adjustments' ? (
-          <PayrollAdjustmentsPanel token={token} />
+          <PayrollAdjustmentsPanel token={token} canAdjust={canAdjust} canItems={canEdit} />
         ) : activeTab === 'setup' ? (
-          <SalaryStructureSetupPanel token={token} />
+          <SalaryStructureSetupPanel token={token} showLatePolicy={canPrepare} />
+        ) : activeTab === 'latePolicy' ? (
+          canPrepare && !canEdit ? <LatePolicyPanel authHeaders={authHeaders} /> : null
+        ) : activeTab === 'rules' ? (
+          canPrepare || canCalc ? <AttendanceRulesPanel token={token} canEdit={canPrepare} /> : null
         ) : activeTab === 'approval' ? (
           <PayrollApprovalPanel token={token} monthYear={monthYear} />
         ) : activeTab === 'activity' && canSeeLog ? (
@@ -924,10 +1023,10 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
               <h3 className="text-sm font-semibold text-slate-700 mb-3">Quick Actions</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {canEdit && (
-                  <>
+                {(canPrepare || canCalc) && (
                 <button
                   onClick={() => {
+                    setWizardMonth(null);
                     setShowProcessModal(true);
                     logVisit('view', 'Run Payroll window', monthYear);
                   }}
@@ -935,6 +1034,9 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
                 >
                   <PlayCircle className="w-4 h-4" /> Run Payroll
                 </button>
+                )}
+                {canEdit && (
+                  <>
                 <button
                   onClick={() => {
                     setShowPayslipModal(true);
@@ -961,12 +1063,20 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({ token, onBack }) =
         ) : null}
       </div>
 
-      {showProcessModal && canEdit && (
+      {showProcessModal && (canPrepare || canCalc) && (
         <RunPayrollWizard
           token={token}
-          initialMonthYear={monthYear}
-          onClose={() => setShowProcessModal(false)}
-          onCompleted={fetchSummary}
+          initialMonthYear={wizardMonth || monthYear}
+          canPrepare={canPrepare}
+          canCalculate={canCalc}
+          onClose={() => {
+            setShowProcessModal(false);
+            loadRunDrafts();
+          }}
+          onCompleted={() => {
+            fetchSummary();
+            loadRunDrafts();
+          }}
         />
       )}
       {showPayslipModal && canEdit && (

@@ -17,7 +17,7 @@ import { ModulePath } from './ModulePath';
 import { setHeaderPageTitle } from '../lib/headerPageTitle';
 import { SelfBodySkeleton } from './SelfPageSkeleton';
 import { LoadingBlock } from './LoadingBlock';
-import { AttendanceGauge, DayStatus, PeriodPill, PeriodSheet, PhoneDayCard, StatusFilter, TimesheetPeriod, TodayCheckInPill, periodLabel, useIsPhone } from './TimesheetPhone';
+import { AttendanceGauge, DayStatus, PeriodPill, PeriodSheet, PhoneDayCard, SalaryMonths, StatusFilter, TimesheetPeriod, TodayCheckInPill, periodLabel, useIsPhone } from './TimesheetPhone';
 
 interface TimesheetProps {
   token: string;
@@ -322,7 +322,46 @@ export const Timesheet: React.FC<TimesheetProps> = ({ token, onBack, attendanceP
   const [sheetOpen, setSheetOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter | null>(null);
   const period: TimesheetPeriod = { mode: tab, year: selYear, month: selMonth, day: selDay, from: rangeFrom, to: rangeTo };
+
+  // Month view = the salary month (GET /api/salary-periods): e.g. January is
+  // 26 Dec .. 25 Jan when the salary month starts on the 26th. It opens on the
+  // salary month today falls in (as the Dashboard's "This Month" card).
+  const [salaryPeriods, setSalaryPeriods] = useState<Record<string, { start: string; end: string }>>({});
+  const [currentSalaryMonth, setCurrentSalaryMonth] = useState<string | null>(null);
+  const pickedMonth = useRef(false);
+  const ymOf = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`;
+  useEffect(() => {
+    const prev = selMonth === 1 ? ymOf(selYear - 1, 12) : ymOf(selYear, selMonth - 1);
+    const next = selMonth === 12 ? ymOf(selYear + 1, 1) : ymOf(selYear, selMonth + 1);
+    const want = [ymOf(selYear, selMonth), prev, next].filter((m) => !salaryPeriods[m]);
+    if (want.length === 0 && currentSalaryMonth) return;
+    let gone = false;
+    fetch(apiUrl(`/api/salary-periods?months=${want.join(',')}`), { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (gone || !d?.periods) return;
+        setSalaryPeriods((p) => ({ ...p, ...d.periods }));
+        if (d.current) {
+          setCurrentSalaryMonth(d.current);
+          if (!pickedMonth.current) {
+            pickedMonth.current = true;
+            setSelYear(Number(d.current.slice(0, 4)));
+            setSelMonth(Number(d.current.slice(5, 7)));
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selYear, selMonth, token]);
+  const salaryMonths: SalaryMonths | null = currentSalaryMonth
+    ? { latest: { y: Number(currentSalaryMonth.slice(0, 4)), m: Number(currentSalaryMonth.slice(5, 7)) }, span: (y, m) => salaryPeriods[ymOf(y, m)] || null }
+    : null;
+  const selSpan = salaryPeriods[ymOf(selYear, selMonth)] || null;
   const applyPeriod = (p: TimesheetPeriod) => {
+    pickedMonth.current = true;
     setTab(p.mode);
     setSelYear(p.year);
     setSelMonth(p.month);
@@ -471,7 +510,13 @@ useLiveRefresh(() => loadData());
 
   // Days before this person joined aren't shown (never Absent), as on the
   // Monthly Attendance Report.
-  const monthDates = useMemo(() => buildMonthDates(selYear, selMonth, today).filter((d) => !joiningDate || d >= joiningDate), [selYear, selMonth, today, joiningDate]);
+  const monthDates = useMemo(
+    () =>
+      (selSpan ? buildRangeDates(selSpan.start, selSpan.end < today ? selSpan.end : today) : buildMonthDates(selYear, selMonth, today)).filter(
+        (d) => d <= today && (!joiningDate || d >= joiningDate)
+      ),
+    [selSpan, selYear, selMonth, today, joiningDate]
+  );
   const rangeDates = useMemo(() => buildRangeDates(rangeFrom, rangeTo).filter((d) => !joiningDate || d >= joiningDate), [rangeFrom, rangeTo, joiningDate]);
   // Newest-to-oldest for display (today/last date at top) — monthDates/
   // rangeDates themselves stay oldest-to-newest since buildRangeDates'
@@ -558,9 +603,11 @@ useLiveRefresh(() => loadData());
   // date up through this year, so there's always at least the current year.
   const yearOptions = useMemo(() => {
     const years = new Set<number>([todayYear]);
+    // From 26 Dec the January salary month is already next year.
+    if (currentSalaryMonth) years.add(Number(currentSalaryMonth.slice(0, 4)));
     for (const r of records) years.add(Number(String(r.attendance_date).slice(0, 4)));
     return Array.from(years).sort((a, b) => b - a);
-  }, [records, todayYear]);
+  }, [records, todayYear, currentSalaryMonth]);
 
   const renderPhoneDays = (datesAsc: string[], datesDesc: string[], emptyText: string) => {
     if (datesAsc.length === 0) {
@@ -669,7 +716,7 @@ useLiveRefresh(() => loadData());
               above is hidden there. */}
           {isPhone ? (
             <div className="mx-3 mt-2 flex flex-col gap-3" data-tour="ts-period">
-              <PeriodPill period={period} today={today} minYear={yearOptions[yearOptions.length - 1]} onOpen={() => setSheetOpen(true)} onChange={applyPeriod} />
+              <PeriodPill period={period} today={today} minYear={yearOptions[yearOptions.length - 1]} onOpen={() => setSheetOpen(true)} onChange={applyPeriod} salary={salaryMonths} />
               {(() => {
                 // Today's check-in, whatever period is on screen.
                 const recs = byDate.get(today) || [];
@@ -714,16 +761,21 @@ useLiveRefresh(() => loadData());
               {tab === 'month' && !isPhone && (
                 <>
                   <div className="flex flex-wrap items-center gap-3 mb-4">
-                    <select aria-label="Month" value={selMonth} onChange={(e) => setSelMonth(Number(e.target.value))} className={selectClass}>
+                    <select aria-label="Month" value={selMonth} onChange={(e) => { pickedMonth.current = true; setSelMonth(Number(e.target.value)); }} className={selectClass}>
                       {MONTH_NAMES.map((name, idx) => (
                         <option key={name} value={idx + 1}>{name}</option>
                       ))}
                     </select>
-                    <select aria-label="Year" value={selYear} onChange={(e) => setSelYear(Number(e.target.value))} className={selectClass}>
+                    <select aria-label="Year" value={selYear} onChange={(e) => { pickedMonth.current = true; setSelYear(Number(e.target.value)); }} className={selectClass}>
                       {yearOptions.map((y) => (
                         <option key={y} value={y}>{y}</option>
                       ))}
                     </select>
+                    {selSpan && (
+                      <span className="text-xs font-medium text-slate-500" title="Salary month">
+                        {formatDate(selSpan.start)} – {formatDate(selSpan.end)}
+                      </span>
+                    )}
                     <CountsLegend counts={monthCounts} className="ml-auto" />
                   </div>
 
@@ -877,6 +929,7 @@ useLiveRefresh(() => loadData());
         value={period}
         today={today}
         minYear={yearOptions[yearOptions.length - 1]}
+        latestMonth={salaryMonths?.latest || null}
         onClose={() => setSheetOpen(false)}
         onApply={applyPeriod}
       />

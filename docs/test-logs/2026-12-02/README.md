@@ -6,5 +6,6 @@
 2. same id twice over REST: one row, second answer flagged `duplicate`; no id = old behaviour
 3. server says no (admins-only group API 403; a refused send in a chat): "Not sent — Not a member of this room." with Delete, no Retry
 4. socket dropped (`engine.close()`), a message arrives meanwhile, it shows up by itself after reconnect
+5. a file with a caption (attach preview) goes through the outbox: stored once with an id, one bubble, no clock left
 
 Result: ALL PASS. Screenshots in `shots/`.

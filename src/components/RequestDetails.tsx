@@ -11,12 +11,31 @@
 // Approvals. Data: GET /api/approval-details (ApprovalDetailsRoutes.ts),
 // which only answers people who may see that request.
 
-import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Check, Clock, Eye, FileText, MapPin, Paperclip, User, X, XCircle } from 'lucide-react';
-import { apiUrl } from '../lib/api';
-import { useBackButtonClose } from '../lib/useBackButtonClose';
-import { AttachmentViewer } from './AttachmentViewer';
+import React, { Suspense, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  Check,
+  Clock,
+  Eye,
+  FileText,
+  MapPin,
+  Paperclip,
+  User,
+  X,
+  XCircle,
+} from "lucide-react";
+import { apiUrl } from "../lib/api";
+import { useBackButtonClose } from "../lib/useBackButtonClose";
+import { AttachmentViewer } from "./AttachmentViewer";
+import { retryImport } from "../lib/chunkReload";
+
+// Map points open in the app with every Project's circle and the distance to
+// the nearest ones (ApprovalLocationMap.tsx), not in Google Maps (29 Nov 2026).
+const ApprovalLocationMap = React.lazy(
+  retryImport(() => import("./ApprovalLocationMap"))
+);
+const projectOf = (d: Details) =>
+  d.fields.find((f) => /^project$/i.test(f.label.trim()))?.value || null;
 
 interface Details {
   type: string;
@@ -25,61 +44,106 @@ interface Details {
   title: string;
   status: string | null;
   submitted_at: string | null;
-  requester: { name: string | null; employee_id: string | null; designation: string | null; department: string | null; branch: string | null } | null;
+  requester: {
+    name: string | null;
+    employee_id: string | null;
+    designation: string | null;
+    department: string | null;
+    branch: string | null;
+  } | null;
   fields: { label: string; value: string }[];
   table: { columns: string[]; rows: string[][] } | null;
   // file: a Bill Claim bill's own receipt (opened with &file=)
   attachments: { label: string; file?: number }[];
   has_file: boolean;
-  locations: { label: string; lat: number; lng: number; place?: string | null }[];
+  locations: {
+    label: string;
+    lat: number;
+    lng: number;
+    place?: string | null;
+  }[];
   timeline: {
     status: string;
     current_step: number | null;
     total_steps: number | null;
-    steps: { step: number | null; who: string | null; action: string | null; note: string | null; at: string | null }[];
+    steps: {
+      step: number | null;
+      who: string | null;
+      action: string | null;
+      note: string | null;
+      at: string | null;
+    }[];
     waiting_on: string[];
   } | null;
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MON = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 const nice = (v: string) => {
   // Plain dates ("2026-11-03", "2026-11-02 to 2026-11-05") read as 03-Nov-2026.
-  if (!ISO.test(v)) return v.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m, y, mo, d) => (MON[Number(mo) - 1] ? `${d}-${MON[Number(mo) - 1]}-${y}` : m));
+  if (!ISO.test(v))
+    return v.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m, y, mo, d) =>
+      MON[Number(mo) - 1] ? `${d}-${MON[Number(mo) - 1]}-${y}` : m
+    );
   const d = new Date(v);
   if (isNaN(d.getTime())) return v;
   // 14 Nov 2026, 08:05 PM
   const h = d.getHours();
-  const hh = String(h % 12 || 12).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${String(d.getDate()).padStart(2, '0')} ${MON[d.getMonth()]} ${d.getFullYear()}, ${hh}:${mm} ${h < 12 ? 'AM' : 'PM'}`;
+  const hh = String(h % 12 || 12).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${String(d.getDate()).padStart(2, "0")} ${
+    MON[d.getMonth()]
+  } ${d.getFullYear()}, ${hh}:${mm} ${h < 12 ? "AM" : "PM"}`;
 };
 const statusTone = (s: string | null) =>
-  s === 'approved' || s === 'fulfilled' || s === 'completed'
-    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-    : s === 'rejected' || s === 'cancelled' || s === 'expired'
-      ? 'bg-rose-50 text-rose-700 border-rose-200'
-      : 'bg-amber-50 text-amber-700 border-amber-200';
+  s === "approved" || s === "fulfilled" || s === "completed"
+    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+    : s === "rejected" || s === "cancelled" || s === "expired"
+    ? "bg-rose-50 text-rose-700 border-rose-200"
+    : "bg-amber-50 text-amber-700 border-amber-200";
 
-export const RequestDetailsPopup: React.FC<{ token: string; type: string; id: number; onClose: () => void }> = ({ token, type, id, onClose }) => {
+export const RequestDetailsPopup: React.FC<{
+  token: string;
+  type: string;
+  id: number;
+  onClose: () => void;
+}> = ({ token, type, id, onClose }) => {
   const [data, setData] = useState<Details | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
   useBackButtonClose(true, onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === "Escape") onClose();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
-        const r = await fetch(apiUrl(`/api/approval-details?type=${encodeURIComponent(type)}&id=${id}`), { headers: { Authorization: `Bearer ${token}` } });
+        const r = await fetch(
+          apiUrl(
+            `/api/approval-details?type=${encodeURIComponent(type)}&id=${id}`
+          ),
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
         const d = await r.json().catch(() => null);
-        if (!r.ok) throw new Error(d?.error || 'Could not load the details.');
+        if (!r.ok) throw new Error(d?.error || "Could not load the details.");
         if (alive) setData(d);
       } catch (e: any) {
         if (alive) setError(e.message);
@@ -93,11 +157,15 @@ export const RequestDetailsPopup: React.FC<{ token: string; type: string; id: nu
   // Opens in the app's own viewer (AttachmentViewer) — a new tab does
   // nothing in the Android / iPhone app.
   const [viewing, setViewing] = useState<number | null>(null);
+  const [mapAt, setMapAt] = useState<number | null>(null);
   const openFile = (i: number) => setViewing(i);
 
   const rq = data?.requester;
   return createPortal(
-    <div className="fixed inset-0 z-[120] liquid-glass-backdrop flex items-end sm:items-center justify-center sm:p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-[120] liquid-glass-backdrop flex items-end sm:items-center justify-center sm:p-4"
+      onClick={onClose}
+    >
       <div
         role="dialog"
         aria-modal="true"
@@ -110,18 +178,43 @@ export const RequestDetailsPopup: React.FC<{ token: string; type: string; id: nu
             <FileText className="w-5 h-5" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{data?.type_label || 'Request'}</p>
-            <h3 className="text-base font-bold text-slate-900 leading-snug">{data?.title || (error ? 'Request details' : 'Loading…')}</h3>
-            {data?.status && <span className={`inline-block mt-1 text-[10px] font-semibold uppercase border rounded-full px-2 py-0.5 ${statusTone(data.status)}`}>{data.status}</span>}
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              {data?.type_label || "Request"}
+            </p>
+            <h3 className="text-base font-bold text-slate-900 leading-snug">
+              {data?.title || (error ? "Request details" : "Loading…")}
+            </h3>
+            {data?.status && (
+              <span
+                className={`inline-block mt-1 text-[10px] font-semibold uppercase border rounded-full px-2 py-0.5 ${statusTone(
+                  data.status
+                )}`}
+              >
+                {data.status}
+              </span>
+            )}
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="liquid-glass-chip w-9 h-9 rounded-full flex items-center justify-center text-slate-600 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="liquid-glass-chip w-9 h-9 rounded-full flex items-center justify-center text-slate-600 shrink-0"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-5 space-y-3">
-          {error && <div className="rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{error}</div>}
-          {!data && !error && <div className="liquid-glass-inset rounded-2xl px-4 py-10 text-center text-sm text-slate-400">Loading…</div>}
+          {error && (
+            <div className="rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">
+              {error}
+            </div>
+          )}
+          {!data && !error && (
+            <div className="liquid-glass-inset rounded-2xl px-4 py-10 text-center text-sm text-slate-400">
+              Loading…
+            </div>
+          )}
           {data && (
             <>
               {rq && (
@@ -130,19 +223,43 @@ export const RequestDetailsPopup: React.FC<{ token: string; type: string; id: nu
                     <User className="w-4 h-4" />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900 truncate">{rq.name || '—'}</p>
-                    <p className="text-[11px] text-slate-500 truncate">{[rq.employee_id, rq.designation, rq.department, rq.branch].filter(Boolean).join(' · ') || '—'}</p>
+                    <p className="text-sm font-semibold text-slate-900 truncate">
+                      {rq.name || "—"}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {[
+                        rq.employee_id,
+                        rq.designation,
+                        rq.department,
+                        rq.branch,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "—"}
+                    </p>
                   </div>
-                  {data.submitted_at && <p className="ml-auto text-[11px] text-slate-500 text-right shrink-0">Asked<br />{nice(data.submitted_at)}</p>}
+                  {data.submitted_at && (
+                    <p className="ml-auto text-[11px] text-slate-500 text-right shrink-0">
+                      Asked
+                      <br />
+                      {nice(data.submitted_at)}
+                    </p>
+                  )}
                 </div>
               )}
 
               {data.fields.length > 0 && (
                 <dl className="liquid-glass-inset rounded-2xl p-3 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5">
                   {data.fields.map((f, i) => (
-                    <div key={i} className={f.value.length > 60 ? 'sm:col-span-2' : ''}>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{f.label}</dt>
-                      <dd className="text-sm text-slate-800 whitespace-pre-wrap break-words">{nice(f.value)}</dd>
+                    <div
+                      key={i}
+                      className={f.value.length > 60 ? "sm:col-span-2" : ""}
+                    >
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        {f.label}
+                      </dt>
+                      <dd className="text-sm text-slate-800 whitespace-pre-wrap break-words">
+                        {nice(f.value)}
+                      </dd>
                     </div>
                   ))}
                 </dl>
@@ -154,7 +271,10 @@ export const RequestDetailsPopup: React.FC<{ token: string; type: string; id: nu
                     <thead>
                       <tr className="text-left text-slate-500">
                         {data.table.columns.map((c) => (
-                          <th key={c} className="px-3 py-2 font-semibold capitalize">
+                          <th
+                            key={c}
+                            className="px-3 py-2 font-semibold capitalize"
+                          >
                             {c}
                           </th>
                         ))}
@@ -164,7 +284,10 @@ export const RequestDetailsPopup: React.FC<{ token: string; type: string; id: nu
                       {data.table.rows.map((row, i) => (
                         <tr key={i} className="border-t border-slate-200/70">
                           {row.map((cell, j) => (
-                            <td key={j} className="px-3 py-2 text-slate-800 align-top">
+                            <td
+                              key={j}
+                              className="px-3 py-2 text-slate-800 align-top"
+                            >
                               {nice(cell)}
                             </td>
                           ))}
@@ -189,16 +312,15 @@ export const RequestDetailsPopup: React.FC<{ token: string; type: string; id: nu
                     </button>
                   ))}
                   {data.locations.map((l, i) => (
-                    <a
+                    <button
                       key={i}
-                      href={`https://www.google.com/maps?q=${l.lat},${l.lng}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      type="button"
+                      onClick={() => setMapAt(i)}
                       className="liquid-glass-chip rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
                     >
                       <MapPin className="w-3.5 h-3.5 text-rose-500" /> {l.label}
-                      {l.place ? ` — ${l.place}` : ''}
-                    </a>
+                      {l.place ? ` — ${l.place}` : ""}
+                    </button>
                   ))}
                 </div>
               )}
@@ -206,31 +328,55 @@ export const RequestDetailsPopup: React.FC<{ token: string; type: string; id: nu
               {data.timeline && (
                 <div className="liquid-glass-inset rounded-2xl p-3">
                   <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-2">
-                    Approval{data.timeline.total_steps ? ` — Layer ${Math.min(data.timeline.current_step || 1, data.timeline.total_steps)} of ${data.timeline.total_steps}` : ''}
+                    Approval
+                    {data.timeline.total_steps
+                      ? ` — Layer ${Math.min(
+                          data.timeline.current_step || 1,
+                          data.timeline.total_steps
+                        )} of ${data.timeline.total_steps}`
+                      : ""}
                   </p>
-                  {data.timeline.steps.length === 0 && data.timeline.waiting_on.length === 0 && <p className="text-xs text-slate-500">No one has decided yet.</p>}
+                  {data.timeline.steps.length === 0 &&
+                    data.timeline.waiting_on.length === 0 && (
+                      <p className="text-xs text-slate-500">
+                        No one has decided yet.
+                      </p>
+                    )}
                   <ol className="space-y-2">
                     {data.timeline.steps.map((s, i) => (
                       <li key={i} className="flex items-start gap-2 text-xs">
-                        {s.action === 'rejected' ? <XCircle className="w-4 h-4 text-rose-500 shrink-0" /> : <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
+                        {s.action === "rejected" ? (
+                          <XCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                        ) : (
+                          <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                        )}
                         <div className="min-w-0">
                           <p className="text-slate-800">
-                            {s.step ? `Layer ${s.step} · ` : ''}
-                            <b>{s.who || '—'}</b> {s.action || ''}
-                            {s.at ? <span className="text-slate-500"> · {nice(s.at)}</span> : null}
+                            {s.step ? `Layer ${s.step} · ` : ""}
+                            <b>{s.who || "—"}</b> {s.action || ""}
+                            {s.at ? (
+                              <span className="text-slate-500">
+                                {" "}
+                                · {nice(s.at)}
+                              </span>
+                            ) : null}
                           </p>
-                          {s.note && <p className="text-slate-500">“{s.note}”</p>}
+                          {s.note && (
+                            <p className="text-slate-500">“{s.note}”</p>
+                          )}
                         </div>
                       </li>
                     ))}
-                    {data.timeline.status === 'pending' && data.timeline.waiting_on.length > 0 && (
-                      <li className="flex items-start gap-2 text-xs">
-                        <Clock className="w-4 h-4 text-amber-500 shrink-0" />
-                        <p className="text-slate-800">
-                          Waiting on <b>{data.timeline.waiting_on.join(', ')}</b>
-                        </p>
-                      </li>
-                    )}
+                    {data.timeline.status === "pending" &&
+                      data.timeline.waiting_on.length > 0 && (
+                        <li className="flex items-start gap-2 text-xs">
+                          <Clock className="w-4 h-4 text-amber-500 shrink-0" />
+                          <p className="text-slate-800">
+                            Waiting on{" "}
+                            <b>{data.timeline.waiting_on.join(", ")}</b>
+                          </p>
+                        </li>
+                      )}
                   </ol>
                 </div>
               )}
@@ -238,10 +384,27 @@ export const RequestDetailsPopup: React.FC<{ token: string; type: string; id: nu
           )}
         </div>
       </div>
+      {mapAt != null && data && data.locations[mapAt] && (
+        <Suspense fallback={null}>
+          <ApprovalLocationMap
+            token={token}
+            points={data.locations}
+            focus={mapAt}
+            projectName={projectOf(data)}
+            onClose={() => setMapAt(null)}
+          />
+        </Suspense>
+      )}
       {viewing != null && data?.attachments[viewing] && (
         <AttachmentViewer
           token={token}
-          src={`/api/approval-details/file?type=${encodeURIComponent(type)}&id=${id}${data.attachments[viewing].file ? `&file=${data.attachments[viewing].file}` : ''}`}
+          src={`/api/approval-details/file?type=${encodeURIComponent(
+            type
+          )}&id=${id}${
+            data.attachments[viewing].file
+              ? `&file=${data.attachments[viewing].file}`
+              : ""
+          }`}
           name={data.attachments[viewing].label}
           nav={attachmentNav(data.attachments.length, viewing, setViewing)}
           onClose={() => setViewing(null)}
@@ -253,11 +416,28 @@ export const RequestDetailsPopup: React.FC<{ token: string; type: string; id: nu
 };
 
 // ‹ › through a request's attachments (a Bill Claim has one per receipt).
-const attachmentNav = (count: number, index: number, set: (i: number) => void) =>
-  count > 1 ? { index, count, onPrev: () => set(Math.max(0, index - 1)), onNext: () => set(Math.min(count - 1, index + 1)) } : undefined;
+const attachmentNav = (
+  count: number,
+  index: number,
+  set: (i: number) => void
+) =>
+  count > 1
+    ? {
+        index,
+        count,
+        onPrev: () => set(Math.max(0, index - 1)),
+        onNext: () => set(Math.min(count - 1, index + 1)),
+      }
+    : undefined;
 
 /** A small "Details" button that opens the popup above for one request. */
-export const RequestDetailsButton: React.FC<{ token: string; type: string; id: number | string; className?: string; label?: string }> = ({ token, type, id, className = '', label = 'Details' }) => {
+export const RequestDetailsButton: React.FC<{
+  token: string;
+  type: string;
+  id: number | string;
+  className?: string;
+  label?: string;
+}> = ({ token, type, id, className = "", label = "Details" }) => {
   const [open, setOpen] = useState(false);
   const n = Number(id);
   if (!type || !Number.isFinite(n) || n <= 0) return null;
@@ -273,7 +453,14 @@ export const RequestDetailsButton: React.FC<{ token: string; type: string; id: n
       >
         <Eye className="w-3.5 h-3.5" /> {label}
       </button>
-      {open && <RequestDetailsPopup token={token} type={type} id={n} onClose={() => setOpen(false)} />}
+      {open && (
+        <RequestDetailsPopup
+          token={token}
+          type={type}
+          id={n}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   );
 };
@@ -286,25 +473,31 @@ export const RequestDetailsButton: React.FC<{ token: string; type: string; id: n
  * are left out here. `hide` drops fields the card already shows itself;
  * `noTable` drops the item lines when the card draws its own.
  */
-export const RequestDetailsInline: React.FC<{ token: string; type: string; id: number | string; hide?: string[]; noTable?: boolean; className?: string }> = ({
-  token,
-  type,
-  id,
-  hide = [],
-  noTable = false,
-  className = ''
-}) => {
+export const RequestDetailsInline: React.FC<{
+  token: string;
+  type: string;
+  id: number | string;
+  hide?: string[];
+  noTable?: boolean;
+  className?: string;
+}> = ({ token, type, id, hide = [], noTable = false, className = "" }) => {
   const n = Number(id);
   const [data, setData] = useState<Details | null>(null);
   const [failed, setFailed] = useState(false);
   // The attachment open in the app's own viewer (its label), if any.
   const [viewing, setViewing] = useState<number | null>(null);
+  const [mapAt, setMapAt] = useState<number | null>(null);
   useEffect(() => {
     if (!type || !Number.isFinite(n) || n <= 0) return;
     let alive = true;
     (async () => {
       try {
-        const r = await fetch(apiUrl(`/api/approval-details?type=${encodeURIComponent(type)}&id=${n}`), { headers: { Authorization: `Bearer ${token}` } });
+        const r = await fetch(
+          apiUrl(
+            `/api/approval-details?type=${encodeURIComponent(type)}&id=${n}`
+          ),
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
         if (!r.ok) throw new Error();
         const d = await r.json();
         if (alive) setData(d);
@@ -320,7 +513,10 @@ export const RequestDetailsInline: React.FC<{ token: string; type: string; id: n
   if (!type || !Number.isFinite(n) || n <= 0 || failed) return null;
   if (!data)
     return (
-      <div className={`mt-2 max-w-xl grid grid-cols-2 gap-x-4 gap-y-2 ${className}`} aria-hidden="true">
+      <div
+        className={`mt-2 max-w-xl grid grid-cols-2 gap-x-4 gap-y-2 ${className}`}
+        aria-hidden="true"
+      >
         {[0, 1, 2, 3].map((i) => (
           <div key={i}>
             <div className="h-2 w-14 rounded-full bg-slate-200/80 animate-pulse" />
@@ -330,22 +526,35 @@ export const RequestDetailsInline: React.FC<{ token: string; type: string; id: n
       </div>
     );
 
-  const skip = new Set(['Status', ...hide]);
-  const fields = data.fields.filter((f) => !skip.has(f.label) && f.value !== '');
+  const skip = new Set(["Status", ...hide]);
+  const fields = data.fields.filter(
+    (f) => !skip.has(f.label) && f.value !== ""
+  );
   const openFile = (e: React.MouseEvent, i: number) => {
     e.stopPropagation();
     setViewing(i);
   };
-  const table = !noTable && data.table && data.table.rows.length ? data.table : null;
-  if (!fields.length && !table && !data.attachments.length && !data.locations.length) return null;
+  const table =
+    !noTable && data.table && data.table.rows.length ? data.table : null;
+  if (
+    !fields.length &&
+    !table &&
+    !data.attachments.length &&
+    !data.locations.length
+  )
+    return null;
   return (
     <div className={`mt-2 max-w-xl space-y-2 ${className}`}>
       {fields.length > 0 && (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-xl bg-white/60 border border-slate-200/80 px-3 py-2">
           {fields.map((f, i) => (
-            <div key={i} className={f.value.length > 40 ? 'col-span-2' : ''}>
-              <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{f.label}</dt>
-              <dd className="text-xs text-slate-800 whitespace-pre-wrap break-words">{nice(f.value)}</dd>
+            <div key={i} className={f.value.length > 40 ? "col-span-2" : ""}>
+              <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                {f.label}
+              </dt>
+              <dd className="text-xs text-slate-800 whitespace-pre-wrap break-words">
+                {nice(f.value)}
+              </dd>
             </div>
           ))}
         </dl>
@@ -356,7 +565,10 @@ export const RequestDetailsInline: React.FC<{ token: string; type: string; id: n
             <thead>
               <tr className="text-left text-slate-400">
                 {table.columns.map((c) => (
-                  <th key={c} className="px-2.5 py-1.5 font-semibold capitalize">
+                  <th
+                    key={c}
+                    className="px-2.5 py-1.5 font-semibold capitalize"
+                  >
                     {c}
                   </th>
                 ))}
@@ -366,7 +578,10 @@ export const RequestDetailsInline: React.FC<{ token: string; type: string; id: n
               {table.rows.map((row, i) => (
                 <tr key={i} className="border-t border-slate-100">
                   {row.map((cell, j) => (
-                    <td key={j} className="px-2.5 py-1.5 text-slate-700 align-top">
+                    <td
+                      key={j}
+                      className="px-2.5 py-1.5 text-slate-700 align-top"
+                    >
                       {nice(cell)}
                     </td>
                   ))}
@@ -390,23 +605,41 @@ export const RequestDetailsInline: React.FC<{ token: string; type: string; id: n
             </button>
           ))}
           {data.locations.map((l, i) => (
-            <a
+            <button
               key={i}
-              href={`https://www.google.com/maps?q=${l.lat},${l.lng}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMapAt(i);
+              }}
               className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 hover:bg-slate-50"
             >
               <MapPin className="w-3 h-3 text-rose-500" /> {l.label}
-            </a>
+            </button>
           ))}
         </div>
+      )}
+      {mapAt != null && data && data.locations[mapAt] && (
+        <Suspense fallback={null}>
+          <ApprovalLocationMap
+            token={token}
+            points={data.locations}
+            focus={mapAt}
+            projectName={projectOf(data)}
+            onClose={() => setMapAt(null)}
+          />
+        </Suspense>
       )}
       {viewing != null && data.attachments[viewing] && (
         <AttachmentViewer
           token={token}
-          src={`/api/approval-details/file?type=${encodeURIComponent(type)}&id=${n}${data.attachments[viewing].file ? `&file=${data.attachments[viewing].file}` : ''}`}
+          src={`/api/approval-details/file?type=${encodeURIComponent(
+            type
+          )}&id=${n}${
+            data.attachments[viewing].file
+              ? `&file=${data.attachments[viewing].file}`
+              : ""
+          }`}
           name={data.attachments[viewing].label}
           nav={attachmentNav(data.attachments.length, viewing, setViewing)}
           onClose={() => setViewing(null)}

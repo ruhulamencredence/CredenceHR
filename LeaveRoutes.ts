@@ -1382,9 +1382,14 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         // requested_by, not an IN (source_id...) list — queryDB uses
         // dbPool.execute() (prepared statements), which does NOT expand an
         // array into an IN (?) list the way dbPool.query() would.
+        // By the applications' own ids, not requested_by: a leave HR filed for
+        // this person (or imported) has someone else as requested_by, and its
+        // approver used to show blank here (29 Nov 2026). Newest request per
+        // application wins.
+        const ids = rows.map((r: any) => Number(r.id));
         const approvalRequests = await queryDB(
-          "SELECT * FROM approval_requests WHERE source_type = 'leave_application' AND requested_by = ?",
-          [req.user.id]
+          `SELECT * FROM approval_requests WHERE source_type = 'leave_application' AND source_id IN (${ids.map(() => "?").join(",")}) ORDER BY id ASC`,
+          ids
         );
         approvalByLeaveId = new Map(approvalRequests.map((ar: any) => [Number(ar.source_id), ar]));
       }
@@ -1402,6 +1407,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
           let currentStep: number | null = null;
           let totalSteps: number | null = null;
           let noApprover = false;
+          let stuck = false;
           if (ar) {
             totalSteps = Number(ar.total_steps);
             currentStep = Number(ar.current_step);
@@ -1410,7 +1416,15 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
               currentApproverName = approvers.length > 0 ? approvers.map((a) => a.user_name || `User #${a.user_id}`).join(" or ") : null;
               // No Supervisor and no Template yet — the page says so.
               noApprover = Number(ar.awaiting_approver) === 1;
+              // On a Layer with nobody active on it — the page says so
+              // instead of a blank (HR must add someone to the Layer).
+              stuck = !noApprover && approvers.length === 0;
             }
+          }
+          // Still with the Reliever (no approval request yet): name them, the
+          // way the Leave admin list does, instead of a blank (29 Nov 2026).
+          if (!ar && r.status === "pending" && r.reliever_status === "pending" && r.reliever_name) {
+            currentApproverName = `${r.reliever_name} (Reliever)`;
           }
           return {
             ...r,
@@ -1425,6 +1439,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
             current_step: currentStep,
             total_steps: totalSteps,
             no_approver: noApprover,
+            stuck,
             reliever_name: r.reliever_name || null,
             decided_by_name: deciderNames.get(Number(r.decided_by)) || null,
             leave_type_label: leaveTypeLabelFor(r.leave_type)

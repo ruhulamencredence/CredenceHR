@@ -35,6 +35,7 @@ interface PayrollItemsDeps {
   authenticateToken: any;
   requireAdmin: any;
   requireModule: (moduleKey: "payroll") => any;
+  requireModuleLayer: (moduleKey: "payroll", layer: any) => any;
   queryDB: QueryDB;
 }
 
@@ -260,8 +261,11 @@ export async function loadPayLines(queryDB: QueryDB, payrollIds: number[]) {
 }
 
 export function registerPayrollItemsRoutes(app: Express, deps: PayrollItemsDeps) {
-  const { authenticateToken, requireAdmin, requireModule, queryDB } = deps;
+  const { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB } = deps;
   const guard = [authenticateToken, requireAdmin, requireModule("payroll")];
+  // Salary Adjustment is Accounts' (Payroll layer "salary_adjust"); HR's
+  // "Payroll" only reads the list.
+  const adjustGuard = [authenticateToken, requireAdmin, requireModuleLayer("payroll", "salary_adjust")];
   const fail = (res: any, err: any) => res.status(err?.statusCode || 500).json({ error: err?.message || String(err) });
   const bad = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
@@ -471,7 +475,7 @@ export function registerPayrollItemsRoutes(app: Express, deps: PayrollItemsDeps)
     }
   });
 
-  app.post("/api/payroll/adjustments", ...guard, async (req: any, res) => {
+  app.post("/api/payroll/adjustments", ...adjustGuard, async (req: any, res) => {
     try {
       const b = req.body || {};
       const employeeId = Number(b.employee_id);
@@ -508,7 +512,7 @@ export function registerPayrollItemsRoutes(app: Express, deps: PayrollItemsDeps)
   };
 
   // Stops what's left; whatever runs already carried stays on them.
-  app.post("/api/payroll/adjustments/:id/cancel", ...guard, async (req: any, res) => {
+  app.post("/api/payroll/adjustments/:id/cancel", ...adjustGuard, async (req: any, res) => {
     try {
       const row = await adjustment(Number(req.params.id));
       if (row.status === "cancelled") throw bad("Already cancelled.");
@@ -520,7 +524,7 @@ export function registerPayrollItemsRoutes(app: Express, deps: PayrollItemsDeps)
   });
 
   // Only while no payroll run has carried any of it.
-  app.delete("/api/payroll/adjustments/:id", ...guard, async (req: any, res) => {
+  app.delete("/api/payroll/adjustments/:id", ...adjustGuard, async (req: any, res) => {
     try {
       const row = await adjustment(Number(req.params.id));
       const used = await appliedByAdjustment(queryDB, [Number(row.id)]);

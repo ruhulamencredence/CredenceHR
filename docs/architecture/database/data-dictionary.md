@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৭৯টি টেবিল, ৩০৪১টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৮১টি টেবিল, ৩০৬৫টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -600,6 +600,7 @@ Unique: `unique_notice_user`(notice_id,user_id)
 | `cover_file_id` | int(11) | হ্যাঁ |  | |
 | `announced_at` | datetime | হ্যাঁ |  | |
 | `reminded_at` | datetime | হ্যাঁ |  | |
+| `link_previews` | text | হ্যাঁ |  | |
 
 ### `report_email_log`
 
@@ -2156,6 +2157,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_roster` | tinyint(1) | না | default 0 | |
 | `can_view_my_ot` | tinyint(1) | না | default 0 | |
 | `can_approve_team_ot` | tinyint(1) | না | default 0 | |
+| `can_view_team_checkinout` | tinyint(1) | না | default 0 | |
 | `can_take_break` | tinyint(1) | না | default 0 | |
 | `can_give_feedback` | tinyint(1) | না | default 0 | |
 | `can_use_fingerprint` | tinyint(1) | না | default 0 | |
@@ -2669,7 +2671,7 @@ Unique: `unique_user_department`(user_id,department)
 | `category_name` | varchar(100) | না |  | |
 | `bill_date` | date | না |  | |
 | `amount` | decimal(12,2) | না |  | |
-| `description` | varchar(500) | হ্যাঁ |  | |
+| `description` | text | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
 ### `bill_claim_policy_history`
@@ -4082,6 +4084,21 @@ Unique: `unique_grade_component`(pay_grade_id,component_id)
 
 Unique: `ucompany_unique_grade_name`(company_id,grade_name)
 
+### `payroll_attendance_rules`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
+| `employee_id` | int(11) | না |  | logical → `all_employees` |
+| `fixed_salary` | tinyint(1) | না | default 0 | |
+| `no_late_cut` | tinyint(1) | না | default 0 | |
+| `reason` | varchar(500) | হ্যাঁ |  | |
+| `updated_by` | int(11) | হ্যাঁ |  | |
+| `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+
+Unique: `uq_payroll_attendance_rule`(company_id,employee_id)
+
 ### `payroll_batch_events`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -4101,7 +4118,7 @@ Unique: `ucompany_unique_grade_name`(company_id,grade_name)
 | `id` | int(11) | না | PK auto_increment | |
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
 | `month_year` | varchar(7) | না |  | |
-| `status` | enum('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid') | না | default 'draft' | |
+| `status` | enum('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid','accounts_check') | না | default 'draft' | |
 | `submitted_by` | int(11) | হ্যাঁ |  | |
 | `submitted_at` | timestamp | হ্যাঁ |  | |
 | `audited_by` | int(11) | হ্যাঁ |  | |
@@ -4203,6 +4220,27 @@ Unique: `uq_payroll_batch`(company_id,month_year)
 | `file_path` | varchar(500) | না |  | |
 | `uploaded_by` | int(11) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `payroll_run_drafts`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
+| `month_year` | varchar(7) | না |  | |
+| `status` | enum('submitted','returned','done') | না | default 'submitted' | |
+| `rows_json` | mediumtext | না |  | |
+| `employee_count` | int(11) | না | default 0 | |
+| `submitted_by` | int(11) | হ্যাঁ |  | |
+| `submitted_at` | timestamp | হ্যাঁ |  | |
+| `returned_by` | int(11) | হ্যাঁ |  | |
+| `returned_at` | timestamp | হ্যাঁ |  | |
+| `return_note` | varchar(1000) | হ্যাঁ |  | |
+| `done_by` | int(11) | হ্যাঁ |  | |
+| `done_at` | timestamp | হ্যাঁ |  | |
+| `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+
+Unique: `uq_payroll_run_draft`(company_id,month_year)
 
 ### `payrolls`
 

@@ -1043,6 +1043,21 @@ html[data-glow="sky"] { --glow-a: 125, 211, 252 !important; --glow-b: 165, 180, 
   html[data-admin-phone] table[data-phone-card] > tbody > tr > td[colspan]:only-child { justify-content: center; text-align: center !important; border-bottom: none !important; font-weight: 500; font-size: 13px; }
   /* Action cells keep their buttons in a row, aligned right. */
   html[data-admin-phone] table[data-phone-card] > tbody > tr > td > .flex { flex-wrap: wrap; justify-content: flex-end; }
+  /* A Department header row (DeptGroupRows.tsx): an orange bar, not a card. */
+  /* (:has() lifts it over the full-row-message rule above.) */
+  html[data-admin-phone] table[data-phone-card] > tbody > tr[data-group-row]:has(> td[colspan]) {
+    flex-direction: row; align-items: center; gap: 8px;
+    padding: 8px 12px; border-radius: 14px;
+    background: #fff7ed !important; border: none !important; border-left: 4px solid #f97316 !important;
+    box-shadow: none; margin-top: 6px;
+  }
+  html[data-admin-phone] table[data-phone-card] > tbody > tr[data-group-row] > td {
+    justify-content: flex-start; text-align: left !important; font-size: 13px; font-weight: 500;
+    padding: 0 !important; border: none !important; margin: 0; flex: 1 1 auto;
+  }
+  html[data-admin-phone] table[data-phone-card] > tbody > tr[data-group-row] > td:has(> input[type="checkbox"]) { flex: 0 0 auto; }
+  html[data-admin-phone] table[data-phone-card] > tbody > tr[data-group-row] > td > div { flex-wrap: wrap; justify-content: flex-start; row-gap: 2px; }
+  html[data-admin-phone] table[data-phone-card] > tbody > tr[data-group-row] > td > div > span:last-child { margin-left: 0; flex-basis: 100%; text-align: left; padding-left: 24px; }
   /* The scroll box a table sat in no longer needs to scroll. */
   html[data-admin-phone] .overflow-x-auto:has(> table[data-phone-card]) { overflow: visible !important; }
 }
@@ -1439,6 +1454,10 @@ html[data-dark][data-admin-phone] main :is(.flex.gap-1.border-b, .flex.border-b.
   html[data-dark][data-glass][data-admin-phone] table[data-phone-card] > tbody > tr {
     background: linear-gradient(160deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04)) !important;
     border-color: rgba(255, 255, 255, 0.13) !important;
+  }
+  html[data-dark][data-admin-phone] table[data-phone-card] > tbody > tr[data-group-row]:has(> td[colspan]) {
+    background: rgba(249, 115, 22, 0.14) !important;
+    border-left-color: #f97316 !important;
   }
 }
 
