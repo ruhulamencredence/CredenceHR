@@ -73,6 +73,23 @@ interface ChatRouteDeps {
 // 'send_message' handler right after a message is persisted+broadcast —
 // never awaited there, so a slow/failed push never delays message delivery
 // to the people actually online.
+/**
+ * Who a group message names: "@Full Name" of a member, and — only when the message was stored as an accepted
+ * "@all" (payload {"all":1}, decided in insertChatMessage) — every member except the sender. Exported for the test.
+ */
+export async function mentionedIdsFor(queryDB: ChatRouteDeps["queryDB"], message: any): Promise<number[]> {
+  if (!message?.content || !String(message.content).includes("@")) return [];
+  const names: any[] = (await queryDB("SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?", [message.room_id]).catch(() => [])) || [];
+  let all = false;
+  try {
+    all = !!JSON.parse(message.payload || "null")?.all;
+  } catch {
+    all = false;
+  }
+  if (all) return names.map((n) => Number(n.id)).filter((id) => id !== Number(message.sender_id));
+  return names.filter((n) => n.name && String(message.content).includes(`@${n.name}`)).map((n) => Number(n.id));
+}
+
 export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], message: any): Promise<void> {
   try {
     if (message.message_type === "system") return;
@@ -80,12 +97,8 @@ export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], messag
     const room = roomRows[0];
     if (!room) return;
     const isGroup = room.type !== "direct";
-    // "@Name" in a group: that member hears about it even if they muted the group.
-    let mentioned: number[] = [];
-    if (isGroup && message.content && String(message.content).includes("@")) {
-      const names: any[] = (await queryDB("SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?", [message.room_id]).catch(() => [])) || [];
-      mentioned = names.filter((n) => n.name && String(message.content).includes(`@${n.name}`)).map((n) => Number(n.id));
-    }
+    // "@Name" / "@all" in a group: those members hear about it even if they muted the group.
+    const mentioned = isGroup ? await mentionedIdsFor(queryDB, message) : [];
     const bodyText =
       message.message_type === "image"
         ? "📷 Photo"
@@ -140,11 +153,14 @@ const MAX_CHAT_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 export const MAX_CHAT_TEXT = 4000;
 const SEND_PER_10S = Math.max(5, Number(process.env.CHAT_SEND_PER_10S) || 40);
 const UPLOAD_PER_MIN = Math.max(3, Number(process.env.CHAT_UPLOAD_PER_MIN) || 15);
+// "@all" pings per account per hour (the message still goes; only the group-wide notification is skipped).
+const ALL_PINGS_PER_HOUR = Math.max(1, Number(process.env.CHAT_ALL_PINGS_PER_HOUR) || 10);
+const ALL_TOKEN = /(^|[\s(])@(all|everyone)(?![A-Za-z0-9_])/i;
 const sendHits = new Map<string, number[]>();
 /** 0 = fine (and counted); otherwise the seconds to wait. */
-export function chatRateCheck(kind: "msg" | "file", userId: number): number {
-  const windowMs = kind === "msg" ? 10_000 : 60_000;
-  const max = kind === "msg" ? SEND_PER_10S : UPLOAD_PER_MIN;
+export function chatRateCheck(kind: "msg" | "file" | "ping", userId: number): number {
+  const windowMs = kind === "msg" ? 10_000 : kind === "file" ? 60_000 : 3600_000;
+  const max = kind === "msg" ? SEND_PER_10S : kind === "file" ? UPLOAD_PER_MIN : ALL_PINGS_PER_HOUR;
   const key = `${kind}:${userId}`;
   const now = Date.now();
   const hits = (sendHits.get(key) || []).filter((t) => now - t < windowMs);
@@ -154,7 +170,7 @@ export function chatRateCheck(kind: "msg" | "file", userId: number): number {
   }
   hits.push(now);
   sendHits.set(key, hits);
-  if (sendHits.size > 5000) for (const [k, v] of sendHits) if (!v.some((t) => now - t < 60_000)) sendHits.delete(k);
+  if (sendHits.size > 5000) for (const [k, v] of sendHits) if (!v.some((t) => now - t < 3600_000)) sendHits.delete(k);
   return 0;
 }
 const TOO_FAST = (secs: number) => `You are sending too fast — wait ${secs} second${secs === 1 ? "" : "s"} and try again.`;
@@ -581,6 +597,19 @@ export async function insertChatMessage(
     const had = (await loadMessages(queryDB, "cm.sender_id = ? AND cm.client_id = ?", [params.senderId, clientId]))[0];
     if (had) return { ...had, duplicate: true };
   }
+  // "@all" / "@everyone" in a group: allowed to an account with the Module Access switch (a Superadmin always),
+  // a few times an hour. The permission is decided HERE, once, and kept on the message (payload {"all":1}) —
+  // a message without it is just text, whatever it says.
+  let payload = params.payload ?? null;
+  if (!payload && params.messageType === "text" && !params.forwarded && params.content && ALL_TOKEN.test(params.content)) {
+    try {
+      const room: any = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [params.roomId])) || [])[0];
+      const me: any = ((await queryDB("SELECT role, can_mention_all_chat AS ok FROM users WHERE id = ?", [params.senderId])) || [])[0];
+      if (room && room.type !== "direct" && me && (me.role === "superadmin" || Number(me.ok)) && chatRateCheck("ping", Number(params.senderId)) === 0) payload = JSON.stringify({ all: 1 });
+    } catch {
+      /* plain text */
+    }
+  }
   // The file goes to the chat folder; the row keeps only where it is.
   const attachmentPath =
     params.attachmentPath ||
@@ -611,7 +640,7 @@ export async function insertChatMessage(
       params.replyToId ?? null,
       params.forwarded ? 1 : 0,
       clientId,
-      params.payload ?? null
+      payload
     ]
     );
   } catch (err: any) {
@@ -1259,6 +1288,29 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         req.user.id
       );
       res.json(rows.reverse()); // oldest-first, ready to append/prepend in the UI
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // GET /api/chat/rooms/:id/unread-marker — where this account stopped reading and how many messages from
+  // others are waiting after that point (same rules as the chat list's badge). Asked for when a chat opens,
+  // BEFORE it is marked read, so the thread can show "N unread messages" and start there.
+  app.get("/api/chat/rooms/:id/unread-marker", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      const rr: any[] = (await queryDB("SELECT last_read_message_id FROM chat_room_reads WHERE room_id = ? AND user_id = ?", [roomId, req.user.id])) || [];
+      const lastReadId = Number(rr[0]?.last_read_message_id || 0);
+      const rows: any[] = await queryDB(
+        `SELECT COUNT(*) AS unread, MIN(cm.id) AS first_id
+           FROM chat_messages cm
+          WHERE cm.room_id = ? AND cm.sender_id != ? AND cm.deleted_at IS NULL AND cm.message_type <> 'system'
+            AND (cm.expires_at IS NULL OR cm.expires_at > NOW()) AND cm.id > ?
+            AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
+        [roomId, req.user.id, lastReadId, req.user.id]
+      );
+      res.json({ lastReadId, unread: Number(rows[0]?.unread || 0), firstUnreadId: rows[0]?.first_id ? Number(rows[0].first_id) : null });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

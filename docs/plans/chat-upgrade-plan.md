@@ -113,10 +113,10 @@ nothing up.
 - [ ] A6 `ChatPanel.tsx` is one 3,400-line file; split it in the gaps between the other work (no behaviour change).
 
 ## R2-B. Daily use still behind WhatsApp / Telegram
-- [ ] B1 "N unread messages" divider + jump to the first unread.
+- [x] B1 (2026-12-03, not live) DONE: `GET /api/chat/rooms/:id/unread-marker`, "N unread messages" line, the thread starts there (earlier pages loaded up to 10), ↓ button. Test `chat-unread-divider.cjs`. Not done: no "jump to first unread" button once you have scrolled away (only the ↓ to the newest); the line is not kept after the chat is closed.
 - [ ] B2 Select several messages at once (forward / delete / star).
 - [ ] B3 Photo albums (several photos = one bubble).
-- [ ] B4 `@everyone` / `@all` in a group.
+- [x] B4 (2026-12-03, not live) DONE: switch `Chat: @all in groups` (`can_mention_all_chat`, off by default), decided on the server when the message is stored (group only, 10/hour, not forwarded), pings everyone incl. muted, highlighted. Tests `chat-mention-all.cjs` + `chat-mention-all-who.ts`. Not tested: the real push on a phone.
 - [ ] B5 Push for reactions; notification actions (reply / mark read), grouping per chat, per-chat tone.
 - [ ] B6 Voice-note transcription; thread replies; stickers / GIF (outside service — low priority for a company).
 

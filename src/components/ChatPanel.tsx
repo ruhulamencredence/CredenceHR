@@ -155,8 +155,18 @@ function linkify(text: string, keyBase: string): React.ReactNode[] {
   return out;
 }
 
-function renderMessageContent(content: string, members: ChatRoomMember[]): React.ReactNode {
-  const names = [...new Set(members.map((m) => m.name))].sort((a, b) => b.length - a.length);
+function messageMentionsAll(msg: { payload?: string | null }): boolean {
+  if (!msg.payload) return false;
+  try {
+    return !!JSON.parse(msg.payload)?.all;
+  } catch {
+    return false;
+  }
+}
+
+function renderMessageContent(content: string, members: ChatRoomMember[], mentionsAll = false): React.ReactNode {
+  // "@all" / "@everyone" is marked only when the server accepted it as a group-wide mention (message payload {"all":1}).
+  const names = [...new Set([...members.map((m) => m.name), ...(mentionsAll ? ['all', 'everyone'] : [])])].sort((a, b) => b.length - a.length);
   if (names.length === 0) return linkify(content, 'l');
   const pattern = new RegExp(`@(${names.map(escapeRegExp).join('|')})`, 'g');
   const parts: React.ReactNode[] = [];
@@ -166,7 +176,7 @@ function renderMessageContent(content: string, members: ChatRoomMember[]): React
   while ((match = pattern.exec(content)) !== null) {
     if (match.index > lastIndex) parts.push(...linkify(content.slice(lastIndex, match.index), `t${key++}`));
     parts.push(
-      <span key={key++} className="font-semibold text-blue-700">
+      <span key={key++} className={`font-semibold ${mentionsAll && /^(all|everyone)$/.test(match[1]) ? 'text-amber-700 bg-amber-100/70 rounded px-0.5' : 'text-blue-700'}`}>
         @{match[1]}
       </span>
     );
@@ -468,6 +478,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   jumpToMessageRef.current = jumpToMessage;
   const [showInfoPanel, setShowInfoPanel] = useState(false);
   const [members, setMembers] = useState<ChatRoomMember[]>([]);
+  // "N unread messages": where this account stopped reading when the chat was opened (asked for before the chat
+  // is marked read). Kept while the chat stays open; the thread starts there instead of at the bottom.
+  const [unreadMark, setUnreadMark] = useState<{ roomId: number; afterId: number; count: number } | null>(null);
+  const unreadMarkRef = useRef(unreadMark);
+  unreadMarkRef.current = unreadMark;
+  // Scrolled up away from the newest message: a ↓ button comes back to it.
+  const [scrolledUp, setScrolledUp] = useState(false);
   // Starred messages: this chat's (info panel) or every chat's (list menu).
   const [starredFor, setStarredFor] = useState<{ roomId: number | null } | null>(null);
   // Search inside the open chat.
@@ -723,6 +740,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const waiting = outbox.filter((o) => o.roomId === activeRoomId).map(outboxAsMessage);
     return waiting.length ? [...messages, ...waiting] : messages;
   }, [messages, outbox, activeRoomId]);
+  // The message the "N unread messages" line sits above: the first one from someone else after where reading stopped
+  // (or the oldest loaded one when the unread run starts before it).
+  const unreadFirstId = useMemo(() => {
+    if (!unreadMark || unreadMark.roomId !== activeRoomId) return null;
+    const m = messages.find((x) => x.id > unreadMark.afterId && x.sender_id !== user.id && x.message_type !== 'system');
+    return m ? m.id : null;
+  }, [messages, unreadMark, activeRoomId, user.id]);
 
   // Live socket listeners — attached once per mount, not per active room, so
   // a message arriving for a room that ISN'T open still updates its unread
@@ -973,12 +997,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       // handleTyping/mentionCandidates below.
       const room = rooms.find((r) => r.id === roomId);
       if (room && room.type !== 'direct') fetchMembers(roomId);
+      setUnreadMark(null);
+      setScrolledUp(false);
       try {
-        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=50`), {
-          headers: { Authorization: `Bearer ${token}` }
-        });
+        const [res, marker] = await Promise.all([
+          fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=50`), { headers: { Authorization: `Bearer ${token}` } }),
+          fetch(apiUrl(`/api/chat/rooms/${roomId}/unread-marker`), { headers: { Authorization: `Bearer ${token}` } })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        ]);
         if (res.ok) {
-          const data: ChatMessage[] = await res.json();
+          let data: ChatMessage[] = await res.json();
+          // More unread than one page: load earlier pages until the first unread one is on screen (at most 10 pages).
+          if (marker && marker.unread > 0 && marker.firstUnreadId) {
+            for (let i = 0; i < 10 && data.length && data[0].id > marker.firstUnreadId; i++) {
+              const older = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=100&beforeId=${data[0].id}`), { headers: { Authorization: `Bearer ${token}` } })
+                .then((r) => (r.ok ? r.json() : []))
+                .catch(() => []);
+              if (!older.length) break;
+              data = [...older, ...data];
+            }
+          }
+          if (marker && marker.unread > 0 && activeRoomIdRef.current === roomId) setUnreadMark({ roomId, afterId: marker.lastReadId, count: marker.unread });
           setMessages(data);
           const lastId = data[data.length - 1]?.id;
           if (lastId) {
@@ -1055,8 +1095,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       return;
     }
     openedScrollRoom.current = activeRoomId;
-    scrollMessagesToBottom(false);
-    const timers = [60, 200, 500, 1000].map((ms) => setTimeout(() => scrollMessagesToBottom(false), ms));
+    // With unread messages the thread starts at "N unread messages", otherwise at the newest one.
+    const place = () => {
+      const el = messagesContainerRef.current;
+      const mark = unreadMarkRef.current;
+      const div = mark && mark.roomId === activeRoomId ? (el?.querySelector('[data-testid="chat-unread-divider"]') as HTMLElement | null) : null;
+      if (el && div) el.scrollTop = Math.max(0, div.offsetTop - 12);
+      else scrollMessagesToBottom(false);
+    };
+    place();
+    const timers = [60, 200, 500, 1000].map((ms) => setTimeout(place, ms));
     return () => timers.forEach(clearTimeout);
   }, [shownMessages.length, activeRoomId, loadingMessages, scrollMessagesToBottom]);
 
@@ -1159,6 +1207,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
 
   // Candidates shown in the @mention dropdown — every room member (besides
   // yourself) whose name contains what's typed after "@" so far.
+  // "@all": offered only to an account with "Chat: @all in groups", in a group of three or more.
+  const canMentionAll = user.role === 'superadmin' || !!user.can_mention_all_chat;
+  const allOption = useMemo(() => {
+    if (!canMentionAll || mentionQuery === null || !activeRoom || activeRoom.type === 'direct' || members.length < 3) return false;
+    const q = mentionQuery.trim().toLowerCase();
+    return !q || 'all'.startsWith(q) || 'everyone'.startsWith(q);
+  }, [canMentionAll, mentionQuery, activeRoom, members.length]);
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.trim().toLowerCase();
@@ -2269,9 +2324,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             {/* The account's wallpaper for this chat (Contact / Group info ->
                 Chat wallpaper); "Soft" — a soft lavender wash — when none is
                 picked. */}
+            <div className="relative flex-1 min-h-0 flex flex-col">
             <div
               ref={messagesContainerRef}
-              className="chat-thread flex-1 overflow-y-auto p-4 space-y-2"
+              onScroll={(e) => {
+                const t = e.currentTarget;
+                const far = t.scrollHeight - t.scrollTop - t.clientHeight > 400;
+                setScrolledUp((v) => (v === far ? v : far));
+              }}
+              className="chat-thread flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
               style={{ background: wallpaperCss(activeRoom.wallpaper) }}
               onDragOver={(e) => {
                 if (!cannotSend && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
@@ -2283,7 +2344,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               }}
             >
               {loadingMessages && <div className="text-center text-xs text-slate-400 py-4">Loading...</div>}
-              {shownMessages.map((msg) => {
+              {shownMessages.flatMap((msg) => {
+                // "N unread messages" goes above the first message from someone else after where reading stopped.
+                const divider =
+                  unreadMark && unreadMark.roomId === activeRoomId && msg.id === unreadFirstId ? (
+                    <div key={`unread-${msg.id}`} data-testid="chat-unread-divider" className="flex items-center gap-3 py-1" role="separator" aria-label={`${unreadMark.count} unread messages`}>
+                      <span className="flex-1 h-px bg-violet-300/70" />
+                      <span className="text-[11px] font-semibold text-violet-700 bg-white/90 border border-violet-200 rounded-full px-3 py-0.5 shadow-sm">
+                        {unreadMark.count === 1 ? '1 unread message' : `${unreadMark.count} unread messages`}
+                      </span>
+                      <span className="flex-1 h-px bg-violet-300/70" />
+                    </div>
+                  ) : null;
+                const el = ((): React.ReactElement => {
                 // "Rahim added Karim", "… changed the group name": a centred note.
                 if (msg.message_type === 'system')
                   return (
@@ -2460,7 +2533,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 )}
                               </div>
                             )}
-                            {msg.content && !['poll', 'location', 'contact'].includes(msg.message_type) && <p className="whitespace-pre-wrap break-words">{renderMessageContent(msg.content, members)}</p>}
+                            {msg.content && !['poll', 'location', 'contact'].includes(msg.message_type) && <p className="whitespace-pre-wrap break-words">{renderMessageContent(msg.content, members, messageMentionsAll(msg))}</p>}
                             {canLinkPreview && !msg._pending && msg.message_type === 'text' && firstLink(msg.content) && <LinkPreviewCard token={token} url={firstLink(msg.content)!} />}
                           </>
                         )}
@@ -2515,7 +2588,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     )}
                   </div>
                 );
+                })();
+                return divider ? [divider, el] : [el];
               })}
+            </div>
+              {scrolledUp && (
+                <button
+                  type="button"
+                  data-testid="chat-scroll-bottom"
+                  onClick={() => scrollMessagesToBottom(true)}
+                  className="liquid-glass-chip absolute right-4 bottom-3 z-10 w-10 h-10 rounded-full flex items-center justify-center text-slate-700 shadow-lg"
+                  aria-label="Scroll to the newest message"
+                >
+                  <ChevronDown className="w-5 h-5" />
+                </button>
+              )}
             </div>
 
             {editing && (
@@ -2557,8 +2644,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </div>
             )}
             <div className={`relative p-3 bg-white/85 border-t border-violet-100/70 items-center gap-2 ${cannotSend ? 'hidden' : 'flex'}`}>
-              {mentionQuery !== null && activeRoom.type !== 'direct' && mentionCandidates.length > 0 && (
+              {mentionQuery !== null && activeRoom.type !== 'direct' && (mentionCandidates.length > 0 || allOption) && (
                 <div className="absolute bottom-full left-3 right-3 mb-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-10">
+                  {allOption && (
+                    <button
+                      type="button"
+                      data-testid="mention-all-option"
+                      onClick={() => insertMention('all')}
+                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-amber-50 text-left text-sm border-b border-slate-100"
+                    >
+                      <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><Users className="w-3.5 h-3.5" /></span>
+                      <span><b>@all</b> <span className="text-slate-500">— notify everyone ({members.length - 1})</span></span>
+                    </button>
+                  )}
                   {mentionCandidates.map((m) => (
                     <button
                       key={m.user_id}
