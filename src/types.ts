@@ -960,6 +960,7 @@ export interface User {
   can_mention_all_chat?: boolean;
   can_select_chat_messages?: boolean;
   can_view_chat_albums?: boolean;
+  can_use_chat_notify_options?: boolean;
   // Calls: may share the screen (Module Access -> Chat; off until given).
   can_share_screen?: boolean;
   // Chat: last seen and privacy (Module Access -> Chat; off until given).
@@ -2427,6 +2428,8 @@ export interface ChatRoom {
   send_admins_only?: number | boolean;
   // This account muted the chat until then (null = not muted).
   muted_until?: string | null;
+  // 'mentions' = this chat alerts only for @you / @all (Module Access -> Chat: notification options).
+  notify_mode?: 'all' | 'mentions';
   // Disappearing messages for new messages (seconds; 0 = off).
   disappear_seconds?: number;
   // This account's own chat list (chat/ChatListActions.tsx): archived,

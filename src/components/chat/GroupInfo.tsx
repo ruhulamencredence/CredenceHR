@@ -278,6 +278,41 @@ const mutedLabel = (until: string) => {
   return `Muted until ${formatDate(until)} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 };
 
+// "Mentions only" for a group / community (Module Access -> Chat: notification options): the chat alerts only when
+// you are @mentioned or @all'd. Shown when the account has the switch — or when the chat is already set that way, so
+// it can always be turned back.
+export const MentionsOnlyRow: React.FC<{ token: string; room: ChatRoom; allowed: boolean; onChanged: () => void }> = ({ token, room, allowed, onChanged }) => {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const on = room.notify_mode === 'mentions';
+  if (room.type === 'direct' || (!allowed && !on)) return null;
+  const toggle = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await send(token, `/api/chat/rooms/${room.id}/notify-mode`, 'PUT', { mode: on ? 'all' : 'mentions' });
+      onChanged();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" data-testid="chat-mentions-only" onClick={() => void toggle()} disabled={busy} className="w-full px-4 py-3 flex items-center gap-3 text-sm text-slate-800 hover:bg-slate-50 text-left">
+        <Bell className="w-4 h-4 text-slate-500" />
+        <span className="flex-1">
+          Mentions only
+          <span className="block text-[11px] text-slate-400">{on ? 'On — this chat alerts only when you are @mentioned or @all' : 'Off — alert for every message (unless muted)'}</span>
+        </span>
+        {busy ? <Loader2 className="w-4 h-4 animate-spin text-slate-400" /> : <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${on ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-500'}`}>{on ? 'On' : 'Off'}</span>}
+      </button>
+      {error && <div className="mx-4 mb-2 text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
+    </>
+  );
+};
+
 export const MuteRow: React.FC<{ token: string; room: ChatRoom; onChanged: () => void }> = ({ token, room, onChanged }) => {
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<'8h' | '1w' | 'always'>('8h');

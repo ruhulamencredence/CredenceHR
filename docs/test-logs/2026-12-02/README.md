@@ -138,3 +138,9 @@ Not covered: resume of a cut upload; video thumbnail/compression; the limits are
 `scripts/chat-albums.cjs` (API + Chromium): switch off for a new account / 403 for an ordinary granter / Superadmin always; without the switch 5 photos stay 5 bubbles; with it 3 photos + caption = one album (3 tiles, caption under it), a photo from someone else and a photo 5 minutes later stay separate; right-click on tile 2 starred only that photo; tap opens the viewer; 6 photos = one album with 4 tiles and "+3" opening the viewer on 4 of 6; no page errors. Regression: chat-multiselect, chat-unread-divider, chat-photo-compress pass.
 
 **Not verified:** a real phone; with reply-to-photo and edited captions; the unread line when it would fall in the middle of an album (it then sits after the album).
+
+## Chat Round 2, item B5 — reaction push and Mentions only
+
+`scripts/chat-notify-options.cjs` + `scripts/chat-notify-options.ts` (run by the .cjs): switch off for a new account / 403 for an ordinary granter / Superadmin always; `notify-mode`: "mentions" refused without the switch (403), "all" always allowed, bad value 400, non-member 403, one-to-one 400, room list carries `notify_mode`, per account; UI: no "Mentions only" row without the switch, with it the row toggles On/Off and saves, a revoked switch never traps; real react route still answers normally. Decision checks (tsx, real DB): no reaction push without the switch; push with it; same person again within 10 min = none; another person = push; own message / muted chat / Mentions-only chat / system note = none; message-push member list: Mentions-only excludes the member unless @mentioned, mute + Mentions-only lets only an @mention through.
+
+**Not verified:** a real push reaching a real phone (Firebase is not configured here — the *decision* is tested, not the delivery); action buttons, per-chat notification grouping and tones were not built (they live in the Android app).

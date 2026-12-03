@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
-import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinInvitePopup } from './chat/GroupInfo';
+import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
 import { apiUrl } from '../lib/api';
@@ -3121,6 +3121,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             {/* Mute, starred messages, and (admins) the group settings. */}
             <div className="divide-y divide-slate-100">
               <MuteRow token={token} room={activeRoom} onChanged={fetchRooms} />
+              <MentionsOnlyRow token={token} room={activeRoom} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} onChanged={fetchRooms} />
               <DisappearRow
                 token={token}
                 roomId={activeRoom.id}

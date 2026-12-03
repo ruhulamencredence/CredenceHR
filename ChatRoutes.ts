@@ -49,7 +49,7 @@ import express, { type Express } from "express";
 import { checkSession } from "./SessionSecurity";
 import type { Server as SocketIOServer } from "socket.io";
 import jwt from "jsonwebtoken";
-import { sendPushToRoomMembers } from "./PushNotificationService";
+import { sendPushToRoomMembers, sendPushToUserIds } from "./PushNotificationService";
 import { accountOnboarding } from "./OnboardingSelfServiceRoutes";
 import { fetchLinkPreview, checkUrl, linkHash, type LinkPreview } from "./LinkPreviewService";
 import { saveChatFile, resolveChatPath, removeChatFileIfUnused, moveOldChatAttachments, streamToChatTemp, adoptChatTempFile, sweepChatTemp, UploadTooBig } from "./chatFiles";
@@ -132,6 +132,40 @@ export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], messag
   } catch {
     // Best-effort — see sendPushToRoomMembers; a push failure never affects
     // the message itself, which is already delivered via Socket.IO/REST.
+  }
+}
+
+/**
+ * A push to the AUTHOR of a message when someone reacts to it (Module Access -> Chat: notification options, off by
+ * default). Skips: own message, a muted chat, a "Mentions only" chat, an author without the switch or without Chat, and
+ * the same person reacting to the same message again within 10 minutes (taking it off and putting it back is not news).
+ * Best-effort — never affects the reaction itself. Exported for the test.
+ */
+const reactionPushSeen = new Map<string, number>();
+export async function notifyReaction(queryDB: (sql: string, params?: any[]) => Promise<any>, msg: any, reactorId: number, emoji: string): Promise<boolean> {
+  try {
+    const authorId = Number(msg.sender_id);
+    if (!authorId || authorId === reactorId || msg.message_type === "system") return false;
+    const key = `${msg.id}:${reactorId}`;
+    const now = Date.now();
+    if ((reactionPushSeen.get(key) || 0) > now - 10 * 60 * 1000) return false;
+    const rows: any[] = (await queryDB(
+      `SELECT u.id FROM users u
+        JOIN chat_room_members m ON m.user_id = u.id AND m.room_id = ?
+        LEFT JOIN chat_room_settings st ON st.user_id = u.id AND st.room_id = m.room_id
+       WHERE u.id = ? AND (u.role = 'superadmin' OR (COALESCE(u.can_use_chat, 1) <> 0 AND u.can_use_chat_notify_options = 1))
+         AND COALESCE(st.muted_until, '1970-01-01') <= NOW() AND COALESCE(st.notify_mode, 'all') = 'all'`,
+      [msg.room_id, authorId]
+    )) || [];
+    if (!rows.length) return false;
+    if (reactionPushSeen.size > 5000) for (const [k, t] of reactionPushSeen) if (t < now - 10 * 60 * 1000) reactionPushSeen.delete(k);
+    reactionPushSeen.set(key, now);
+    const preview = msg.message_type === "image" ? "📷 Photo" : msg.message_type === "video" ? "🎥 Video" : msg.message_type === "audio" ? "🎤 Voice message" : msg.message_type === "file" ? `📎 ${msg.attachment_filename || "File"}` : String(msg.content || "").slice(0, 80);
+    const reactorName = (((await queryDB("SELECT name FROM users WHERE id = ?", [reactorId])) || [])[0] || {}).name;
+    await sendPushToUserIds(queryDB, [authorId], `${reactorName || "Someone"} reacted ${emoji}`, `to: ${preview}`.trim(), { roomId: String(msg.room_id), messageId: String(msg.id) }, reactorId);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -319,6 +353,8 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE chat_room_settings ADD COLUMN marked_unread TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_room_settings ADD COLUMN favorite TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_room_settings ADD COLUMN hidden_after_id INT NULL", "ER_DUP_FIELDNAME"],
+      // "Mentions only" (Module Access -> Chat: notification options): this chat alerts only for @you / @all.
+      ["ALTER TABLE chat_room_settings ADD COLUMN notify_mode VARCHAR(10) NOT NULL DEFAULT 'all'", "ER_DUP_FIELDNAME"],
       // The sending device's own id for a message: a retry of the same one
       // (lost connection, ack never arrived) is recognised, never posted twice.
       // Chat -> last seen & privacy (users.can_use_chat_privacy): when the account was last online, and its two choices.
@@ -992,7 +1028,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
                 r.info_admins_only, r.send_admins_only, r.disappear_seconds,
                 IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,
                 COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,
-                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id,
+                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,
                 m.role AS my_role,
                 lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,
                 lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,
@@ -1619,7 +1655,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
 
   // ---- WhatsApp-style message actions -------------------------------------
   const UNSEND_WINDOW_MS = 48 * 60 * 60 * 1000;
-  const messageRow = async (id: number) => ((await queryDB("SELECT id, room_id, sender_id, message_type, content, created_at, unsent_at FROM chat_messages WHERE id = ?", [id])) || [])[0];
+  const messageRow = async (id: number) => ((await queryDB("SELECT id, room_id, sender_id, message_type, content, attachment_filename, created_at, unsent_at FROM chat_messages WHERE id = ?", [id])) || [])[0];
   const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
   // POST /api/chat/messages/:id/edit — { content }: the sender changes a text
@@ -1827,6 +1863,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const [updated] = await loadMessages(queryDB, "cm.id = ?", [msg.id]);
       io.to(`room:${msg.room_id}`).emit("message_reactions", { roomId: msg.room_id, messageId: msg.id, reactions: updated?.reactions || [] });
       res.json({ reactions: updated?.reactions || [] });
+      // "Rahim reacted 👍 to your message" — only for a reaction put on (not taken off), only to the author, never for
+      // your own message, and only when the author has Module Access -> Chat: notification options.
+      if (emoji && mine[0]?.emoji !== emoji) void notifyReaction(queryDB, msg, Number(req.user.id), emoji);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -2088,6 +2127,31 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       );
       const row = ((await queryDB("SELECT muted_until FROM chat_room_settings WHERE user_id = ? AND room_id = ?", [req.user.id, roomId])) || [])[0];
       res.json({ muted_until: row?.muted_until || null });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Per-chat "Mentions only" (group / community): this chat alerts only when you are @mentioned or @all'd.
+  // "all" can always be set (so a revoked switch never traps anyone); "mentions" needs Module Access ->
+  // Chat: notification options, checked here and not only by hiding the option.
+  app.put("/api/chat/rooms/:id/notify-mode", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      const mode = String(req.body?.mode || "");
+      if (mode !== "all" && mode !== "mentions") return res.status(400).json({ error: "mode must be all or mentions." });
+      if (mode === "mentions") {
+        const me: any[] = (await queryDB("SELECT role, can_use_chat_notify_options AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+        if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Notification options are not turned on for your account.", code: "NOTIFY_OPTIONS_NOT_ALLOWED" });
+        const room = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+        if (!room || room.type === "direct") return res.status(400).json({ error: "Mentions only is for groups and communities." });
+      }
+      await queryDB(
+        "INSERT INTO chat_room_settings (user_id, room_id, notify_mode) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE notify_mode = VALUES(notify_mode)",
+        [req.user.id, roomId, mode]
+      );
+      res.json({ notify_mode: mode });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

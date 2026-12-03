@@ -126,8 +126,9 @@ export async function sendPushToUserIds(
 
 // A member who muted this chat (Chat -> group / contact info -> Mute
 // notifications, chat_room_settings) gets no push for it until the mute ends.
+// A chat set to "Mentions only" (chat_room_settings.notify_mode) alerts only for @mentions, like a mute for the rest.
 const NOT_MUTED =
-  "NOT EXISTS (SELECT 1 FROM chat_room_settings st WHERE st.user_id = m.user_id AND st.room_id = m.room_id AND st.muted_until > NOW())";
+  "NOT EXISTS (SELECT 1 FROM chat_room_settings st WHERE st.user_id = m.user_id AND st.room_id = m.room_id AND (st.muted_until > NOW() OR st.notify_mode = 'mentions'))";
 
 export async function sendPushToRoomMembers(
   queryDB: (sql: string, params?: any[]) => Promise<any>,
