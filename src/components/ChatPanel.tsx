@@ -75,6 +75,11 @@ const MyAvatar: React.FC<{ token: string; user: User }> = ({ token, user }) => (
   <UserAvatar userId={user.id} name={user.name} token={token} className="w-8 h-8 text-[11px] ring-2 ring-white" />
 );
 
+// A member as people know them: what to search by, and the line shown under the name (Employee ID · Designation · Department).
+const memberHay = (m: ChatRoomMember) => [m.name, m.employee_code, m.designation, m.department, m.username].map((v) => String(v || '').toLowerCase()).join(' ');
+const memberSub = (m: ChatRoomMember) => [m.employee_code, m.designation, m.department].filter(Boolean).join(' · ');
+const MEMBERS_PAGE = 50;
+
 export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile }) => {
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
   const [activeRoomId, setActiveRoomId] = useState<number | null>(null);
@@ -282,6 +287,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   jumpToMessageRef.current = jumpToMessage;
   const [showInfoPanel, setShowInfoPanel] = useState(false);
   const [members, setMembers] = useState<ChatRoomMember[]>([]);
+  // Group Info -> Members: type to search (name, Employee ID, designation, department); 50 at a time.
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberLimit, setMemberLimit] = useState(MEMBERS_PAGE);
+  useEffect(() => { setMemberSearch(''); setMemberLimit(MEMBERS_PAGE); }, [activeRoomId, showInfoPanel]);
+  const shownMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    return q ? members.filter((m) => memberHay(m).includes(q)) : members;
+  }, [members, memberSearch]);
   // "N unread messages": where this account stopped reading when the chat was opened (asked for before the chat
   // is marked read). Kept while the chat stays open; the thread starts there instead of at the bottom.
   const [unreadMark, setUnreadMark] = useState<{ roomId: number; afterId: number; count: number } | null>(null);
@@ -1049,7 +1062,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       // without needing to close the mention first.
       if (activeRoom?.type !== 'direct') {
         const beforeCursor = text.slice(0, cursorPos);
-        const match = beforeCursor.match(/(?:^|\s)@([a-zA-Z0-9 ]{0,40})$/);
+        const match = beforeCursor.match(/(?:^|\s)@([\p{L}\p{N}\p{M}. ]{0,40})$/u);
         setMentionQuery(match ? match[1] : null);
       }
     },
@@ -1068,16 +1081,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.trim().toLowerCase();
-    return members.filter((m) => m.user_id !== user.id && (!q || m.name.toLowerCase().includes(q)));
+    return members.filter((m) => m.user_id !== user.id && (!q || memberHay(m).includes(q))).slice(0, 12);
   }, [mentionQuery, members, user.id]);
 
+  // Who was picked from the @ list, by id (name -> ids). Sent with the message so two people with one name are told apart.
+  const mentionPicksRef = useRef<Map<string, number>>(new Map());
   const insertMention = useCallback(
-    (name: string) => {
+    (name: string, id?: number) => {
+      if (id) mentionPicksRef.current.set(name + '#' + id, id);
       const input = messageInputRef.current;
       const cursorPos = input?.selectionStart ?? messageInput.length;
       const before = messageInput.slice(0, cursorPos);
       const after = messageInput.slice(cursorPos);
-      const newBefore = before.replace(/@([a-zA-Z0-9 ]{0,40})$/, `@${name} `);
+      const newBefore = before.replace(/@([\p{L}\p{N}\p{M}. ]{0,40})$/u, `@${name} `);
       const newText = newBefore + after;
       setMessageInput(newText);
       setMentionQuery(null);
@@ -1115,7 +1131,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     }
     // Into the outbox: it shows at once with a clock, goes when it can, and is
     // never lost (lib/chatOutbox.ts). The box clears straight away.
-    sendText(activeRoomId, content, replyTo);
+    // Picked @names still in the text, as member ids.
+    const mentionIds = [...new Set([...mentionPicksRef.current.entries()].filter(([k]) => content.includes('@' + k.slice(0, k.lastIndexOf('#')))).map(([, id]) => id))];
+    mentionPicksRef.current = new Map();
+    sendText(activeRoomId, content, replyTo, mentionIds);
     setSending(false);
     setMessageInput('');
     setReplyTo(null);
@@ -2701,11 +2720,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     <button
                       key={m.user_id}
                       type="button"
-                      onClick={() => insertMention(m.name)}
+                      data-testid="mention-option"
+                      onClick={() => insertMention(m.name, m.user_id)}
                       className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-left text-sm"
                     >
                       <UserAvatar userId={m.user_id} name={m.name} token={token} className="w-6 h-6 text-[10px]" />
-                      {m.name}
+                      <span className="min-w-0">
+                        <span className="block truncate">{m.name}</span>
+                        {memberSub(m) && <span className="block truncate text-[11px] text-slate-500">{memberSub(m)}</span>}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -3041,18 +3064,36 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             {activeRoom.type !== 'direct' && (
               <div>
                 <div className="px-4 py-2 flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase text-slate-400">Members</span>
+                  <span className="text-xs font-semibold uppercase text-slate-400">Members ({members.length})</span>
                   {isRoomAdmin && (
                     <button type="button" onClick={() => setShowAddMembers(true)} className="text-xs font-semibold text-blue-600 flex items-center gap-1">
                       <UserPlus className="w-3.5 h-3.5" /> Add
                     </button>
                   )}
                 </div>
-                {members.map((m) => (
-                  <div key={m.user_id} className="px-4 py-2 flex items-center gap-3">
+                {members.length > 8 && (
+                  <div className="px-4 pb-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        data-testid="member-search"
+                        value={memberSearch}
+                        onChange={(e) => { setMemberSearch(e.target.value); setMemberLimit(MEMBERS_PAGE); }}
+                        placeholder="Search name, ID, designation or department..."
+                        aria-label="Search members"
+                        className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+                {memberSearch.trim() && shownMembers.length === 0 && <div className="px-4 py-3 text-sm text-slate-500" data-testid="member-none">No member matches “{memberSearch.trim()}”.</div>}
+                {shownMembers.slice(0, memberLimit).map((m) => (
+                  <div key={m.user_id} data-testid="member-row" className="px-4 py-2 flex items-center gap-3">
                     <UserAvatar userId={m.user_id} name={m.name} token={token} className="w-9 h-9 text-xs" />
                     <div className="flex-1 min-w-0">
                       <div className="text-sm text-slate-900 truncate">{m.name}{m.user_id === user.id ? ' (You)' : ''}</div>
+                      {memberSub(m) && <div className="text-[11px] text-slate-500 truncate">{memberSub(m)}</div>}
                       {m.role === 'admin' && <div className="text-[11px] text-emerald-600 font-medium">Admin</div>}
                     </div>
                     {isRoomAdmin && m.user_id !== user.id && (
@@ -3091,6 +3132,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     )}
                   </div>
                 ))}
+                {shownMembers.length > memberLimit && (
+                  <button type="button" data-testid="member-more" onClick={() => setMemberLimit((n) => n + MEMBERS_PAGE)} className="w-full px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-blue-50 text-left">
+                    Show more ({shownMembers.length - memberLimit} more)
+                  </button>
+                )}
                 {activeRoom.type === 'community' && isRoomAdmin && (
                   <button
                     type="button"

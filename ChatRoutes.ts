@@ -79,15 +79,48 @@ interface ChatRouteDeps {
  */
 export async function mentionedIdsFor(queryDB: ChatRouteDeps["queryDB"], message: any): Promise<number[]> {
   if (!message?.content || !String(message.content).includes("@")) return [];
-  const names: any[] = (await queryDB("SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?", [message.room_id]).catch(() => [])) || [];
-  let all = false;
+  const members: any[] = (await queryDB("SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?", [message.room_id]).catch(() => [])) || [];
+  let payload: any = null;
   try {
-    all = !!JSON.parse(message.payload || "null")?.all;
+    payload = JSON.parse(message.payload || "null");
   } catch {
-    all = false;
+    payload = null;
   }
-  if (all) return names.map((n) => Number(n.id)).filter((id) => id !== Number(message.sender_id));
-  return names.filter((n) => n.name && String(message.content).includes(`@${n.name}`)).map((n) => Number(n.id));
+  if (payload?.all) return members.map((n) => Number(n.id)).filter((id) => id !== Number(message.sender_id));
+  const ids = new Set<number>();
+  // People the sender picked from the list: by id, checked when the message was stored (members of this room, named in the text).
+  if (Array.isArray(payload?.mentions)) for (const id of payload.mentions) if (members.some((m) => Number(m.id) === Number(id))) ids.add(Number(id));
+  // A name typed by hand ("@Rahim Uddin"): matched by the longest name first, so "@Rahim Uddin" is not also "@Rahim"; a name shared
+  // by two members is never guessed (the picker is how to name one of them); the name must end there (not "@Rahimul" for "Rahim").
+  for (const id of namesInText(String(message.content), members)) ids.add(id);
+  return [...ids];
+}
+// Members whose "@Full Name" is written in the text, each name matching only if it is unique among the members.
+export function namesInText(content: string, members: { id: any; name: string }[]): number[] {
+  const byName = new Map<string, number[]>();
+  for (const m of members) if (m.name) byName.set(m.name, [...(byName.get(m.name) || []), Number(m.id)]);
+  const out: number[] = [];
+  let text = content;
+  for (const name of [...byName.keys()].sort((a, b) => b.length - a.length)) {
+    const token = `@${name}`;
+    let at = 0;
+    let found = false;
+    for (;;) {
+      const k = text.indexOf(token, at);
+      if (k < 0) break;
+      const next = text.slice(k + token.length, k + token.length + 1);
+      if (next && /[\p{L}\p{N}]/u.test(next)) {
+        at = k + 1;
+        continue;
+      }
+      found = true;
+      text = text.slice(0, k) + " ".repeat(token.length) + text.slice(k + token.length);
+      at = k + token.length;
+    }
+    const ids = byName.get(name)!;
+    if (found && ids.length === 1) out.push(ids[0]);
+  }
+  return out;
 }
 
 export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], message: any): Promise<void> {
@@ -664,6 +697,8 @@ export async function insertChatMessage(
     clientId?: string | null;
     // A location / contact card's details (JSON text).
     payload?: string | null;
+    // Members the sender picked from the @ list (ids). Kept on the message only for members of this group named in the text.
+    mentionIds?: unknown;
   }
 ): Promise<any> {
   // The same message sent again (the first try's answer was lost): hand back
@@ -677,14 +712,30 @@ export async function insertChatMessage(
   // a few times an hour. The permission is decided HERE, once, and kept on the message (payload {"all":1}) —
   // a message without it is just text, whatever it says.
   let payload = params.payload ?? null;
-  if (!payload && params.messageType === "text" && !params.forwarded && params.content && ALL_TOKEN.test(params.content)) {
-    try {
-      const room: any = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [params.roomId])) || [])[0];
-      const me: any = ((await queryDB("SELECT role, can_mention_all_chat AS ok FROM users WHERE id = ?", [params.senderId])) || [])[0];
-      if (room && room.type !== "direct" && me && (me.role === "superadmin" || Number(me.ok)) && chatRateCheck("ping", Number(params.senderId)) === 0) payload = JSON.stringify({ all: 1 });
-    } catch {
-      /* plain text */
+  if (!payload && params.messageType === "text" && !params.forwarded && params.content) {
+    const extra: { all?: number; mentions?: number[] } = {};
+    if (ALL_TOKEN.test(params.content)) {
+      try {
+        const room: any = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [params.roomId])) || [])[0];
+        const me: any = ((await queryDB("SELECT role, can_mention_all_chat AS ok FROM users WHERE id = ?", [params.senderId])) || [])[0];
+        if (room && room.type !== "direct" && me && (me.role === "superadmin" || Number(me.ok)) && chatRateCheck("ping", Number(params.senderId)) === 0) extra.all = 1;
+      } catch {
+        /* plain text */
+      }
     }
+    // "@Name" picked from the list: kept by member id, so two people with one name are told apart. Only members of this group other
+    // than the sender, and only if "@their name" is still in the text (so nobody is pinged by a name that was deleted).
+    const picked = Array.isArray(params.mentionIds) ? [...new Set((params.mentionIds as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n > 0 && n !== Number(params.senderId)))].slice(0, 50) : [];
+    if (picked.length && params.content.includes("@")) {
+      try {
+        const rows: any[] = (await queryDB(`SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id IN (${picked.map(() => "?").join(",")})`, [params.roomId, ...picked])) || [];
+        const kept = rows.filter((r) => r.name && params.content!.includes(`@${r.name}`)).map((r) => Number(r.id));
+        if (kept.length) extra.mentions = kept;
+      } catch {
+        /* no picked mentions */
+      }
+    }
+    if (extra.all || extra.mentions) payload = JSON.stringify(extra);
   }
   // The file goes to the chat folder; the row keeps only where it is.
   const attachmentPath =
@@ -1288,7 +1339,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         return res.status(403).json({ error: "Not a member of this room." });
       }
       const rows = await queryDB(
-        `SELECT m.user_id, u.name, u.email, u.username, m.role, m.joined_at
+        `SELECT m.user_id, u.name, u.email, u.username, m.role, m.joined_at,
+                (SELECT e.employee_id FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS employee_code,
+                (SELECT e.designation FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS designation,
+                (SELECT e.department FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS department
          FROM chat_room_members m JOIN users u ON u.id = m.user_id
          WHERE m.room_id = ? AND ${CHAT_PERSON_SQL("u")} ORDER BY (m.role = 'admin') DESC, u.name ASC`,
         [roomId]
@@ -1586,7 +1640,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         attachmentMimetype: (type === "video" ? mime : attachment_mimetype) || null,
         attachmentFilename: attachment_filename || null,
         replyToId: replyToId ? Number(replyToId) : null,
-        clientId: raw ? q.clientId : req.body?.clientId
+        clientId: raw ? q.clientId : req.body?.clientId,
+        mentionIds: raw ? undefined : req.body?.mentionIds
       });
       // A retry of a message that already went: answer with it, announce nothing.
       if (!message.duplicate) {
@@ -3485,7 +3540,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
     // Text-only — see module comment for why image/file always goes via REST.
     socket.on(
       "send_message",
-      async (data: { roomId: number; content: string; replyToId?: number | null; clientId?: string }, ack?: (res: any) => void) => {
+      async (data: { roomId: number; content: string; replyToId?: number | null; clientId?: string; mentionIds?: number[] }, ack?: (res: any) => void) => {
         try {
           const roomId = Number(data?.roomId);
           if (!(await chatOn())) throw new Error("Chat is not turned on for your account.");
@@ -3503,7 +3558,8 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
             messageType: "text",
             content,
             replyToId: data.replyToId ? Number(data.replyToId) : null,
-            clientId: data.clientId
+            clientId: data.clientId,
+            mentionIds: data.mentionIds
           });
           if (!message.duplicate) {
             io.to(`room:${roomId}`).emit("receive_message", message);

@@ -2461,6 +2461,10 @@ export interface ChatRoomMember {
   username?: string | null;
   role: 'admin' | 'member';
   joined_at: string;
+  // From the Employee record (people with no Employee record have none).
+  employee_code?: string | null;
+  designation?: string | null;
+  department?: string | null;
 }
 
 // GET /api/chat/messages/:id/reads response row — used for the group "Seen

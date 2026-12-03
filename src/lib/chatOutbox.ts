@@ -31,6 +31,8 @@ export interface OutboxItem {
   kind: 'text' | 'file' | 'rich';
   content?: string;
   replyToId?: number | null;
+  // Members picked from the @ list (ids) — the server keeps them so a shared name does not ping the wrong person.
+  mentionIds?: number[];
   replyPreview?: { content: string | null; sender: string | null };
   blob?: Blob;
   messageType?: 'image' | 'file' | 'audio' | 'video';
@@ -89,7 +91,7 @@ const openDb = (): Promise<IDBDatabase | null> => {
 const keyOf = (clientId: string) => `${meId}:${clientId}`;
 // What is written: everything that is needed to send it again, nothing that only lives while it is going.
 const plain = (it: OutboxItem) => ({
-  clientId: it.clientId, roomId: it.roomId, kind: it.kind, content: it.content, replyToId: it.replyToId, replyPreview: it.replyPreview,
+  clientId: it.clientId, roomId: it.roomId, kind: it.kind, content: it.content, replyToId: it.replyToId, mentionIds: it.mentionIds, replyPreview: it.replyPreview,
   blob: it.blob, messageType: it.messageType, filename: it.filename, mimetype: it.mimetype, rich: it.rich, createdAt: it.createdAt
 });
 async function persist(it: OutboxItem) {
@@ -264,7 +266,7 @@ async function viaRest(it: OutboxItem): Promise<ChatMessage> {
       body: JSON.stringify(
         it.kind === 'rich'
           ? { ...it.rich!.body, messageType: it.rich!.messageType, replyToId: it.replyToId || null, clientId: it.clientId }
-          : { content: it.content, messageType: 'text', replyToId: it.replyToId || null, clientId: it.clientId }
+          : { content: it.content, messageType: 'text', replyToId: it.replyToId || null, clientId: it.clientId, ...(it.mentionIds?.length ? { mentionIds: it.mentionIds } : {}) }
       )
     });
   } catch {
@@ -287,7 +289,7 @@ function viaSocket(it: OutboxItem): Promise<ChatMessage> {
       done = true;
       reject(new Error('No answer'));
     }, 10000);
-    sock.emit('send_message', { roomId: it.roomId, content: it.content, replyToId: it.replyToId || null, clientId: it.clientId }, (ack: { ok: boolean; message?: ChatMessage; error?: string; code?: string }) => {
+    sock.emit('send_message', { roomId: it.roomId, content: it.content, replyToId: it.replyToId || null, clientId: it.clientId, ...(it.mentionIds?.length ? { mentionIds: it.mentionIds } : {}) }, (ack: { ok: boolean; message?: ChatMessage; error?: string; code?: string }) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -323,9 +325,9 @@ async function transmit(it: OutboxItem) {
   }
 }
 
-export function sendText(roomId: number, content: string, replyTo?: ChatMessage | null) {
+export function sendText(roomId: number, content: string, replyTo?: ChatMessage | null, mentionIds?: number[]) {
   const it: OutboxItem = {
-    clientId: newId(), localId: -(++counter), roomId, kind: 'text', content, replyToId: replyTo?.id || null,
+    clientId: newId(), localId: -(++counter), roomId, kind: 'text', content, replyToId: replyTo?.id || null, ...(mentionIds?.length ? { mentionIds } : {}),
     replyPreview: replyTo ? { content: replyTo.content, sender: replyTo.sender_name } : undefined,
     state: 'sending', retryable: true, createdAt: new Date().toISOString()
   };
