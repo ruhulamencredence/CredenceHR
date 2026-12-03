@@ -15,7 +15,7 @@
 //     groups, the wallpaper picker; and editing one's own About.
 
 import React, { useEffect, useState } from 'react';
-import { Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star } from 'lucide-react';
+import { CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
@@ -178,12 +178,14 @@ export const MessageMenu: React.FC<{
   onStarred: (starred: boolean) => void;
   // Translate (Module Access -> Chat: translate messages): shown only when allowed.
   onTranslate?: () => void;
+  // Select several messages (Module Access -> Chat: select several messages): shown only when allowed.
+  onSelect?: () => void;
   onClose: () => void;
   onReacted: (reactions: ChatReaction[]) => void;
   onHidden: () => void;
   onUnsent: () => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onSelect, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // The "+" after the six quick reactions: any emoji.
@@ -307,6 +309,11 @@ export const MessageMenu: React.FC<{
           {!unsent &&
             item('forward', <Forward className="w-4 h-4" />, 'Forward', () => {
               onForward();
+              onClose();
+            })}
+          {!!onSelect &&
+            item('select', <CheckSquare className="w-4 h-4" />, 'Select', () => {
+              onSelect();
               onClose();
             })}
           {canEdit &&
@@ -679,13 +686,15 @@ const FORWARD_MAX = 5;
 export const ForwardPopup: React.FC<{
   token: string;
   msg: ChatMessage;
+  // Several selected messages (Chat: select several messages): sent together, in order, by forward-many.
+  msgs?: ChatMessage[];
   meId: number;
   rooms: ChatRoom[];
   directory: ChatDirectoryUser[];
   roomName: (r: ChatRoom) => string;
   onClose: () => void;
   onDone: (text: string, roomIds: number[]) => void;
-}> = ({ token, msg, meId, rooms, directory, roomName, onClose, onDone }) => {
+}> = ({ token, msg, msgs, meId, rooms, directory, roomName, onClose, onDone }) => {
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<string[]>([]); // "r:<roomId>" / "u:<userId>"
   const [busy, setBusy] = useState(false);
@@ -701,17 +710,23 @@ export const ForwardPopup: React.FC<{
     setBusy(true);
     setError('');
     try {
-      const res = await fetch(apiUrl(`/api/chat/messages/${msg.id}/forward`), {
+      const many = !!msgs && msgs.length > 1;
+      const res = await fetch(apiUrl(many ? '/api/chat/messages/forward-many' : `/api/chat/messages/${msg.id}/forward`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
+          ...(many ? { messageIds: msgs!.map((m) => m.id) } : {}),
           roomIds: picked.filter((k) => k.startsWith('r:')).map((k) => Number(k.slice(2))),
           userIds: picked.filter((k) => k.startsWith('u:')).map((k) => Number(k.slice(2)))
         })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not forward');
-      onDone(`Forwarded to ${data.forwarded} chat${data.forwarded === 1 ? '' : 's'}.`, data.roomIds || []);
+      const skipped = Number(data.skipped || 0);
+      onDone(
+        `Forwarded${many ? ` ${data.messages} messages` : ''} to ${data.forwarded} chat${data.forwarded === 1 ? '' : 's'}.${skipped ? ` ${skipped} could not be forwarded (poll, location or deleted).` : ''}`,
+        data.roomIds || []
+      );
     } catch (e: any) {
       setError(e.message);
       setBusy(false);
@@ -736,7 +751,7 @@ export const ForwardPopup: React.FC<{
   const preview = msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'video' ? '🎥 Video' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
   return (
     <Popup
-      title="Forward message"
+      title={msgs && msgs.length > 1 ? `Forward ${msgs.length} messages` : 'Forward message'}
       icon={<Forward className="w-4 h-4" />}
       size="md"
       onClose={busy ? () => {} : onClose}
@@ -750,7 +765,7 @@ export const ForwardPopup: React.FC<{
       }
     >
       <div className="space-y-3 text-left">
-        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600 line-clamp-2">{preview}</div>
+        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600 line-clamp-2">{msgs && msgs.length > 1 ? `${msgs.length} messages · ${preview}` : preview}</div>
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input className={`${inputCls.replace('text-sm', 'text-base sm:text-sm')} pl-9`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats, people, ID or department" />

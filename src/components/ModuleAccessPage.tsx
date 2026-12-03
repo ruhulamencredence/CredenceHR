@@ -80,6 +80,7 @@ type FlagKey =
   | 'can_use_link_preview'
   | 'can_translate_chat'
   | 'can_mention_all_chat'
+  | 'can_select_chat_messages'
   | 'can_share_screen'
   | 'can_use_chat_privacy'
   | 'can_schedule_chat_message'
@@ -144,6 +145,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_share_screen', label: 'Chat: screen sharing', desc: 'May share their screen during an audio / video call (one-to-one or group) from a computer. The picture goes straight to the other people on the call (not through the server). Not available in the phone app.', section: 'general', endpoint: 'chat-screen-share-access', parent: 'can_use_calls' },
   { key: 'can_translate_chat', label: 'Chat: translate messages', desc: 'A Translate option on a message (English <-> Bangla). The text of THAT message — nothing else — is sent to the AI service (Gemini) for the moment it takes to translate; nothing is stored.', section: 'general', endpoint: 'chat-translate-access', parent: 'can_use_chat' },
   { key: 'can_mention_all_chat', label: 'Chat: @all in groups', desc: 'May write @all or @everyone in a group: every member gets a notification for that message, even if they muted the group. Use for real announcements; without this switch @all is just text.', section: 'general', endpoint: 'chat-mention-all-access', parent: 'can_use_chat' },
+  { key: 'can_select_chat_messages', label: 'Chat: select several messages', desc: 'A Select option on a message: tick several messages, then Copy, Star, Delete for me, or Forward them together (up to 20, to up to 5 chats). Forwarding together is checked on the server too.', section: 'general', endpoint: 'chat-select-access', parent: 'can_use_chat' },
   { key: 'can_email_reports', label: 'Email reports', desc: 'An Email button next to PDF on the reports they can open.', section: 'general', endpoint: 'report-email-access' },
   { key: 'can_use_ai_assistant', label: 'AI Assistant', desc: 'The floating Assistant. On by default.', section: 'general', endpoint: 'ai-assistant-access', defaultOn: true },
   { key: 'can_export_assistant_reports', label: 'Assistant: PDF / Excel download', desc: 'Download the Assistant’s list answers (only figures they can see).', section: 'general', endpoint: 'assistant-report-access' },

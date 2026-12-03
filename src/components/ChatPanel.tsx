@@ -24,7 +24,7 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import {
   ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck,
-  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin, Clock, RotateCw, Play, Camera, Smile, ClipboardCheck
+  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin, Clock, RotateCw, Play, Camera, Smile, ClipboardCheck, Copy
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -310,7 +310,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename })),
     [messages]
   );
+  // Select several messages (Module Access -> Chat: select several messages). null = not selecting.
+  const canSelect = user.role === 'superadmin' || !!user.can_select_chat_messages;
+  const SELECT_MAX = 20;
+  const [selectIds, setSelectIds] = useState<number[] | null>(null);
+  const [forwardMany, setForwardMany] = useState<ChatMessage[] | null>(null);
+  const [selectBusy, setSelectBusy] = useState(false);
   useEffect(() => setPhotoViewer(null), [activeRoomId]);
+  // Select mode ends when you open another chat, and with Esc.
+  useEffect(() => setSelectIds(null), [activeRoomId]);
+  useEffect(() => {
+    if (selectIds === null) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !forwardMany && setSelectIds(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectIds === null, forwardMany]);
   const [roomSearch, setRoomSearch] = useState('');
   // Chat list: only one-to-one chats with people of these Departments (empty = all).
   const [roomDepts, setRoomDepts] = useState<string[]>([]);
@@ -2311,6 +2325,80 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </div>
             )}
 
+            {selectIds !== null && (
+              <div data-testid="chat-select-bar" className="flex items-center gap-1 px-3 py-2 bg-white/90 border-b border-slate-200">
+                <button type="button" onClick={() => setSelectIds(null)} className="p-2 rounded-full text-slate-500 hover:bg-slate-100" aria-label="Stop selecting" title="Stop selecting">
+                  <X className="w-4 h-4" />
+                </button>
+                <span data-testid="chat-select-count" className="text-sm font-semibold text-slate-700 flex-1">{selectIds.length} selected</span>
+                {(() => {
+                  const chosen = messages.filter((m) => selectIds.includes(m.id) && !m.unsent_at);
+                  const none = !chosen.length || selectBusy;
+                  const btn = 'p-2 rounded-full text-slate-600 hover:bg-slate-100 disabled:opacity-35';
+                  return (
+                    <>
+                      <button type="button" disabled={none || !chosen.some((m) => m.content)} className={btn} aria-label="Copy" title="Copy" data-testid="chat-select-copy"
+                        onClick={() => {
+                          const text = chosen.filter((m) => m.content).map((m) => `[${formatDate(m.created_at)} ${timeOnly(m.created_at)}] ${m.sender_id === user.id ? 'You' : m.sender_name}: ${m.content}`).join('\n');
+                          void navigator.clipboard?.writeText(text).catch(() => {});
+                          setToast('Copied.');
+                          setTimeout(() => setToast(''), 2000);
+                          setSelectIds(null);
+                        }}>
+                        <Copy className="w-4 h-4" />
+                      </button>
+                      <button type="button" disabled={none} className={btn} aria-label="Star" title="Star" data-testid="chat-select-star"
+                        onClick={async () => {
+                          setSelectBusy(true);
+                          let done = 0;
+                          for (const m of chosen) {
+                            try {
+                              const r = await fetch(apiUrl(`/api/chat/messages/${m.id}/star`), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ starred: true }) });
+                              if (r.ok) {
+                                patchMessage(m.id, { starred: true });
+                                done++;
+                              }
+                            } catch {}
+                          }
+                          setSelectBusy(false);
+                          setToast(done ? `Starred ${done} message${done === 1 ? '' : 's'}.` : 'Could not star them.');
+                          setTimeout(() => setToast(''), 2500);
+                          setSelectIds(null);
+                        }}>
+                        <Star className="w-4 h-4" />
+                      </button>
+                      <button type="button" disabled={none} className={btn} aria-label="Forward" title="Forward" data-testid="chat-select-forward"
+                        onClick={() => setForwardMany(chosen)}>
+                        <Forward className="w-4 h-4" />
+                      </button>
+                      <button type="button" disabled={none} className={`${btn} !text-rose-600`} aria-label="Delete for me" title="Delete for me" data-testid="chat-select-delete"
+                        onClick={async () => {
+                          if (!(await confirmDialog(`Delete ${chosen.length} message${chosen.length === 1 ? '' : 's'} for you? Others still see them.`, { tone: 'danger' }))) return;
+                          setSelectBusy(true);
+                          try {
+                            const r = await fetch(apiUrl('/api/chat/messages/hide'), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ messageIds: chosen.map((m) => m.id) }) });
+                            if (r.ok) {
+                              const gone = new Set(chosen.map((m) => m.id));
+                              setMessages((prev) => prev.filter((m) => !gone.has(m.id)));
+                              setSelectIds(null);
+                            } else {
+                              setToast('Could not delete them.');
+                              setTimeout(() => setToast(''), 2500);
+                            }
+                          } catch {
+                            setToast('Could not delete them.');
+                            setTimeout(() => setToast(''), 2500);
+                          }
+                          setSelectBusy(false);
+                        }}>
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+
             <PinnedBar
               pins={pins}
               index={pinIndex}
@@ -2372,7 +2460,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const unsent = !!msg.unsent_at;
                 // Long-press (phone) or right-click / the ⌄ button (computer)
                 // opens the message menu: react, reply, copy, delete.
+                const selecting = selectIds !== null;
+                const picked = selecting && selectIds!.includes(msg.id);
+                const toggleSelect = () => {
+                  if (msg._pending || unsent) return;
+                  setSelectIds((cur) => {
+                    if (!cur) return cur;
+                    if (cur.includes(msg.id)) return cur.filter((i) => i !== msg.id);
+                    if (cur.length >= SELECT_MAX) {
+                      setToast(`You can select up to ${SELECT_MAX} messages.`);
+                      setTimeout(() => setToast(''), 2500);
+                      return cur;
+                    }
+                    return [...cur, msg.id];
+                  });
+                };
                 const openMenu = () => {
+                  if (selecting) return;
                   if (!msg._pending) setMenuMsg(msg);
                 };
                 const cancelPress = () => {
@@ -2390,10 +2494,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <div
                     key={msg.id}
                     data-msg-id={msg.id}
-                    className={`group/row flex items-center gap-1 ${isMe ? 'justify-end' : 'justify-start'} rounded-2xl transition-colors`}
+                    className={`group/row flex items-center gap-1 ${isMe ? 'justify-end' : 'justify-start'} rounded-2xl transition-colors ${picked ? 'bg-violet-200/40' : ''} ${selecting ? 'cursor-pointer' : ''}`}
+                    data-selected={picked ? '1' : undefined}
+                    // Selecting: a tap anywhere on the row ticks it (links, players and menus are not triggered).
+                    onClickCapture={(e) => {
+                      if (!selecting) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      toggleSelect();
+                    }}
                     // Phone: pull a message to the right to reply (like WhatsApp).
                     onTouchStart={(e) => {
-                      if (unsent) return;
+                      if (unsent || selecting) return;
                       swipeRef.current = { id: msg.id, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, el: e.currentTarget.querySelector('[data-swipe]') as HTMLElement | null };
                     }}
                     onTouchMove={(e) => {
@@ -2424,8 +2536,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       }
                     }}
                   >
+                    {selecting && (
+                      <span
+                        data-testid="chat-select-box"
+                        className={`order-first shrink-0 w-5 h-5 rounded-full border flex items-center justify-center ${picked ? 'bg-violet-600 border-violet-600 text-white' : unsent || msg._pending ? 'border-slate-200 opacity-40' : 'border-slate-400 bg-white/80'}`}
+                      >
+                        {picked && <Check className="w-3.5 h-3.5" />}
+                      </span>
+                    )}
                     {/* Computer: Reply / Forward beside your own message. */}
-                    {isMe && !unsent && (
+                    {isMe && !unsent && !selecting && (
                       <span className="hidden md:flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
                         <button type="button" onClick={() => setForwardMsg(msg)} className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80" aria-label="Forward" title="Forward">
                           <Forward className="w-4 h-4" />
@@ -3153,6 +3273,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           isRoomAdmin={activeRoom.type !== 'direct' && isRoomAdmin}
           confirm={(m) => confirmDialog(m, { tone: 'danger' })}
           onTranslate={canTranslate ? () => void translateMessage(menuMsg) : undefined}
+          onSelect={canSelect ? () => setSelectIds([menuMsg.id]) : undefined}
           onClose={() => setMenuMsg(null)}
           onReply={() => {
             setEditing(null);
@@ -3210,6 +3331,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onChange={setAttachDrafts}
           onCancel={() => setAttachDrafts(null)}
           onSend={(d) => void sendDrafts(d)}
+        />
+      )}
+      {forwardMany && forwardMany.length > 0 && (
+        <ForwardPopup
+          token={token}
+          msg={forwardMany[0]}
+          msgs={forwardMany}
+          meId={user.id}
+          rooms={rooms}
+          directory={directory}
+          roomName={(r) => roomDisplayName(r, user.id)}
+          onClose={() => setForwardMany(null)}
+          onDone={(text) => {
+            setForwardMany(null);
+            setSelectIds(null);
+            setToast(text);
+            setTimeout(() => setToast(''), 3500);
+            fetchRooms();
+          }}
         />
       )}
       {forwardMsg && (

@@ -789,6 +789,12 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_share_screen column: " + err.message);
   }
   try {
+    // Chat -> select several messages (forward them together: ChatRoutes.ts POST /api/chat/messages/forward-many): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_select_chat_messages TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_select_chat_messages column: " + err.message);
+  }
+  try {
     // Chat -> @all / @everyone in a group (ChatRoutes.ts notifyNewMessage; the message box suggests it only to these accounts): OFF until given in Module Access.
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_mention_all_chat TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {

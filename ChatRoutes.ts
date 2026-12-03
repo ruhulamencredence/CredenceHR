@@ -1651,46 +1651,90 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // the message (text and / or attachment) goes to up to 5 chats this
   // account is in, or to people (their direct chat, made if needed). The
   // copies show "Forwarded" and carry no reply quote.
+  // Forwarding, shared by one message and by "select several": where it may go (up to 5 chats, people become
+  // their direct chat) and the copy in each chat the sender may write in.
+  const forwardable = (src: any): string | null =>
+    src.unsent_at
+      ? "This message was deleted."
+      : src.message_type === "system"
+      ? "This note can't be forwarded."
+      : ["poll", "location", "contact"].includes(src.message_type)
+      ? `A ${src.message_type} can't be forwarded.`
+      : null;
+  const forwardTargets = async (req: any): Promise<{ roomIds: Set<number> } | { error: string }> => {
+    const toNum = (v: any) => (Array.isArray(v) ? v : []).map(Number).filter((n: number) => Number.isFinite(n) && n > 0);
+    const roomIds = new Set<number>(toNum(req.body?.roomIds));
+    const people = await withChat(toNum(req.body?.userIds).filter((n: number) => n !== Number(req.user.id)));
+    for (const uid of people) roomIds.add(await findOrCreateDirectRoom(queryDB, Number(req.user.id), uid));
+    if (!roomIds.size) return { error: "Pick at least one chat." };
+    if (roomIds.size > 5) return { error: "You can forward to up to 5 chats at a time." };
+    return { roomIds };
+  };
+  const forwardInto = async (req: any, src: any, roomId: number): Promise<boolean> => {
+    if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return false;
+    const message = await insertChatMessage(queryDB, {
+      roomId,
+      senderId: req.user.id,
+      messageType: src.message_type,
+      content: src.content,
+      attachmentPath: src.attachment_path || null,
+      attachmentBuffer: !src.attachment_path && src.attachment_data ? (Buffer.isBuffer(src.attachment_data) ? src.attachment_data : Buffer.from(src.attachment_data)) : null,
+      attachmentMimetype: src.attachment_mimetype,
+      attachmentFilename: src.attachment_filename,
+      forwarded: true
+    });
+    // A direct chat just made for this: its sockets join the room now.
+    io.in(`user:${req.user.id}`).socketsJoin(`room:${roomId}`);
+    const others: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ?", [roomId])) || [];
+    for (const o of others) io.in(`user:${o.user_id}`).socketsJoin(`room:${roomId}`);
+    io.to(`room:${roomId}`).emit("receive_message", message);
+    void notifyNewMessage(queryDB, message);
+    void deliverToOnline(io, queryDB, message);
+    return true;
+  };
+  const FORWARD_COLUMNS = "id, room_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, attachment_data, unsent_at";
+
+  // Several at once (Chat: select several messages): up to 20 messages, oldest first, into up to 5 chats. Needs the
+  // Module Access switch — checked here, not only by hiding the button. Messages that cannot be forwarded (a
+  // poll, a location, a deleted one) are skipped and counted. Declared before the one-message route so that
+  // "forward-many" is not read as a message id.
+  app.post("/api/chat/messages/forward-many", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me: any[] = (await queryDB("SELECT role, can_select_chat_messages AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Forwarding several messages is not turned on for your account.", code: "SELECT_NOT_ALLOWED" });
+      const ids = [...new Set<number>((Array.isArray(req.body?.messageIds) ? req.body.messageIds : []).map(Number).filter((n: number) => n > 0))];
+      if (!ids.length) return res.status(400).json({ error: "Pick at least one message." });
+      if (ids.length > 20) return res.status(400).json({ error: "You can forward up to 20 messages at a time." });
+      const srcs: any[] = (await queryDB(`SELECT ${FORWARD_COLUMNS} FROM chat_messages WHERE id IN (${ids.map(() => "?").join(",")}) AND deleted_at IS NULL ORDER BY id`, ids)) || [];
+      if (srcs.length !== ids.length) return res.status(404).json({ error: "A message was not found." });
+      for (const src of srcs) if (!(await isMember(queryDB, src.room_id, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      const ok = srcs.filter((m) => !forwardable(m));
+      if (!ok.length) return res.status(400).json({ error: "None of these messages can be forwarded." });
+      const t = await forwardTargets(req);
+      if ("error" in t) return res.status(400).json({ error: t.error });
+      const sent: number[] = [];
+      for (const roomId of t.roomIds) {
+        let any = false;
+        for (const src of ok) any = (await forwardInto(req, src, roomId)) || any;
+        if (any) sent.push(roomId);
+      }
+      res.json({ forwarded: sent.length, roomIds: sent, messages: ok.length, skipped: srcs.length - ok.length });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.post("/api/chat/messages/:id/forward", authenticateToken, requireChat, async (req: any, res) => {
     try {
-      const src: any = ((await queryDB(
-        "SELECT id, room_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, attachment_data, unsent_at FROM chat_messages WHERE id = ? AND deleted_at IS NULL",
-        [Number(req.params.id)]
-      )) || [])[0];
+      const src: any = ((await queryDB(`SELECT ${FORWARD_COLUMNS} FROM chat_messages WHERE id = ? AND deleted_at IS NULL`, [Number(req.params.id)])) || [])[0];
       if (!src) return res.status(404).json({ error: "Message not found." });
       if (!(await isMember(queryDB, src.room_id, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
-      if (src.unsent_at) return res.status(400).json({ error: "This message was deleted." });
-      if (src.message_type === "system") return res.status(400).json({ error: "This note can't be forwarded." });
-      if (["poll", "location", "contact"].includes(src.message_type)) return res.status(400).json({ error: `A ${src.message_type} can't be forwarded.` });
-      const toNum = (v: any) => (Array.isArray(v) ? v : []).map(Number).filter((n: number) => Number.isFinite(n) && n > 0);
-      const roomIds = new Set<number>(toNum(req.body?.roomIds));
-      const people = await withChat(toNum(req.body?.userIds).filter((n: number) => n !== Number(req.user.id)));
-      for (const uid of people) roomIds.add(await findOrCreateDirectRoom(queryDB, Number(req.user.id), uid));
-      if (!roomIds.size) return res.status(400).json({ error: "Pick at least one chat." });
-      if (roomIds.size > 5) return res.status(400).json({ error: "You can forward to up to 5 chats at a time." });
+      const why = forwardable(src);
+      if (why) return res.status(400).json({ error: why });
+      const t = await forwardTargets(req);
+      if ("error" in t) return res.status(400).json({ error: t.error });
       const sent: number[] = [];
-      for (const roomId of roomIds) {
-        if (!(await roomRules(queryDB, roomId, req.user))?.canSend) continue;
-        const message = await insertChatMessage(queryDB, {
-          roomId,
-          senderId: req.user.id,
-          messageType: src.message_type,
-          content: src.content,
-          attachmentPath: src.attachment_path || null,
-          attachmentBuffer: !src.attachment_path && src.attachment_data ? (Buffer.isBuffer(src.attachment_data) ? src.attachment_data : Buffer.from(src.attachment_data)) : null,
-          attachmentMimetype: src.attachment_mimetype,
-          attachmentFilename: src.attachment_filename,
-          forwarded: true
-        });
-        // A direct chat just made for this: its sockets join the room now.
-        io.in(`user:${req.user.id}`).socketsJoin(`room:${roomId}`);
-        const others: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ?", [roomId])) || [];
-        for (const o of others) io.in(`user:${o.user_id}`).socketsJoin(`room:${roomId}`);
-        io.to(`room:${roomId}`).emit("receive_message", message);
-        void notifyNewMessage(queryDB, message);
-        void deliverToOnline(io, queryDB, message);
-        sent.push(roomId);
-      }
+      for (const roomId of t.roomIds) if (await forwardInto(req, src, roomId)) sent.push(roomId);
       res.json({ forwarded: sent.length, roomIds: sent });
     } catch (err: any) {
       res.status(500).json({ error: err.message });

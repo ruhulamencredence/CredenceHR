@@ -114,7 +114,7 @@ nothing up.
 
 ## R2-B. Daily use still behind WhatsApp / Telegram
 - [x] B1 (2026-12-03, not live) DONE: `GET /api/chat/rooms/:id/unread-marker`, "N unread messages" line, the thread starts there (earlier pages loaded up to 10), ↓ button. Test `chat-unread-divider.cjs`. Not done: no "jump to first unread" button once you have scrolled away (only the ↓ to the newest); the line is not kept after the chat is closed.
-- [ ] B2 Select several messages at once (forward / delete / star).
+- [x] B2 (2026-12-03, not live) DONE: switch `Chat: select several messages` (`can_select_chat_messages`, off by default); "Select" in the message menu → tick rows (max 20) → Copy / Star / Forward / Delete for me. Only forwarding together is a new server capability (`POST /api/chat/messages/forward-many`, ≤20 messages × ≤5 chats, gated on the server, polls/locations/contacts/deleted skipped and counted); the rest loop over the existing per-message routes. Test `chat-multiselect.cjs`.
 - [ ] B3 Photo albums (several photos = one bubble).
 - [x] B4 (2026-12-03, not live) DONE: switch `Chat: @all in groups` (`can_mention_all_chat`, off by default), decided on the server when the message is stored (group only, 10/hour, not forwarded), pings everyone incl. muted, highlighted. Tests `chat-mention-all.cjs` + `chat-mention-all-who.ts`. Not tested: the real push on a phone.
 - [ ] B5 Push for reactions; notification actions (reply / mark read), grouping per chat, per-chat tone.
