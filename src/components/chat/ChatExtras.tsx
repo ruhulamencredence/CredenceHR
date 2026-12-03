@@ -178,6 +178,7 @@ export const MessageMenu: React.FC<{
   onStarred: (starred: boolean) => void;
   // Translate (Module Access -> Chat: translate messages): shown only when allowed.
   onTranslate?: () => void;
+  onTranscribe?: () => void;
   // Select several messages (Module Access -> Chat: select several messages): shown only when allowed.
   onSelect?: () => void;
   // Report to HR (Module Access -> Chat: report a message): shown only when allowed, never on your own message.
@@ -187,7 +188,7 @@ export const MessageMenu: React.FC<{
   onHidden: () => void;
   onUnsent: () => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onSelect, onReport, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSelect, onReport, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // The "+" after the six quick reactions: any emoji.
@@ -337,6 +338,14 @@ export const MessageMenu: React.FC<{
             !['location', 'contact'].includes(msg.message_type) &&
             item('translate', <Languages className="w-4 h-4" />, 'Translate', () => {
               onTranslate();
+              onClose();
+            })}
+          {!unsent &&
+            !!onTranscribe &&
+            msg.message_type === 'audio' &&
+            !!msg.has_attachment &&
+            item('transcribe', <Languages className="w-4 h-4" />, 'Transcribe', () => {
+              onTranscribe();
               onClose();
             })}
           {!unsent &&

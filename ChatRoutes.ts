@@ -356,6 +356,7 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE chat_room_members ADD COLUMN auto_linked TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_use_chat_linked_groups TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_summarize_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_transcribe_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // The chat list, each account's own (like WhatsApp): Archive, Pin (at
       // most 3, on top), Mark as unread, Favorites, and "Delete chat" — the
       // chat leaves this account's list until a message newer than
@@ -2462,6 +2463,55 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       } catch (err: any) {
         if (err?.unavailable || err?.quotaExhausted) return res.status(503).json({ error: "Translation is not available right now. Try again later.", code: "TRANSLATE_UNAVAILABLE" });
         return res.status(502).json({ error: "Could not translate this message." });
+      }
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // POST /api/chat/messages/:id/transcribe — the tapped voice message written out as text (Module Access -> Chat: transcribe
+  // voice messages, off by default). The audio of THAT message goes to the AI service (Gemini) for the moment it takes; nothing is
+  // stored, and the text goes back only to the person who asked. Unsent / expired / "deleted for me" messages, chats under a legal
+  // hold and disappearing chats are never sent. A recording over 4 MB is refused (about 4 minutes).
+  const transcribeRate = new Map<number, { n: number; reset: number }>();
+  const TRANSCRIBE_MAX_BYTES = 4 * 1024 * 1024;
+  app.post("/api/chat/messages/:id/transcribe", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me: any[] = (await queryDB("SELECT role, can_transcribe_chat AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Transcribe is not turned on for your account.", code: "TRANSCRIBE_NOT_ALLOWED" });
+      const now = Date.now();
+      const rt = transcribeRate.get(req.user.id);
+      if (!rt || rt.reset < now) transcribeRate.set(req.user.id, { n: 1, reset: now + 60000 });
+      else if (++rt.n > 8) return res.status(429).json({ error: "Too many transcriptions — try again in a minute." });
+      const id = Number(req.params.id);
+      const msg: any = ((await queryDB(
+        `SELECT cm.room_id, cm.message_type, cm.attachment_mimetype, cm.attachment_path, cm.attachment_data FROM chat_messages cm
+          WHERE cm.id = ? AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+            AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
+        [id, req.user.id]
+      )) || [])[0];
+      if (!msg || !(await isMember(queryDB, msg.room_id, req.user.id))) return res.status(404).json({ error: "Message not found." });
+      if (msg.message_type !== "audio" || (!msg.attachment_path && !msg.attachment_data)) return res.status(400).json({ error: "This is not a voice message." });
+      const room: any = ((await queryDB("SELECT disappear_seconds FROM chat_rooms WHERE id = ?", [msg.room_id])) || [])[0];
+      if (Number(room?.disappear_seconds) > 0 || (await roomOnHold(queryDB, msg.room_id))) {
+        return res.status(409).json({ error: "Voice messages in disappearing chats and chats under a legal hold are never sent to the AI service.", code: "TRANSCRIBE_EXCLUDED" });
+      }
+      let audio: Buffer | null = null;
+      if (msg.attachment_path) {
+        const full = resolveChatPath(msg.attachment_path);
+        if (!full || !fs.existsSync(full)) return res.status(404).json({ error: "The voice message is missing on the server." });
+        if (fs.statSync(full).size > TRANSCRIBE_MAX_BYTES) return res.status(413).json({ error: "This voice message is too long to transcribe (about 4 minutes at most)." });
+        audio = fs.readFileSync(full);
+      } else {
+        audio = Buffer.isBuffer(msg.attachment_data) ? msg.attachment_data : Buffer.from(msg.attachment_data);
+        if (audio.length > TRANSCRIBE_MAX_BYTES) return res.status(413).json({ error: "This voice message is too long to transcribe (about 4 minutes at most)." });
+      }
+      const { geminiTranscribe } = await import("./AiAssistantRoutes");
+      try {
+        res.json({ text: await geminiTranscribe(audio, msg.attachment_mimetype || "audio/webm") });
+      } catch (err: any) {
+        if (err?.unavailable || err?.quotaExhausted) return res.status(503).json({ error: "Transcription is not available right now. Try again later.", code: "TRANSCRIBE_UNAVAILABLE" });
+        return res.status(502).json({ error: "Could not transcribe this voice message." });
       }
     } catch (err: any) {
       res.status(500).json({ error: err.message });
