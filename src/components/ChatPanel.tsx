@@ -550,18 +550,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   type GlobalHit = ChatMessage & { room_name: string; room_type: string };
   const [globalKind, setGlobalKind] = useState<'messages' | 'files' | 'links'>('messages');
   const [globalHits, setGlobalHits] = useState<GlobalHit[] | null>(null);
+  const [globalErr, setGlobalErr] = useState('');
   const globalRunRef = useRef(0);
   useEffect(() => {
     const q = roomSearch.trim();
     const run = ++globalRunRef.current;
     if (q.length < 2) {
       setGlobalHits(null);
+      setGlobalErr('');
       return;
     }
     const t = setTimeout(async () => {
       try {
         const res = await fetch(apiUrl(`/api/chat/search?q=${encodeURIComponent(q)}&kind=${globalKind}`), { headers: { Authorization: `Bearer ${token}` } });
         if (run !== globalRunRef.current) return;
+        // A search the database had to stop (too slow) says so instead of "nothing found".
+        const slow = res.status === 503 ? (await res.json().catch(() => ({}))).error || 'This search took too long.' : '';
+        setGlobalErr(slow);
         setGlobalHits(res.ok ? await res.json() : []);
       } catch {
         if (run === globalRunRef.current) setGlobalHits([]);
@@ -2048,7 +2053,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 ))}
               </div>
               {globalHits === null && <div className="px-4 py-3 text-xs text-slate-400">Searching…</div>}
-              {globalHits !== null && globalHits.length === 0 && <div className="px-4 py-3 text-xs text-slate-400">{filteredRooms.length ? `No ${globalKind === 'messages' ? 'messages' : globalKind} found.` : 'Nothing found.'}</div>}
+              {globalHits !== null && globalHits.length === 0 && globalErr && <div data-testid="chat-search-slow" className="px-4 py-3 text-xs text-amber-700">{globalErr}</div>}
+              {globalHits !== null && globalHits.length === 0 && !globalErr && <div className="px-4 py-3 text-xs text-slate-400">{filteredRooms.length ? `No ${globalKind === 'messages' ? 'messages' : globalKind} found.` : 'Nothing found.'}</div>}
               {globalHits?.map((h) => {
                 const q = roomSearch.trim();
                 const cand = (globalKind === 'files' ? [h.attachment_filename, h.content] : [h.content, h.attachment_filename]).filter(Boolean) as string[];
