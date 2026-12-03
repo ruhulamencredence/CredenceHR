@@ -11,8 +11,11 @@
 //     keeps it, so a retry of a message that had really gone (the answer got
 //     lost) is recognised and never posted twice;
 //   - no connection / no answer in 10 s: the message stays "sending" and is
-//     tried again when the connection is back; text also survives closing
-//     the app (localStorage); a picked file only survives while the app stays open;
+//     tried again when the connection is back. Everything waiting — text, a picked
+//     file or photo (the file itself), a poll, a location, a contact — is kept on the
+//     phone (IndexedDB) and goes when the app is opened again, even before Chat is
+//     opened; because every message has its clientId, one that had really gone before
+//     the app closed is never posted twice. Anything older than 7 days is dropped.
 //   - the server says no (not a member, group only admins send, file too big):
 //     the message shows "Not sent" with the reason and Retry / Delete.
 
@@ -57,19 +60,139 @@ const watchers = new Set<() => void>();
 const sentWatchers = new Set<(m: ChatMessage) => void>();
 const busy = new Set<string>();
 
-const storeKey = () => `chr_chat_outbox_v1_${meId}`;
-function save() {
+// ---- Kept on the phone ----------------------------------------------------
+// IndexedDB holds the whole item (a picked file as the Blob itself). Where IndexedDB is not there (a private window),
+// text and rich items fall back to localStorage — a file then lives only while the app stays open, as before.
+const DB_NAME = 'chr_chat_outbox_v2';
+const STORE = 'items';
+const MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+const legacyKey = () => `chr_chat_outbox_v1_${meId}`;
+const fallbackKey = () => `chr_chat_outbox_v2_${meId}`;
+let dbPromise: Promise<IDBDatabase | null> | null = null;
+const openDb = (): Promise<IDBDatabase | null> => {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve) => {
+      try {
+        if (typeof indexedDB === 'undefined') return resolve(null);
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'key' });
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  return dbPromise;
+};
+const keyOf = (clientId: string) => `${meId}:${clientId}`;
+// What is written: everything that is needed to send it again, nothing that only lives while it is going.
+const plain = (it: OutboxItem) => ({
+  clientId: it.clientId, roomId: it.roomId, kind: it.kind, content: it.content, replyToId: it.replyToId, replyPreview: it.replyPreview,
+  blob: it.blob, messageType: it.messageType, filename: it.filename, mimetype: it.mimetype, rich: it.rich, createdAt: it.createdAt
+});
+async function persist(it: OutboxItem) {
+  const db = await openDb();
+  if (db) {
+    try {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put({ key: keyOf(it.clientId), userId: meId, ...plain(it) });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve(); // storage full / blocked — it still sends, it just won't survive a restart
+        tx.onabort = () => resolve();
+      });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  saveFallback();
+}
+async function unpersist(clientId: string) {
+  const db = await openDb();
+  if (db) {
+    try {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).delete(keyOf(clientId));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  saveFallback();
+}
+function saveFallback() {
   try {
-    const texts = items.filter((i) => i.kind === 'text').map(({ clientId, roomId, content, replyToId, replyPreview, createdAt }) => ({ clientId, roomId, content, replyToId, replyPreview, createdAt }));
-    if (texts.length) localStorage.setItem(storeKey(), JSON.stringify(texts));
-    else localStorage.removeItem(storeKey());
+    const keep = items.filter((i) => i.kind !== 'file').map(plain);
+    if (keep.length) localStorage.setItem(fallbackKey(), JSON.stringify(keep));
+    else localStorage.removeItem(fallbackKey());
   } catch {
     // private window / storage blocked — the message still sends, it just won't survive a restart
   }
 }
+async function loadSaved(): Promise<any[]> {
+  const out: any[] = [];
+  const db = await openDb();
+  if (db) {
+    try {
+      const rows: any[] = await new Promise((resolve) => {
+        const req = db.transaction(STORE, 'readonly').objectStore(STORE).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => resolve([]);
+      });
+      out.push(...rows.filter((r) => r.userId === meId));
+    } catch {
+      // unreadable
+    }
+  }
+  for (const k of [legacyKey(), fallbackKey()]) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(k) || '[]');
+      if (Array.isArray(saved)) out.push(...saved.map((x) => ({ kind: 'text', ...x })));
+    } catch {
+      // unreadable
+    }
+  }
+  return out;
+}
+let restoredFor = 0;
+async function restore() {
+  const forUser = meId;
+  const saved = await loadSaved();
+  if (forUser !== meId) return; // another account signed in meanwhile
+  const now = Date.now();
+  for (const s of saved) {
+    if (!s?.clientId || !s?.roomId || items.some((x) => x.clientId === s.clientId)) continue;
+    const age = now - new Date(s.createdAt || 0).getTime();
+    if (!(age < MAX_AGE_MS)) {
+      void unpersist(s.clientId);
+      continue;
+    }
+    const usable = s.kind === 'file' ? s.blob instanceof Blob : s.kind === 'rich' ? !!s.rich : !!s.content;
+    if (!usable) continue;
+    items.push({ ...s, localId: -(++counter), state: 'sending', retryable: true, progress: undefined } as OutboxItem);
+    void persist(items[items.length - 1]); // moves an old localStorage entry into IndexedDB
+  }
+  // The old localStorage copies are in IndexedDB now.
+  try {
+    localStorage.removeItem(legacyKey());
+    if (await openDb()) localStorage.removeItem(fallbackKey());
+  } catch {
+    // ignore
+  }
+  restoredFor = forUser;
+  changed();
+  void flushOutbox();
+}
 function changed() {
   snapshot = [...items];
-  save();
   watchers.forEach((w) => w());
 }
 
@@ -81,18 +204,12 @@ export function configureOutbox(t: string, userId: number, userName: string) {
   if (meId !== userId) {
     items = [];
     meId = userId;
-    try {
-      const saved = JSON.parse(localStorage.getItem(storeKey()) || '[]');
-      for (const s of Array.isArray(saved) ? saved : []) {
-        if (s?.clientId && s?.roomId && s?.content) items.push({ ...s, kind: 'text', localId: -(++counter), state: 'sending', retryable: true });
-      }
-    } catch {
-      // unreadable — start empty
-    }
+    restoredFor = 0;
   }
   meName = userName;
   changed();
-  void flushOutbox();
+  if (restoredFor !== userId) void restore();
+  else void flushOutbox();
 }
 
 // The file goes as the request body; XMLHttpRequest (not fetch) because it
@@ -192,6 +309,7 @@ async function transmit(it: OutboxItem) {
     const message = it.kind === 'text' ? await viaSocket(it) : await viaRest(it);
     items = items.filter((x) => x.clientId !== it.clientId);
     it.abort = undefined;
+    void unpersist(it.clientId);
     changed();
     sentWatchers.forEach((w) => w(message));
   } catch (e: any) {
@@ -212,6 +330,7 @@ export function sendText(roomId: number, content: string, replyTo?: ChatMessage 
     state: 'sending', retryable: true, createdAt: new Date().toISOString()
   };
   items = [...items, it];
+  void persist(it);
   void transmit(it);
 }
 
@@ -222,6 +341,7 @@ export function sendRich(roomId: number, rich: NonNullable<OutboxItem['rich']>, 
     state: 'sending', retryable: true, createdAt: new Date().toISOString()
   };
   items = [...items, it];
+  void persist(it);
   void transmit(it);
 }
 
@@ -232,6 +352,7 @@ export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' |
     state: 'sending', retryable: true, createdAt: new Date().toISOString()
   };
   items = [...items, it];
+  void persist(it);
   void transmit(it);
 }
 
@@ -243,11 +364,13 @@ export function retrySend(clientId: string) {
 export function cancelSend(clientId: string) {
   const it = items.find((x) => x.clientId === clientId);
   items = items.filter((x) => x.clientId !== clientId);
+  void unpersist(clientId);
   changed();
   it?.abort?.();
 }
 export function discardSend(clientId: string) {
   items = items.filter((x) => x.clientId !== clientId);
+  void unpersist(clientId);
   changed();
 }
 // The connection is back: everything that was waiting goes, oldest first.
@@ -265,6 +388,7 @@ export function onSent(fn: (m: ChatMessage) => void) {
 export function settleByClientId(clientId?: string | null) {
   if (!clientId || !items.some((x) => x.clientId === clientId)) return;
   items = items.filter((x) => x.clientId !== clientId);
+  void unpersist(clientId);
   changed();
 }
 

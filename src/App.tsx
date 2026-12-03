@@ -111,6 +111,7 @@ import { HrOpsPageSkeleton } from './components/HrOpsSkeleton';
 import { AdminPageSkeleton, ListPageSkeleton } from './components/PageSkeletons';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { retryImport } from './lib/chunkReload';
+import { configureOutbox } from './lib/chatOutbox';
 import { preloadPdfCompany } from './lib/pdfStandard';
 import { setReportEmailAccess } from './lib/reportEmail';
 import { ModulePath } from './components/ModulePath';
@@ -332,6 +333,11 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
   }, []);
   // Module Access -> Chat (on unless turned off for this account).
   const chatOn = chatAllowed(user);
+  // Messages that were still waiting when the app was closed (a text, a picked file, a poll, a location…) go as soon as the
+  // app is opened again, without having to open Chat first (lib/chatOutbox.ts).
+  useEffect(() => {
+    if (chatOn && token && user) configureOutbox(token, user.id, user.name);
+  }, [chatOn, token, user?.id, user?.name]);
   // Docked FloatingChatButton's own popup — a New-Leave-Application-sized
   // centered modal card (see the render block near FloatingChatButton below),
   // kept fully separate from showChat above so Navbar's ChatBell (which still
