@@ -2632,7 +2632,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           type="button"
                           data-testid="chat-thread-open"
                           onClick={() => setThreadRootId(msg.id)}
-                          className="mt-1 text-[11px] font-semibold text-[rgb(var(--g-accent-rgb,127,0,255))] hover:underline"
+                          className="mt-0.5 -ml-1 px-2 min-h-[34px] inline-flex items-center text-[12px] font-semibold text-[rgb(var(--g-accent-rgb,127,0,255))] hover:underline"
                         >
                           {replyCountOf(msg)} {replyCountOf(msg) === 1 ? 'reply' : 'replies'}
                         </button>

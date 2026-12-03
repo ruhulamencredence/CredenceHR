@@ -189,3 +189,7 @@ Benchmark on a scratch database (1,000,000 messages, removed afterwards): FULLTE
 ## Chat Round 2, item C2 (path 3) — Notices in Chat
 
 `scripts/chat-notices.cjs` (API + Chromium): switch off for a new account / ordinary account cannot grant / Superadmin always; UI: bell only with the switch, unread count (2), popup lists only the 2 notices meant for this person (not one for someone else), "Needs your OK" on the one that asks acknowledgement, opening shows it in full and is recorded in `notice_reads`, Unread filter, "I have read this" recorded as acknowledged, badge gone once both read, no page errors; no chat room or message created for the notices. Not tested: a very long notice list, a phone, the notice's own push (unchanged, Notices module).
+
+## Chat Round 2, item D — phone-sized smoke (not a real phone)
+
+`scripts/chat-mobile-smoke.cjs` (Chromium, touch + mobile emulation, Pixel 7 412 px and iPhone 14 390 px): chat list / Notices popup / a group chat / the @ list / the thread sheet / Group Info all fit the screen with no sideways scrolling; tappable controls >= 32 px; a message sent from the touch composer; Members search; no page errors. Found and fixed: the "N replies" link was 34x17 px, now 54x34. **Not a real-phone test** — no real keyboard, camera, microphone, GPS, push, calls, WebView or Android notification. The list for that is `docs/plans/chat-real-phone-checklist.md`.

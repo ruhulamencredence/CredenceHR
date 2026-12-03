@@ -135,6 +135,7 @@ nothing up.
 - [ ] C5 AI summary of unread / yesterday's decisions (switch-gated; privacy decision first).
 
 ## R2-D. Built but still unproven
+[~] D (2026-12-03) PARTLY DONE: no phone or attached computer was available to the build session, so a real-phone pass is NOT done. Done instead: a phone-sized, touch-emulated smoke test (`chat-mobile-smoke.cjs`, Pixel 7 + iPhone 14 profiles — layout, popups inside the screen, tap size, no page errors); it found one real problem (the "N replies" link was 17 px tall, now 34 px). The checklist for a person with real phones is `docs/plans/chat-real-phone-checklist.md` (33 rows). Nothing goes live until it is run.
 Real phone for voice, camera, location, calls, push · real Gemini for translate · real internet for link preview · a real
 LiveKit server (ports, TLS, load) · poll anonymous / end time · live location · last-seen exceptions · Chat Data: second
 approver, employee self-export, audit copy of edits.
