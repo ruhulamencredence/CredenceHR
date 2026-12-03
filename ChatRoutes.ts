@@ -344,6 +344,11 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       // Group invite link: anyone with Chat who has the code can join.
       ["ALTER TABLE chat_rooms ADD COLUMN invite_code VARCHAR(40) NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_rooms ADD UNIQUE INDEX uniq_chat_rooms_invite (invite_code)", "ER_DUP_KEYNAME"],
+      // Group join controls (Module Access -> Chat: group join controls): the link can expire, and joining through it can
+      // need a group admin's approval.
+      ["ALTER TABLE chat_rooms ADD COLUMN invite_expires_at DATETIME NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE chat_rooms ADD COLUMN join_approval TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_use_chat_join_controls TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // The chat list, each account's own (like WhatsApp): Archive, Pin (at
       // most 3, on top), Mark as unread, Favorites, and "Delete chat" — the
       // chat leaves this account's list until a message newer than
@@ -480,6 +485,21 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (message_id, user_id),
         FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+    // Someone who used an invite link of a group that needs approval waits here until a group admin decides.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_join_requests (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        room_id INT NOT NULL,
+        user_id INT NOT NULL,
+        status VARCHAR(10) NOT NULL DEFAULT 'pending',
+        decided_by INT NULL,
+        decided_at DATETIME NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uniq_chat_join_request (room_id, user_id),
+        FOREIGN KEY (room_id) REFERENCES chat_rooms(id) ON DELETE CASCADE,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       )
     `);
@@ -2683,22 +2703,38 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
 
   // ---- Group invite link ---------------------------------------------------
   // A group admin makes (or resets / turns off) a link; anyone who has Chat
-  // and the link can see the group's name and size and join it.
+  // and the link can see the group's name and size and join it — or, when the
+  // group needs approval, ask to join. Group join controls (Module Access ->
+  // Chat: group join controls): the link can expire and joining can need an
+  // admin's OK; setting either is checked on the server for the account, the
+  // rules themselves (an expired link, "needs approval") apply to everyone.
   const newInviteCode = () => crypto.randomBytes(16).toString("base64url");
+  const EXPIRY_SQL: Record<string, string | null> = { "1d": "DATE_ADD(NOW(), INTERVAL 1 DAY)", "7d": "DATE_ADD(NOW(), INTERVAL 7 DAY)", "30d": "DATE_ADD(NOW(), INTERVAL 30 DAY)", never: null };
+  const hasJoinControls = async (user: any): Promise<boolean> => {
+    if (user?.role === "superadmin") return true;
+    const me: any[] = (await queryDB("SELECT can_use_chat_join_controls AS ok FROM users WHERE id = ?", [user.id])) || [];
+    return Number(me[0]?.ok) === 1;
+  };
+  const JOIN_CONTROLS_DENIED = { error: "Group join controls are not turned on for your account.", code: "JOIN_CONTROLS_NOT_ALLOWED" };
   app.post("/api/chat/rooms/:id/invite", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const roomId = Number(req.params.id);
       const rules = await roomRules(queryDB, roomId, req.user);
       if (!rules?.member || rules.room.type === "direct") return res.status(404).json({ error: "Group not found." });
       if (!rules.admin) return res.status(403).json({ error: "Only group admins can share the invite link." });
+      const expires = req.body?.expires === undefined ? undefined : String(req.body.expires);
+      if (expires !== undefined && !(expires in EXPIRY_SQL)) return res.status(400).json({ error: "expires must be 1d, 7d, 30d or never." });
+      if (expires !== undefined && expires !== "never" && !(await hasJoinControls(req.user))) return res.status(403).json(JOIN_CONTROLS_DENIED);
       const cur = ((await queryDB("SELECT invite_code FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
       let code = cur?.invite_code;
       if (!code || req.body?.reset) {
         code = newInviteCode();
-        await queryDB("UPDATE chat_rooms SET invite_code = ? WHERE id = ?", [code, roomId]);
+        await queryDB("UPDATE chat_rooms SET invite_code = ?, invite_expires_at = NULL WHERE id = ?", [code, roomId]);
         if (cur?.invite_code) await postSystem(roomId, req.user.id, `${await nameOf(req.user.id)} reset this group's invite link`);
       }
-      res.json({ code });
+      if (expires !== undefined) await queryDB(`UPDATE chat_rooms SET invite_expires_at = ${EXPIRY_SQL[expires] || "NULL"} WHERE id = ?`, [roomId]);
+      const row = ((await queryDB("SELECT invite_expires_at, join_approval FROM chat_rooms WHERE id = ?", [roomId])) || [])[0] || {};
+      res.json({ code, invite_expires_at: row.invite_expires_at || null, join_approval: !!Number(row.join_approval) });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -2708,8 +2744,27 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const roomId = Number(req.params.id);
       const rules = await roomRules(queryDB, roomId, req.user);
       if (!rules?.admin || rules.room.type === "direct") return res.status(403).json({ error: "Only group admins can turn off the invite link." });
-      await queryDB("UPDATE chat_rooms SET invite_code = NULL WHERE id = ?", [roomId]);
+      await queryDB("UPDATE chat_rooms SET invite_code = NULL, invite_expires_at = NULL WHERE id = ?", [roomId]);
       res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  // "People who use the link need an admin's OK" — on or off. "Off" always works (a revoked switch never traps a group).
+  app.put("/api/chat/rooms/:id/join-approval", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const rules = await roomRules(queryDB, roomId, req.user);
+      if (!rules?.admin || rules.room.type === "direct") return res.status(403).json({ error: "Only group admins can change this." });
+      const on = !!req.body?.enabled;
+      if (on && !(await hasJoinControls(req.user))) return res.status(403).json(JOIN_CONTROLS_DENIED);
+      await queryDB("UPDATE chat_rooms SET join_approval = ? WHERE id = ?", [on ? 1 : 0, roomId]);
+      // Turning it off lets the people who are waiting in.
+      if (!on) {
+        const waiting: any[] = (await queryDB("SELECT id, user_id FROM chat_join_requests WHERE room_id = ? AND status = 'pending'", [roomId])) || [];
+        for (const w of waiting) await admitRequest(roomId, w, req.user.id, "approved");
+      }
+      res.json({ join_approval: on });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -2717,30 +2772,60 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   const roomByInvite = async (code: string) =>
     code && /^[A-Za-z0-9_-]{10,40}$/.test(code)
       ? ((await queryDB(
-          "SELECT r.id, r.type, r.title, r.description, (r.avatar_data IS NOT NULL) AS has_avatar, (SELECT COUNT(*) FROM chat_room_members m WHERE m.room_id = r.id) AS member_count FROM chat_rooms r WHERE r.invite_code = ? AND r.type <> 'direct'",
+          "SELECT r.id, r.type, r.title, r.description, r.join_approval, r.invite_expires_at, (r.avatar_data IS NOT NULL) AS has_avatar, (SELECT COUNT(*) FROM chat_room_members m WHERE m.room_id = r.id) AS member_count FROM chat_rooms r WHERE r.invite_code = ? AND r.type <> 'direct' AND (r.invite_expires_at IS NULL OR r.invite_expires_at > NOW())",
           [code]
         )) || [])[0]
       : null;
+  const INVITE_GONE = "This invite link isn't valid any more (it may have expired). Ask a group admin for a new one.";
   app.get("/api/chat/invite/:code", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const room = await roomByInvite(String(req.params.code));
-      if (!room) return res.status(404).json({ error: "This invite link isn't valid any more. Ask a group admin for a new one." });
+      if (!room) return res.status(404).json({ error: INVITE_GONE });
+      const mine = ((await queryDB("SELECT status FROM chat_join_requests WHERE room_id = ? AND user_id = ?", [room.id, req.user.id])) || [])[0];
       res.json({
         id: room.id,
         type: room.type,
         title: room.title,
         description: room.description || "",
         member_count: Number(room.member_count),
-        already_member: !!(await isMember(queryDB, room.id, req.user.id))
+        already_member: !!(await isMember(queryDB, room.id, req.user.id)),
+        needs_approval: !!Number(room.join_approval),
+        request_status: mine?.status || null
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });
+  // Puts a person into the group (used for an approval and for "approval turned off").
+  const admitRequest = async (roomId: number, reqRow: { id: number; user_id: number }, deciderId: number, status: "approved" | "denied") => {
+    await queryDB("UPDATE chat_join_requests SET status = ?, decided_by = ?, decided_at = NOW() WHERE id = ?", [status, deciderId, reqRow.id]);
+    if (status !== "approved") return;
+    const r = await queryDB("INSERT IGNORE INTO chat_room_members (room_id, user_id, role) VALUES (?, ?, 'member')", [roomId, reqRow.user_id]);
+    if (r?.affectedRows) {
+      io.in(`user:${reqRow.user_id}`).socketsJoin(`room:${roomId}`);
+      await postSystem(roomId, reqRow.user_id, `${await nameOf(reqRow.user_id)} joined using this group's invite link (approved by ${await nameOf(deciderId)})`);
+      io.to(`room:${roomId}`).emit("members_changed", { roomId });
+    }
+  };
   app.post("/api/chat/invite/:code/join", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const room = await roomByInvite(String(req.params.code));
-      if (!room) return res.status(404).json({ error: "This invite link isn't valid any more. Ask a group admin for a new one." });
+      if (!room) return res.status(404).json({ error: INVITE_GONE });
+      if (await isMember(queryDB, room.id, req.user.id)) return res.json({ id: room.id });
+      if (Number(room.join_approval)) {
+        const mine = ((await queryDB("SELECT id, status, decided_at FROM chat_join_requests WHERE room_id = ? AND user_id = ?", [room.id, req.user.id])) || [])[0];
+        if (mine?.status === "pending") return res.json({ id: room.id, pending: true });
+        // Declined: not again for 24 hours.
+        if (mine?.status === "denied" && Date.now() - new Date(mine.decided_at).getTime() < 24 * 3600_000) return res.status(403).json({ error: "A group admin declined your request. You can ask again tomorrow.", code: "JOIN_DECLINED" });
+        await queryDB(
+          "INSERT INTO chat_join_requests (room_id, user_id, status) VALUES (?, ?, 'pending') ON DUPLICATE KEY UPDATE status = 'pending', decided_by = NULL, decided_at = NULL, created_at = NOW()",
+          [room.id, req.user.id]
+        );
+        const admins: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ? AND role = 'admin'", [room.id])) || [];
+        for (const a of admins) io.in(`user:${a.user_id}`).emit("join_requests_changed", { roomId: room.id });
+        void sendPushToUserIds(queryDB, admins.map((a) => Number(a.user_id)), room.title || "Group", `${await nameOf(req.user.id)} asked to join`, { roomId: String(room.id) }, req.user.id);
+        return res.json({ id: room.id, pending: true });
+      }
       const r = await queryDB("INSERT IGNORE INTO chat_room_members (room_id, user_id, role) VALUES (?, ?, 'member')", [room.id, req.user.id]);
       if (r?.affectedRows) {
         io.in(`user:${req.user.id}`).socketsJoin(`room:${room.id}`);
@@ -2748,6 +2833,41 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         io.to(`room:${room.id}`).emit("members_changed", { roomId: room.id });
       }
       res.json({ id: room.id });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  // The people waiting to join (group admins only), and the decision.
+  app.get("/api/chat/rooms/:id/join-requests", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const rules = await roomRules(queryDB, roomId, req.user);
+      if (!rules?.admin || rules.room.type === "direct") return res.status(403).json({ error: "Only group admins can see join requests." });
+      const rows: any[] =
+        (await queryDB(
+          `SELECT q.id, q.user_id, q.created_at, u.name, ae.employee_code, ae.designation, d.name AS department
+             FROM chat_join_requests q JOIN users u ON u.id = q.user_id
+             LEFT JOIN all_employees ae ON ae.user_id = u.id LEFT JOIN departments d ON d.id = ae.department_id
+            WHERE q.room_id = ? AND q.status = 'pending' ORDER BY q.id`, [roomId]
+        ).catch(() => queryDB("SELECT q.id, q.user_id, q.created_at, u.name FROM chat_join_requests q JOIN users u ON u.id = q.user_id WHERE q.room_id = ? AND q.status = 'pending' ORDER BY q.id", [roomId])) ) || [];
+      res.json({ rows });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/rooms/:id/join-requests/:reqId/:decision", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const rules = await roomRules(queryDB, roomId, req.user);
+      if (!rules?.admin || rules.room.type === "direct") return res.status(403).json({ error: "Only group admins can decide join requests." });
+      const decision = String(req.params.decision);
+      if (decision !== "approve" && decision !== "deny") return res.status(400).json({ error: "decision must be approve or deny." });
+      const row = ((await queryDB("SELECT id, user_id, status FROM chat_join_requests WHERE id = ? AND room_id = ?", [Number(req.params.reqId), roomId])) || [])[0];
+      if (!row) return res.status(404).json({ error: "Request not found." });
+      if (row.status !== "pending") return res.status(409).json({ error: "Someone already decided this request." });
+      await admitRequest(roomId, row, Number(req.user.id), decision === "approve" ? "approved" : "denied");
+      io.in(`user:${row.user_id}`).emit("join_requests_changed", { roomId });
+      res.json({ success: true, status: decision === "approve" ? "approved" : "denied" });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -2808,7 +2928,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const roomId = Number(req.params.id);
       if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
       const room = ((await queryDB(
-        "SELECT r.id, r.type, r.title, r.created_at, r.description, r.info_admins_only, r.send_admins_only, r.disappear_seconds, r.invite_code, u.name AS created_by_name FROM chat_rooms r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ?",
+        "SELECT r.id, r.type, r.title, r.created_at, r.description, r.info_admins_only, r.send_admins_only, r.disappear_seconds, r.invite_code, r.invite_expires_at, r.join_approval, u.name AS created_by_name FROM chat_rooms r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ?",
         [roomId]
       )) || [])[0];
       if (!room) return res.status(404).json({ error: "Room not found." });
@@ -2887,6 +3007,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           disappear_seconds: Number(room.disappear_seconds || 0),
           // Only an admin sees (and shares) the invite link.
           invite_code: iAmAdmin ? room.invite_code || null : undefined,
+          invite_expires_at: iAmAdmin ? room.invite_expires_at || null : undefined,
+          join_approval: iAmAdmin ? !!Number(room.join_approval) : undefined,
+          pending_join_requests: iAmAdmin ? Number((((await queryDB("SELECT COUNT(*) AS n FROM chat_join_requests WHERE room_id = ? AND status = 'pending'", [roomId])) || [])[0] || {}).n || 0) : undefined,
           id: room.id,
           type: room.type,
           title: room.title,

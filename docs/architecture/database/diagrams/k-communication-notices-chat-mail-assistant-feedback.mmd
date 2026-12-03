@@ -39,6 +39,13 @@ erDiagram
     varchar action
     text detail
   }
+  chat_join_requests {
+    int id PK
+    int room_id FK
+    int user_id FK
+    varchar status
+    datetime decided_at
+  }
   chat_legal_holds {
     int room_id PK,FK
     varchar reason
@@ -391,6 +398,8 @@ erDiagram
   users ||--o{ app_feedback : "user_id"
   users ||..o{ assistant_support_sessions : "user_id"
   chat_rooms ||..o{ chat_audit : "room_id"
+  chat_rooms ||--o{ chat_join_requests : "room_id"
+  users ||--o{ chat_join_requests : "user_id"
   chat_rooms ||--o{ chat_legal_holds : "room_id"
   chat_lists ||--o{ chat_list_rooms : "list_id"
   chat_rooms ||--o{ chat_list_rooms : "room_id"

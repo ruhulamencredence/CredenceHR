@@ -448,6 +448,10 @@ export interface ChatProfile {
     disappear_seconds?: number;
     // Only for group admins.
     invite_code?: string | null;
+    // Group join controls (admins only): when the link stops working, whether joining needs approval, how many wait.
+    invite_expires_at?: string | null;
+    join_approval?: boolean;
+    pending_join_requests?: number;
   };
   links?: { message_id: number; url: string; created_at: string; sender_name: string }[];
   person: null | { id: number; name: string; username: string; about: string; email: string; phone: string; designation: string; department: string; branch: string; employee_id: string };

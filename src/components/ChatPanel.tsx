@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
-import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinInvitePopup } from './chat/GroupInfo';
+import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
 import { apiUrl } from '../lib/api';
@@ -937,6 +937,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     socket.on('room_deleted', onRoomDeleted);
     socket.on('presence_change', onPresence);
     socket.on('members_changed', onMembersChanged);
+    // Someone asked to join a group I administer (or my own request was decided): refresh the group info / list.
+    const onJoinRequests = () => {
+      setProfileTick((t) => t + 1);
+      fetchRooms();
+    };
+    socket.on('join_requests_changed', onJoinRequests);
     // Who is online right now — presence_change only reports changes, and
     // the socket is usually connected (for calls) before Chat opens.
     const askPresence = () => socket.emit('presence_list', (ids: number[]) => Array.isArray(ids) && setOnlineUserIds(new Set(ids.map(Number))));
@@ -985,6 +991,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       socket.off('room_deleted', onRoomDeleted);
       socket.off('presence_change', onPresence);
       socket.off('members_changed', onMembersChanged);
+      socket.off('join_requests_changed', onJoinRequests);
       socket.off('room_updated', onRoomUpdated);
       socket.off('gcall:room', onGroupCall);
     };
@@ -3137,7 +3144,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 }}
               />
               {activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin') && (
-                <InviteLinkRow token={token} roomId={activeRoom.id} code={profile?.room.invite_code} onChanged={() => setProfileTick((t) => t + 1)} confirm={(m) => confirmDialog(m, { tone: 'danger' })} />
+                <InviteLinkRow
+                  token={token}
+                  roomId={activeRoom.id}
+                  code={profile?.room.invite_code}
+                  controls={{ allowed: user.role === 'superadmin' || !!user.can_use_chat_join_controls, expiresAt: profile?.room.invite_expires_at, approval: profile?.room.join_approval }}
+                  onChanged={() => setProfileTick((t) => t + 1)}
+                  confirm={(m) => confirmDialog(m, { tone: 'danger' })}
+                />
+              )}
+              {activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin') && (
+                <JoinRequestsRow token={token} roomId={activeRoom.id} count={Number(profile?.room.pending_join_requests || 0)} onChanged={() => setProfileTick((t) => t + 1)} />
               )}
               <button type="button" onClick={() => setStarredFor({ roomId: activeRoom.id })} className="w-full px-4 py-3 flex items-center gap-3 text-sm text-slate-800 hover:bg-slate-50 text-left">
                 <Star className="w-4 h-4 text-slate-500" />

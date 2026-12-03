@@ -84,6 +84,7 @@ type FlagKey =
   | 'can_view_chat_albums'
   | 'can_use_chat_notify_options'
   | 'can_report_chat_messages'
+  | 'can_use_chat_join_controls'
   | 'can_share_screen'
   | 'can_use_chat_privacy'
   | 'can_schedule_chat_message'
@@ -152,6 +153,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_view_chat_albums', label: 'Chat: photo albums', desc: 'Photos sent together (2 or more, one after another from the same person) show as one grid bubble instead of a long column. Display only — every photo is still its own message with its own menu, reactions and viewer.', section: 'general', endpoint: 'chat-albums-access', parent: 'can_use_chat' },
   { key: 'can_use_chat_notify_options', label: 'Chat: notification options', desc: 'Two extras: (1) a notification when someone reacts to YOUR message, (2) a Mentions only choice in a group\'s info, so that chat only alerts when you are @mentioned (or @all). Both are about your own notifications; nothing is shown to others.', section: 'general', endpoint: 'chat-notify-options-access', parent: 'can_use_chat' },
   { key: 'can_report_chat_messages', label: 'Chat: report a message', desc: 'A Report option on someone else\'s message. The reporter picks what is wrong; HR (Admin Panel -> Chat Reports, given separately) sees that message and up to 5 on each side of it. The person reported is not told.', section: 'general', endpoint: 'chat-report-access', parent: 'can_use_chat' },
+  { key: 'can_use_chat_join_controls', label: 'Chat: group join controls', desc: 'For group admins: make the invite link expire (1 day / 7 days / 30 days) and require an admin\'s approval before someone who uses the link joins. Turning these off is always possible.', section: 'general', endpoint: 'chat-join-controls-access', parent: 'can_use_chat' },
   { key: 'can_email_reports', label: 'Email reports', desc: 'An Email button next to PDF on the reports they can open.', section: 'general', endpoint: 'report-email-access' },
   { key: 'can_use_ai_assistant', label: 'AI Assistant', desc: 'The floating Assistant. On by default.', section: 'general', endpoint: 'ai-assistant-access', defaultOn: true },
   { key: 'can_export_assistant_reports', label: 'Assistant: PDF / Excel download', desc: 'Download the Assistant’s list answers (only figures they can see).', section: 'general', endpoint: 'assistant-report-access' },

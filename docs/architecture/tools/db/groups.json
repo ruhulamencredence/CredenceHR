@@ -5,6 +5,7 @@
   "assistant_support_messages",
   "assistant_support_sessions",
   "chat_audit",
+  "chat_join_requests",
   "chat_legal_holds",
   "chat_link_previews",
   "chat_list_rooms",

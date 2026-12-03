@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯০টি টেবিল, ৩১৪৬টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯১টি টেবিল, ৩১৫৬টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -84,6 +84,20 @@ Unique: `uq_assistant_learned_q`(question)
 | `room_id` | int(11) | হ্যাঁ |  | logical → `chat_rooms` |
 | `detail` | text | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `chat_join_requests`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `room_id` | int(11) | না |  | FK → `chat_rooms.id` |
+| `user_id` | int(11) | না |  | FK → `users.id` |
+| `status` | varchar(10) | না | default 'pending' | |
+| `decided_by` | int(11) | হ্যাঁ |  | |
+| `decided_at` | datetime | হ্যাঁ |  | |
+| `created_at` | datetime | না | default current_timestamp() | |
+
+Unique: `uniq_chat_join_request`(room_id,user_id)
 
 ### `chat_legal_holds`
 
@@ -295,6 +309,8 @@ Unique: `uniq_chat_room_member`(room_id,user_id)
 | `send_admins_only` | tinyint(1) | না | default 0 | |
 | `disappear_seconds` | int(11) | না | default 0 | |
 | `invite_code` | varchar(40) | হ্যাঁ | UNI  | |
+| `invite_expires_at` | datetime | হ্যাঁ |  | |
+| `join_approval` | tinyint(1) | না | default 0 | |
 | `group_id` | int(11) | না | default 1 | |
 
 Unique: `uniq_chat_rooms_invite`(invite_code)
@@ -2224,6 +2240,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_bill_claims` | tinyint(1) | না | default 0 | |
 | `can_save_ride_places` | tinyint(1) | না | default 0 | |
 | `chat_about` | varchar(140) | হ্যাঁ |  | |
+| `can_use_chat_join_controls` | tinyint(1) | না | default 0 | |
 | `chat_last_seen` | datetime | হ্যাঁ |  | |
 | `chat_hide_last_seen` | tinyint(1) | না | default 0 | |
 | `chat_receipts_off` | tinyint(1) | না | default 0 | |

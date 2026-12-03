@@ -559,10 +559,19 @@ export const inviteCodeFrom = (text: string): string | null => {
   return m ? m[1] : null;
 };
 
-export const InviteLinkRow: React.FC<{ token: string; roomId: number; code: string | null | undefined; onChanged: () => void; confirm: (m: string) => Promise<boolean> }> = ({
+export const InviteLinkRow: React.FC<{
+  token: string;
+  roomId: number;
+  code: string | null | undefined;
+  // Group join controls: shown only to an account that has the Module Access switch (or a chat already set that way).
+  controls?: { allowed: boolean; expiresAt: string | null | undefined; approval: boolean | undefined };
+  onChanged: () => void;
+  confirm: (m: string) => Promise<boolean>;
+}> = ({
   token,
   roomId,
   code,
+  controls,
   onChanged,
   confirm
 }) => {
@@ -605,6 +614,69 @@ export const InviteLinkRow: React.FC<{ token: string; roomId: number; code: stri
         <Popup title="Invite via link" icon={<LinkIcon className="w-4 h-4" />} size="md" onClose={() => !busy && setOpen(false)}>
           <p className="text-xs text-slate-500 mb-3">Anyone in the company who has Chat and this link can join the group. Only share it with people you trust.</p>
           <div className="liquid-glass-inset rounded-[20px] px-3 py-2.5 text-xs text-slate-700 break-all min-h-[40px]">{busy === 'make' ? 'Making the link…' : link || '—'}</div>
+          {controls && (controls.allowed || controls.approval || controls.expiresAt) && !!link && (
+            <div className="mt-3 space-y-2 text-xs text-slate-700" data-testid="join-controls">
+              <div className="flex items-center gap-2">
+                <span className="flex-1">
+                  Link expires
+                  <span className="block text-[11px] text-slate-400" data-testid="join-expiry-label">
+                    {controls.expiresAt ? `on ${formatDate(controls.expiresAt)} ${new Date(String(controls.expiresAt).replace(' ', 'T')).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Never'}
+                  </span>
+                </span>
+                {controls.allowed && (
+                  <select
+                    data-testid="join-expiry"
+                    className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                    value=""
+                    disabled={!!busy}
+                    onChange={async (e) => {
+                      if (!e.target.value) return;
+                      setBusy('exp');
+                      setError('');
+                      try {
+                        await send(token, `/api/chat/rooms/${roomId}/invite`, 'POST', { expires: e.target.value });
+                        onChanged();
+                      } catch (er: any) {
+                        setError(er.message);
+                      } finally {
+                        setBusy('');
+                      }
+                    }}
+                  >
+                    <option value="">Change…</option>
+                    <option value="1d">In 1 day</option>
+                    <option value="7d">In 7 days</option>
+                    <option value="30d">In 30 days</option>
+                    <option value="never">Never</option>
+                  </select>
+                )}
+              </div>
+              <button
+                type="button"
+                data-testid="join-approval"
+                disabled={!!busy || (!controls.allowed && !controls.approval)}
+                className="w-full flex items-center gap-2 text-left"
+                onClick={async () => {
+                  setBusy('appr');
+                  setError('');
+                  try {
+                    await send(token, `/api/chat/rooms/${roomId}/join-approval`, 'PUT', { enabled: !controls.approval });
+                    onChanged();
+                  } catch (er: any) {
+                    setError(er.message);
+                  } finally {
+                    setBusy('');
+                  }
+                }}
+              >
+                <span className="flex-1">
+                  Approve new members
+                  <span className="block text-[11px] text-slate-400">{controls.approval ? 'On — people who use the link wait for an admin to let them in' : 'Off — anyone with the link joins at once'}</span>
+                </span>
+                <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${controls.approval ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-500'}`}>{controls.approval ? 'On' : 'Off'}</span>
+              </button>
+            </div>
+          )}
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
@@ -682,7 +754,8 @@ export const InviteLinkRow: React.FC<{ token: string; roomId: number; code: stri
 // ---- Join with an invite link ---------------------------------------------------------
 export const JoinInvitePopup: React.FC<{ token: string; initialCode?: string | null; onClose: () => void; onJoined: (roomId: number) => void }> = ({ token, initialCode, onClose, onJoined }) => {
   const [text, setText] = useState(initialCode || '');
-  const [preview, setPreview] = useState<{ id: number; title: string; type: string; description: string; member_count: number; already_member: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ id: number; title: string; type: string; description: string; member_count: number; already_member: boolean; needs_approval?: boolean; request_status?: string | null } | null>(null);
+  const [requested, setRequested] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const code = inviteCodeFrom(text);
@@ -717,7 +790,8 @@ export const JoinInvitePopup: React.FC<{ token: string; initialCode?: string | n
           <button
             type="button"
             className={primaryBtn}
-            disabled={busy || !preview}
+            disabled={busy || !preview || requested || preview.request_status === 'pending'}
+            data-testid="join-group-btn"
             onClick={async () => {
               if (!preview || !code) return;
               if (preview.already_member) return onJoined(preview.id);
@@ -725,7 +799,9 @@ export const JoinInvitePopup: React.FC<{ token: string; initialCode?: string | n
               setError('');
               try {
                 const d = await send(token, `/api/chat/invite/${code}/join`, 'POST');
-                onJoined(Number(d.id));
+                // A group that needs an admin's OK: the request is waiting, nothing to open yet.
+                if (d.pending) setRequested(true);
+                else onJoined(Number(d.id));
               } catch (e: any) {
                 setError(e.message);
               } finally {
@@ -733,7 +809,7 @@ export const JoinInvitePopup: React.FC<{ token: string; initialCode?: string | n
               }
             }}
           >
-            {busy && <Loader2 className="w-4 h-4 animate-spin" />} {preview?.already_member ? 'Open group' : 'Join group'}
+            {busy && <Loader2 className="w-4 h-4 animate-spin" />} {preview?.already_member ? 'Open group' : requested || preview?.request_status === 'pending' ? 'Request sent' : preview?.needs_approval ? 'Ask to join' : 'Join group'}
           </button>
         </>
       }
@@ -746,9 +822,75 @@ export const JoinInvitePopup: React.FC<{ token: string; initialCode?: string | n
             {preview.type === 'community' ? 'Community' : 'Group'} · {preview.member_count} members{preview.already_member ? ' · you are already in it' : ''}
           </div>
           {preview.description && <p className="mt-1 text-xs text-slate-600 whitespace-pre-wrap line-clamp-4">{preview.description}</p>}
+          {!preview.already_member && preview.needs_approval && <p className="mt-2 text-xs text-amber-700" data-testid="join-needs-approval">A group admin has to approve new members. {requested || preview.request_status === 'pending' ? 'Your request is waiting — you will see the group when it is approved.' : 'Tap "Ask to join" to send your request.'}</p>}
         </div>
       )}
       {error && <div className="mt-2 text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
     </Popup>
+  );
+};
+
+// Group admins: the people who used the invite link of a group that needs approval and are waiting for a yes or a no.
+export const JoinRequestsRow: React.FC<{ token: string; roomId: number; count: number; onChanged: () => void }> = ({ token, roomId, count, onChanged }) => {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<{ id: number; user_id: number; name: string; employee_code?: string | null; designation?: string | null; department?: string | null; created_at: string }[]>([]);
+  const [busy, setBusy] = useState(0);
+  const [error, setError] = useState('');
+  const load = async () => {
+    try {
+      const d = await send(token, `/api/chat/rooms/${roomId}/join-requests`, 'GET');
+      setRows(d.rows || []);
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+  useEffect(() => {
+    if (open) void load();
+  }, [open]);
+  if (!count && !open) return null;
+  const decide = async (id: number, what: 'approve' | 'deny') => {
+    setBusy(id);
+    setError('');
+    try {
+      await send(token, `/api/chat/rooms/${roomId}/join-requests/${id}/${what}`, 'POST');
+      setRows((r) => r.filter((x) => x.id !== id));
+      onChanged();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(0);
+    }
+  };
+  return (
+    <>
+      <button type="button" data-testid="join-requests-row" onClick={() => setOpen(true)} className="w-full px-4 py-3 flex items-center gap-3 text-sm text-slate-800 hover:bg-slate-50 text-left">
+        <Users className="w-4 h-4 text-slate-500" />
+        <span className="flex-1">Join requests</span>
+        {count > 0 && <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">{count}</span>}
+      </button>
+      {open && (
+        <Popup title="Join requests" icon={<Users className="w-4 h-4" />} size="md" onClose={() => !busy && setOpen(false)}>
+          {rows.length === 0 ? (
+            <p className="text-sm text-slate-500 py-4 text-center">{error || 'Nobody is waiting.'}</p>
+          ) : (
+            <div className="liquid-glass-inset rounded-[20px] divide-y divide-slate-200/60" data-testid="join-requests-list">
+              {rows.map((r) => (
+                <div key={r.id} className="px-3 py-2.5 flex items-center gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-medium text-slate-900 truncate">{r.name}</div>
+                    <div className="text-[11px] text-slate-500 truncate">{[r.employee_code, r.designation, r.department].filter(Boolean).join(' · ')}</div>
+                  </div>
+                  <button type="button" data-testid="join-deny" disabled={!!busy} className={ghostBtn} onClick={() => void decide(r.id, 'deny')}>Decline</button>
+                  <button type="button" data-testid="join-approve" disabled={!!busy} className={primaryBtn} onClick={() => void decide(r.id, 'approve')}>
+                    {busy === r.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Approve
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {error && rows.length > 0 && <div className="mt-2 text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
+        </Popup>
+      )}
+    </>
   );
 };

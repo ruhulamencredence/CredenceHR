@@ -126,7 +126,7 @@ nothing up.
       Decisions recorded for C2 (owner): acknowledge is optional per notice (sender ticks "Needs acknowledgement"); C5 (owner): off by default, per-account switch, only the messages the requester could see (unread, max ~200), nothing stored, not in held / disappearing chats.
 - [ ] C2 Announcements: send to all staff / a department / a project, count "read", optional "I acknowledge". Decision needed:
       is acknowledge mandatory for some notices?
-- [ ] C3 Group join approval + invite link expiry (a leaked link lets anyone in today).
+- [x] C3 (2026-12-03, not live) DONE: switch `Chat: group join controls` (`can_use_chat_join_controls`, off by default) → link expiry (1 d / 7 d / 30 d / never; an expired link is dead for everyone) and "Approve new members" (`join_approval`, `chat_join_requests`, admin list + approve/decline, 24 h cool-off after a decline, approval off admits the waiting). Existing links stay without expiry until an admin sets one. Test `chat-join-controls.cjs`.
 - [ ] C4 Department / project groups kept in step when someone is transferred; what happens to chats when a person leaves.
 - [ ] C5 AI summary of unread / yesterday's decisions (switch-gated; privacy decision first).
 
