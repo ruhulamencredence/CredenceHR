@@ -35,6 +35,7 @@ import { EmojiPicker } from './chat/EmojiPicker';
 import { VoiceNote } from './chat/VoiceNote';
 import { ChatApprovals, useApprovalCount } from './chat/ChatApprovals';
 import { AttachMenu, ScheduleComposer, useScheduled, PollComposer, LocationComposer, ContactComposer, PollBubble, LocationCard, ContactCard, type RichKind } from './chat/ChatRich';
+import { ThreadSheet } from './chat/ChatThread';
 import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { confirmDialog } from '../lib/confirmDialog';
@@ -92,12 +93,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const SELECT_MAX = 20;
   // Photo albums (Module Access -> Chat: photo albums): display only.
   const canAlbums = user.role === 'superadmin' || !!user.can_view_chat_albums;
+  // Reply threads (Module Access -> Chat: reply threads): "N replies" under a message opens just that conversation.
+  const canThreads = user.role === 'superadmin' || !!user.can_use_chat_threads;
+  const [threadRootId, setThreadRootId] = useState<number | null>(null);
   const [selectIds, setSelectIds] = useState<number[] | null>(null);
   const [forwardMany, setForwardMany] = useState<ChatMessage[] | null>(null);
   const [selectBusy, setSelectBusy] = useState(false);
   useEffect(() => setPhotoViewer(null), [activeRoomId]);
   // Select mode ends when you open another chat, and with Esc.
   useEffect(() => setSelectIds(null), [activeRoomId]);
+  useEffect(() => setThreadRootId(null), [activeRoomId]);
+  // Replies per message: what the server counted when the page loaded, or what is on screen now if that is more (a reply that just arrived).
+  const replyCountOf = useMemo(() => {
+    const local = new Map<number, number>();
+    if (canThreads) for (const m of messages) if (m.reply_to_id && !m.unsent_at) local.set(m.reply_to_id, (local.get(m.reply_to_id) || 0) + 1);
+    return (m: ChatMessage) => (canThreads ? Math.max(m.reply_count || 0, local.get(m.id) || 0) : 0);
+  }, [messages, canThreads]);
   useEffect(() => {
     if (selectIds === null) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !forwardMany && setSelectIds(null);
@@ -2584,6 +2595,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           <button type="button" className="ml-2 text-[11px] underline text-slate-500" onClick={() => setTranslations((p) => { const n = { ...p }; delete n[msg.id]; return n; })}>Hide</button>
                         </div>
                       )}
+                      {canThreads && !unsent && replyCountOf(msg) > 0 && (
+                        <button
+                          type="button"
+                          data-testid="chat-thread-open"
+                          onClick={() => setThreadRootId(msg.id)}
+                          className="mt-1 text-[11px] font-semibold text-[rgb(var(--g-accent-rgb,127,0,255))] hover:underline"
+                        >
+                          {replyCountOf(msg)} {replyCountOf(msg) === 1 ? 'reply' : 'replies'}
+                        </button>
+                      )}
                       {(album || [msg]).map((m) => (
                         <ReactionChips key={m.id} reactions={m.reactions} meId={user.id} mine={isMe} onOpen={() => setWhoMsg(m)} />
                       ))}
@@ -3221,6 +3242,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onReacted={(reactions) => patchMessage(menuMsg.id, { reactions })}
           onHidden={() => setMessages((prev) => prev.filter((m) => m.id !== menuMsg.id))}
           onUnsent={() => patchMessage(menuMsg.id, unsentPatch)}
+        />
+      )}
+      {canThreads && threadRootId && activeRoomId && (
+        <ThreadSheet
+          token={token}
+          rootId={threadRootId}
+          meId={user.id}
+          refreshKey={messages.reduce((a, m) => Math.max(a, m.id), 0)}
+          onClose={() => setThreadRootId(null)}
+          onSend={(text, root) => sendText(activeRoomId, text, root)}
         />
       )}
       {whoMsg && (
