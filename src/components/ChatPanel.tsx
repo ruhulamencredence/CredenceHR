@@ -22,7 +22,7 @@ import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2 } from 'lucide-react';
+import { ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
@@ -36,6 +36,7 @@ import { VoiceNote } from './chat/VoiceNote';
 import { ChatApprovals, useApprovalCount } from './chat/ChatApprovals';
 import { AttachMenu, ScheduleComposer, useScheduled, PollComposer, LocationComposer, ContactComposer, PollBubble, LocationCard, ContactCard, type RichKind } from './chat/ChatRich';
 import { ThreadSheet } from './chat/ChatThread';
+import { NoticesPopup, useChatNotices, unreadNotices } from './chat/ChatNotices';
 import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { confirmDialog } from '../lib/confirmDialog';
@@ -101,6 +102,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Reply threads (Module Access -> Chat: reply threads): "N replies" under a message opens just that conversation.
   const canThreads = user.role === 'superadmin' || !!user.can_use_chat_threads;
   const [threadRootId, setThreadRootId] = useState<number | null>(null);
+  // Notices in Chat (Module Access -> Chat: Notices): the Notice Board's own list, here for convenience.
+  const canNotices = user.role === 'superadmin' || !!user.can_view_chat_notices;
+  const chatNotices = useChatNotices(token, canNotices);
+  const [showNotices, setShowNotices] = useState(false);
   const [selectIds, setSelectIds] = useState<number[] | null>(null);
   const [forwardMany, setForwardMany] = useState<ChatMessage[] | null>(null);
   const [selectBusy, setSelectBusy] = useState(false);
@@ -1522,6 +1527,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <ClipboardCheck className="w-5 h-5" />
               {approvalCount > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" data-testid="chat-approvals-badge">{approvalCount > 99 ? '99+' : approvalCount}</span>
+              )}
+            </button>
+          )}
+          {canNotices && (
+            <button type="button" onClick={() => setShowNotices(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Notices" aria-label={unreadNotices(chatNotices.notices) ? `Notices, ${unreadNotices(chatNotices.notices)} unread` : 'Notices'} data-testid="chat-notices-button">
+              <Bell className="w-5 h-5" />
+              {unreadNotices(chatNotices.notices) > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" data-testid="chat-notices-badge">{unreadNotices(chatNotices.notices) > 99 ? '99+' : unreadNotices(chatNotices.notices)}</span>
               )}
             </button>
           )}
@@ -3289,6 +3302,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onHidden={() => setMessages((prev) => prev.filter((m) => m.id !== menuMsg.id))}
           onUnsent={() => patchMessage(menuMsg.id, unsentPatch)}
         />
+      )}
+      {canNotices && showNotices && (
+        <NoticesPopup token={token} notices={chatNotices.notices} setNotices={chatNotices.setNotices} error={chatNotices.error} loaded={chatNotices.loaded} onClose={() => { setShowNotices(false); chatNotices.reload(); }} />
       )}
       {canThreads && threadRootId && activeRoomId && (
         <ThreadSheet
