@@ -391,6 +391,7 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE users ADD COLUMN can_summarize_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_transcribe_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_use_chat_threads TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_view_chat_notices TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // The chat list, each account's own (like WhatsApp): Archive, Pin (at
       // most 3, on top), Mark as unread, Favorites, and "Delete chat" — the
       // chat leaves this account's list until a message newer than
