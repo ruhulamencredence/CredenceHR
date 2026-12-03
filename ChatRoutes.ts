@@ -777,10 +777,18 @@ async function pollsFor(queryDB: ChatRouteDeps["queryDB"], ids: number[], viewer
   }
   return out;
 }
-export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: string, params: any[], tail = "", viewerId?: number): Promise<any[]> {
+// Search is a plain LIKE on purpose: a FULLTEXT index was tried and rejected — it finds nothing in Bangla text, only
+// whole words / word starts (no "port" inside "report") and nothing shorter than 3 letters. Instead a search that
+// takes longer than SEARCH_SECONDS is stopped by the database itself (MariaDB max_statement_time) so one heavy search
+// can never hold the server; the person is told to search more exactly or inside one chat.
+export const SEARCH_SECONDS = Number(process.env.CHAT_SEARCH_SECONDS || 5);
+export const SEARCH_TOO_SLOW = { error: "This search took too long. Try a more exact word, or search inside one chat.", code: "SEARCH_TOO_SLOW" };
+const isStatementTimeout = (err: any) => err?.errno === 1969 || err?.code === "ER_STATEMENT_TIMEOUT" || /max_statement_time/i.test(String(err?.message || ""));
+export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: string, params: any[], tail = "", viewerId?: number, maxSeconds?: number): Promise<any[]> {
   // A disappearing message is gone once its time is up (the clean-up job
   // then removes it for good).
-  const rows: any[] = (await queryDB(`${MESSAGE_SELECT} WHERE (${where}) AND (cm.expires_at IS NULL OR cm.expires_at > NOW()) ${tail}`, params)) || [];
+  const limit = maxSeconds ? `SET STATEMENT max_statement_time=${Number(maxSeconds)} FOR ` : "";
+  const rows: any[] = (await queryDB(`${limit}${MESSAGE_SELECT} WHERE (${where}) AND (cm.expires_at IS NULL OR cm.expires_at > NOW()) ${tail}`, params)) || [];
   if (!rows.length) return rows;
   const ids = rows.map((r) => Number(r.id));
   // Which of these the viewer starred (their own bookmarks only).
@@ -2363,10 +2371,12 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
          AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
         [roomId, like, like, req.user.id],
         "ORDER BY cm.id DESC LIMIT 50",
-        req.user.id
+        req.user.id,
+        SEARCH_SECONDS
       );
       res.json(rows);
     } catch (err: any) {
+      if (isStatementTimeout(err)) return res.status(503).json(SEARCH_TOO_SLOW);
       res.status(500).json({ error: err.message });
     }
   });
@@ -2396,7 +2406,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
          AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
         [req.user.id, ...mParams, req.user.id],
         "ORDER BY cm.id DESC LIMIT 40",
-        req.user.id
+        req.user.id,
+        SEARCH_SECONDS
       );
       if (!rows.length) return res.json([]);
       const ids = [...new Set(rows.map((r: any) => Number(r.room_id)))];
@@ -2415,6 +2426,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         })
       );
     } catch (err: any) {
+      if (isStatementTimeout(err)) return res.status(503).json(SEARCH_TOO_SLOW);
       res.status(500).json({ error: err.message });
     }
   });
