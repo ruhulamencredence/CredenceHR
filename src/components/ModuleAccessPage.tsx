@@ -83,6 +83,7 @@ type FlagKey =
   | 'can_select_chat_messages'
   | 'can_view_chat_albums'
   | 'can_use_chat_notify_options'
+  | 'can_report_chat_messages'
   | 'can_share_screen'
   | 'can_use_chat_privacy'
   | 'can_schedule_chat_message'
@@ -150,6 +151,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_select_chat_messages', label: 'Chat: select several messages', desc: 'A Select option on a message: tick several messages, then Copy, Star, Delete for me, or Forward them together (up to 20, to up to 5 chats). Forwarding together is checked on the server too.', section: 'general', endpoint: 'chat-select-access', parent: 'can_use_chat' },
   { key: 'can_view_chat_albums', label: 'Chat: photo albums', desc: 'Photos sent together (2 or more, one after another from the same person) show as one grid bubble instead of a long column. Display only — every photo is still its own message with its own menu, reactions and viewer.', section: 'general', endpoint: 'chat-albums-access', parent: 'can_use_chat' },
   { key: 'can_use_chat_notify_options', label: 'Chat: notification options', desc: 'Two extras: (1) a notification when someone reacts to YOUR message, (2) a Mentions only choice in a group\'s info, so that chat only alerts when you are @mentioned (or @all). Both are about your own notifications; nothing is shown to others.', section: 'general', endpoint: 'chat-notify-options-access', parent: 'can_use_chat' },
+  { key: 'can_report_chat_messages', label: 'Chat: report a message', desc: 'A Report option on someone else\'s message. The reporter picks what is wrong; HR (Admin Panel -> Chat Reports, given separately) sees that message and up to 5 on each side of it. The person reported is not told.', section: 'general', endpoint: 'chat-report-access', parent: 'can_use_chat' },
   { key: 'can_email_reports', label: 'Email reports', desc: 'An Email button next to PDF on the reports they can open.', section: 'general', endpoint: 'report-email-access' },
   { key: 'can_use_ai_assistant', label: 'AI Assistant', desc: 'The floating Assistant. On by default.', section: 'general', endpoint: 'ai-assistant-access', defaultOn: true },
   { key: 'can_export_assistant_reports', label: 'Assistant: PDF / Excel download', desc: 'Download the Assistant’s list answers (only figures they can see).', section: 'general', endpoint: 'assistant-report-access' },
@@ -213,7 +215,7 @@ const MODULE_SECTION: Partial<Record<AdminModuleKey, SectionKey>> = {
   hr_operations: 'hrops', exit_offboarding: 'hrops', performance_management: 'hrops', recruitment: 'hrops', grievance_disciplinary: 'hrops', hr_analytics: 'hrops', management_dashboard: 'hr', data_import: 'hr', document_vault: 'hrops',
   payroll: 'payroll',
   mail_admin: 'mail',
-  users: 'mis', projects: 'mis', branches: 'mis', user_feedback: 'mis'
+  users: 'mis', projects: 'mis', branches: 'mis', user_feedback: 'mis', chat_reports: 'mis'
 };
 const sectionOfModule = (k: AdminModuleKey): SectionKey => MODULE_SECTION[k] || 'other';
 
@@ -232,6 +234,7 @@ const MODULE_DESC: Partial<Record<AdminModuleKey, string>> = {
   break_time: 'Who is on a break, daily totals, over-limit.',
   designations: 'One list of designations for all companies, each with a permanent code.',
   user_feedback: 'Ratings, problems and ideas people send about the app.',
+  chat_reports: 'Chat messages that people reported to HR, with the messages around them.',
   bill_claim: 'Review bill claims and conveyance bills.',
   disbursement: 'Pay out approved conveyance bills.',
   mobile_bill: 'Company SIMs, limits and operator bills.',

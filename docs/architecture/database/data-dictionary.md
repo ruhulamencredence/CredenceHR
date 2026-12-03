@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৮৯টি টেবিল, ৩১২৮টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯০টি টেবিল, ৩১৪৬টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -225,6 +225,27 @@ Unique: `uniq_chat_client`(sender_id,client_id)
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
 Unique: `token`(token)
+
+### `chat_reports`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `message_id` | int(11) | হ্যাঁ |  | |
+| `room_id` | int(11) | হ্যাঁ |  | logical → `chat_rooms` |
+| `reporter_id` | int(11) | হ্যাঁ |  | |
+| `reported_user_id` | int(11) | হ্যাঁ |  | |
+| `category` | varchar(20) | না |  | |
+| `note` | varchar(1000) | হ্যাঁ |  | |
+| `snap_type` | varchar(20) | হ্যাঁ |  | |
+| `snap_content` | text | হ্যাঁ |  | |
+| `snap_filename` | varchar(255) | হ্যাঁ |  | |
+| `snap_sent_at` | datetime | হ্যাঁ |  | |
+| `status` | varchar(12) | না | default 'open' | |
+| `handled_by` | int(11) | হ্যাঁ |  | |
+| `handled_at` | datetime | হ্যাঁ |  | |
+| `handle_note` | varchar(1000) | হ্যাঁ |  | |
+| `created_at` | datetime | না | default current_timestamp() | |
 
 ### `chat_room_members`
 
@@ -2236,6 +2257,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_schedule_chat_message` | tinyint(1) | না | default 0 | |
 | `can_use_chat_privacy` | tinyint(1) | না | default 0 | |
 | `can_share_screen` | tinyint(1) | না | default 0 | |
+| `can_use_chat_notify_options` | tinyint(1) | না | default 0 | |
 | `can_view_chat_albums` | tinyint(1) | না | default 0 | |
 | `can_select_chat_messages` | tinyint(1) | না | default 0 | |
 | `can_mention_all_chat` | tinyint(1) | না | default 0 | |
@@ -2263,6 +2285,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_team_checkinout` | tinyint(1) | না | default 0 | |
 | `can_take_break` | tinyint(1) | না | default 0 | |
 | `can_give_feedback` | tinyint(1) | না | default 0 | |
+| `can_report_chat_messages` | tinyint(1) | না | default 0 | |
 | `can_use_fingerprint` | tinyint(1) | না | default 0 | |
 | `welcome_seen_at` | datetime | হ্যাঁ |  | |
 | `tutorials_done` | text | হ্যাঁ |  | |

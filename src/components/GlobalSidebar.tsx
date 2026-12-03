@@ -11,7 +11,7 @@ import {
   ChevronsLeft, ChevronsRight, ShieldAlert, Search, PieChart, FileUp,
   Target, UserPlus, Gavel, FolderLock, Sparkles, ExternalLink, Car, HandCoins,
   ClipboardList, BookOpen, ClipboardCheck, TrendingUp, Settings, Pencil, Check, Mail, CalendarRange, Timer, TimerReset, PenLine, ReceiptText,
-  Coffee, MessageSquareHeart, PlayCircle
+  Coffee, MessageSquareHeart, PlayCircle, Flag
 } from 'lucide-react';
 import { openTutorials, useTutorialsState } from '../lib/tutorials';
 import { User, AdminModuleKey, chatAllowed, REPORTS_INSIGHTS_MODULES } from '../types';
@@ -689,6 +689,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
     ...orgItems,
     { key: 'mail_admin', label: 'Mail Administration', icon: Mail, onClick: () => onGoToAdminModule('mail_admin'), href: adminHref('mail_admin') },
     { key: 'user_feedback', label: 'User Feedback', icon: MessageSquareHeart, onClick: () => onGoToAdminModule('user_feedback'), href: adminHref('user_feedback') },
+    { key: 'chat_reports', label: 'Chat Reports', icon: Flag, onClick: () => onGoToAdminModule('chat_reports'), href: adminHref('chat_reports') },
   ].filter((i) => canSeeModule(i.key as AdminModuleKey));
 
   // Not part of MIS — Superadmin-only, but not "Users management", so kept
@@ -820,7 +821,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
       key: 'g_settings',
       label: 'Settings & Administration',
       icon: Server,
-      entries: pick('users', 'projects', 'branches', 'mail_admin', 'user_feedback', 'companies', 'devices', 'active_users', 'chat_data', 'data_import', 'permanent_delete_log')
+      entries: pick('users', 'projects', 'branches', 'mail_admin', 'user_feedback', 'chat_reports', 'companies', 'devices', 'active_users', 'chat_data', 'data_import', 'permanent_delete_log')
     },
     { key: 'g_pepm', label: 'PEPM Management', icon: BarChart3, entries: pick('reports', 'mprs', 'imports', 'recycle', 'editlog') }
   ]);

@@ -18,7 +18,7 @@ import { ChatImageViewer, useChatImageUrl, type ChatImageItem } from './chat/Cha
 import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
 import { MultiSelectFilter } from './MultiSelectFilter';
-import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
+import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
@@ -650,6 +650,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Translate (Module Access -> Chat: translate messages): the text of the tapped message goes to the AI
   // service and the answer shows under it, for this person only; nothing is kept.
   const canTranslate = user.role === 'superadmin' || !!user.can_translate_chat;
+  // Report to HR (Module Access -> Chat: report a message).
+  const canReport = user.role === 'superadmin' || !!user.can_report_chat_messages;
+  const [reportMsg, setReportMsg] = useState<ChatMessage | null>(null);
   const [translations, setTranslations] = useState<Record<number, { state: 'loading' | 'done' | 'error'; text?: string; error?: string }>>({});
   const translateMessage = async (m: ChatMessage) => {
     setTranslations((p) => ({ ...p, [m.id]: { state: 'loading' } }));
@@ -3359,6 +3362,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           confirm={(m) => confirmDialog(m, { tone: 'danger' })}
           onTranslate={canTranslate ? () => void translateMessage(menuMsg) : undefined}
           onSelect={canSelect ? () => setSelectIds([menuMsg.id]) : undefined}
+          onReport={canReport ? () => setReportMsg(menuMsg) : undefined}
           onClose={() => setMenuMsg(null)}
           onReply={() => {
             setEditing(null);
@@ -3416,6 +3420,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onChange={setAttachDrafts}
           onCancel={() => setAttachDrafts(null)}
           onSend={(d) => void sendDrafts(d)}
+        />
+      )}
+      {reportMsg && (
+        <ReportPopup
+          token={token}
+          msg={reportMsg}
+          onClose={() => setReportMsg(null)}
+          onDone={(text) => {
+            setReportMsg(null);
+            setToast(text);
+            setTimeout(() => setToast(''), 3500);
+          }}
         />
       )}
       {forwardMany && forwardMany.length > 0 && (

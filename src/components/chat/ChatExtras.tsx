@@ -15,7 +15,7 @@
 //     groups, the wallpaper picker; and editing one's own About.
 
 import React, { useEffect, useState } from 'react';
-import { CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star } from 'lucide-react';
+import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
@@ -180,12 +180,14 @@ export const MessageMenu: React.FC<{
   onTranslate?: () => void;
   // Select several messages (Module Access -> Chat: select several messages): shown only when allowed.
   onSelect?: () => void;
+  // Report to HR (Module Access -> Chat: report a message): shown only when allowed, never on your own message.
+  onReport?: () => void;
   onClose: () => void;
   onReacted: (reactions: ChatReaction[]) => void;
   onHidden: () => void;
   onUnsent: () => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onSelect, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onSelect, onReport, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // The "+" after the six quick reactions: any emoji.
@@ -309,6 +311,14 @@ export const MessageMenu: React.FC<{
           {!unsent &&
             item('forward', <Forward className="w-4 h-4" />, 'Forward', () => {
               onForward();
+              onClose();
+            })}
+          {!!onReport &&
+            !mine &&
+            !unsent &&
+            msg.message_type !== 'system' &&
+            item('report', <Flag className="w-4 h-4" />, 'Report to HR', () => {
+              onReport();
               onClose();
             })}
           {!!onSelect &&
@@ -791,6 +801,70 @@ export const ForwardPopup: React.FC<{
           {people.slice(0, 60).map((d) => row(`u:${d.id}`, <UserAvatar userId={d.id} name={d.name} token={token} className="w-9 h-9 text-xs" />, d.name, [d.employee_code, d.designation, d.department].filter(Boolean).join(' · ') || d.email || ''))}
           {!roomRows.length && !people.length && <p className="px-3 py-4 text-xs text-slate-400 text-center">No match.</p>}
         </div>
+        {error && <div className="text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
+      </div>
+    </Popup>
+  );
+};
+
+// "Report to HR": pick what is wrong and add a note. HR sees the message and a few around it; the person is not told.
+const REPORT_CATEGORIES: [string, string][] = [
+  ['harassment', 'Harassment or abuse'],
+  ['inappropriate', 'Inappropriate content'],
+  ['confidential', 'Confidential information shared'],
+  ['spam', 'Spam'],
+  ['other', 'Something else']
+];
+export const ReportPopup: React.FC<{ token: string; msg: ChatMessage; onClose: () => void; onDone: (text: string) => void }> = ({ token, msg, onClose, onDone }) => {
+  const [category, setCategory] = useState('harassment');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const go = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch(apiUrl(`/api/chat/messages/${msg.id}/report`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ category, note })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not send the report');
+      onDone(data.already ? 'You already reported this message — HR has it.' : 'Reported to HR. Thank you.');
+    } catch (e: any) {
+      setError(e.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Popup
+      title="Report to HR"
+      icon={<Flag className="w-4 h-4" />}
+      size="md"
+      onClose={busy ? () => {} : onClose}
+      footer={
+        <>
+          <button type="button" className={ghostBtn} onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="button" data-testid="report-send" className={primaryBtn} onClick={() => void go()} disabled={busy}>
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Flag className="w-4 h-4" />} Send report
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-left">
+        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600 line-clamp-3">{msg.sender_name}: {pinPreview(msg)}</div>
+        <label className="block text-xs font-semibold text-slate-600">
+          What is wrong?
+          <select data-testid="report-category" className={`${inputCls} mt-1`} value={category} onChange={(e) => setCategory(e.target.value)}>
+            {REPORT_CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </label>
+        <label className="block text-xs font-semibold text-slate-600">
+          Anything HR should know? (optional)
+          <textarea data-testid="report-note" className={`${inputCls} mt-1 min-h-[72px]`} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <p className="text-[11px] text-slate-500">HR will see this message and up to 5 messages on each side of it, so it can be understood. The person is not told who reported.</p>
         {error && <div className="text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
       </div>
     </Popup>

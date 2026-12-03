@@ -115,6 +115,15 @@ erDiagram
     int user_id FK
     varchar platform
   }
+  chat_reports {
+    int id PK
+    int room_id FK
+    int message_id
+    int reporter_id
+    int reported_user_id
+    varchar category
+    varchar note
+  }
   chat_room_members {
     int id PK
     int room_id FK
@@ -401,6 +410,7 @@ erDiagram
   users ||..o{ chat_poll_votes : "user_id"
   chat_messages ||--o{ chat_polls : "message_id"
   users ||--o{ chat_push_tokens : "user_id"
+  chat_rooms ||..o{ chat_reports : "room_id"
   chat_rooms ||--o{ chat_room_members : "room_id"
   users ||--o{ chat_room_members : "user_id"
   chat_rooms ||--o{ chat_room_reads : "room_id"

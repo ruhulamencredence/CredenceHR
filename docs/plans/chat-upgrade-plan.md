@@ -122,8 +122,8 @@ nothing up.
 - [ ] B6 Voice-note transcription; thread replies; stickers / GIF (outside service — low priority for a company).
 
 ## R2-C. HR / company specific (where we can beat WhatsApp)
-- [ ] C1 Report a message to HR (its own explicit-only permission, an Admin queue, audit log). Decisions needed first: who sees
-      reports, how long they are kept. (No block feature either — at work the report path matters more.)
+- [x] C1 (2026-12-03, not live) DONE. Decisions (owner): only the HR/Admin module sees reports; kept until handled + 1 year. Built: switch `Chat: report a message` (`can_report_chat_messages`, off by default) → "Report to HR" in the message menu; Admin module `chat_reports` (layers `read`, explicit `report_resolve`) → queue Open/Resolved/Dismissed, snapshot + 5 messages each side, note required to resolve/dismiss, every open/change in `chat_audit`, handled reports erased after 365 days, 10 reports/hour/account. Test `chat-reports.cjs` + `chat-reports-sweep.ts`. (No block feature — at work the report path matters more.)
+      Decisions recorded for C2 (owner): acknowledge is optional per notice (sender ticks "Needs acknowledgement"); C5 (owner): off by default, per-account switch, only the messages the requester could see (unread, max ~200), nothing stored, not in held / disappearing chats.
 - [ ] C2 Announcements: send to all staff / a department / a project, count "read", optional "I acknowledge". Decision needed:
       is acknowledge mandatory for some notices?
 - [ ] C3 Group join approval + invite link expiry (a leaked link lets anyone in today).

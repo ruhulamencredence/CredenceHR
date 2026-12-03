@@ -159,7 +159,8 @@ export function registerSidebarCountRoutes(app: Express, deps: Deps) {
         ],
         ["hr_operations_requisitions", "hr_operations", "requisitions", () => num("SELECT COUNT(*) AS n FROM employee_requisitions WHERE status = 'requested'")],
         ["mobile_bill", "mobile_bill", "read", () => num("SELECT COUNT(*) AS n FROM approval_requests WHERE status = 'pending' AND source_type = 'mobile_limit_request'")],
-        ["user_feedback", "user_feedback", "read", () => num("SELECT COUNT(*) AS n FROM app_feedback WHERE status = 'pending'")]
+        ["user_feedback", "user_feedback", "read", () => num("SELECT COUNT(*) AS n FROM app_feedback WHERE status = 'pending'")],
+        ["chat_reports", "chat_reports", "read", () => num("SELECT COUNT(*) AS n FROM chat_reports WHERE status = 'open'")]
       ];
       for (const [key, mod, layer, count] of admin) tasks[key] = may(mod, layer).then((ok) => (ok ? count() : 0));
       // Payroll: loan / advance requests (HR or Accounts' Loans layer), a

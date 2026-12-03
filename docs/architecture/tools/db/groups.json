@@ -18,6 +18,7 @@
   "chat_poll_votes",
   "chat_polls",
   "chat_push_tokens",
+  "chat_reports",
   "chat_room_members",
   "chat_room_reads",
   "chat_room_settings",
