@@ -259,7 +259,12 @@
 
 প্রশ্ন: Voice message লেখায় রূপান্তরে কী বাইরে যায়?
 
+
 উত্তর: যাঁকে Superadmin Module Access-এ "Chat: transcribe voice messages" দিয়েছেন, শুধু তিনি কোনো voice message-এ Transcribe চাপলে সেই **একটি অডিও ফাইল** (বক্তার কণ্ঠ সহ, সর্বোচ্চ ৪ MB) Google Gemini-তে ওই মুহূর্তের জন্য যায় — কারও নাম/ID ছাড়া, কিছু জমা থাকে না, লেখা শুধু অনুরোধকারী দেখেন। Legal hold ও disappearing chat-এর অডিও কখনো যায় না। যে voice message-এ কণ্ঠ আছে, তাই এটা summary-র চেয়ে সংবেদনশীল — switch শুধু যাঁর দরকার তাঁকে দেওয়া উচিত।
+
+প্রশ্ন: Reply thread চালু থাকলে কেউ এমন message দেখতে পায় কি যা chat-এ দেখতে পেত না?
+
+উত্তর: না। Thread আলাদা কোনো তথ্য জমায় না — আগের reply-গুলোই সাজিয়ে দেখায়, আর সার্ভার একই নিয়ম মানে: সদস্য না হলে ৪০৪; "Delete for me", unsent বা মেয়াদ-শেষ message বাদ। Switch না থাকলে thread খোলাও যায় না (৪০৩), "N replies"-ও আসে না।
 
 
 

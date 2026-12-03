@@ -357,6 +357,7 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE users ADD COLUMN can_use_chat_linked_groups TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_summarize_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_transcribe_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_use_chat_threads TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // The chat list, each account's own (like WhatsApp): Archive, Pin (at
       // most 3, on top), Mark as unread, Favorites, and "Delete chat" — the
       // chat leaves this account's list until a message newer than
@@ -813,6 +814,29 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
   }
   const polls = await pollsFor(queryDB, rows.filter((r) => r.message_type === "poll" && !r.unsent_at).map((r) => Number(r.id)), viewerId);
   return rows.map((r) => ({ ...r, reactions: byMsg.get(Number(r.id)) || [], starred: starred.has(Number(r.id)), ...(polls.has(Number(r.id)) ? { poll: polls.get(Number(r.id)) } : {}) }));
+}
+
+// Reply threads (Module Access -> Chat: reply threads, off by default). A "thread" is only the replies that already exist
+// (chat_messages.reply_to_id), so nothing new is stored; the switch decides whether the server counts / returns them.
+async function threadsOn(queryDB: ChatRouteDeps["queryDB"], userId: number): Promise<boolean> {
+  const me: any[] = (await queryDB("SELECT role, can_use_chat_threads AS ok FROM users WHERE id = ?", [userId]).catch(() => [])) || [];
+  return me[0]?.role === "superadmin" || !!Number(me[0]?.ok);
+}
+// How many replies each message has, as the viewer would see them (not deleted, unsent, expired or "deleted for me").
+async function replyCounts(queryDB: ChatRouteDeps["queryDB"], ids: number[], viewerId: number): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  if (!ids.length) return out;
+  const rows: any[] =
+    (await queryDB(
+      `SELECT cm.reply_to_id AS id, COUNT(*) AS n FROM chat_messages cm
+        WHERE cm.reply_to_id IN (${ids.map(() => "?").join(",")}) AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL
+          AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+          AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)
+        GROUP BY cm.reply_to_id`,
+      [...ids, viewerId]
+    ).catch(() => [])) || [];
+  for (const r of rows) out.set(Number(r.id), Number(r.n));
+  return out;
 }
 
 // Group settings: may this account change the group's name / photo /
@@ -1375,6 +1399,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         `ORDER BY cm.id DESC LIMIT ${limit}`,
         req.user.id
       );
+      if (rows.length && (await threadsOn(queryDB, req.user.id))) {
+        const counts = await replyCounts(queryDB, rows.map((r: any) => Number(r.id)), req.user.id);
+        for (const r of rows) if (counts.has(Number(r.id))) r.reply_count = counts.get(Number(r.id));
+      }
       res.json(rows.reverse()); // oldest-first, ready to append/prepend in the UI
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2464,6 +2492,37 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         if (err?.unavailable || err?.quotaExhausted) return res.status(503).json({ error: "Translation is not available right now. Try again later.", code: "TRANSLATE_UNAVAILABLE" });
         return res.status(502).json({ error: "Could not translate this message." });
       }
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // GET /api/chat/messages/:id/thread — the message and every reply to it (and replies to those), oldest first (Module Access ->
+  // Chat: reply threads, off by default). Same visibility as the chat itself: members only, nothing the viewer deleted for
+  // themselves, unsent or expired; at most 200 replies, 10 levels deep. Nothing is stored.
+  app.get("/api/chat/messages/:id/thread", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      if (!(await threadsOn(queryDB, req.user.id))) return res.status(403).json({ error: "Reply threads are not turned on for your account.", code: "THREADS_NOT_ALLOWED" });
+      const id = Number(req.params.id);
+      const root: any = ((await queryDB("SELECT room_id FROM chat_messages WHERE id = ? AND deleted_at IS NULL", [id])) || [])[0];
+      if (!root || !(await isMember(queryDB, root.room_id, req.user.id))) return res.status(404).json({ error: "Message not found." });
+      const ids: any[] =
+        (await queryDB(
+          `WITH RECURSIVE t(id, depth) AS (
+             SELECT id, 0 FROM chat_messages WHERE id = ?
+             UNION ALL
+             SELECT c.id, t.depth + 1 FROM chat_messages c JOIN t ON c.reply_to_id = t.id WHERE t.depth < 10 AND c.room_id = ?
+           ) SELECT id FROM t WHERE depth > 0 LIMIT 200`,
+          [id, root.room_id]
+        )) || [];
+      const list = ids.map((r) => Number(r.id));
+      const hidden = `NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`;
+      const [message] = await loadMessages(queryDB, `cm.id = ? AND ${hidden}`, [id, req.user.id], "", req.user.id);
+      const replies = list.length
+        ? await loadMessages(queryDB, `cm.id IN (${list.map(() => "?").join(",")}) AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND ${hidden}`, [...list, req.user.id], "ORDER BY cm.id ASC", req.user.id)
+        : [];
+      if (!message) return res.status(404).json({ error: "Message not found." });
+      res.json({ message, replies });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

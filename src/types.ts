@@ -973,6 +973,7 @@ export interface User {
   can_use_chat_linked_groups?: boolean;
   can_summarize_chat?: boolean;
   can_transcribe_chat?: boolean;
+  can_use_chat_threads?: boolean;
   // Calls: may share the screen (Module Access -> Chat; off until given).
   can_share_screen?: boolean;
   // Chat: last seen and privacy (Module Access -> Chat; off until given).
@@ -2497,6 +2498,8 @@ export interface ChatMessage {
   reactions?: ChatReaction[];
   // This account starred it (its own bookmark).
   starred?: boolean;
+  // How many replies it has (only with Module Access -> Chat: reply threads).
+  reply_count?: number;
   // The sending device's own id for it (chatOutbox.ts) — matches a waiting bubble to the stored message.
   client_id?: string | null;
   // A location / contact card's details (JSON text); content holds its readable label.
