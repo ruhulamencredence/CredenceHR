@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
-import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, JoinInvitePopup } from './chat/GroupInfo';
+import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
 import { apiUrl } from '../lib/api';
@@ -3150,6 +3150,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   code={profile?.room.invite_code}
                   controls={{ allowed: user.role === 'superadmin' || !!user.can_use_chat_join_controls, expiresAt: profile?.room.invite_expires_at, approval: profile?.room.join_approval }}
                   onChanged={() => setProfileTick((t) => t + 1)}
+                  confirm={(m) => confirmDialog(m, { tone: 'danger' })}
+                />
+              )}
+              {activeRoom.type === 'group' && (
+                <LinkedGroupRow
+                  token={token}
+                  roomId={activeRoom.id}
+                  allowed={user.role === 'superadmin' || !!user.can_use_chat_linked_groups}
+                  isAdmin={isRoomAdmin || user.role === 'superadmin'}
+                  linkType={profile?.room.link_type}
+                  linkName={profile?.room.link_name}
+                  linkId={profile?.room.link_id}
+                  onChanged={() => { setProfileTick((t) => t + 1); fetchRooms(); }}
                   confirm={(m) => confirmDialog(m, { tone: 'danger' })}
                 />
               )}

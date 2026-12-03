@@ -12,6 +12,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bell, BellOff, Camera, Check, Copy, Link as LinkIcon, Loader2, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
 import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn, Toggle } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
+import { SearchSelect } from '../Combobox';
 import { formatDate } from '../../lib/formatDate';
 import type { ChatMessage, ChatRoom } from '../../types';
 
@@ -831,6 +832,113 @@ export const JoinInvitePopup: React.FC<{ token: string; initialCode?: string | n
 };
 
 // Group admins: the people who used the invite link of a group that needs approval and are waiting for a yes or a no.
+// Department / project group: the group's people follow a department or a project. Linking needs the switch (the
+// server checks it too); unlinking and "Sync now" are always there for a group admin.
+export const LinkedGroupRow: React.FC<{
+  token: string;
+  roomId: number;
+  allowed: boolean;
+  isAdmin: boolean;
+  linkType?: 'department' | 'project' | null;
+  linkName?: string | null;
+  linkId?: number | null;
+  onChanged: () => void;
+  confirm: (m: string) => Promise<boolean>;
+}> = ({ token, roomId, allowed, isAdmin, linkType, linkName, linkId, onChanged, confirm }) => {
+  const [open, setOpen] = useState(false);
+  const [type, setType] = useState<'department' | 'project'>('department');
+  const [pick, setPick] = useState('');
+  const [opts, setOpts] = useState<{ departments: { id: number; name: string; people: number }[]; projects: { id: number; name: string; people: number }[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!open || opts) return;
+    send(token, '/api/chat/link-options', 'GET').then(setOpts).catch((e) => setError(e.message));
+  }, [open]);
+  if (!linkType && !(allowed && isAdmin)) return null;
+  const run = async (fn: () => Promise<any>, done: (d: any) => string) => {
+    setBusy(true);
+    setError('');
+    setMsg('');
+    try {
+      const d = await fn();
+      setMsg(done(d));
+      onChanged();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const list = (type === 'department' ? opts?.departments : opts?.projects) || [];
+  return (
+    <>
+      <button type="button" data-testid="linked-group-row" onClick={() => setOpen(true)} className="w-full px-4 py-3 flex items-center gap-3 text-sm text-slate-800 hover:bg-slate-50 text-left">
+        <LinkIcon className="w-4 h-4 text-slate-500" />
+        <span className="flex-1">{linkType ? `Follows ${linkType}: ${linkName || ''}` : 'Link to a department / project'}</span>
+      </button>
+      {open && (
+        <Popup title="Department / project group" icon={<LinkIcon className="w-4 h-4" />} size="md" onClose={() => !busy && setOpen(false)}>
+          {linkType ? (
+            <div className="space-y-3">
+              <p className="text-sm text-slate-700">
+                This group follows the {linkType} <b>{linkName}</b>. People who join it are added; people who leave it are taken out. Members an admin added by hand stay.
+              </p>
+              {isAdmin && (
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" data-testid="link-sync" disabled={busy} className={primaryBtn} onClick={() => void run(() => send(token, `/api/chat/rooms/${roomId}/link-sync`, 'POST'), (d) => `Synced: ${d.added} added, ${d.removed} removed.`)}>
+                    {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Sync now
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="link-remove"
+                    disabled={busy}
+                    className={ghostBtn}
+                    onClick={async () => {
+                      if (!(await confirm('Stop following this ' + linkType + '? Everyone stays in the group.'))) return;
+                      void run(() => send(token, `/api/chat/rooms/${roomId}/link`, 'PUT', { type: null }), () => 'Unlinked.');
+                    }}
+                  >
+                    Unlink
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex gap-2">
+                {(['department', 'project'] as const).map((t) => (
+                  <button key={t} type="button" data-testid={`link-type-${t}`} className={type === t ? primaryBtn : ghostBtn} onClick={() => { setType(t); setPick(''); }}>
+                    {t === 'department' ? 'Department' : 'Project'}
+                  </button>
+                ))}
+              </div>
+              <SearchSelect id="link-pick" value={pick} onChange={(e) => setPick(e.target.value)} className={inputCls} aria-label={type}>
+                <option value="">— Select {type} —</option>
+                {list.map((o) => (
+                  <option key={o.id} value={String(o.id)}>{`${o.name} · ${o.people} people`}</option>
+                ))}
+              </SearchSelect>
+              <button
+                type="button"
+                data-testid="link-save"
+                disabled={busy || !pick}
+                className={primaryBtn}
+                onClick={() => void run(() => send(token, `/api/chat/rooms/${roomId}/link`, 'PUT', { type, id: Number(pick) }), (d) => `Linked: ${d.added || 0} added.`)}
+              >
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Link group
+              </button>
+            </div>
+          )}
+          {msg && <div className="mt-2 text-xs px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700">{msg}</div>}
+          {error && <div className="mt-2 text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
+        </Popup>
+      )}
+    </>
+  );
+};
+
 export const JoinRequestsRow: React.FC<{ token: string; roomId: number; count: number; onChanged: () => void }> = ({ token, roomId, count, onChanged }) => {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<{ id: number; user_id: number; name: string; employee_code?: string | null; designation?: string | null; department?: string | null; created_at: string }[]>([]);

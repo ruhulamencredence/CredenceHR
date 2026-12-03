@@ -452,6 +452,10 @@ export interface ChatProfile {
     invite_expires_at?: string | null;
     join_approval?: boolean;
     pending_join_requests?: number;
+    // Department / project group: where its people come from (everyone sees the name; admins also get the id).
+    link_type?: 'department' | 'project' | null;
+    link_name?: string | null;
+    link_id?: number | null;
   };
   links?: { message_id: number; url: string; created_at: string; sender_name: string }[];
   person: null | { id: number; name: string; username: string; about: string; email: string; phone: string; designation: string; department: string; branch: string; employee_id: string };

@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯১টি টেবিল, ৩১৫৬টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯২টি টেবিল, ৩১৬৩টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -109,6 +109,14 @@ Unique: `uniq_chat_join_request`(room_id,user_id)
 | `placed_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `released_at` | datetime | হ্যাঁ |  | |
 | `released_by` | int(11) | হ্যাঁ |  | |
+
+### `chat_link_optout`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `room_id` | int(11) | না | PK  | FK → `chat_rooms.id` |
+| `user_id` | int(11) | না | PK  | FK → `users.id` |
+| `created_at` | datetime | না | default current_timestamp() | |
 
 ### `chat_link_previews`
 
@@ -270,6 +278,7 @@ Unique: `token`(token)
 | `user_id` | int(11) | না |  | FK → `users.id` |
 | `role` | enum('admin','member') | না | default 'member' | |
 | `joined_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `auto_linked` | tinyint(1) | না | default 0 | |
 
 Unique: `uniq_chat_room_member`(room_id,user_id)
 
@@ -311,6 +320,8 @@ Unique: `uniq_chat_room_member`(room_id,user_id)
 | `invite_code` | varchar(40) | হ্যাঁ | UNI  | |
 | `invite_expires_at` | datetime | হ্যাঁ |  | |
 | `join_approval` | tinyint(1) | না | default 0 | |
+| `link_type` | varchar(12) | হ্যাঁ |  | |
+| `link_id` | int(11) | হ্যাঁ |  | |
 | `group_id` | int(11) | না | default 1 | |
 
 Unique: `uniq_chat_rooms_invite`(invite_code)
@@ -2241,6 +2252,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_save_ride_places` | tinyint(1) | না | default 0 | |
 | `chat_about` | varchar(140) | হ্যাঁ |  | |
 | `can_use_chat_join_controls` | tinyint(1) | না | default 0 | |
+| `can_use_chat_linked_groups` | tinyint(1) | না | default 0 | |
 | `chat_last_seen` | datetime | হ্যাঁ |  | |
 | `chat_hide_last_seen` | tinyint(1) | না | default 0 | |
 | `chat_receipts_off` | tinyint(1) | না | default 0 | |

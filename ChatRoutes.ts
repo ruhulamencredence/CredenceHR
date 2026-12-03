@@ -349,6 +349,12 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE chat_rooms ADD COLUMN invite_expires_at DATETIME NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_rooms ADD COLUMN join_approval TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_use_chat_join_controls TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      // Department / project groups (Module Access -> Chat: department / project groups): a group linked to a department or a
+      // project keeps its people in step with it; members it added itself are marked auto_linked, so people an admin added by hand stay.
+      ["ALTER TABLE chat_rooms ADD COLUMN link_type VARCHAR(12) NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE chat_rooms ADD COLUMN link_id INT NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE chat_room_members ADD COLUMN auto_linked TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_use_chat_linked_groups TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // The chat list, each account's own (like WhatsApp): Archive, Pin (at
       // most 3, on top), Mark as unread, Favorites, and "Delete chat" — the
       // chat leaves this account's list until a message newer than
@@ -499,6 +505,17 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         decided_at DATETIME NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         UNIQUE KEY uniq_chat_join_request (room_id, user_id),
+        FOREIGN KEY (room_id) REFERENCES chat_rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+    // Someone who left (or was taken out of) a linked group on purpose is not put back by the next sync.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_link_optout (
+        room_id INT NOT NULL,
+        user_id INT NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (room_id, user_id),
         FOREIGN KEY (room_id) REFERENCES chat_rooms(id) ON DELETE CASCADE,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       )
@@ -832,6 +849,9 @@ export async function roomOnHold(queryDB: ChatRouteDeps["queryDB"], roomId: numb
 }
 export const HOLD_MESSAGE = "This chat is under a legal hold — messages in it cannot be deleted or changed for everyone.";
 const HELD_SQL = "SELECT room_id FROM chat_legal_holds WHERE released_at IS NULL";
+
+// The linked-group sync, set once the routes are registered (so a test or another module can run it).
+export const linkedGroupSync: { run: ((roomId: number) => Promise<{ added: number; removed: number } | null>) | null } = { run: null };
 
 export async function chatAudit(queryDB: ChatRouteDeps["queryDB"], actorId: number | null, action: string, roomId: number | null, detail: unknown) {
   await queryDB("INSERT INTO chat_audit (actor_id, action, room_id, detail) VALUES (?, ?, ?, ?)", [actorId, action, roomId, detail == null ? null : JSON.stringify(detail).slice(0, 4000)]).catch(() => {});
@@ -1287,6 +1307,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       const r = await queryDB("DELETE FROM chat_room_members WHERE room_id = ? AND user_id = ?", [roomId, targetUserId]);
       if (r?.affectedRows) {
+        // A linked group does not put someone back who left / was taken out on purpose.
+        await queryDB("INSERT IGNORE INTO chat_link_optout (room_id, user_id) SELECT id, ? FROM chat_rooms WHERE id = ? AND link_type IS NOT NULL", [targetUserId, roomId]).catch(() => {});
         io.in(`user:${targetUserId}`).socketsLeave(`room:${roomId}`);
         await postSystem(roomId, req.user.id, isSelf ? `${await nameOf(req.user.id)} left` : `${await nameOf(req.user.id)} removed ${await nameOf(targetUserId)}`);
       }
@@ -2873,6 +2895,129 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     }
   });
 
+  // ---- Department / project groups -------------------------------------------
+  // A group admin (with Module Access -> Chat: department / project groups) links a group to a department or a project.
+  // From then on the group's people follow it: everyone active in the department (or on the project's Project Access list)
+  // who has Chat is added; someone who moves away or leaves the company is taken out. Only members THIS sync added
+  // (auto_linked) are ever removed — people an admin added by hand stay — and someone who left on purpose is not put back.
+  // The sync runs when the link is set, when an admin asks, and every 10 minutes.
+  const hasLinkSwitch = async (user: any): Promise<boolean> => {
+    if (user?.role === "superadmin") return true;
+    const me: any[] = (await queryDB("SELECT can_use_chat_linked_groups AS ok FROM users WHERE id = ?", [user.id])) || [];
+    return Number(me[0]?.ok) === 1;
+  };
+  const LINK_DENIED = { error: "Department / project groups are not turned on for your account.", code: "LINKED_GROUPS_NOT_ALLOWED" };
+  const linkSource = async (type: string, id: number): Promise<{ name: string; people: number[] } | null> => {
+    if (type === "department") {
+      const d = ((await queryDB("SELECT name FROM departments WHERE id = ?", [id])) || [])[0];
+      if (!d) return null;
+      const rows: any[] = (await queryDB(
+        `SELECT DISTINCT u.id FROM all_employees e JOIN users u ON u.id = e.user_id
+          WHERE e.department_id = ? AND e.is_active = 1 AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0)`, [id])) || [];
+      return { name: String(d.name), people: rows.map((r) => Number(r.id)) };
+    }
+    if (type === "project") {
+      const p = ((await queryDB("SELECT project_name AS name FROM projects WHERE id = ?", [id])) || [])[0];
+      if (!p) return null;
+      const rows: any[] = (await queryDB(
+        `SELECT DISTINCT u.id FROM user_project_permissions pp JOIN users u ON u.id = pp.user_id
+           LEFT JOIN all_employees e ON e.user_id = u.id
+          WHERE pp.project_id = ? AND (e.id IS NULL OR e.is_active = 1) AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0)`, [id])) || [];
+      return { name: String(p.name), people: rows.map((r) => Number(r.id)) };
+    }
+    return null;
+  };
+  // Brings one linked group in step. Returns what changed. Exported (below) for the test and the 10-minute job.
+  const reconcileLinkedRoom = async (roomId: number): Promise<{ added: number; removed: number } | null> => {
+    const room = ((await queryDB("SELECT id, type, title, link_type, link_id FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+    if (!room || !room.link_type || !room.link_id || room.type === "direct") return null;
+    const src = await linkSource(String(room.link_type), Number(room.link_id));
+    if (!src) return null; // the department / project is gone: leave the group as it is
+    const want = new Set(src.people);
+    const have: any[] = (await queryDB("SELECT user_id, role, auto_linked FROM chat_room_members WHERE room_id = ?", [roomId])) || [];
+    const haveIds = new Set(have.map((h) => Number(h.user_id)));
+    const out: any[] = (await queryDB("SELECT user_id FROM chat_link_optout WHERE room_id = ?", [roomId])) || [];
+    const optedOut = new Set(out.map((o) => Number(o.user_id)));
+    const toAdd = [...want].filter((id) => !haveIds.has(id) && !optedOut.has(id));
+    const toRemove = have.filter((h) => Number(h.auto_linked) === 1 && h.role !== "admin" && !want.has(Number(h.user_id))).map((h) => Number(h.user_id));
+    for (const id of toAdd) {
+      await queryDB("INSERT IGNORE INTO chat_room_members (room_id, user_id, role, auto_linked) VALUES (?, ?, 'member', 1)", [roomId, id]);
+      io.in(`user:${id}`).socketsJoin(`room:${roomId}`);
+    }
+    for (const id of toRemove) {
+      await queryDB("DELETE FROM chat_room_members WHERE room_id = ? AND user_id = ?", [roomId, id]);
+      io.in(`user:${id}`).socketsLeave(`room:${roomId}`);
+    }
+    if (toAdd.length || toRemove.length) {
+      const actor = Number(((await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ? AND role = 'admin' ORDER BY joined_at LIMIT 1", [roomId]).catch(() => [])) || [])[0]?.user_id || 0) || Number(((await queryDB("SELECT created_by FROM chat_rooms WHERE id = ?", [roomId])) || [])[0]?.created_by || 0);
+      if (actor) await postSystem(roomId, actor, `Updated from the ${room.link_type} "${src.name}": ${toAdd.length} added, ${toRemove.length} removed`);
+      io.to(`room:${roomId}`).emit("members_changed", { roomId });
+    }
+    return { added: toAdd.length, removed: toRemove.length };
+  };
+  linkedGroupSync.run = reconcileLinkedRoom;
+  // The pickers: departments and projects (names and head-count), for an account that has the switch.
+  app.get("/api/chat/link-options", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      if (!(await hasLinkSwitch(req.user))) return res.status(403).json(LINK_DENIED);
+      const departments: any[] = (await queryDB("SELECT d.id, d.name, (SELECT COUNT(*) FROM all_employees e WHERE e.department_id = d.id AND e.is_active = 1) AS people FROM departments d WHERE d.is_active = 1 ORDER BY d.name")) || [];
+      const projects: any[] = (await queryDB("SELECT p.id, p.project_name AS name, (SELECT COUNT(*) FROM user_project_permissions pp WHERE pp.project_id = p.id) AS people FROM projects p WHERE COALESCE(p.is_archived, 0) = 0 ORDER BY p.project_name")) || [];
+      res.json({ departments, projects });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  // Link (or, with type null, unlink). Linking needs the switch; unlinking never does.
+  app.put("/api/chat/rooms/:id/link", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const rules = await roomRules(queryDB, roomId, req.user);
+      if (!rules?.admin || rules.room.type !== "group") return res.status(403).json({ error: "Only an admin of a group can link it." });
+      const type = req.body?.type ? String(req.body.type) : null;
+      if (type === null) {
+        await queryDB("UPDATE chat_rooms SET link_type = NULL, link_id = NULL WHERE id = ?", [roomId]);
+        await queryDB("UPDATE chat_room_members SET auto_linked = 0 WHERE room_id = ?", [roomId]);
+        await queryDB("DELETE FROM chat_link_optout WHERE room_id = ?", [roomId]);
+        return res.json({ link_type: null });
+      }
+      if (type !== "department" && type !== "project") return res.status(400).json({ error: "type must be department or project." });
+      if (!(await hasLinkSwitch(req.user))) return res.status(403).json(LINK_DENIED);
+      const id = Number(req.body?.id);
+      const src = Number.isFinite(id) && id > 0 ? await linkSource(type, id) : null;
+      if (!src) return res.status(404).json({ error: `That ${type} was not found.` });
+      await queryDB("UPDATE chat_rooms SET link_type = ?, link_id = ? WHERE id = ?", [type, id, roomId]);
+      await queryDB("DELETE FROM chat_link_optout WHERE room_id = ?", [roomId]);
+      const r = await reconcileLinkedRoom(roomId);
+      res.json({ link_type: type, link_id: id, link_name: src.name, ...(r || { added: 0, removed: 0 }) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/rooms/:id/link-sync", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const rules = await roomRules(queryDB, roomId, req.user);
+      if (!rules?.admin || rules.room.type !== "group") return res.status(403).json({ error: "Only an admin of a group can sync it." });
+      const r = await reconcileLinkedRoom(roomId);
+      if (!r) return res.status(400).json({ error: "This group is not linked to a department or project." });
+      res.json(r);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  if (runsBackgroundJobs()) {
+    const syncAll = async () => {
+      try {
+        const rooms: any[] = (await queryDB("SELECT id FROM chat_rooms WHERE link_type IS NOT NULL")) || [];
+        for (const r of rooms) await reconcileLinkedRoom(Number(r.id)).catch(() => {});
+      } catch {
+        // next round
+      }
+    };
+    setTimeout(() => void syncAll(), 90_000).unref?.();
+    setInterval(() => void syncAll(), 10 * 60_000).unref?.();
+  }
+
   // Disappearing messages: once their time is up they are removed for good
   // (with the file, when nothing else uses it). One worker does this.
   if (runsBackgroundJobs()) {
@@ -2928,7 +3073,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const roomId = Number(req.params.id);
       if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
       const room = ((await queryDB(
-        "SELECT r.id, r.type, r.title, r.created_at, r.description, r.info_admins_only, r.send_admins_only, r.disappear_seconds, r.invite_code, r.invite_expires_at, r.join_approval, u.name AS created_by_name FROM chat_rooms r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ?",
+        "SELECT r.id, r.type, r.title, r.created_at, r.description, r.info_admins_only, r.send_admins_only, r.disappear_seconds, r.invite_code, r.invite_expires_at, r.join_approval, r.link_type, r.link_id, u.name AS created_by_name FROM chat_rooms r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ?",
         [roomId]
       )) || [])[0];
       if (!room) return res.status(404).json({ error: "Room not found." });
@@ -3009,6 +3154,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           invite_code: iAmAdmin ? room.invite_code || null : undefined,
           invite_expires_at: iAmAdmin ? room.invite_expires_at || null : undefined,
           join_approval: iAmAdmin ? !!Number(room.join_approval) : undefined,
+          // A linked group shows to everyone where its people come from.
+          link_type: room.link_type || null,
+          link_name: room.link_type && room.link_id ? (((await queryDB(room.link_type === "department" ? "SELECT name FROM departments WHERE id = ?" : "SELECT project_name AS name FROM projects WHERE id = ?", [room.link_id])) || [])[0] || {}).name || null : null,
+          link_id: iAmAdmin ? room.link_id || null : undefined,
           pending_join_requests: iAmAdmin ? Number((((await queryDB("SELECT COUNT(*) AS n FROM chat_join_requests WHERE room_id = ? AND status = 'pending'", [roomId])) || [])[0] || {}).n || 0) : undefined,
           id: room.id,
           type: room.type,

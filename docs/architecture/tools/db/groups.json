@@ -7,6 +7,7 @@
   "chat_audit",
   "chat_join_requests",
   "chat_legal_holds",
+  "chat_link_optout",
   "chat_link_previews",
   "chat_list_rooms",
   "chat_lists",

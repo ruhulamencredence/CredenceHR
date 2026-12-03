@@ -53,6 +53,10 @@ erDiagram
     timestamp placed_at
     datetime released_at
   }
+  chat_link_optout {
+    int room_id PK,FK
+    int user_id PK,FK
+  }
   chat_link_previews {
     char url_hash PK
     varchar url
@@ -137,6 +141,7 @@ erDiagram
     int user_id FK
     enum role
     timestamp joined_at
+    tinyint auto_linked
   }
   chat_room_reads {
     int room_id PK,FK
@@ -401,6 +406,8 @@ erDiagram
   chat_rooms ||--o{ chat_join_requests : "room_id"
   users ||--o{ chat_join_requests : "user_id"
   chat_rooms ||--o{ chat_legal_holds : "room_id"
+  chat_rooms ||--o{ chat_link_optout : "room_id"
+  users ||--o{ chat_link_optout : "user_id"
   chat_lists ||--o{ chat_list_rooms : "list_id"
   chat_rooms ||--o{ chat_list_rooms : "room_id"
   users ||--o{ chat_lists : "user_id"
