@@ -424,6 +424,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setTranslations((p) => ({ ...p, [m.id]: { state: 'error', error: e.message } }));
     }
   };
+  // Transcribe a voice message (Module Access -> Chat: transcribe voice messages): the audio of the tapped voice message goes
+  // to the AI service and the written text shows under it, for this person only; nothing is kept.
+  const canTranscribe = user.role === 'superadmin' || !!user.can_transcribe_chat;
+  const [transcripts, setTranscripts] = useState<Record<number, { state: 'loading' | 'done' | 'error'; text?: string; error?: string }>>({});
+  const transcribeMessage = async (m: ChatMessage) => {
+    setTranscripts((p) => ({ ...p, [m.id]: { state: 'loading' } }));
+    try {
+      const res = await fetch(apiUrl(`/api/chat/messages/${m.id}/transcribe`), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{}' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not transcribe.');
+      setTranscripts((p) => ({ ...p, [m.id]: { state: 'done', text: d.text } }));
+    } catch (e: any) {
+      setTranscripts((p) => ({ ...p, [m.id]: { state: 'error', error: e.message } }));
+    }
+  };
   // Last seen & privacy (Module Access -> Chat: last seen & privacy).
   const canPrivacy = user.role === 'superadmin' || !!user.can_use_chat_privacy;
   const [hideSeen, setHideSeen] = useState(false);
@@ -2553,6 +2568,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           </button>
                         </div>
                       )}
+                      {transcripts[msg.id] && (
+                        <div className="mt-1 max-w-full rounded-xl bg-white/70 border border-white px-2.5 py-1.5 text-[13px] text-slate-700" data-testid="chat-transcript">
+                          {transcripts[msg.id].state === 'loading' && <span className="text-slate-500">Transcribing…</span>}
+                          {transcripts[msg.id].state === 'error' && <span className="text-rose-600">{transcripts[msg.id].error}</span>}
+                          {transcripts[msg.id].state === 'done' && <span className="whitespace-pre-wrap break-words">{transcripts[msg.id].text}</span>}
+                          <button type="button" className="ml-2 text-[11px] underline text-slate-500" onClick={() => setTranscripts((p) => { const n = { ...p }; delete n[msg.id]; return n; })}>Hide</button>
+                        </div>
+                      )}
                       {translations[msg.id] && (
                         <div className="mt-1 max-w-full rounded-xl bg-white/70 border border-white px-2.5 py-1.5 text-[13px] text-slate-700" data-testid="chat-translation">
                           {translations[msg.id].state === 'loading' && <span className="text-slate-500">Translating…</span>}
@@ -3173,6 +3196,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           isRoomAdmin={activeRoom.type !== 'direct' && isRoomAdmin}
           confirm={(m) => confirmDialog(m, { tone: 'danger' })}
           onTranslate={canTranslate ? () => void translateMessage(menuMsg) : undefined}
+          onTranscribe={canTranscribe ? () => void transcribeMessage(menuMsg) : undefined}
           onSelect={canSelect ? () => setSelectIds([menuMsg.id]) : undefined}
           onReport={canReport ? () => setReportMsg(menuMsg) : undefined}
           onClose={() => setMenuMsg(null)}
