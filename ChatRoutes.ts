@@ -355,6 +355,7 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE chat_rooms ADD COLUMN link_id INT NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_room_members ADD COLUMN auto_linked TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_use_chat_linked_groups TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_summarize_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // The chat list, each account's own (like WhatsApp): Archive, Pin (at
       // most 3, on top), Mark as unread, Favorites, and "Delete chat" — the
       // chat leaves this account's list until a message newer than
@@ -2449,6 +2450,63 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       } catch (err: any) {
         if (err?.unavailable || err?.quotaExhausted) return res.status(503).json({ error: "Translation is not available right now. Try again later.", code: "TRANSLATE_UNAVAILABLE" });
         return res.status(502).json({ error: "Could not translate this message." });
+      }
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // POST /api/chat/rooms/:id/summary { afterId } — "Summarize what I missed" (Module Access -> Chat: AI summary of unread
+  // messages, off by default). Only the TEXT of messages this person could see themselves (member, not hidden by them,
+  // not unsent / expired) after `afterId`, newest 200 at most, goes to the AI service (Gemini) for the moment it takes.
+  // People are sent as P1, P2 … (never names or ids) and the names are put back here. Nothing is stored. Chats under a
+  // legal hold and disappearing chats are never sent to the AI service.
+  const summaryRate = new Map<number, { n: number; reset: number }>();
+  app.post("/api/chat/rooms/:id/summary", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me: any[] = (await queryDB("SELECT role, can_summarize_chat AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "AI summary is not turned on for your account.", code: "SUMMARY_NOT_ALLOWED" });
+      const roomId = Number(req.params.id);
+      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      const now = Date.now();
+      const rt = summaryRate.get(req.user.id);
+      if (!rt || rt.reset < now) summaryRate.set(req.user.id, { n: 1, reset: now + 60000 });
+      else if (++rt.n > 6) return res.status(429).json({ error: "Too many summaries — try again in a minute." });
+      const room: any = ((await queryDB("SELECT disappear_seconds FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+      if (!room) return res.status(404).json({ error: "Chat not found." });
+      if (Number(room.disappear_seconds) > 0) return res.status(409).json({ error: "Disappearing chats are never sent to the AI service.", code: "SUMMARY_EXCLUDED" });
+      if (await roomOnHold(queryDB, roomId)) return res.status(409).json({ error: "A chat under a legal hold is never sent to the AI service.", code: "SUMMARY_EXCLUDED" });
+      const afterId = Math.max(0, Number(req.body?.afterId) || 0);
+      const rows: any[] = (await queryDB(
+        `SELECT * FROM (
+           SELECT cm.id, cm.sender_id, cm.content, cm.message_type, u.name AS sender_name FROM chat_messages cm
+             LEFT JOIN users u ON u.id = cm.sender_id
+            WHERE cm.room_id = ? AND cm.id > ? AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL
+              AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+              AND cm.message_type = 'text'
+              AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)
+            ORDER BY cm.id DESC LIMIT 200) t ORDER BY id`,
+        [roomId, afterId, req.user.id]
+      )) || [];
+      const lines: string[] = [];
+      const who = new Map<number, string>();
+      for (const r of rows) {
+        const text = String(r.content || "").replace(/\s+/g, " ").trim();
+        if (!text || r.message_type !== "text") continue; // photos, files, voice and polls have no text to summarise
+        if (!who.has(r.sender_id)) who.set(r.sender_id, "P" + (who.size + 1));
+        lines.push(`${who.get(r.sender_id)}: ${text.slice(0, 600)}`);
+      }
+      if (lines.length < 2) return res.json({ summary: null, count: lines.length, message: "There is not enough to summarise." });
+      const { geminiSummarize } = await import("./AiAssistantRoutes");
+      try {
+        let summary = await geminiSummarize(lines.join("\n"));
+        const names = new Map<string, string>();
+        for (const r of rows) if (who.has(r.sender_id)) names.set(who.get(r.sender_id)!, String(r.sender_name || "Someone"));
+        summary = summary.replace(/\bP(\d{1,3})\b/g, (m) => names.get(m) || m);
+        res.json({ summary, count: lines.length });
+      } catch (err: any) {
+        if (err?.unavailable || err?.quotaExhausted) return res.status(503).json({ error: "AI summary is not available right now. Try again later.", code: "SUMMARY_UNAVAILABLE" });
+        return res.status(502).json({ error: "Could not summarise these messages." });
       }
     } catch (err: any) {
       res.status(500).json({ error: err.message });

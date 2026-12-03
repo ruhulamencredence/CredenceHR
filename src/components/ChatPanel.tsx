@@ -24,7 +24,8 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import {
   ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck,
-  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin, Clock, RotateCw, Play, Camera, Smile, ClipboardCheck, Copy
+  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin, Clock, RotateCw, Play, Camera, Smile, ClipboardCheck, Copy,
+  Sparkles, Loader2,
 } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -650,6 +651,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Translate (Module Access -> Chat: translate messages): the text of the tapped message goes to the AI
   // service and the answer shows under it, for this person only; nothing is kept.
   const canTranslate = user.role === 'superadmin' || !!user.can_translate_chat;
+  // AI summary of the unread messages (Module Access -> Chat: AI summary of unread messages): asked for from the
+  // "N unread messages" line; the answer shows under it for this person only and is not kept.
+  const canSummarize = user.role === 'superadmin' || !!user.can_summarize_chat;
+  const [summary, setSummary] = useState<{ roomId: number; state: 'loading' | 'done' | 'error'; text?: string; error?: string } | null>(null);
+  const summarizeUnread = async (roomId: number, afterId: number) => {
+    setSummary({ roomId, state: 'loading' });
+    try {
+      const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/summary`), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ afterId }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not summarise.');
+      setSummary({ roomId, state: 'done', text: d.summary || d.message || 'There is not enough to summarise.' });
+    } catch (e: any) {
+      setSummary({ roomId, state: 'error', error: e.message });
+    }
+  };
   // Report to HR (Module Access -> Chat: report a message).
   const canReport = user.role === 'superadmin' || !!user.can_report_chat_messages;
   const [reportMsg, setReportMsg] = useState<ChatMessage | null>(null);
@@ -2496,6 +2512,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       <span className="flex-1 h-px bg-violet-300/70" />
                     </div>
                   ) : null;
+                const summaryCard =
+                  divider && canSummarize && unreadMark && unreadMark.count >= 3 ? (
+                    <div key={`summary-${msg.id}`} className="flex flex-col items-center gap-2 pb-1">
+                      {(!summary || summary.roomId !== activeRoomId) && (
+                        <button type="button" data-testid="chat-summarize" onClick={() => void summarizeUnread(unreadMark.roomId, unreadMark.afterId)} className="text-[11px] font-semibold text-violet-700 bg-white/90 border border-violet-200 rounded-full px-3 py-1 shadow-sm hover:bg-violet-50 flex items-center gap-1">
+                          <Sparkles className="w-3 h-3" /> Summarize with AI
+                        </button>
+                      )}
+                      {summary && summary.roomId === activeRoomId && (
+                        <div data-testid="chat-summary" className="liquid-glass-inset rounded-2xl px-3 py-2 max-w-[90%] text-xs text-slate-800 whitespace-pre-wrap">
+                          {summary.state === 'loading' && <span className="flex items-center gap-1 text-slate-500"><Loader2 className="w-3 h-3 animate-spin" /> Summarising…</span>}
+                          {summary.state === 'done' && (
+                            <>
+                              <div className="font-semibold text-violet-700 mb-1 flex items-center gap-1"><Sparkles className="w-3 h-3" /> AI summary — only you see this</div>
+                              {summary.text}
+                            </>
+                          )}
+                          {summary.state === 'error' && <span className="text-rose-600">{summary.error}</span>}
+                        </div>
+                      )}
+                    </div>
+                  ) : null;
                 const el = ((): React.ReactElement | null => {
                 // "Rahim added Karim", "… changed the group name": a centred note.
                 if (msg.message_type === 'system')
@@ -2803,7 +2841,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   </div>
                 );
                 })();
-                return divider ? [divider, el] : el ? [el] : [];
+                return divider ? [divider, ...(summaryCard ? [summaryCard] : []), el] : el ? [el] : [];
               })}
             </div>
               {scrolledUp && (

@@ -128,6 +128,7 @@ nothing up.
       is acknowledge mandatory for some notices?
 - [x] C3 (2026-12-03, not live) DONE: switch `Chat: group join controls` (`can_use_chat_join_controls`, off by default) → link expiry (1 d / 7 d / 30 d / never; an expired link is dead for everyone) and "Approve new members" (`join_approval`, `chat_join_requests`, admin list + approve/decline, 24 h cool-off after a decline, approval off admits the waiting). Existing links stay without expiry until an admin sets one. Test `chat-join-controls.cjs`.
 - [x] C4 (2026-12-03, not live) DONE: switch `Chat: department / project groups` (`can_use_chat_linked_groups`, off by default) → a group admin links a group to a department (active employees) or a project (Project Access); people with Chat follow it on link, on "Sync now" and every 10 min. Only sync-added members (`auto_linked`) are removed; hand-added members and admins stay; someone who left on purpose (`chat_link_optout`) is not put back; Unlink always allowed. Test `chat-linked-groups.cjs`.
+- [x] C5 (2026-12-03, not live) DONE: switch `Chat: AI summary of unread messages` (`can_summarize_chat`, off by default) → "Summarize with AI" under the unread line (3+ unread); only text the person could see (latest 200 after the unread point), people sent as P1/P2 and names put back, nothing stored, no legal-hold / disappearing chats, 6 a minute. Test `chat-summary.cjs` against a stubbed AI service (real Gemini not called).
 - [ ] C5 AI summary of unread / yesterday's decisions (switch-gated; privacy decision first).
 
 ## R2-D. Built but still unproven
