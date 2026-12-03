@@ -132,3 +132,9 @@ Not covered: resume of a cut upload; video thumbnail/compression; the limits are
 `scripts/chat-multiselect.cjs` (API + Chromium): the switch is off for a new account, an ordinary account cannot grant it (403), Module Access turns it on, a Superadmin always has it; `forward-many` is refused (403 `SELECT_NOT_ALLOWED`) without the switch; 3 messages → 2 chats arrive oldest first marked Forwarded; a poll is skipped and counted, only-poll = 400; 21 messages / 6 chats / no chat / no message = 400; a non-member of the source chat = 403; to a person → their direct chat is made; the one-message forward still works. UI: no "Select" for an account without the switch; with it, ticking rows (count 1→3→2), Star, Esc, Forward popup titled "Forward 2 messages" (both arrive in order), Delete for me (gone for A, still there for B), ticking stops at 20, no page errors. Regression: chat-rich-messages, chat-unread-divider, chat-mention-all all pass.
 
 **Not verified:** a real phone (long-press + tap rows), very long selections on a slow connection (Copy/Star run one request per message).
+
+## Chat Round 2, item B3 — photo albums
+
+`scripts/chat-albums.cjs` (API + Chromium): switch off for a new account / 403 for an ordinary granter / Superadmin always; without the switch 5 photos stay 5 bubbles; with it 3 photos + caption = one album (3 tiles, caption under it), a photo from someone else and a photo 5 minutes later stay separate; right-click on tile 2 starred only that photo; tap opens the viewer; 6 photos = one album with 4 tiles and "+3" opening the viewer on 4 of 6; no page errors. Regression: chat-multiselect, chat-unread-divider, chat-photo-compress pass.
+
+**Not verified:** a real phone; with reply-to-photo and edited captions; the unread line when it would fall in the middle of an album (it then sits after the album).

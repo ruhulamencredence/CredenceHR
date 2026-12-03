@@ -283,19 +283,57 @@ const VideoAttachment: React.FC<{ token: string; messageId: number; filename: st
 
 // A photo in a bubble (or the Photos grid); tapping it opens the in-app
 // viewer with every photo of the conversation (chat/ChatImageViewer.tsx).
-const AttachmentImage: React.FC<{ token: string; messageId: number; onOpen?: () => void }> = ({ token, messageId, onOpen }) => {
+const AttachmentImage: React.FC<{ token: string; messageId: number; onOpen?: () => void; tile?: boolean }> = ({ token, messageId, onOpen, tile }) => {
   const url = useChatImageUrl(token, messageId);
-  if (!url) return <div className="w-48 h-32 bg-slate-200 rounded-lg animate-pulse" />;
+  // tile: one square of a photo album (the grid sets the size).
+  if (!url) return <div className={tile ? 'w-full h-full bg-slate-200 animate-pulse' : 'w-48 h-32 bg-slate-200 rounded-lg animate-pulse'} />;
   return (
     <img
       src={url}
       alt="attachment"
       data-testid="chat-photo"
-      className="max-w-[240px] max-h-[240px] rounded-lg object-cover cursor-pointer"
+      className={tile ? 'w-full h-full object-cover cursor-pointer' : 'max-w-[240px] max-h-[240px] rounded-lg object-cover cursor-pointer'}
       onClick={onOpen}
     />
   );
 };
+
+// Photos sent together: 2 or more photos from one person, one after another (each within 2 minutes of the one
+// before), no reply and no caption except on the last, at most 10 → one grid bubble (Module Access -> Chat: photo
+// albums). Returns head message id -> its members; every other member id -> the head's id.
+const ALBUM_GAP_MS = 2 * 60 * 1000;
+const ALBUM_MAX = 10;
+export function buildAlbums(list: ChatMessage[]): { heads: Map<number, ChatMessage[]>; memberOf: Map<number, number> } {
+  const heads = new Map<number, ChatMessage[]>();
+  const memberOf = new Map<number, number>();
+  const ok = (m: ChatMessage) => m.message_type === 'image' && !!m.has_attachment && !m.unsent_at && !m._pending && !m.reply_to_id;
+  let run: ChatMessage[] = [];
+  const flush = () => {
+    if (run.length >= 2) {
+      heads.set(run[0].id, run);
+      for (const m of run) memberOf.set(m.id, run[0].id);
+    }
+    run = [];
+  };
+  for (const m of list) {
+    if (!ok(m)) {
+      flush();
+      continue;
+    }
+    const prev = run[run.length - 1];
+    const joins =
+      prev &&
+      prev.sender_id === m.sender_id &&
+      !!prev.is_forwarded === !!m.is_forwarded &&
+      !prev.content && // a caption closes the album (it belongs on the last photo)
+      run.length < ALBUM_MAX &&
+      new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() <= ALBUM_GAP_MS;
+    if (!joins) flush();
+    run.push(m);
+  }
+  flush();
+  return { heads, memberOf };
+}
 
 export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile }) => {
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
@@ -313,6 +351,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Select several messages (Module Access -> Chat: select several messages). null = not selecting.
   const canSelect = user.role === 'superadmin' || !!user.can_select_chat_messages;
   const SELECT_MAX = 20;
+  // Photo albums (Module Access -> Chat: photo albums): display only.
+  const canAlbums = user.role === 'superadmin' || !!user.can_view_chat_albums;
   const [selectIds, setSelectIds] = useState<number[] | null>(null);
   const [forwardMany, setForwardMany] = useState<ChatMessage[] | null>(null);
   const [selectBusy, setSelectBusy] = useState(false);
@@ -477,7 +517,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setMessages(have);
       await new Promise((r) => setTimeout(r, 60));
     }
-    const el = messagesContainerRef.current?.querySelector(`[data-msg-id="${id}"]`) as HTMLElement | null;
+    const el = (messagesContainerRef.current?.querySelector(`[data-msg-id="${id}"]`) || messagesContainerRef.current?.querySelector(`[data-album-member="${id}"]`)?.closest('[data-msg-id]')) as HTMLElement | null;
     if (!el || !messagesContainerRef.current) {
       setToast('That message is no longer in this chat.');
       setTimeout(() => setToast(''), 2500);
@@ -754,6 +794,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const waiting = outbox.filter((o) => o.roomId === activeRoomId).map(outboxAsMessage);
     return waiting.length ? [...messages, ...waiting] : messages;
   }, [messages, outbox, activeRoomId]);
+  // Photo albums among the messages on screen (off while selecting: every photo is then its own row).
+  const albums = useMemo(() => (canAlbums && selectIds === null ? buildAlbums(shownMessages) : { heads: new Map<number, ChatMessage[]>(), memberOf: new Map<number, number>() }), [canAlbums, selectIds === null, shownMessages]);
   // The message the "N unread messages" line sits above: the first one from someone else after where reading stopped
   // (or the oldest loaded one when the unread run starts before it).
   const unreadFirstId = useMemo(() => {
@@ -2444,7 +2486,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       <span className="flex-1 h-px bg-violet-300/70" />
                     </div>
                   ) : null;
-                const el = ((): React.ReactElement => {
+                const el = ((): React.ReactElement | null => {
                 // "Rahim added Karim", "… changed the group name": a centred note.
                 if (msg.message_type === 'system')
                   return (
@@ -2454,9 +2496,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       </span>
                     </div>
                   );
+                // A photo of an album that another row already shows.
+                const albumHead = albums.memberOf.get(msg.id);
+                if (albumHead !== undefined && albumHead !== msg.id) return null;
+                const album = albums.heads.get(msg.id) || null;
+                // The footer (time, ticks, star) is the last photo's — it is the newest.
+                const stat = album ? album[album.length - 1] : msg;
                 const isMe = msg.sender_id === user.id;
-                const isRead = isMe && minRead > 0 && msg.id <= minRead;
-                const isDelivered = isMe && minDelivered > 0 && msg.id <= minDelivered;
+                const isRead = isMe && minRead > 0 && stat.id <= minRead;
+                const isDelivered = isMe && minDelivered > 0 && stat.id <= minDelivered;
                 const unsent = !!msg.unsent_at;
                 // Long-press (phone) or right-click / the ⌄ button (computer)
                 // opens the message menu: react, reply, copy, delete.
@@ -2475,9 +2523,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     return [...cur, msg.id];
                   });
                 };
-                const openMenu = () => {
+                // An album: the menu is for the photo that was pressed.
+                const albumPick = (t: EventTarget | null): ChatMessage => {
+                  if (!album) return msg;
+                  const id = Number((t as HTMLElement | null)?.closest?.('[data-album-member]')?.getAttribute('data-album-member'));
+                  return album.find((m) => m.id === id) || msg;
+                };
+                const openMenu = (t?: EventTarget | null) => {
                   if (selecting) return;
-                  if (!msg._pending) setMenuMsg(msg);
+                  const target = albumPick(t || null);
+                  if (!target._pending) setMenuMsg(target);
                 };
                 const cancelPress = () => {
                   if (longPressRef.current) clearTimeout(longPressRef.current);
@@ -2562,14 +2617,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       <div
                         onContextMenu={(e) => {
                           e.preventDefault();
-                          openMenu();
+                          openMenu(e.target);
                         }}
-                        onTouchStart={() => {
+                        onTouchStart={(e) => {
                           cancelPress();
+                          const pressed = e.target;
                           longPressRef.current = setTimeout(() => {
                             longPressRef.current = null;
                             navigator.vibrate?.(15);
-                            openMenu();
+                            openMenu(pressed);
                           }, 450);
                         }}
                         onTouchEnd={cancelPress}
@@ -2584,7 +2640,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       >
                         <button
                           type="button"
-                          onClick={openMenu}
+                          onClick={() => openMenu()}
                           className="hidden md:flex absolute top-1 right-1 w-6 h-6 items-center justify-center rounded-full bg-white/90 text-slate-500 shadow-sm opacity-0 group-hover:opacity-100 focus:opacity-100"
                           aria-label="Message menu"
                           title="React, reply, delete"
@@ -2613,7 +2669,33 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 <div className="line-clamp-3 whitespace-pre-wrap break-words">{msg.reply_to_content}</div>
                               </button>
                             )}
-                            {msg.message_type === 'image' && msg.has_attachment && (
+                            {album && (
+                              <div
+                                data-testid="chat-album"
+                                className={`grid gap-0.5 w-[240px] max-w-full rounded-lg overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
+                              >
+                                {album.slice(0, 4).map((m, i) => (
+                                  <div
+                                    key={m.id}
+                                    data-album-member={m.id}
+                                    className={`relative aspect-square bg-slate-200 ${album.length === 3 && i === 0 ? 'col-span-2 aspect-[2/1]' : ''}`}
+                                  >
+                                    <AttachmentImage tile token={token} messageId={m.id} onOpen={() => setPhotoViewer({ images: conversationPhotos(), startId: m.id })} />
+                                    {i === 3 && album.length > 4 && (
+                                      <button
+                                        type="button"
+                                        data-testid="chat-album-more"
+                                        onClick={() => setPhotoViewer({ images: conversationPhotos(), startId: m.id })}
+                                        className="absolute inset-0 bg-black/55 text-white text-xl font-semibold flex items-center justify-center"
+                                      >
+                                        +{album.length - 3}
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {!album && msg.message_type === 'image' && msg.has_attachment && (
                               <AttachmentImage token={token} messageId={msg.id} onOpen={() => setPhotoViewer({ images: conversationPhotos(), startId: msg.id })} />
                             )}
                             {msg.message_type === 'poll' && (
@@ -2653,15 +2735,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 )}
                               </div>
                             )}
-                            {msg.content && !['poll', 'location', 'contact'].includes(msg.message_type) && <p className="whitespace-pre-wrap break-words">{renderMessageContent(msg.content, members, messageMentionsAll(msg))}</p>}
+                            {stat.content && !['poll', 'location', 'contact'].includes(msg.message_type) && <p className="whitespace-pre-wrap break-words">{renderMessageContent(stat.content, members, messageMentionsAll(stat))}</p>}
                             {canLinkPreview && !msg._pending && msg.message_type === 'text' && firstLink(msg.content) && <LinkPreviewCard token={token} url={firstLink(msg.content)!} />}
                           </>
                         )}
                         <div className="flex justify-end items-center gap-1 mt-1 text-[10px] text-slate-400">
                           {msg.expires_at && !unsent && <Timer className="w-3 h-3" aria-label="Disappearing message" />}
-                          {msg.starred && !unsent && <Star className="w-3 h-3 fill-amber-400 text-amber-400" aria-label="Starred" />}
-                          {msg.edited_at && !unsent && <span className="italic">Edited</span>}
-                          <span>{timeOnly(msg.created_at)}</span>
+                          {(album ? album.some((m) => m.starred) : msg.starred) && !unsent && <Star className="w-3 h-3 fill-amber-400 text-amber-400" aria-label="Starred" />}
+                          {stat.edited_at && !unsent && <span className="italic">Edited</span>}
+                          <span>{timeOnly(stat.created_at)}</span>
                           {msg._pending === 'sending' && <Clock size={13} aria-label="Sending" />}
                           {isMe && !unsent && !msg._pending && (isRead ? <CheckCheck size={14} className="text-sky-500" aria-label="Seen" /> : isDelivered ? <CheckCheck size={14} aria-label="Delivered" /> : <Check size={14} aria-label="Sent" />)}
                         </div>
@@ -2687,8 +2769,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           <button type="button" className="ml-2 text-[11px] underline text-slate-500" onClick={() => setTranslations((p) => { const n = { ...p }; delete n[msg.id]; return n; })}>Hide</button>
                         </div>
                       )}
-                      <ReactionChips reactions={msg.reactions} meId={user.id} mine={isMe} onOpen={() => setWhoMsg(msg)} />
-                      {isMe && activeRoom.type !== 'direct' && msg.id === lastOwnMessageId && seenByLastOwnMessage.length > 0 && (
+                      {(album || [msg]).map((m) => (
+                        <ReactionChips key={m.id} reactions={m.reactions} meId={user.id} mine={isMe} onOpen={() => setWhoMsg(m)} />
+                      ))}
+                      {isMe && activeRoom.type !== 'direct' && stat.id === lastOwnMessageId && seenByLastOwnMessage.length > 0 && (
                         <div className="text-[10px] text-slate-400 text-right mr-1 mt-0.5 truncate">
                           Seen by {seenByLastOwnMessage.slice(0, 3).map((r) => r.name.split(' ')[0]).join(', ')}
                           {seenByLastOwnMessage.length > 3 ? ` +${seenByLastOwnMessage.length - 3}` : ''}
@@ -2709,7 +2793,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   </div>
                 );
                 })();
-                return divider ? [divider, el] : [el];
+                return divider ? [divider, el] : el ? [el] : [];
               })}
             </div>
               {scrolledUp && (
