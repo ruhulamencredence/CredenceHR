@@ -10,7 +10,6 @@ import { CalendarDays, CheckCircle2, XCircle, Clock, Inbox, Plus } from 'lucide-
 import { LeaveApplication, LeaveBalance } from '../types';
 import { apiUrl } from '../lib/api';
 import { formatDate } from '../lib/formatDate';
-import { confirmDialog } from '../lib/confirmDialog';
 import { NewLeaveApplicationModal } from './NewLeaveApplicationModal';
 import { useIsPhone } from './TimesheetPhone';
 import { LeaveGauge, LeavePhoneCard, LeaveTypeInfo, leaveTypeStyle } from './LeavePhone';
@@ -120,24 +119,6 @@ useLiveRefresh(() => load(true));
   const inTab = (a: LeaveApplication, t: ReviewTab) => a.status === t || (t === 'rejected' && a.status === 'cancelled');
   const filtered = applications.filter((a) => inTab(a, tab));
 
-  // Take back an own leave while it is still waiting: the days go back.
-  const [cancelError, setCancelError] = useState<string | null>(null);
-  const cancelLeave = async (a: LeaveApplication) => {
-    const dates = String(a.start_date).slice(0, 10) === String(a.end_date).slice(0, 10) ? formatDate(a.start_date) : `${formatDate(a.start_date)} – ${formatDate(a.end_date)}`;
-    const back = a.leave_type === 'without_pay' ? '' : ` The ${a.day_count} day${Number(a.day_count) === 1 ? '' : 's'} go back to your balance.`;
-    if (!(await confirmDialog(`Cancel your ${leaveTypeLabel(a)} leave for ${dates}?${back}`, { title: 'Cancel leave', confirmLabel: 'Cancel leave', cancelLabel: 'Keep it', tone: 'danger' }))) return;
-    setCancelError(null);
-    try {
-      const res = await fetch(apiUrl(`/api/leave-applications/${a.id}/cancel`), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}' });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) setCancelError(d.error || 'Could not cancel this leave.');
-    } catch {
-      setCancelError('Could not reach the server — try again.');
-    }
-    load(true);
-    loadBalance(true);
-  };
-
   // Counts for each tab's badge — same rounded-number-pill treatment the
   // reference "Expense Summary" design uses on its Review/Approved/Rejected
   // segmented control.
@@ -215,7 +196,6 @@ useLiveRefresh(() => load(true));
             );
           })}
         </div>
-        {cancelError && <p className="rounded-2xl bg-rose-50 text-rose-700 text-xs px-3 py-2">{cancelError}</p>}
         {loading ? (
           <p className="text-xs text-slate-400 text-center py-8">Loading Leave Applications...</p>
         ) : phoneApps.filter((a) => inTab(a, tab)).length === 0 ? (
@@ -226,7 +206,7 @@ useLiveRefresh(() => load(true));
         ) : (
           phoneApps
             .filter((a) => inTab(a, tab))
-            .map((a) => <LeavePhoneCard key={a.id} app={a} typeLabel={leaveTypeLabel(a)} style={leaveTypeStyle(a.leave_type, typeKeys)} onCancel={() => cancelLeave(a)} />)
+            .map((a) => <LeavePhoneCard key={a.id} app={a} typeLabel={leaveTypeLabel(a)} style={leaveTypeStyle(a.leave_type, typeKeys)} />)
         )}
       </div>
     ) : (
@@ -335,7 +315,6 @@ useLiveRefresh(() => load(true));
           account's own applications). No tabs — the Status column already
           shows Review/Approved/Rejected per row. */}
       <div className="hidden md:block" data-tour="leave-tabs">
-        {cancelError && <p className="mx-4 my-2 rounded-xl bg-rose-50 text-rose-700 text-xs px-3 py-2">{cancelError}</p>}
         {loading ? (
           <p className="text-xs text-slate-400 text-center py-8">Loading Leave Applications...</p>
         ) : applications.length === 0 ? (
@@ -353,7 +332,6 @@ useLiveRefresh(() => load(true));
                   <th className="px-4 py-3">Purpose</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Approver / Decided By</th>
-                  <th className="px-4 py-3"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -382,13 +360,6 @@ useLiveRefresh(() => load(true));
                         )}
                         {a.status === 'cancelled' && a.cancel_reason && (
                           <span className="block text-[11px] text-slate-400 mt-0.5">Reason: {a.cancel_reason}</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {a.status === 'pending' && (
-                          <button type="button" onClick={() => cancelLeave(a)} className="text-xs font-semibold text-rose-700 hover:underline whitespace-nowrap">
-                            Cancel
-                          </button>
                         )}
                       </td>
                     </tr>
@@ -478,11 +449,6 @@ useLiveRefresh(() => load(true));
                   <div className="mt-1.5 text-[11px] text-slate-500">
                     <span className="font-medium text-slate-600">Reason:</span> {a.cancel_reason}
                   </div>
-                )}
-                {a.status === 'pending' && (
-                  <button type="button" onClick={() => cancelLeave(a)} className="mt-2 text-[11px] font-semibold text-rose-700 underline underline-offset-2">
-                    Cancel this leave
-                  </button>
                 )}
               </div>
             ))}

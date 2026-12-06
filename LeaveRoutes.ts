@@ -54,7 +54,7 @@ interface LeaveRouteDeps {
   // "year_settings"/"workflow_manage" (see LEAVE_MANAGE_LAYER_KEYS in
   // server.ts). Applied to each of Leave Manage's write routes below, one
   // layer per route.
-  requireLeaveManagerLayer: (layer: "edit_balance" | "bulk_set_balance" | "add_category" | "edit_policy" | "year_settings" | "workflow_manage" | "leave_rules" | "joiner_rules" | "cancel_leave") => any;
+  requireLeaveManagerLayer: (layer: "edit_balance" | "bulk_set_balance" | "add_category" | "edit_policy" | "year_settings" | "workflow_manage" | "leave_rules" | "joiner_rules") => any;
   hasLeaveManageAccess: (userId: number, role: string) => Promise<boolean>;
   getCurrentStepApprovers: (request: any) => Promise<{ user_id: number; user_name: string | null }[]>;
   createAlert: (...args: any[]) => Promise<any>;
@@ -1542,69 +1542,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     return rows[0] ? { start: day(rows[0].start_date), end: day(rows[0].end_date) } : null;
   };
   const overlapMessage = (c: { start: string; end: string }) =>
-    `You already have a leave application for ${c.start === c.end ? c.start : `${c.start} to ${c.end}`} that is waiting or approved. Choose other dates, or cancel that one first (Leave Application -> Cancel, while it is waiting).`;
-
-  // Cancel a Leave Application: the applicant takes back their own while it is
-  // still waiting (at the Reliever or any Approval Layer), or HR (Leave Manage
-  // layer "cancel_leave") cancels a waiting or approved one. The days go back
-  // to the balance (not Leave Without Pay — nothing was taken), the approval
-  // request leaves every queue, and whoever it was waiting on is told.
-  async function cancelLeaveApplication(id: number, actor: { id: number; name: string }, reason: string | null, allowed: string[]) {
-    const rows: any[] = (await queryDB("SELECT * FROM leave_applications WHERE id = ?", [id])) || [];
-    const a = rows[0];
-    if (!a) return { status: 404, error: "Leave Application not found" };
-    if (!allowed.includes(a.status)) {
-      return { status: 400, error: a.status === "approved" ? "This leave is already approved — ask HR to cancel it." : `This leave is already ${a.status}.` };
-    }
-    // Waiting-on people, read before the request is closed.
-    const reqs: any[] = (await queryDB("SELECT * FROM approval_requests WHERE source_type = 'leave_application' AND source_id = ? AND status = 'pending'", [id])) || [];
-    const waiting = new Set<number>();
-    for (const r of reqs) for (const p of await getCurrentStepApprovers(r).catch(() => [])) waiting.add(Number(p.user_id));
-    if (a.status === "pending" && a.reliever_status === "pending" && a.reliever_id) waiting.add(Number(a.reliever_id));
-    // Only one cancel wins (two clicks, or HR and the applicant at once).
-    const upd: any = await queryDB(
-      `UPDATE leave_applications SET status = 'cancelled', cancelled_by = ?, cancelled_at = NOW(), cancel_reason = ? WHERE id = ? AND status IN (${allowed.map(() => "?").join(",")})`,
-      [actor.id, reason, id, ...allowed]
-    );
-    if (typeof upd?.affectedRows === "number" && upd.affectedRows === 0) return { status: 409, error: "Someone acted on this leave a moment ago — reload to see what happened." };
-    if (a.leave_type !== "without_pay") await adjustLeaveTypeBalance(Number(a.user_id), a.leave_type, Number(a.day_count));
-    for (const r of reqs) {
-      let trail: any[] = [];
-      try {
-        trail = JSON.parse(r.actions_json || "[]");
-      } catch {
-        trail = [];
-      }
-      trail.push({ step_order: Number(r.current_step), approver_id: actor.id, approver_name: actor.name, action: "cancelled", remarks: reason, acted_at: new Date().toISOString() });
-      await queryDB("UPDATE approval_requests SET status = 'cancelled', actions_json = ? WHERE id = ? AND status = 'pending'", [JSON.stringify(trail), r.id]);
-    }
-    const label = await getLeaveTypeLabel(a.leave_type);
-    const days = `${String(a.start_date).slice(0, 10)} to ${String(a.end_date).slice(0, 10)}`;
-    const byApplicant = Number(actor.id) === Number(a.user_id);
-    const applicant: any = (((await queryDB("SELECT name FROM users WHERE id = ?", [a.user_id])) as any[]) || [])[0];
-    for (const uid of waiting) {
-      if (uid === Number(actor.id)) continue;
-      await createAlert(queryDB, {
-        userId: uid,
-        type: "leave_application",
-        title: "Leave Application Cancelled",
-        message: `${applicant?.name || "The employee"}'s ${label} Leave (${days}) was cancelled${byApplicant ? " by them" : ` by ${actor.name}`} — nothing to do.`,
-        relatedType: "leave_application",
-        relatedId: id
-      }).catch(() => {});
-    }
-    if (!byApplicant) {
-      await createAlert(queryDB, {
-        userId: Number(a.user_id),
-        type: "leave_application",
-        title: "Leave Application Cancelled",
-        message: `Your ${label} Leave (${days}) was cancelled by ${actor.name}.${reason ? ` Reason: ${reason}` : ""}${a.leave_type !== "without_pay" ? ` ${Number(a.day_count)} day(s) went back to your balance.` : ""}`,
-        relatedType: "leave_application",
-        relatedId: id
-      }).catch(() => {});
-    }
-    return { status: 200, was: a.status, refunded: a.leave_type !== "without_pay" ? Number(a.day_count) : 0 };
-  }
+    `You already have a leave application for ${c.start === c.end ? c.start : `${c.start} to ${c.end}`} that is waiting or approved. Choose other dates, or cancel that one first.`;
 
   const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1796,35 +1734,6 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       }
 
       res.json({ success: true, id: result.insertId, day_count: dayCount });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  // The applicant takes back their own leave while it is still waiting.
-  app.post("/api/leave-applications/:id/cancel", authenticateToken, async (req: any, res) => {
-    try {
-      const own: any[] = (await queryDB("SELECT user_id FROM leave_applications WHERE id = ?", [req.params.id])) || [];
-      if (!own[0]) return res.status(404).json({ error: "Leave Application not found" });
-      if (Number(own[0].user_id) !== Number(req.user.id)) return res.status(403).json({ error: "Only the person who applied can take it back. HR can cancel it from Leave Applications." });
-      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 1000) || null : null;
-      const r = await cancelLeaveApplication(Number(req.params.id), { id: Number(req.user.id), name: req.user.name }, reason, ["pending"]);
-      if (r.status !== 200) return res.status(r.status).json({ error: r.error });
-      res.json({ success: true, refunded: r.refunded });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  // HR cancels someone's waiting or approved leave (Leave Manage layer
-  // "cancel_leave", explicit-only). A reason is required — the person sees it.
-  app.post("/api/leave-applications/:id/hr-cancel", authenticateToken, requireLeaveManager, requireLeaveManagerLayer("cancel_leave"), async (req: any, res) => {
-    try {
-      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 1000) : "";
-      if (!reason) return res.status(400).json({ error: "Write why it is cancelled — the employee sees it." });
-      const r = await cancelLeaveApplication(Number(req.params.id), { id: Number(req.user.id), name: req.user.name }, reason, ["pending", "approved"]);
-      if (r.status !== 200) return res.status(r.status).json({ error: r.error });
-      res.json({ success: true, was: r.was, refunded: r.refunded });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

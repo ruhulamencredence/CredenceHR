@@ -31,7 +31,7 @@ import { formatDate, todayDateOnlyString } from '../lib/formatDate';
 import { useStableCallback } from '../lib/useStableCallback';
 import { reverseGeocode } from '../lib/reverseGeocode';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
-import { confirmDialog, promptDialog } from '../lib/confirmDialog';
+import { confirmDialog } from '../lib/confirmDialog';
 import { PagerBar } from './PagerBar';
 import { ADMIN_TAB_KEYS, adminUrlEnabled, adminTabToPath, adminPathToTab } from '../lib/adminUrl';
 import { selfViewToPath } from '../lib/selfUrl';
@@ -1640,33 +1640,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     }
   };
 
-  // HR cancels someone's waiting or approved leave: Leave Manage + its
-  // "Cancel Leave" layer (explicit-only; the server checks it again).
-  const canCancelLeave =
-    isSuperAdmin || (!!user.can_manage_leave && (user.module_permission_layers?.leave_manage || []).includes('cancel_leave'));
-  const hrCancelLeave = async (a: LeaveApplication) => {
-    const dates = `${formatDate(a.start_date)}${String(a.start_date).slice(0, 10) === String(a.end_date).slice(0, 10) ? '' : ` – ${formatDate(a.end_date)}`}`;
-    const back = a.leave_type === 'without_pay' ? '' : ` The ${a.day_count} day${Number(a.day_count) === 1 ? '' : 's'} go back to their balance.`;
-    const paid = a.status === 'approved' ? ' If salary for these days was already paid, adjust it in Payroll.' : '';
-    const reason = await promptDialog(`Cancel ${a.user_name || 'this person'}'s ${a.leave_type_label || a.leave_type} leave for ${dates}?${back}${paid} They will see the reason.`, {
-      title: 'Cancel leave',
-      placeholder: 'Reason',
-      confirmLabel: 'Cancel leave'
-    });
-    if (reason === null) return;
-    try {
-      const res = await fetch(apiUrl(`/api/leave-applications/${a.id}/hr-cancel`), {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: reason.trim() })
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) await confirmDialog(d.error || 'Could not cancel this leave.', { title: 'Not cancelled', confirmLabel: 'OK', cancelLabel: 'Close', tone: 'default' });
-    } catch {
-      // offline — the list stays as it is
-    }
-    fetchLeaveApplicationsReport();
-  };
   const leaveStatusPill = (st: string) =>
     st === 'approved' ? 'bg-emerald-50 text-emerald-700' : st === 'rejected' ? 'bg-rose-50 text-rose-700' : st === 'cancelled' ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-700';
 
@@ -5420,7 +5393,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                       <th className="px-4 py-3">Purpose</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3">Approver</th>
-                      {canCancelLeave && <th className="px-4 py-3"></th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -5447,20 +5419,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                             )}
                           </td>
                           <td className="px-4 py-3 text-slate-600">{a.approver_name || '—'}</td>
-                          {canCancelLeave && (
-                            <td className="px-4 py-3 text-right">
-                              {(a.status === 'pending' || a.status === 'approved') && (
-                                <button type="button" onClick={() => hrCancelLeave(a)} className="text-xs font-semibold text-rose-700 hover:underline whitespace-nowrap">
-                                  Cancel
-                                </button>
-                              )}
-                            </td>
-                          )}
                         </tr>
                       ))}
                     {leaveApplicationsReport.length === 0 && (
                       <tr>
-                        <td colSpan={canCancelLeave ? 10 : 9} className="px-4 py-10 text-center text-slate-400">No Leave Applications found.</td>
+                        <td colSpan={9} className="px-4 py-10 text-center text-slate-400">No Leave Applications found.</td>
                       </tr>
                     )}
                   </tbody>
@@ -5498,11 +5461,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                       </div>
                       {a.status === 'cancelled' && (a.cancelled_by_name || a.cancel_reason) && (
                         <p className="text-[11px] text-slate-500">Cancelled{a.cancelled_by_name ? ` by ${a.cancelled_by_name}` : ''}{a.cancel_reason ? ` — ${a.cancel_reason}` : ''}</p>
-                      )}
-                      {canCancelLeave && (a.status === 'pending' || a.status === 'approved') && (
-                        <button type="button" onClick={() => hrCancelLeave(a)} className="self-start text-xs font-semibold text-rose-700 underline underline-offset-2">
-                          Cancel leave
-                        </button>
                       )}
                     </div>
                   ))}
