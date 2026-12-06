@@ -1594,7 +1594,9 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
                         onChange={(e) => setYearSettingsDraft((prev) => ({ ...prev, auto_rollover: e.target.checked }))}
                         className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                       />
-                      Start next year automatically
+                      <span title="Runs on the Year Start Date (or within 31 days of it, if the server was off). Turning it on in the middle of a year does not reset anyone's balance — it waits for the next Start Date.">
+                        Start next year automatically (on the Start Date)
+                      </span>
                     </label>
 
                     <button

@@ -578,10 +578,26 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       // The Leave Year today is in (Dhaka date), named by the year it ends in:
       // with 01-01 that is the calendar year, as before; a year starting
       // 26 Dec 2026 is 2027, so it rolls over on 26 Dec.
-      const currentYear = leaveYearWindow(startMonthDay, dhakaToday()).label;
+      const today = dhakaToday();
+      const win = leaveYearWindow(startMonthDay, today);
+      const currentYear = win.label;
 
       const lastRolloverYear = settings.last_rollover_year ? Number(settings.last_rollover_year) : null;
       if (lastRolloverYear === currentYear) return;
+
+      // Only roll over near the start of a Leave Year (first 31 days — room
+      // for the server being down on the day). Turning auto-rollover on, or
+      // moving the start date, in the middle of a year used to roll over at
+      // once: every balance reset to the full year's days plus carry, on top
+      // of what was already taken. Now that year is just marked as in place
+      // and the next rollover waits for the next start date (HR can still
+      // use Apply Now by hand).
+      const daysIn = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${win.start}T00:00:00Z`)) / 86400000);
+      if (daysIn > 31) {
+        await queryDB("UPDATE leave_year_settings SET last_rollover_year = ? WHERE id = ?", [currentYear, groupId]);
+        console.log(`ℹ️ Leave Year ${currentYear} is ${daysIn} days in (group ${groupId}): marked as in place, no mid-year rollover.`);
+        return;
+      }
 
       const superadmins: any = await queryDB("SELECT id FROM users WHERE role = 'superadmin' LIMIT 1");
       const actingUserId = superadmins[0] ? Number(superadmins[0].id) : settings.updated_by ? Number(settings.updated_by) : null;
