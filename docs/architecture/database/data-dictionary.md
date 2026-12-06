@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯২টি টেবিল, ৩১৭০টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯২টি টেবিল, ৩১৭৩টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -3704,12 +3704,15 @@ Unique: `unique_user_department`(user_id,department)
 | `is_foreign_leave` | tinyint(1) | না | default 0 | |
 | `purpose` | text | না |  | |
 | `approver_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
-| `status` | enum('pending','approved','rejected') | না | default 'pending' | |
+| `status` | enum('pending','approved','rejected','cancelled') | না | default 'pending' | |
 | `apply_date` | date | না |  | |
 | `remarks` | text | হ্যাঁ |  | |
 | `decided_by` | int(11) | হ্যাঁ |  | |
 | `decided_at` | timestamp | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `cancelled_by` | int(11) | হ্যাঁ |  | |
+| `cancelled_at` | datetime | হ্যাঁ |  | |
+| `cancel_reason` | text | হ্যাঁ |  | |
 | `reliever_id` | int(11) | হ্যাঁ |  | |
 | `reliever_status` | enum('pending','approved','rejected') | হ্যাঁ |  | |
 | `reliever_remarks` | text | হ্যাঁ |  | |
@@ -4843,7 +4846,7 @@ Unique: `unique_step_order`(step_order)
 | `event_type` | enum('check_in','check_out','submit') | না |  | |
 | `source_id` | int(11) | না |  | |
 | `requested_by` | int(11) | না |  | FK → `users.id` |
-| `status` | enum('pending','approved','rejected','returned') | না | default 'pending' | |
+| `status` | enum('pending','approved','rejected','returned','cancelled') | না | default 'pending' | |
 | `current_step` | int(11) | না | default 1 | |
 | `total_steps` | int(11) | না |  | |
 | `actions_json` | mediumtext | না |  | |
