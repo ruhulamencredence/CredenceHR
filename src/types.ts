@@ -2309,6 +2309,8 @@ export interface ConveyanceBillItem {
 // includes `items`.
 export interface ConveyanceBill {
   id: number;
+  /** The employees' Bill Claims (BC-…) this Bill pays (Disbursement list). */
+  claim_ids?: number[];
   user_id: number;
   bill_date: string;
   remarks?: string | null;

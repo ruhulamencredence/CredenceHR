@@ -1603,3 +1603,14 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 - **Reliever-এর ধাপ** (approval request তখনো তৈরি হয়নি): এখন "<নাম> (Reliever)" দেখায়, Leave admin তালিকার মতো।
 - **HR-এর হয়ে দেওয়া বা import করা leave**: approval request খোঁজা হতো `requested_by` = নিজে দিয়ে, তাই অন্য কেউ দিলে পাওয়া যেত না। এখন leave-এর id দিয়ে খোঁজে — approver, Layer ও "No approver set" ঠিক আসে।
 - **Layer-এ কেউ সক্রিয় নেই**: ফাঁকার বদলে "No active approver on this layer — tell HR" (`stuck`)।
+
+## Bill Claim নম্বর BC-… (৬ ডিসেম্বর)
+
+কর্মীর প্রতিটা Bill Claim-এর এখন সব জায়গায় একই নম্বর — **BC-<id>** (যেমন BC-1042; `src/lib/claimNo.ts`)। CB-… আগের মতো Disbursement-এর Bill-এর নম্বর, আলাদা জিনিস। আগে Admin Panel → Bill Claim-এর Reference-এ User Claim-এর সারিতে নম্বর নয়, শুধু খরচের ধরন দেখাত।
+
+- **Bill Claim (Admin):** Reference-এ উপরে BC-…, নিচে খরচের ধরন; claim-এর popup-এর শিরোনামেও। Search-এ "BC-1042", "bc1042", "#1042" বা "1042" (`GET /api/conveyance-bills/combined/list?q=`)।
+- **Bill Disbursement:** প্রতিটা Bill-এর CB-…-এর নিচে ভেতরের claim-গুলোর BC-… chip (`GET /api/conveyance-bills?limit=` এর সারিতে নতুন `claim_ids`, `conveyance_bill_items.bill_claim_id` থেকে); Search-এ "BC-1042" দিলে যে Bill-এ সেই claim আছে সেটা আসে। Disburse-এর অপেক্ষায় থাকা claim-এর তালিকায় "#1042"-এর বদলে BC-1042।
+- **কর্মীর My Claims:** তালিকায় ও claim খুললে BC-… — Admin-এর সাথে একই নম্বরে কথা বলা যায়।
+- **Claim Report:** Claim No. এখন BC-… (আগে 001042), Excel / PDF-এও।
+
+নতুন অনুমতি লাগেনি — যাঁরা আগে থেকে এই পাতা / route দেখতেন শুধু তাঁরাই দেখেন; শুধু নম্বর দেখানো আর খোঁজা।

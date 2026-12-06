@@ -19,6 +19,7 @@ import { Spinner } from './Spinner';
 import { ModulePath } from './ModulePath';
 import { BillClaimRulesSheet, type RulesReading } from './BillClaimRulesSheet';
 import { Info, Lock } from 'lucide-react';
+import { claimNo } from '../lib/claimNo';
 
 interface BillClaimCardProps {
   token: string;
@@ -254,7 +255,7 @@ useLiveRefresh(() => fetchClaims(true));
                   tone={tone}
                   lead={<Wallet className="w-[18px] h-[18px]" />}
                   title={`৳${Number(c.amount).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                  sub={`${formatDate(c.claim_date)} · ${c.category}`}
+                  sub={`${claimNo(c.id)} · ${formatDate(c.claim_date)} · ${c.category}`}
                   chips={[
                     { label: c.status === 'approved' ? 'Approved' : c.status === 'rejected' ? 'Rejected' : 'Pending', tone },
                     ...(c.has_file ? [{ label: 'File', icon: <Paperclip className="w-2.5 h-2.5" /> }] : [])
@@ -285,7 +286,7 @@ useLiveRefresh(() => fetchClaims(true));
               <thead className="bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wider sticky top-0">
                 <tr>
                   <th className="px-4 py-2.5 text-left">Date</th>
-                  <th className="px-4 py-2.5 text-left">Category</th>
+                  <th className="px-4 py-2.5 text-left">Claim No · Category</th>
                   <th className="px-4 py-2.5 text-left">Amount</th>
                   <th className="px-4 py-2.5 text-left">Attachment</th>
                   <th className="px-4 py-2.5 text-left">Status</th>
@@ -300,7 +301,10 @@ useLiveRefresh(() => fetchClaims(true));
                     className="hover:bg-slate-50/80 cursor-pointer transition-colors"
                   >
                     <td className="px-4 py-3 whitespace-nowrap font-medium text-slate-900 text-xs">{formatDate(c.claim_date)}</td>
-                    <td className="px-4 py-3 whitespace-nowrap text-slate-700 text-xs">{c.category}</td>
+                    <td className="px-4 py-3 text-slate-700 text-xs">
+                      <span className="block font-semibold text-slate-900 tabular-nums">{claimNo(c.id)}</span>
+                      {c.category}
+                    </td>
                     <td className="px-4 py-3 whitespace-nowrap text-slate-700 text-xs">
                       ৳{Number(c.amount).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </td>

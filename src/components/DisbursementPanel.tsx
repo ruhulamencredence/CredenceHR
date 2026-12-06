@@ -19,6 +19,7 @@ import { SearchSelect } from './Combobox';
 import { personLabel } from '../lib/personLabel';
 import { PhoneSheet } from './PhoneSheet';
 import { PeriodField, periodRange, periodText, ymd, type PeriodKey } from './PeriodField';
+import { claimNo } from '../lib/claimNo';
 // ---- Voucher sections ----
 // The Payment Voucher groups a Bill's lines by category, each with the
 // columns it needs: travel categories (and Check In/Out / manual items,
@@ -393,7 +394,7 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
     if (maxAmt !== '' && c.approved_amount > Number(maxAmt)) return false;
     if (q) {
       const t = q.toLowerCase();
-      if (![c.user_name, c.employee_code, `#${c.bill_claim_id}`].some((v) => String(v || '').toLowerCase().includes(t))) return false;
+      if (![c.user_name, c.employee_code, claimNo(c.bill_claim_id)].some((v) => String(v || '').toLowerCase().includes(t))) return false;
     }
     return true;
   });
@@ -713,7 +714,7 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
                     type="search"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Name, Employee ID, Bill No (CB-12) or Voucher No"
+                    placeholder="Name, Employee ID, Bill No (CB-12), Claim No (BC-12) or Voucher No"
                     className={`${INPUT} pl-8`}
                   />
                 </div>
@@ -905,7 +906,7 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
                           {[c.user_name, c.employee_code, c.designation, c.department].filter(Boolean).join(' · ')}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Claim #{c.bill_claim_id} · {formatDate(c.claim_date)} · {c.category}
+                          {claimNo(c.bill_claim_id)} · {formatDate(c.claim_date)} · {c.category}
                           {c.description ? ` — ${c.description}` : ''}
                         </div>
                         <div className="text-[11px] text-slate-400">
@@ -966,6 +967,15 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
                       )}
                       <div className="min-w-0">
                         <p className="font-semibold text-slate-900 text-sm">CB-{b.id}</p>
+                        {!!b.claim_ids?.length && (
+                          <span className="flex flex-wrap gap-1 mt-1" title="The employees' Bill Claims this Bill pays">
+                            {b.claim_ids.map((id) => (
+                              <span key={id} className="text-[10px] font-medium tabular-nums px-1.5 py-px rounded-md bg-blue-50 text-blue-700 border border-blue-200">
+                                {claimNo(id)}
+                              </span>
+                            ))}
+                          </span>
+                        )}
                         <p className="text-xs text-slate-700 mt-0.5 truncate">{b.user_name || '—'}</p>
                         {(b.designation || b.department) && (
                           <p className="text-[11px] text-slate-500 truncate">{[b.employee_code, b.designation, b.department].filter(Boolean).join(' · ')}</p>
@@ -1065,7 +1075,18 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
                           </button>
                         )}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap font-semibold text-slate-900 text-xs">CB-{b.id}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-900 text-xs">
+                        <span className="whitespace-nowrap">CB-{b.id}</span>
+                        {!!b.claim_ids?.length && (
+                          <span className="flex flex-wrap gap-1 mt-1" title="The employees' Bill Claims this Bill pays">
+                            {b.claim_ids.map((id) => (
+                              <span key={id} className="text-[10px] font-medium tabular-nums px-1.5 py-px rounded-md bg-blue-50 text-blue-700 border border-blue-200">
+                                {claimNo(id)}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-3 whitespace-nowrap text-xs">
                         <span className="font-medium text-slate-800">{b.user_name || '—'}</span>
                         {(b.employee_code || b.designation) && (

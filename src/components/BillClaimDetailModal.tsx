@@ -12,6 +12,7 @@ import { formatDate } from '../lib/formatDate';
 import { BillClaimStatusBadge } from './BillClaimStatusBadge';
 import { ClaimBillLines } from './ClaimBillLines';
 import { AttachmentViewer } from './AttachmentViewer';
+import { claimNo } from '../lib/claimNo';
 
 interface BillClaimDetailModalProps {
   claim: BillClaim;
@@ -84,7 +85,9 @@ export const BillClaimDetailModal: React.FC<BillClaimDetailModalProps> = ({ clai
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 sticky top-0 bg-white z-10">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">{claim.category} Claim</h3>
+            <h3 className="text-sm font-bold text-slate-900">
+              <span className="tabular-nums">{claimNo(claim.id)}</span> · {claim.category} Claim
+            </h3>
             <p className="text-xs text-slate-400">Submitted {formatDate(claim.created_at)}</p>
           </div>
           <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400">

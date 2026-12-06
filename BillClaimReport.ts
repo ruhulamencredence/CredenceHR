@@ -147,7 +147,7 @@ export function registerBillClaimReportRoutes(app: Express, deps: Deps) {
           const statusDate = status === "Disbursed" ? ymd(r.disbursed_at) : ymd(r.reviewed_at || r.updated_at || r.created_at);
           return {
             id: Number(r.id),
-            claim_no: String(r.id).padStart(6, "0"),
+            claim_no: `BC-${r.id}`,
             user_id: Number(r.user_id),
             name: r.name || "",
             code: r.code || "",
