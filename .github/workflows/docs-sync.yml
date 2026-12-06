@@ -33,6 +33,9 @@ permissions:
 
 jobs:
   sync:
+    # Only here. The office copy (CredenceMIS/CredenceHR, filled by "Office mirror") has this file too; run there it
+    # committed regenerated docs onto the office branch, so the next mirror push was refused ("fetch first").
+    if: github.repository == 'ruhulamencredence/CredenceHR'
     # Pinned: ubuntu-latest moved to 26.04, where Playwright 1.56 can't
     # install Chromium ("does not support chromium on ubuntu26.04-x64").
     runs-on: ubuntu-24.04
