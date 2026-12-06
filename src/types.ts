@@ -975,6 +975,8 @@ export interface User {
   can_transcribe_chat?: boolean;
   can_use_chat_threads?: boolean;
   can_view_chat_notices?: boolean;
+  can_use_chat_groups_filter?: boolean;
+  can_view_chat_communities?: boolean;
   // Calls: may share the screen (Module Access -> Chat; off until given).
   can_share_screen?: boolean;
   // Chat: last seen and privacy (Module Access -> Chat; off until given).

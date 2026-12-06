@@ -24,7 +24,7 @@ export interface ChatList {
   name: string;
 }
 
-export type ChatChip = 'all' | 'unread' | 'favorites' | `list:${number}`;
+export type ChatChip = 'all' | 'unread' | 'favorites' | 'groups' | `list:${number}`;
 
 export const MAX_PINS = 3;
 
@@ -70,9 +70,18 @@ export function useChatLists(token: string) {
 export const isUnread = (r: ChatRoom) => r.unread_count > 0 || !!r.marked_unread;
 
 export const chipMatches = (r: ChatRoom, chip: ChatChip) =>
-  chip === 'all' ? true : chip === 'unread' ? isUnread(r) : chip === 'favorites' ? !!r.favorite : (r.list_ids || []).includes(Number(chip.slice(5)));
+  chip === 'all'
+    ? true
+    : chip === 'unread'
+      ? isUnread(r)
+      : chip === 'favorites'
+        ? !!r.favorite
+        : chip === 'groups'
+          ? r.type !== 'direct'
+          : (r.list_ids || []).includes(Number(chip.slice(5)));
 
-// Filter chips above the list: All · Unread · Favorites · own lists · + List.
+// Filter chips above the list: All · Unread · Favorites · Groups (Module Access -> Chat: Groups filter: groups and
+// communities only) · own lists · + List.
 export const ChatListChips: React.FC<{
   chip: ChatChip;
   setChip: (c: ChatChip) => void;
@@ -80,7 +89,8 @@ export const ChatListChips: React.FC<{
   lists: ChatList[];
   onCreate: (name: string) => Promise<ChatList>;
   onRemove: (id: number) => Promise<void>;
-}> = ({ chip, setChip, rooms, lists, onCreate, onRemove }) => {
+  showGroups?: boolean;
+}> = ({ chip, setChip, rooms, lists, onCreate, onRemove, showGroups }) => {
   const [adding, setAdding] = useState<string | null>(null);
   const [err, setErr] = useState('');
   const unread = rooms.filter((r) => !r.archived && isUnread(r)).length;
@@ -102,7 +112,7 @@ export const ChatListChips: React.FC<{
   return (
     <div className="mt-2">
       <div className="flex flex-wrap items-center gap-1.5">
-        {([['all', 'All'], ['unread', unread ? `Unread ${unread}` : 'Unread'], ['favorites', 'Favorites']] as [ChatChip, string][]).map(([k, label]) => (
+        {([['all', 'All'], ['unread', unread ? `Unread ${unread}` : 'Unread'], ['favorites', 'Favorites'], ...(showGroups ? [['groups', 'Groups']] : [])] as [ChatChip, string][]).map(([k, label]) => (
           <button key={k} type="button" onClick={() => setChip(k)} aria-pressed={chip === k} className={`${base} ${on(chip === k)}`} style={accent(chip === k)}>
             {label}
           </button>

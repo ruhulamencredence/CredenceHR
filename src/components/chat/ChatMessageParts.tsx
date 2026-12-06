@@ -11,6 +11,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Video, Play } from 'lucide-react';
 import { ChatRoom, ChatMessage, ChatRoomMember } from '../../types';
 import { apiUrl } from '../../lib/api';
+import { formatDate } from '../../lib/formatDate';
 
 export function timeOnly(iso: string): string {
   const d = new Date(iso);
@@ -20,6 +21,34 @@ export function timeOnly(iso: string): string {
   const ampm = hours >= 12 ? 'PM' : 'AM';
   hours = hours % 12 || 12;
   return `${hours}:${minutes} ${ampm}`;
+}
+
+// Days, the way WhatsApp says them: the dividers between days in a chat ("Today", "Yesterday", "Wednesday",
+// "03-Dec-2026") and the time on a row of the chat list (the time today, then "Yesterday", a weekday, a date).
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+// The same text for two messages of the same (local) day.
+export function dayKey(iso: string): string {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+// Whole days between that day and today (0 = today; a clock a little ahead counts as today).
+function daysAgo(d: Date, now: Date): number {
+  return Math.max(0, Math.round((startOfDay(now) - startOfDay(d)) / 86400000));
+}
+export function dayLabel(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const n = daysAgo(d, now);
+  if (n === 0) return 'Today';
+  if (n === 1) return 'Yesterday';
+  if (n < 7) return WEEKDAYS[d.getDay()];
+  return formatDate(d);
+}
+export function listTimeLabel(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return daysAgo(d, now) === 0 ? timeOnly(iso) : dayLabel(iso, now);
 }
 
 export function formatRecordingTime(totalSeconds: number): string {

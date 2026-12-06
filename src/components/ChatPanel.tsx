@@ -37,6 +37,7 @@ import { VoiceNote } from './chat/VoiceNote';
 import { ChatApprovals, useApprovalCount } from './chat/ChatApprovals';
 import { AttachMenu, ScheduleComposer, useScheduled, PollComposer, LocationComposer, ContactComposer, PollBubble, LocationCard, ContactCard, type RichKind } from './chat/ChatRich';
 import { ThreadSheet } from './chat/ChatThread';
+import { ChatCommunities } from './chat/ChatCommunities';
 import { NoticesPopup, useChatNotices, unreadNotices } from './chat/ChatNotices';
 import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
@@ -45,7 +46,7 @@ import { CallSetupSheet, callSetupMissing, useCallSetup } from './CallSetupCard'
 import { enableWebPush, webPushPermission } from '../lib/webPush';
 import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
-import { timeOnly, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
+import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
 import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
 export { firstLink, buildAlbums };
 
@@ -105,6 +106,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [threadRootId, setThreadRootId] = useState<number | null>(null);
   // Notices in Chat (Module Access -> Chat: Notices): the Notice Board's own list, here for convenience.
   const canNotices = user.role === 'superadmin' || !!user.can_view_chat_notices;
+  // Groups chip above the list (Module Access -> Chat: Groups filter) and the Communities section (-> Chat: Communities).
+  const canGroupsFilter = user.role === 'superadmin' || !!user.can_use_chat_groups_filter;
+  const canCommunities = user.role === 'superadmin' || !!user.can_view_chat_communities;
   const chatNotices = useChatNotices(token, canNotices);
   const [showNotices, setShowNotices] = useState(false);
   const [selectIds, setSelectIds] = useState<number[] | null>(null);
@@ -136,7 +140,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // …and of Head Office / Project (by their Branch's type; empty = all).
   const [roomPlaces, setRoomPlaces] = useState<ChatPlace[]>([]);
   // Phone bottom bar: which list the room column shows, and the "+" menu.
-  const [listTab, setListTab] = useState<'chats' | 'groups' | 'calls'>('chats');
+  const [listTab, setListTab] = useState<'chats' | 'groups' | 'calls' | 'communities'>('chats');
   // The chat list, each account's own (chat/ChatListActions.tsx): the
   // Archived view, the filter chip, and the open menu of one chat (anchor =
   // the ⌄ on a computer; null = the sheet on a phone).
@@ -312,6 +316,36 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   unreadMarkRef.current = unreadMark;
   // Scrolled up away from the newest message: a ↓ button comes back to it.
   const [scrolledUp, setScrolledUp] = useState(false);
+  // While the person scrolls: the day of the messages at the top of the thread (gone 1.5 s after scrolling stops).
+  // Not for the scrolling the app does itself when a chat opens.
+  const [floatDay, setFloatDay] = useState<string | null>(null);
+  const floatDayTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const floatDayFrame = useRef<number | null>(null);
+  const chatOpenedAt = useRef(0);
+  useEffect(() => {
+    chatOpenedAt.current = Date.now();
+    setFloatDay(null);
+  }, [activeRoomId]);
+  useEffect(() => () => {
+    if (floatDayTimer.current) clearTimeout(floatDayTimer.current);
+    if (floatDayFrame.current !== null) cancelAnimationFrame(floatDayFrame.current);
+  }, []);
+  const showFloatDay = (box: HTMLElement) => {
+    if (Date.now() - chatOpenedAt.current < 1000 || floatDayFrame.current !== null) return;
+    floatDayFrame.current = requestAnimationFrame(() => {
+      floatDayFrame.current = null;
+      const top = box.getBoundingClientRect().top;
+      let label: string | null = null;
+      // The last day divider that has gone above the top edge; none -> the first one is still in view.
+      for (const el of Array.from(box.querySelectorAll<HTMLElement>('[data-day-label]'))) {
+        if (el.getBoundingClientRect().top - top <= 4) label = el.dataset.dayLabel || null;
+        else break;
+      }
+      setFloatDay(label);
+      if (floatDayTimer.current) clearTimeout(floatDayTimer.current);
+      floatDayTimer.current = setTimeout(() => setFloatDay(null), 1500);
+    });
+  };
   // Starred messages: this chat's (info panel) or every chat's (list menu).
   const [starredFor, setStarredFor] = useState<{ roomId: number | null } | null>(null);
   // Search inside the open chat.
@@ -368,6 +402,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [showNewChatModal, setShowNewChatModal] = useState<'direct' | 'group' | 'community' | null>(null);
   const [showAddMembers, setShowAddMembers] = useState(false);
   const [showLinkGroup, setShowLinkGroup] = useState(false);
+  // "Link an existing group" from the Communities section: the community it is for (no chat needs to be open).
+  const [linkGroupFor, setLinkGroupFor] = useState<number | null>(null);
   const [directory, setDirectory] = useState<ChatDirectoryUser[]>([]);
   const [dirLoaded, setDirLoaded] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -1512,6 +1548,30 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       }
     >
       {showCallSetup && <CallSetupSheet onClose={() => setShowCallSetup(false)} />}
+      {/* Computer: a thin bar on the left — Chats / Communities (Module Access -> Chat: Communities). */}
+      {canCommunities && variant === 'fullscreen' && (
+        <nav className="hidden md:flex w-16 shrink-0 flex-col items-center gap-2 py-3 border-r border-slate-200 bg-slate-50" aria-label="Chat sections" data-testid="chat-rail">
+          {([
+            ['chats', 'Chats', MessageSquare],
+            ['communities', 'Communities', Shield]
+          ] as ['chats' | 'communities', string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon]) => {
+            const on = k === 'communities' ? listTab === 'communities' : listTab !== 'communities';
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setListTab(k)}
+                aria-label={label}
+                aria-pressed={on}
+                title={label}
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${on ? 'bg-violet-100 text-violet-700' : 'text-slate-500 hover:bg-slate-200/70'}`}
+              >
+                <Icon className="w-5 h-5" />
+              </button>
+            );
+          })}
+        </nav>
+      )}
       {/* Sidebar: room list */}
       <div className={`relative w-full md:w-[360px] border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'}`}>
         <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
@@ -1620,7 +1680,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             </div>
           )}
           {listTab !== 'calls' && !showArchived && (
-            <ChatListChips chip={chip} setChip={setChip} rooms={rooms} lists={chatLists.lists} onCreate={chatLists.create} onRemove={chatLists.remove} />
+            <ChatListChips chip={chip} setChip={setChip} rooms={rooms} lists={chatLists.lists} onCreate={chatLists.create} onRemove={chatLists.remove} showGroups={canGroupsFilter} />
           )}
         </div>
         <div className={`flex-1 overflow-y-auto ${variant === 'fullscreen' ? 'max-md:pb-28' : ''}`}>
@@ -1672,7 +1732,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               {roomDepts.length > 0 || roomPlaces.length > 0
                 ? `No chat with anyone in ${roomDepts.length ? 'these departments' : roomPlaces.map((k) => PLACE_NAME[k]).join(' / ')} yet — tap + to start one.`
                 : chip !== 'all' && listTab !== 'calls'
-                  ? chip === 'unread' ? 'No unread chats.' : chip === 'favorites' ? 'No favourites yet — open a chat\'s menu (⌄, or hold it on a phone) and Add to Favorites.' : 'No chats in this list yet — open a chat\'s menu and Add to list.'
+                  ? chip === 'unread' ? 'No unread chats.' : chip === 'favorites' ? 'No favourites yet — open a chat\'s menu (⌄, or hold it on a phone) and Add to Favorites.' : chip === 'groups' ? 'You are not in any group yet.' : 'No chats in this list yet — open a chat\'s menu and Add to list.'
                   : listTab === 'groups' ? 'No groups yet.' : listTab === 'calls' ? 'No one-to-one chats to call yet.' : 'No chats yet — tap + to start one.'}
             </div>
           )}
@@ -1782,7 +1842,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 <div className="flex-1 min-w-0">
                   <div className="flex justify-between items-baseline gap-2">
                     <span className="font-semibold text-sm text-slate-900 truncate">{name}</span>
-                    {room.last_message_at && <span className="text-[11px] text-slate-400 shrink-0">{timeOnly(room.last_message_at)}</span>}
+                    {room.last_message_at && <span className="text-[11px] text-slate-400 shrink-0">{listTimeLabel(room.last_message_at)}</span>}
                   </div>
                   <div className="flex justify-between items-center gap-2">
                     <span className="text-xs text-slate-500 truncate">
@@ -1898,6 +1958,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           )}
         </div>
 
+        {/* The Communities section covers the chat list (the phone's bottom bar stays on top of it). */}
+        {canCommunities && listTab === 'communities' && (
+          <ChatCommunities
+            className="absolute inset-0 bg-white"
+            token={token}
+            meId={user.id}
+            rooms={rooms}
+            activeRoomId={activeRoomId}
+            reloadKey={rooms.map((r) => `${r.id}:${r.parent_room_id || 0}`).join(',')}
+            onOpen={(id) => void openRoom(id)}
+            onNewCommunity={() => setShowNewChatModal('community')}
+            onLinkGroup={(id) => setLinkGroupFor(id)}
+            onJoined={async (id) => {
+              await fetchRooms();
+              void openRoom(id);
+            }}
+          />
+        )}
         {rowMenu && (
           <ChatRoomMenu
             token={token}
@@ -1932,9 +2010,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               {([
                 ['chats', 'Chats', MessageSquare],
                 ['groups', 'Groups', Users],
-                ...(canCall ? [['calls', 'Calls', Phone]] : [])
-              ] as [typeof listTab, string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon]) => {
+                ...(canCall ? [['calls', 'Calls', Phone]] : []),
+                ...(canCommunities ? [['communities', 'Communities', Shield]] : [])
+              ] as [typeof listTab, string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon], _i, tabs) => {
                 const on = listTab === k;
+                // Four tabs: the active one is marked without its word, so the bar still fits a narrow phone.
+                const wide = on && tabs.length < 4;
                 return (
                   <button
                     key={k}
@@ -1943,11 +2024,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     aria-label={label}
                     aria-pressed={on}
                     className={`flex items-center justify-center gap-2 h-11 rounded-full transition-all ${
-                      on ? 'px-4 bg-slate-900/[0.06] text-slate-900 font-semibold text-sm' : 'w-12 text-slate-400'
+                      wide ? 'px-4 bg-slate-900/[0.06] text-slate-900 font-semibold text-sm' : on ? 'w-12 bg-slate-900/[0.06] text-slate-900' : 'w-12 text-slate-400'
                     }`}
                   >
                     <Icon className={`w-5 h-5 ${on ? 'text-slate-900' : ''}`} />
-                    {on && <span>{label}</span>}
+                    {wide && <span>{label}</span>}
                   </button>
                 );
               })}
@@ -2294,6 +2375,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const t = e.currentTarget;
                 const far = t.scrollHeight - t.scrollTop - t.clientHeight > 400;
                 setScrolledUp((v) => (v === far ? v : far));
+                showFloatDay(t);
               }}
               className="chat-thread flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
               style={{ background: wallpaperCss(activeRoom.wallpaper) }}
@@ -2307,7 +2389,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               }}
             >
               {loadingMessages && <div className="text-center text-xs text-slate-400 py-4">Loading...</div>}
-              {shownMessages.flatMap((msg) => {
+              {shownMessages.flatMap((msg, msgIndex) => {
+                // The day, centred, above the first message of each day ("Today", "Yesterday", "Wednesday", a date).
+                const prevShown = msgIndex > 0 ? shownMessages[msgIndex - 1] : null;
+                const dayText = !prevShown || dayKey(prevShown.created_at) !== dayKey(msg.created_at) ? dayLabel(msg.created_at) : '';
+                const dayDivider = dayText ? (
+                  <div key={`day-${msg.id}`} data-day-label={dayText} data-testid="chat-day-divider" className="flex justify-center py-1" role="separator" aria-label={dayText}>
+                    <span className="text-[11px] font-medium text-slate-600 bg-white/90 border border-white rounded-lg px-3 py-1 shadow-sm">{dayText}</span>
+                  </div>
+                ) : null;
                 // "N unread messages" goes above the first message from someone else after where reading stopped.
                 const divider =
                   unreadMark && unreadMark.roomId === activeRoomId && msg.id === unreadFirstId ? (
@@ -2666,9 +2756,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   </div>
                 );
                 })();
-                return divider ? [divider, ...(summaryCard ? [summaryCard] : []), el] : el ? [el] : [];
+                return [
+                  ...(dayDivider && el ? [dayDivider] : []),
+                  ...(divider ? [divider, ...(summaryCard ? [summaryCard] : [])] : []),
+                  ...(el ? [el] : [])
+                ];
               })}
             </div>
+              {/* While scrolling: the day of the messages at the top, so a long chat says where you are. */}
+              {floatDay && (
+                <div className="pointer-events-none absolute top-2 left-0 right-0 z-10 flex justify-center" data-testid="chat-float-day">
+                  <span className="text-[11px] font-medium text-slate-600 bg-white/95 border border-white rounded-lg px-3 py-1 shadow-md">{floatDay}</span>
+                </div>
+              )}
               {scrolledUp && (
                 <button
                   type="button"
@@ -3441,12 +3541,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       )}
 
       {/* Link an existing (admin-of-mine) group into this community */}
-      {showLinkGroup && activeRoom && (
+      {((showLinkGroup && activeRoom) || linkGroupFor !== null) && (
         <LinkGroupModal
-          candidateGroups={rooms.filter((r) => r.type === 'group' && r.my_role === 'admin' && !r.parent_room_id && r.id !== activeRoom.id)}
-          onClose={() => setShowLinkGroup(false)}
+          candidateGroups={rooms.filter((r) => r.type === 'group' && r.my_role === 'admin' && !r.parent_room_id && r.id !== (linkGroupFor ?? activeRoom?.id))}
+          onClose={() => {
+            setShowLinkGroup(false);
+            setLinkGroupFor(null);
+          }}
           onConfirm={async (groupRoomId) => {
-            await fetch(apiUrl(`/api/chat/rooms/${activeRoom.id}/subgroups`), {
+            const communityId = linkGroupFor ?? activeRoom!.id;
+            setLinkGroupFor(null);
+            await fetch(apiUrl(`/api/chat/rooms/${communityId}/subgroups`), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
               body: JSON.stringify({ groupRoomId })
