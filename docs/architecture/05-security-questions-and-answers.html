@@ -839,4 +839,6 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 </tbody>
-</table></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+</table>
+<p>প্রশ্ন: Live কোড office repo-তে নিজে নিজে যায় — এতে office repo-র token কি ফাঁস হতে পারে?
+উত্তর: Token থাকে শুধু GitHub-এর encrypted secret-এ (<code>OFFICE_REPO_TOKEN</code>), কোডে বা repo-তে নয়; GitHub run-এর log-এ তা ঢেকে দেয়। Token-টা fine-grained — শুধু office-এর একটা repo-তে কোড লেখার অনুমতি, আর কিছু নয়। Workflow শুধু <code>deployed-live</code>-এ push হলে চলে, আর force push করে না, তাই office repo-র আলাদা কাজ মুছে যায় না। দরকার হলে GitHub-এ token revoke করলেই সব বন্ধ।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
