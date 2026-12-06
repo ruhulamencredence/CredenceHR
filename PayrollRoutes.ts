@@ -379,6 +379,12 @@ export async function ensurePayrollSchema(dbPool: any): Promise<void> {
     } catch (err: any) {
       if (err.code !== "ER_DUP_FIELDNAME") console.warn("⚠️ Could not add payrolls.late_count column: " + err.message);
     }
+    // Half-day leave: the day columns hold .5 (widen only; rows unchanged).
+    await dbPool
+      .query(
+        `ALTER TABLE payrolls MODIFY COLUMN present_days DECIMAL(5,1) NOT NULL DEFAULT 0, MODIFY COLUMN absent_days DECIMAL(5,1) NOT NULL DEFAULT 0, MODIFY COLUMN leave_days DECIMAL(5,1) NOT NULL DEFAULT 0, MODIFY COLUMN lwp_days DECIMAL(5,1) NOT NULL DEFAULT 0`
+      )
+      .catch((err: any) => console.warn("⚠️ Could not let payroll days hold half days: " + err.message));
     try {
       await dbPool.query(`ALTER TABLE payrolls ADD COLUMN late_deduction_days INT NOT NULL DEFAULT 0`);
     } catch (err: any) {
@@ -446,6 +452,8 @@ export function salaryPeriodFor(monthYear: string, startDay: number): { start: s
   return { start: dates[0], end: dates[dates.length - 1], dates };
 }
 
+// A day count to the nearest half day (half-day leave): 2.5 stays 2.5.
+const halfStep = (v: any) => Math.round((Number(v) || 0) * 2) / 2;
 function num(v: any, fallback: any = 0): number {
   const n = Number(v);
   if (Number.isFinite(n)) return n;
@@ -1883,7 +1891,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const mine = earlier.filter((a: any) => a.status !== "cancelled" && String(a.reason || "").startsWith(LATE_LEAVE_ARREAR_PREFIX));
       if (mine.some((a: any) => String(a.reason || "").includes(`#${leaveId})`))) continue;
       const alreadyBack = mine.reduce((t: number, a: any) => t + num(a.total_amount), 0);
-      const cutDays = Math.max(0, Math.round(num(run.absent_days)) + Math.round(num(run.lwp_days)));
+      const cutDays = Math.max(0, halfStep(num(run.absent_days)) + halfStep(num(run.lwp_days)));
       const room = money(perDay * cutDays - alreadyBack);
       const amount = Math.min(money(perDay * leaveDays), room);
       if (!(amount > 0)) continue;
@@ -3356,19 +3364,31 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       // unpaid, so they are counted as LWP (cut from the pay), not as leave.
       const leaveDatesByUser = new Map<number, Set<string>>();
       const lwpDatesByUser = new Map<number, Set<string>>();
+      // Half-day leave (6 Dec 2026): how much of each "user|date" is paid
+      // leave / LWP — 1 for a whole day, 0.5 for the half day (the LAST day of
+      // a half-day application; two halves on one date make 1).
+      const paidUnits = new Map<string, number>();
+      const lwpUnits = new Map<string, number>();
       if (userIds.length > 0) {
         const leavePlaceholders = userIds.map(() => "?").join(",");
         const leaveRows = await queryDB(
-          `SELECT user_id, leave_type, start_date, end_date FROM leave_applications
+          `SELECT user_id, leave_type, start_date, end_date, is_half_day FROM leave_applications
            WHERE status = 'approved' AND start_date <= ? AND end_date >= ? AND user_id IN (${leavePlaceholders})`,
           [monthEnd, monthStart, ...userIds]
         );
         for (const l of leaveRows) {
           const start = String(l.start_date).slice(0, 10);
           const end = String(l.end_date).slice(0, 10);
-          const target = l.leave_type === "without_pay" ? lwpDatesByUser : leaveDatesByUser;
+          const lwpLeave = l.leave_type === "without_pay";
+          const target = lwpLeave ? lwpDatesByUser : leaveDatesByUser;
+          const units = lwpLeave ? lwpUnits : paidUnits;
           const set = target.get(Number(l.user_id)) || new Set<string>();
-          for (const d of period.dates) if (d >= start && d <= end) set.add(d);
+          for (const d of period.dates)
+            if (d >= start && d <= end) {
+              set.add(d);
+              const k = `${l.user_id}|${d}`;
+              units.set(k, Math.min(1, (units.get(k) || 0) + (Number(l.is_half_day) && d === end ? 0.5 : 1)));
+            }
           target.set(Number(l.user_id), set);
         }
       }
@@ -3429,20 +3449,36 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         const hasAttendanceData = presentDates.size > 0 || siteTracked.has(Number(e.id));
         const upcomingDays = upcomingDaysOf(e);
         const hol = holidaysOf(e);
-        const appLeaveDays = [...(e.user_id ? leaveDatesByUser.get(Number(e.user_id)) || [] : [])].filter((d) => !hol.has(d) && !presentDates.has(d) && !siteLeaveByEmployee.get(Number(e.id))?.has(d)).length;
+        // Each leave date's paid / LWP share (half day = 0.5). A whole day of
+        // leave on a day with attendance counts as present (as before); a
+        // half day counts 0.5 leave / LWP and only the other half as present
+        // (or absent, with no attendance).
+        let appLeaveDays = 0;
+        let lwpRaw = 0;
+        let halfPresent = 0;
+        if (e.user_id) {
+          const uid = Number(e.user_id);
+          const dates = new Set<string>([...(leaveDatesByUser.get(uid) || []), ...(lwpDatesByUser.get(uid) || [])]);
+          for (const d of dates) {
+            if (hol.has(d) || siteLeaveByEmployee.get(Number(e.id))?.has(d)) continue;
+            const k = `${uid}|${d}`;
+            const paid = paidUnits.get(k) || 0;
+            const unpaid = Math.min(lwpUnits.get(k) || 0, 1 - paid);
+            if (presentDates.has(d)) {
+              if (paid + unpaid >= 1) continue;
+              halfPresent += paid + unpaid;
+            }
+            appLeaveDays += paid;
+            lwpRaw += unpaid;
+          }
+        }
         const leave = Math.min(workingDays, appLeaveDays + siteLeaveDays);
         // Approved Leave Without Pay: working days with no attendance, not
         // already counted as paid leave (a day is only ever one of them).
-        const paidLeaveDates = e.user_id ? leaveDatesByUser.get(Number(e.user_id)) : undefined;
-        const lwp = Math.min(
-          workingDays - leave,
-          [...(e.user_id ? lwpDatesByUser.get(Number(e.user_id)) || [] : [])].filter(
-            (d) => !hol.has(d) && !presentDates.has(d) && !paidLeaveDates?.has(d) && !siteLeaveByEmployee.get(Number(e.id))?.has(d)
-          ).length
-        );
+        const lwp = Math.min(workingDays - leave, lwpRaw);
         // A leave day still to come was also counted among the upcoming
         // "expected present" days: present + leave never pass the working days.
-        const present = Math.min(workingDays - leave - lwp, hasAttendanceData ? presentDates.size + upcomingDays : workingDays);
+        const present = Math.min(workingDays - leave - lwp, hasAttendanceData ? presentDates.size - halfPresent + upcomingDays : workingDays);
         const absent = Math.max(0, workingDays - present - leave - lwp);
         const lateCount = lateDatesByEmployee.get(e.id)?.length || 0;
         const extremeLateCount = extremeLateDatesByEmployee.get(e.id)?.length || 0;
@@ -3536,15 +3572,15 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         const structure = structureRows[0];
 
         const workingDays = Math.max(1, Math.round(num(row.total_working_days)));
-        const present = Math.max(0, Math.round(num(row.present_days)));
-        const absent = Math.max(0, Math.round(num(row.absent_days)));
-        const lwp = Math.max(0, Math.round(num(row.lwp_days)));
+        const present = Math.max(0, halfStep(num(row.present_days)));
+        const absent = Math.max(0, halfStep(num(row.absent_days)));
+        const lwp = Math.max(0, halfStep(num(row.lwp_days)));
         const lateCount = Math.max(0, Math.round(num(row.late_count)));
         const lateDeductionDays = Math.max(0, Math.round(num(row.late_deduction_days)));
         const otAmount = money(num(row.overtime_amount));
         const bonus = money(num(row.bonus_amount));
         const otherDed = money(num(row.other_deduction));
-        const daysProblem = payDaysProblem({ workingDays, present, absent, leave: Math.max(0, Math.round(num(row.leave_days))), lwp, lateDeductionDays });
+        const daysProblem = payDaysProblem({ workingDays, present, absent, leave: Math.max(0, halfStep(num(row.leave_days))), lwp, lateDeductionDays });
         if (daysProblem) {
           results.push({ employee_id: employeeId, error: daysProblem });
           continue;
@@ -3690,10 +3726,10 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
           const structure = structureRows[0];
 
           const workingDays = Math.max(1, Math.round(num(row.total_working_days)));
-          const present = Math.max(0, Math.round(num(row.present_days)));
-          const absent = Math.max(0, Math.round(num(row.absent_days)));
-          const leave = Math.max(0, Math.round(num(row.leave_days)));
-          const lwp = Math.max(0, Math.round(num(row.lwp_days)));
+          const present = Math.max(0, halfStep(num(row.present_days)));
+          const absent = Math.max(0, halfStep(num(row.absent_days)));
+          const leave = Math.max(0, halfStep(num(row.leave_days)));
+          const lwp = Math.max(0, halfStep(num(row.lwp_days)));
           const lateCount = Math.max(0, Math.round(num(row.late_count)));
           const lateDeductionDays = Math.max(0, Math.round(num(row.late_deduction_days)));
           const otHours = num(row.overtime_hours);
@@ -3875,10 +3911,10 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const structure = structureRows[0];
 
       const workingDays = Math.max(1, Math.round(num(total_working_days)));
-      const present = Math.max(0, Math.round(num(present_days)));
-      const absent = Math.max(0, Math.round(num(absent_days)));
-      const leave = Math.max(0, Math.round(num(leave_days)));
-      const lwp = Math.max(0, Math.round(num(lwp_days)));
+      const present = Math.max(0, halfStep(num(present_days)));
+      const absent = Math.max(0, halfStep(num(absent_days)));
+      const leave = Math.max(0, halfStep(num(leave_days)));
+      const lwp = Math.max(0, halfStep(num(lwp_days)));
       const lateCount = Math.max(0, Math.round(num(late_count)));
       const lateDeductionDays = Math.max(0, Math.round(num(late_deduction_days)));
       const otHours = num(overtime_hours);
@@ -3990,10 +4026,10 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       if (negE) return res.status(400).json({ error: negE });
 
       const workingDays = Math.max(1, Math.round(num(req.body?.total_working_days, existing.total_working_days)));
-      const present = Math.max(0, Math.round(num(req.body?.present_days, existing.present_days)));
-      const absent = Math.max(0, Math.round(num(req.body?.absent_days, existing.absent_days)));
-      const leave = Math.max(0, Math.round(num(req.body?.leave_days, existing.leave_days)));
-      const lwp = Math.max(0, Math.round(num(req.body?.lwp_days, existing.lwp_days)));
+      const present = Math.max(0, halfStep(num(req.body?.present_days, existing.present_days)));
+      const absent = Math.max(0, halfStep(num(req.body?.absent_days, existing.absent_days)));
+      const leave = Math.max(0, halfStep(num(req.body?.leave_days, existing.leave_days)));
+      const lwp = Math.max(0, halfStep(num(req.body?.lwp_days, existing.lwp_days)));
       const daysProblem = payDaysProblem({ workingDays, present, absent, leave, lwp, lateDeductionDays: Math.max(0, Math.round(num(existing.late_deduction_days))) });
       if (daysProblem) return res.status(400).json({ error: daysProblem });
       const otHours = num(req.body?.overtime_hours, existing.overtime_hours);

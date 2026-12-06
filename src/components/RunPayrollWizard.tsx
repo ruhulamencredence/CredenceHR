@@ -415,6 +415,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
   const numInput = (row: WizardRow, key: keyof WizardRow, width = 'w-16') => (
     <input
       type="number"
+      step={['present_days', 'absent_days', 'leave_days', 'lwp_days'].includes(String(key)) ? 0.5 : undefined}
       value={row[key] as number}
       disabled={!row.included}
       onChange={(e) => {
