@@ -165,7 +165,8 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
     if (!balance || !leaveType) return null;
     if (leaveType === 'casual') return balance.casual_leave;
     if (leaveType === 'sick') return balance.sick_leave;
-    if (leaveType === 'without_pay') return balance.leave_without_pay;
+    // Leave Without Pay has no limit (no balance to spend).
+    if (leaveType === 'without_pay') return null;
     return balance.custom_leaves?.find((c) => c.key === leaveType)?.balance ?? 0;
   }, [balance, leaveType]);
 
@@ -324,7 +325,7 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
                   Sick Leave : <span className="font-bold text-slate-900">{balance ? balance.sick_leave : '—'}</span>
                 </span>
                 <span className="text-xs text-slate-600">
-                  Leave Without Pay : <span className="font-bold text-slate-900">{balance ? balance.leave_without_pay : '—'}</span>
+                  Leave Without Pay : <span className="font-bold text-slate-900">No limit</span>
                 </span>
                 {leaveType && !['casual', 'sick', 'without_pay'].includes(leaveType) && (
                   <span className="text-xs text-slate-600">

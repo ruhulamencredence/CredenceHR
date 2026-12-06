@@ -54,7 +54,7 @@ interface LeaveRouteDeps {
   // "year_settings"/"workflow_manage" (see LEAVE_MANAGE_LAYER_KEYS in
   // server.ts). Applied to each of Leave Manage's write routes below, one
   // layer per route.
-  requireLeaveManagerLayer: (layer: "edit_balance" | "bulk_set_balance" | "add_category" | "edit_policy" | "year_settings" | "workflow_manage" | "leave_rules" | "joiner_rules") => any;
+  requireLeaveManagerLayer: (layer: "edit_balance" | "bulk_set_balance" | "add_category" | "edit_policy" | "year_settings" | "workflow_manage" | "leave_rules" | "joiner_rules" | "cancel_leave") => any;
   hasLeaveManageAccess: (userId: number, role: string) => Promise<boolean>;
   getCurrentStepApprovers: (request: any) => Promise<{ user_id: number; user_name: string | null }[]>;
   createAlert: (...args: any[]) => Promise<any>;
@@ -145,11 +145,42 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
   // single-account PUT below can now dock this off a custom category's new
   // total the same way it already did for the 3 fixed ones — see both
   // callers below).
+  // The Leave Year (Leave Manage -> Year Settings, e.g. 26 Dec – 25 Dec)
+  // that `today` falls in. label = the year it ends in, so a 01-01 year keeps
+  // its calendar year and a year starting 26 Dec 2026 is 2027.
+  const dhakaToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
+  async function leaveYearStartMd(): Promise<string> {
+    const rows: any[] = (await queryDB("SELECT start_month_day FROM leave_year_settings WHERE id = ?", [activeGroupId()]).catch(() => [])) || [];
+    return normalizeMonthDay(rows[0]?.start_month_day) || "01-01";
+  }
+  function leaveYearWindow(md: string, today: string): { start: string; end: string; label: number } {
+    const y = Number(today.slice(0, 4));
+    const startOf = (yy: number) => {
+      // 29 Feb in a year without it starts on 1 Mar.
+      const d = new Date(`${yy}-${md}T00:00:00Z`);
+      return isNaN(d.getTime()) ? `${yy}-03-01` : d.toISOString().slice(0, 10);
+    };
+    let start = startOf(y);
+    if (today < start) start = startOf(y - 1);
+    const next = new Date(`${startOf(Number(start.slice(0, 4)) + 1)}T00:00:00Z`);
+    next.setUTCDate(next.getUTCDate() - 1);
+    const end = next.toISOString().slice(0, 10);
+    return { start, end, label: Number(end.slice(0, 4)) };
+  }
+  async function currentLeaveYear() {
+    return leaveYearWindow(await leaveYearStartMd(), dhakaToday());
+  }
+
+  // What already came off the balance in the current Leave Year: leave from
+  // its first day on, waiting or approved — this year's, and any booked for
+  // a later year (taken off the balance when it was sent). Before 6 Dec 2026
+  // this read the calendar year and left out leave booked for next year, so
+  // a Set Balance in December gave those days back.
   async function getUsedThisYear(userId: number): Promise<{ casual: number; sick: number; without_pay: number; custom: Record<string, number> }> {
-    const year = new Date().getFullYear();
+    const { start } = await currentLeaveYear();
     const rows: any = await queryDB(
-      "SELECT leave_type, day_count FROM leave_applications WHERE user_id = ? AND status != 'rejected' AND YEAR(start_date) = ?",
-      [userId, year]
+      "SELECT leave_type, day_count FROM leave_applications WHERE user_id = ? AND status IN ('pending', 'approved') AND start_date >= ?",
+      [userId, start]
     );
     const used = { casual: 0, sick: 0, without_pay: 0, custom: {} as Record<string, number> };
     for (const r of rows) {
@@ -418,6 +449,17 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       const rows: any[] = (await queryDB("SELECT b.user_id, c.category_key, b.balance FROM leave_category_balances b JOIN leave_categories c ON c.id = b.category_id")) || [];
       for (const r of rows) if (max[r.category_key] !== undefined) put(Number(r.user_id), String(r.category_key), Number(r.balance) || 0);
     }
+    // Leave already booked in the new Leave Year came off the OLD balance when
+    // it was sent; the new year's balance takes it (getUsedThisYear), so it is
+    // added back here — otherwise it would come off twice.
+    const { start } = await currentLeaveYear();
+    const booked: any[] =
+      (await queryDB("SELECT user_id, leave_type, SUM(day_count) AS d FROM leave_applications WHERE status IN ('pending', 'approved') AND start_date >= ? AND leave_type <> 'without_pay' GROUP BY user_id, leave_type", [start])) || [];
+    for (const b of booked) {
+      const key = balanceKeyOf(String(b.leave_type));
+      if (max[key] === undefined) continue;
+      put(Number(b.user_id), key, (prev.get(Number(b.user_id))?.[key] || 0) + (Number(b.d) || 0));
+    }
     return { max, prev };
   }
 
@@ -533,11 +575,10 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       if (!settings || !Number(settings.auto_rollover)) return;
 
       const startMonthDay = normalizeMonthDay(settings.start_month_day) || "01-01";
-      const [sm, sd] = startMonthDay.split("-").map(Number);
-      const now = new Date();
-      const currentYear = now.getFullYear();
-      const startThisYear = new Date(currentYear, sm - 1, sd);
-      if (now < startThisYear) return;
+      // The Leave Year today is in (Dhaka date), named by the year it ends in:
+      // with 01-01 that is the calendar year, as before; a year starting
+      // 26 Dec 2026 is 2027, so it rolls over on 26 Dec.
+      const currentYear = leaveYearWindow(startMonthDay, dhakaToday()).label;
 
       const lastRolloverYear = settings.last_rollover_year ? Number(settings.last_rollover_year) : null;
       if (lastRolloverYear === currentYear) return;
@@ -637,7 +678,9 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         sick_leave: b ? Number(b.sick_leave) : 0,
         leave_without_pay: b ? Number(b.leave_without_pay) : 0,
         updated_at: b ? b.updated_at : null,
-        custom_leaves: customLeaves
+        custom_leaves: customLeaves,
+        // The Leave Year now (Year Settings) — what "this year" means on the Leave screens.
+        leave_year: await currentLeaveYear()
       }]);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1394,7 +1437,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         approvalByLeaveId = new Map(approvalRequests.map((ar: any) => [Number(ar.source_id), ar]));
       }
       // Who approved/rejected each finished one — shown as "Decided By".
-      const deciderIds: number[] = Array.from(new Set<number>(rows.map((r: any) => Number(r.decided_by)).filter((id: number) => id > 0)));
+      const deciderIds: number[] = Array.from(new Set<number>(rows.flatMap((r: any) => [Number(r.decided_by), Number(r.cancelled_by)]).filter((id: number) => id > 0)));
       const deciderNames = new Map<number, string>();
       for (const id of deciderIds) {
         const u: any = await queryDB("SELECT id, name FROM users WHERE id = ?", [id]);
@@ -1442,6 +1485,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
             stuck,
             reliever_name: r.reliever_name || null,
             decided_by_name: deciderNames.get(Number(r.decided_by)) || null,
+            cancelled_by_name: deciderNames.get(Number(r.cancelled_by)) || null,
             leave_type_label: leaveTypeLabelFor(r.leave_type)
           };
         })
@@ -1482,7 +1526,69 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     return rows[0] ? { start: day(rows[0].start_date), end: day(rows[0].end_date) } : null;
   };
   const overlapMessage = (c: { start: string; end: string }) =>
-    `You already have a leave application for ${c.start === c.end ? c.start : `${c.start} to ${c.end}`} that is waiting or approved. Choose other dates, or cancel that one first.`;
+    `You already have a leave application for ${c.start === c.end ? c.start : `${c.start} to ${c.end}`} that is waiting or approved. Choose other dates, or cancel that one first (Leave Application -> Cancel, while it is waiting).`;
+
+  // Cancel a Leave Application: the applicant takes back their own while it is
+  // still waiting (at the Reliever or any Approval Layer), or HR (Leave Manage
+  // layer "cancel_leave") cancels a waiting or approved one. The days go back
+  // to the balance (not Leave Without Pay — nothing was taken), the approval
+  // request leaves every queue, and whoever it was waiting on is told.
+  async function cancelLeaveApplication(id: number, actor: { id: number; name: string }, reason: string | null, allowed: string[]) {
+    const rows: any[] = (await queryDB("SELECT * FROM leave_applications WHERE id = ?", [id])) || [];
+    const a = rows[0];
+    if (!a) return { status: 404, error: "Leave Application not found" };
+    if (!allowed.includes(a.status)) {
+      return { status: 400, error: a.status === "approved" ? "This leave is already approved — ask HR to cancel it." : `This leave is already ${a.status}.` };
+    }
+    // Waiting-on people, read before the request is closed.
+    const reqs: any[] = (await queryDB("SELECT * FROM approval_requests WHERE source_type = 'leave_application' AND source_id = ? AND status = 'pending'", [id])) || [];
+    const waiting = new Set<number>();
+    for (const r of reqs) for (const p of await getCurrentStepApprovers(r).catch(() => [])) waiting.add(Number(p.user_id));
+    if (a.status === "pending" && a.reliever_status === "pending" && a.reliever_id) waiting.add(Number(a.reliever_id));
+    // Only one cancel wins (two clicks, or HR and the applicant at once).
+    const upd: any = await queryDB(
+      `UPDATE leave_applications SET status = 'cancelled', cancelled_by = ?, cancelled_at = NOW(), cancel_reason = ? WHERE id = ? AND status IN (${allowed.map(() => "?").join(",")})`,
+      [actor.id, reason, id, ...allowed]
+    );
+    if (typeof upd?.affectedRows === "number" && upd.affectedRows === 0) return { status: 409, error: "Someone acted on this leave a moment ago — reload to see what happened." };
+    if (a.leave_type !== "without_pay") await adjustLeaveTypeBalance(Number(a.user_id), a.leave_type, Number(a.day_count));
+    for (const r of reqs) {
+      let trail: any[] = [];
+      try {
+        trail = JSON.parse(r.actions_json || "[]");
+      } catch {
+        trail = [];
+      }
+      trail.push({ step_order: Number(r.current_step), approver_id: actor.id, approver_name: actor.name, action: "cancelled", remarks: reason, acted_at: new Date().toISOString() });
+      await queryDB("UPDATE approval_requests SET status = 'cancelled', actions_json = ? WHERE id = ? AND status = 'pending'", [JSON.stringify(trail), r.id]);
+    }
+    const label = await getLeaveTypeLabel(a.leave_type);
+    const days = `${String(a.start_date).slice(0, 10)} to ${String(a.end_date).slice(0, 10)}`;
+    const byApplicant = Number(actor.id) === Number(a.user_id);
+    const applicant: any = (((await queryDB("SELECT name FROM users WHERE id = ?", [a.user_id])) as any[]) || [])[0];
+    for (const uid of waiting) {
+      if (uid === Number(actor.id)) continue;
+      await createAlert(queryDB, {
+        userId: uid,
+        type: "leave_application",
+        title: "Leave Application Cancelled",
+        message: `${applicant?.name || "The employee"}'s ${label} Leave (${days}) was cancelled${byApplicant ? " by them" : ` by ${actor.name}`} — nothing to do.`,
+        relatedType: "leave_application",
+        relatedId: id
+      }).catch(() => {});
+    }
+    if (!byApplicant) {
+      await createAlert(queryDB, {
+        userId: Number(a.user_id),
+        type: "leave_application",
+        title: "Leave Application Cancelled",
+        message: `Your ${label} Leave (${days}) was cancelled by ${actor.name}.${reason ? ` Reason: ${reason}` : ""}${a.leave_type !== "without_pay" ? ` ${Number(a.day_count)} day(s) went back to your balance.` : ""}`,
+        relatedType: "leave_application",
+        relatedId: id
+      }).catch(() => {});
+    }
+    return { status: 200, was: a.status, refunded: a.leave_type !== "without_pay" ? Number(a.day_count) : 0 };
+  }
 
   const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1611,13 +1717,16 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       const clash = await overlappingLeave(req.user.id, String(start_date), String(end_date), !!is_half_day);
       if (clash) return res.status(409).json({ error: overlapMessage(clash) });
 
-      const currentBalance = await getLeaveTypeBalance(req.user.id, leave_type);
+      // Leave Without Pay has no limit: no balance to check or take days from
+      // (before 6 Dec 2026 a 0 Without Pay balance refused it).
+      const unlimited = leave_type === "without_pay";
+      const currentBalance = unlimited ? Infinity : await getLeaveTypeBalance(req.user.id, leave_type);
       if (dayCount > currentBalance) {
         return res.status(400).json({ error: `Day Count (${dayCount}) exceeds your remaining balance (${currentBalance}) for this Leave Type.` });
       }
       // Checked and taken in one step: of several applications sent at once,
       // only as many as the balance covers get through.
-      if (!(await deductLeaveTypeBalance(req.user.id, leave_type, dayCount))) {
+      if (!unlimited && !(await deductLeaveTypeBalance(req.user.id, leave_type, dayCount))) {
         // Taken by an application for the same days sent at the same moment?
         const sameDays = await overlappingLeave(req.user.id, String(start_date), String(end_date), !!is_half_day);
         if (sameDays) return res.status(409).json({ error: overlapMessage(sameDays) });
@@ -1640,7 +1749,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       const raced = await overlappingLeave(req.user.id, String(start_date), String(end_date), !!is_half_day, Number(result.insertId));
       if (raced) {
         await queryDB("DELETE FROM leave_applications WHERE id = ?", [result.insertId]);
-        await adjustLeaveTypeBalance(req.user.id, leave_type, dayCount);
+        if (!unlimited) await adjustLeaveTypeBalance(req.user.id, leave_type, dayCount);
         return res.status(409).json({ error: overlapMessage(raced) });
       }
 
@@ -1671,6 +1780,35 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       }
 
       res.json({ success: true, id: result.insertId, day_count: dayCount });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The applicant takes back their own leave while it is still waiting.
+  app.post("/api/leave-applications/:id/cancel", authenticateToken, async (req: any, res) => {
+    try {
+      const own: any[] = (await queryDB("SELECT user_id FROM leave_applications WHERE id = ?", [req.params.id])) || [];
+      if (!own[0]) return res.status(404).json({ error: "Leave Application not found" });
+      if (Number(own[0].user_id) !== Number(req.user.id)) return res.status(403).json({ error: "Only the person who applied can take it back. HR can cancel it from Leave Applications." });
+      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 1000) || null : null;
+      const r = await cancelLeaveApplication(Number(req.params.id), { id: Number(req.user.id), name: req.user.name }, reason, ["pending"]);
+      if (r.status !== 200) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, refunded: r.refunded });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // HR cancels someone's waiting or approved leave (Leave Manage layer
+  // "cancel_leave", explicit-only). A reason is required — the person sees it.
+  app.post("/api/leave-applications/:id/hr-cancel", authenticateToken, requireLeaveManager, requireLeaveManagerLayer("cancel_leave"), async (req: any, res) => {
+    try {
+      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 1000) : "";
+      if (!reason) return res.status(400).json({ error: "Write why it is cancelled — the employee sees it." });
+      const r = await cancelLeaveApplication(Number(req.params.id), { id: Number(req.user.id), name: req.user.name }, reason, ["pending", "approved"]);
+      if (r.status !== 200) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, was: r.was, refunded: r.refunded });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1968,6 +2106,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
             is_foreign_leave: !!Number(a.is_foreign_leave),
             user_name: userMap.get(Number(a.user_id))?.name || "(account removed)",
             department: departmentByUserId.get(Number(a.user_id)) || null,
+            cancelled_by_name: a.cancelled_by ? userMap.get(Number(a.cancelled_by))?.name || null : null,
             approver_name: approverName,
             decided_by_name: a.decided_by ? (userMap.get(Number(a.decided_by))?.name || null) : null,
             current_step: currentStep,
@@ -2041,7 +2180,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         return res.status(403).json({ error: "Only the Approver picked on this Leave Application can act on it." });
       }
 
-      if (action === "reject") {
+      if (action === "reject" && application.leave_type !== "without_pay") {
         await adjustLeaveTypeBalance(application.user_id, application.leave_type, Number(application.day_count));
       }
 

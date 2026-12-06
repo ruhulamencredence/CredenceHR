@@ -32,7 +32,7 @@ interface MyRequestsCardProps {
 
 // 'open' only ever comes from a Check In/Out — the one source here that
 // isn't approval-reviewed at all (see the mapping below).
-type RowStatus = 'pending' | 'approved' | 'rejected' | 'open';
+type RowStatus = 'pending' | 'approved' | 'rejected' | 'open' | 'cancelled';
 
 interface RequestRow {
   key: string;
@@ -54,7 +54,8 @@ const STATUS_STYLES: Record<RowStatus, { label: string; className: string }> = {
   pending: { label: 'Pending', className: 'bg-amber-50 text-amber-700 border-amber-200' },
   approved: { label: 'Approved', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   rejected: { label: 'Rejected', className: 'bg-rose-50 text-rose-700 border-rose-200' },
-  open: { label: 'Open', className: 'bg-blue-50 text-blue-700 border-blue-200' }
+  open: { label: 'Open', className: 'bg-blue-50 text-blue-700 border-blue-200' },
+  cancelled: { label: 'Cancelled', className: 'bg-slate-100 text-slate-600 border-slate-200' }
 };
 
 // A request still waiting on somebody — sorted to the top, and counted in the

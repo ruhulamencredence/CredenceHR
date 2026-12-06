@@ -190,7 +190,8 @@ const dayMonth = (ds: string) => `${Number(ds.slice(8, 10))} ${MONTH_SHORT[Numbe
 const STATUS = {
   pending: { label: 'In review', soft: '#fef3c7', fg: '#92400e' },
   approved: { label: 'Approved', soft: '#dcfce7', fg: '#166534' },
-  rejected: { label: 'Rejected', soft: '#ffe4e6', fg: '#9f1239' }
+  rejected: { label: 'Rejected', soft: '#ffe4e6', fg: '#9f1239' },
+  cancelled: { label: 'Cancelled', soft: '#f1f5f9', fg: '#475569' }
 };
 
 // "Casual" -> "CL", "Sick" -> "SL", "Leave Without Pay" -> "LWP".
@@ -202,7 +203,8 @@ const typeBadge = (label: string) => {
 
 // One application on a phone: type badge, type + purpose, status chip; a
 // From / To / Days row; and who it waits on or who decided it.
-export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string; style: { soft: string; fg: string } }> = ({ app: a, typeLabel, style }) => {
+// onCancel: shown while it is waiting — the applicant takes it back.
+export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string; style: { soft: string; fg: string }; onCancel?: () => void }> = ({ app: a, typeLabel, style, onCancel }) => {
   const start = String(a.start_date).slice(0, 10);
   const end = String(a.end_date).slice(0, 10);
   const st = STATUS[a.status];
@@ -216,6 +218,8 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
         : `Waiting on ${a.approver_name || 'approver'}${a.total_steps ? ` (layer ${a.current_step} of ${a.total_steps})` : ''}`
       : a.status === 'approved'
       ? `Approved${a.decided_by_name ? ` by ${a.decided_by_name}` : ''}${decided}`
+      : a.status === 'cancelled'
+      ? `Cancelled${a.cancelled_by_name ? ` by ${a.cancelled_by_name}` : ''}${a.cancel_reason ? ` — ${a.cancel_reason}` : ''}`
       : a.remarks
       ? `Reason: ${a.remarks}`
       : `Rejected${a.decided_by_name ? ` by ${a.decided_by_name}` : ''}${decided}`;
@@ -224,7 +228,7 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
 
   // The shared Directory-style card (SelfCard): tinted by the state, the
   // leave type's own colour on the tile.
-  const tone = a.status === 'approved' ? 'green' : a.status === 'rejected' ? 'rose' : 'amber';
+  const tone = a.status === 'approved' ? 'green' : a.status === 'rejected' ? 'rose' : a.status === 'cancelled' ? 'slate' : 'amber';
   const dates = start === end ? dayMonth(start) : `${dayMonth(start)} – ${dayMonth(end)}`;
   const days = Number(a.day_count);
   return (
@@ -241,6 +245,11 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
         <Icon className="w-3.5 h-3.5 shrink-0 mt-px" style={a.status === 'approved' ? { color: '#16a34a' } : undefined} />
         <span className="min-w-0 break-words">{note}</span>
       </div>
+      {a.status === 'pending' && onCancel && (
+        <button type="button" onClick={onCancel} className="self-start text-[12px] font-semibold text-rose-700 underline underline-offset-2">
+          Cancel this leave
+        </button>
+      )}
     </SelfCard>
   );
 };
