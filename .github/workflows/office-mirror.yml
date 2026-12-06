@@ -1,0 +1,52 @@
+# Keeps the office repository (CredenceMIS/CredenceHR) the same as the live
+# code: every push to deployed-live is pushed on to the office repository,
+# which the office server pulls from.
+#
+# Setup (once, by a person — never put the token in code or chat):
+#   Settings -> Secrets and variables -> Actions -> New repository secret
+#     OFFICE_REPO_TOKEN = a fine-grained token for CredenceMIS/CredenceHR only,
+#                         permission "Contents: Read and write".
+#   Optional: Settings -> Secrets and variables -> Actions -> Variables
+#     OFFICE_BRANCH = the office branch the server pulls (default: main).
+#
+# A plain push, never a force push: if the office branch has commits the live
+# code does not have, this run fails (red) and nothing there is overwritten.
+# Run by hand: Actions -> "Office mirror" -> Run workflow.
+
+name: Office mirror
+
+on:
+  push:
+    branches: [deployed-live]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: office-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: deployed-live
+          fetch-depth: 0
+          # Otherwise checkout's own GitHub token would be sent to the office repository too.
+          persist-credentials: false
+
+      - name: Push deployed-live to the office repository
+        env:
+          OFFICE_REPO_TOKEN: ${{ secrets.OFFICE_REPO_TOKEN }}
+          OFFICE_BRANCH: ${{ vars.OFFICE_BRANCH || 'main' }}
+        run: |
+          if [ -z "$OFFICE_REPO_TOKEN" ]; then
+            echo "::error::OFFICE_REPO_TOKEN is not set (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+          git push "https://x-access-token:${OFFICE_REPO_TOKEN}@github.com/CredenceMIS/CredenceHR.git" \
+            "HEAD:refs/heads/${OFFICE_BRANCH}"
+          echo "Office ${OFFICE_BRANCH} is now at $(git rev-parse --short HEAD)."
