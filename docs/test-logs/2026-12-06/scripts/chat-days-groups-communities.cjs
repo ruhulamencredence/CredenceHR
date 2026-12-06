@@ -108,7 +108,8 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
   };
   const W = await open(Bm, { width: 1280, height: 860 });
   // Day dividers
-  await W.getByText(`Cg Admin ${tag}`).first().click(); await W.waitForTimeout(2000);
+  // The chat's name exactly, not a preview that mentions it.
+  await W.getByText(`Cg Admin ${tag}`, { exact: true }).first().click(); await W.waitForTimeout(2000);
   const days = await W.getByTestId('chat-day-divider').allInnerTexts();
   ok(JSON.stringify(days.map((s) => s.trim())) === JSON.stringify(expect.slice().reverse()), `day dividers in order: ${JSON.stringify(days)} (expected ${JSON.stringify(expect.slice().reverse())})`);
   await W.screenshot({ path: OUT + '/chat-day-dividers.png' });
@@ -117,12 +118,13 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
   await W.waitForTimeout(1300);
   await thread.hover(); await W.mouse.wheel(0, -250); await W.waitForTimeout(350);
   const pill = W.getByTestId('chat-float-day');
-  ok(await pill.count() === 1 && (await pill.innerText()).trim() === 'Today', 'while scrolling: the day pill says Today (top of view is in today\'s messages)');
+  const p1 = (await pill.isVisible()) ? (await pill.innerText()).trim() : '(hidden ' + JSON.stringify(await pill.evaluate((e) => [e.style.display, e.innerText])) + ' ' + JSON.stringify(await thread.evaluate((el) => [el.scrollTop, el.scrollHeight, el.clientHeight])) + ')';
+  ok(p1 === 'Today', `while scrolling: the day pill says Today (top of view is in today's messages) — ${p1}`);
   await thread.evaluate((el) => { el.scrollTop = 0; }); await W.mouse.wheel(0, 120); await W.waitForTimeout(350);
-  const pt = (await pill.count()) ? (await pill.innerText()).trim() : '';
+  const pt = (await pill.isVisible()) ? (await pill.innerText()).trim() : '';
   ok(pt === expect[3] || pt === '', `near the top: the pill is the oldest day or hidden while its divider shows (${pt || 'hidden'})`);
   await W.waitForTimeout(1800);
-  ok(await pill.count() === 0, 'the pill goes when scrolling stops');
+  ok(!(await pill.isVisible()), 'the pill goes when scrolling stops');
   // Chat list day label: the community (last message "created") is today -> a time; nothing to assert by day except no crash.
   // Groups chip
   const chips = W.getByRole('button', { name: 'Groups', exact: true });

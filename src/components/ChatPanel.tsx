@@ -317,8 +317,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Scrolled up away from the newest message: a ↓ button comes back to it.
   const [scrolledUp, setScrolledUp] = useState(false);
   // While the person scrolls: the day of the messages at the top of the thread (gone 1.5 s after scrolling stops).
-  // Not for the scrolling the app does itself when a chat opens.
-  const [floatDay, setFloatDay] = useState<string | null>(null);
+  // Not for the scrolling the app does itself when a chat opens. Shown by changing only the pill itself (no React
+  // state), so scrolling never re-renders the whole chat.
+  const floatDayEl = useRef<HTMLDivElement | null>(null);
+  const setFloatDay = (label: string | null) => {
+    const el = floatDayEl.current;
+    if (!el) return;
+    if (label) el.firstElementChild!.textContent = label;
+    el.style.display = label ? 'flex' : 'none';
+  };
   const floatDayTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const floatDayFrame = useRef<number | null>(null);
   const chatOpenedAt = useRef(0);
@@ -2764,11 +2771,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               })}
             </div>
               {/* While scrolling: the day of the messages at the top, so a long chat says where you are. */}
-              {floatDay && (
-                <div className="pointer-events-none absolute top-2 left-0 right-0 z-10 flex justify-center" data-testid="chat-float-day">
-                  <span className="text-[11px] font-medium text-slate-600 bg-white/95 border border-white rounded-lg px-3 py-1 shadow-md">{floatDay}</span>
-                </div>
-              )}
+              <div
+                ref={(el) => {
+                  floatDayEl.current = el;
+                  // Hidden until scrolling shows it; React never sets its display, so a re-render does not undo that.
+                  if (el && !el.dataset.ready) {
+                    el.dataset.ready = '1';
+                    el.style.display = 'none';
+                  }
+                }}
+                className="pointer-events-none absolute top-2 left-0 right-0 z-10 justify-center"
+                data-testid="chat-float-day"
+                aria-hidden="true"
+              >
+                <span className="text-[11px] font-medium text-slate-600 bg-white/95 border border-white rounded-lg px-3 py-1 shadow-md" />
+              </div>
               {scrolledUp && (
                 <button
                   type="button"
