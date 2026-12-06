@@ -1311,4 +1311,13 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <p>নিজের Leave তালিকায় (<code>GET /api/leave-applications/mine</code>, <code>LeaveReviewPage.tsx</code>, <code>LeavePhone.tsx</code>) "Under Review"-এ কোনো কোনো ধাপে approver ফাঁকা দেখাত। তিনটা কারণ, তিনটাই ঠিক করা:
 - <strong>Reliever-এর ধাপ</strong> (approval request তখনো তৈরি হয়নি): এখন "&lt;নাম&gt; (Reliever)" দেখায়, Leave admin তালিকার মতো।
 - <strong>HR-এর হয়ে দেওয়া বা import করা leave</strong>: approval request খোঁজা হতো <code>requested_by</code> = নিজে দিয়ে, তাই অন্য কেউ দিলে পাওয়া যেত না। এখন leave-এর id দিয়ে খোঁজে — approver, Layer ও "No approver set" ঠিক আসে।
-- <strong>Layer-এ কেউ সক্রিয় নেই</strong>: ফাঁকার বদলে "No active approver on this layer — tell HR" (<code>stuck</code>)।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+- <strong>Layer-এ কেউ সক্রিয় নেই</strong>: ফাঁকার বদলে "No active approver on this layer — tell HR" (<code>stuck</code>)।</p>
+<h2 id="bill-claim-bc-">Bill Claim নম্বর BC-… (৬ ডিসেম্বর)</h2>
+<p>কর্মীর প্রতিটা Bill Claim-এর এখন সব জায়গায় একই নম্বর — <strong>BC-<id></strong> (যেমন BC-1042; <code>src/lib/claimNo.ts</code>)। CB-… আগের মতো Disbursement-এর Bill-এর নম্বর, আলাদা জিনিস। আগে Admin Panel → Bill Claim-এর Reference-এ User Claim-এর সারিতে নম্বর নয়, শুধু খরচের ধরন দেখাত।</p>
+<ul>
+<li><strong>Bill Claim (Admin):</strong> Reference-এ উপরে BC-…, নিচে খরচের ধরন; claim-এর popup-এর শিরোনামেও। Search-এ "BC-1042", "bc1042", "#1042" বা "1042" (<code>GET /api/conveyance-bills/combined/list?q=</code>)।</li>
+<li><strong>Bill Disbursement:</strong> প্রতিটা Bill-এর CB-…-এর নিচে ভেতরের claim-গুলোর BC-… chip (<code>GET /api/conveyance-bills?limit=</code> এর সারিতে নতুন <code>claim_ids</code>, <code>conveyance_bill_items.bill_claim_id</code> থেকে); Search-এ "BC-1042" দিলে যে Bill-এ সেই claim আছে সেটা আসে। Disburse-এর অপেক্ষায় থাকা claim-এর তালিকায় "#1042"-এর বদলে BC-1042।</li>
+<li><strong>কর্মীর My Claims:</strong> তালিকায় ও claim খুললে BC-… — Admin-এর সাথে একই নম্বরে কথা বলা যায়।</li>
+<li><strong>Claim Report:</strong> Claim No. এখন BC-… (আগে 001042), Excel / PDF-এও।</li>
+</ul>
+<p>নতুন অনুমতি লাগেনি — যাঁরা আগে থেকে এই পাতা / route দেখতেন শুধু তাঁরাই দেখেন; শুধু নম্বর দেখানো আর খোঁজা।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
