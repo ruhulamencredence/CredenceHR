@@ -82,6 +82,10 @@ jobs:
               echo "Compare only (replace_confirm is not 'yes'): nothing was changed."
               exit 0
             fi
+            # Keep the old office branch as a backup branch there, so the replace can be undone.
+            BACKUP="backup/${OFFICE_BRANCH}-before-live-$(date -u +%Y%m%d-%H%M%S)"
+            git push "$OFFICE_URL" "${NOW}:refs/heads/${BACKUP}"
+            echo "Old office ${OFFICE_BRANCH} kept as branch ${BACKUP}."
             git push --force-with-lease="refs/heads/${OFFICE_BRANCH}:${NOW}" "$OFFICE_URL" "HEAD:refs/heads/${OFFICE_BRANCH}"
             echo "Office ${OFFICE_BRANCH} replaced: ${NOW} -> $(git rev-parse HEAD)."
           else
