@@ -289,6 +289,8 @@
 
 এই টেস্টগুলো প্রতি push-এ GitHub-এ নিজে চলে: **QA tests** workflow (`.github/workflows/qa-tests.yml`, `tests/qa/run-all.sh`) — প্রতিটা টেস্ট নতুন খালি ডাটাবেসে; ফল Actions-এর "qa-results"-এ।
 
+**Office repo-তে live কোড (Office mirror, ৬ ডিসেম্বর):** `deployed-live`-এ প্রতিটা push-এর পরে `.github/workflows/office-mirror.yml` একই commit office repo-তে (`CredenceMIS/CredenceHR`, branch = repo variable `OFFICE_BRANCH`, না দিলে `main`) push করে; office server সেখান থেকে pull করে। Token শুধু GitHub secret `OFFICE_REPO_TOKEN`-এ — fine-grained, শুধু ওই একটা repo, শুধু "Contents: Read and write"; কোডে, chat-এ বা log-এ কখনও নয় (GitHub log-এ secret ঢেকে দেয়)। Checkout-এর নিজের GitHub token office repo-তে যায় না (`persist-credentials: false`)। সাধারণ push, force push নয় — office branch-এ আলাদা commit থাকলে run লাল হয়, কিছু মোছে না। Token বদলাতে / বন্ধ করতে: GitHub-এ token revoke করুন বা secret মুছে দিন।
+
 ৭ নভেম্বরের টেস্টে ধরা এবং **ঠিক হওয়া**: PEPM Budget / item / MPR No / Job-এর API Budget switch দেখত না (এখন `requireBudgetRead`), Admin Dashboard অনুমতি-ছাড়া module-এর tile দেখাত ও আটকানো request পাঠাত।
 
 ১১ নভেম্বর **ঠিক হওয়া**: PEPM entries-এ যেকোনো Admin role-এর account Self Service পাতাতেও সবার entry পেত, আর অন্যের entry (Final Submit হয়ে যাওয়াগুলোও) edit / split / delete করতে পারত — কোনো module যাচাই ছাড়াই। এখন `GET /api/entries` সবাইকে (Admin, Superadmin-ও) শুধু নিজের entry দেয়; সবারটা শুধু `?scope=all` + Reports module-এর Read layer-এ (Superadmin সবসময়)। অন্যের entry বা Job-এ edit / split / Add MPR লাগে Reports-এর `edit_add`, delete লাগে `delete_trash` layer (`EntriesRoutes.ts`, server-এর `hasModuleLayer`)। Owner নিজের entry-তে আগের মতোই।
