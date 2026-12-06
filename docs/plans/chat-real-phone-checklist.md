@@ -43,7 +43,15 @@ screen share. Nothing here goes live until this list is done (see CLAUDE.md / de
 | 30 | Keyboard open + composer + emoji picker | composer not hidden behind the keyboard | |
 | 31 | Back button (Android) inside: popup, group info, thread sheet, chat | closes the top layer first, never leaves the app unexpectedly | |
 | 32 | Dark mode / large font setting | text readable, buttons not cut | |
-| 33 | Notification action buttons (Reply / Mark read), grouping per chat, per-chat tone | **not built yet** — note whether staff want them | |
+| 33 | (new APK needed, account with "Chat: notification options") App closed, someone writes in a chat | one notification for that chat with **Reply** and **Mark read** | |
+| 33a | Three messages in the same chat | still ONE notification, the three lines inside it (group: sender names shown) | |
+| 33b | Messages from two chats | two notifications under one "Chat" header | |
+| 33c | Reply from the notification | the reply arrives in the chat for the others; the notification shows "You: …"; the chat is read up to that message | |
+| 33d | Reply with mobile data off | the notification says "Not sent — open the app to try again" | |
+| 33e | Mark read | the notification goes; the chat's unread count in the app is 0 | |
+| 33f | Tap the notification | the app opens on that chat; the notification goes | |
+| 33g | Group info → Notification sound → pick another tone | the phone's settings page for that chat opens; the next message in that chat plays that tone, other chats the default; "Use default" puts it back | |
+| 33h | Same account WITHOUT the switch, or an old APK | plain notification as before (no buttons) — nothing broken | |
 
 ## Server-side items that also need a real environment (not a phone)
 - Real Gemini key: translate / summary / transcribe (all tested with a stub only).
