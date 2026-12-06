@@ -49,9 +49,10 @@ import express, { type Express } from "express";
 import { checkSession } from "./SessionSecurity";
 import type { Server as SocketIOServer } from "socket.io";
 import jwt from "jsonwebtoken";
-import { sendPushToRoomMembers } from "./PushNotificationService";
+import { sendPushToRoomMembers, sendPushToUserIds } from "./PushNotificationService";
 import { accountOnboarding } from "./OnboardingSelfServiceRoutes";
-import { saveChatFile, resolveChatPath, removeChatFileIfUnused, moveOldChatAttachments } from "./chatFiles";
+import { fetchLinkPreview, checkUrl, linkHash, type LinkPreview } from "./LinkPreviewService";
+import { saveChatFile, resolveChatPath, removeChatFileIfUnused, moveOldChatAttachments, streamToChatTemp, adoptChatTempFile, sweepChatTemp, UploadTooBig } from "./chatFiles";
 import fs from "fs";
 import crypto from "crypto";
 import { runsBackgroundJobs } from "./jobRunner";
@@ -72,6 +73,56 @@ interface ChatRouteDeps {
 // 'send_message' handler right after a message is persisted+broadcast —
 // never awaited there, so a slow/failed push never delays message delivery
 // to the people actually online.
+/**
+ * Who a group message names: "@Full Name" of a member, and — only when the message was stored as an accepted
+ * "@all" (payload {"all":1}, decided in insertChatMessage) — every member except the sender. Exported for the test.
+ */
+export async function mentionedIdsFor(queryDB: ChatRouteDeps["queryDB"], message: any): Promise<number[]> {
+  if (!message?.content || !String(message.content).includes("@")) return [];
+  const members: any[] = (await queryDB("SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?", [message.room_id]).catch(() => [])) || [];
+  let payload: any = null;
+  try {
+    payload = JSON.parse(message.payload || "null");
+  } catch {
+    payload = null;
+  }
+  if (payload?.all) return members.map((n) => Number(n.id)).filter((id) => id !== Number(message.sender_id));
+  const ids = new Set<number>();
+  // People the sender picked from the list: by id, checked when the message was stored (members of this room, named in the text).
+  if (Array.isArray(payload?.mentions)) for (const id of payload.mentions) if (members.some((m) => Number(m.id) === Number(id))) ids.add(Number(id));
+  // A name typed by hand ("@Rahim Uddin"): matched by the longest name first, so "@Rahim Uddin" is not also "@Rahim"; a name shared
+  // by two members is never guessed (the picker is how to name one of them); the name must end there (not "@Rahimul" for "Rahim").
+  for (const id of namesInText(String(message.content), members)) ids.add(id);
+  return [...ids];
+}
+// Members whose "@Full Name" is written in the text, each name matching only if it is unique among the members.
+export function namesInText(content: string, members: { id: any; name: string }[]): number[] {
+  const byName = new Map<string, number[]>();
+  for (const m of members) if (m.name) byName.set(m.name, [...(byName.get(m.name) || []), Number(m.id)]);
+  const out: number[] = [];
+  let text = content;
+  for (const name of [...byName.keys()].sort((a, b) => b.length - a.length)) {
+    const token = `@${name}`;
+    let at = 0;
+    let found = false;
+    for (;;) {
+      const k = text.indexOf(token, at);
+      if (k < 0) break;
+      const next = text.slice(k + token.length, k + token.length + 1);
+      if (next && /[\p{L}\p{N}]/u.test(next)) {
+        at = k + 1;
+        continue;
+      }
+      found = true;
+      text = text.slice(0, k) + " ".repeat(token.length) + text.slice(k + token.length);
+      at = k + token.length;
+    }
+    const ids = byName.get(name)!;
+    if (found && ids.length === 1) out.push(ids[0]);
+  }
+  return out;
+}
+
 export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], message: any): Promise<void> {
   try {
     if (message.message_type === "system") return;
@@ -79,15 +130,19 @@ export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], messag
     const room = roomRows[0];
     if (!room) return;
     const isGroup = room.type !== "direct";
-    // "@Name" in a group: that member hears about it even if they muted the group.
-    let mentioned: number[] = [];
-    if (isGroup && message.content && String(message.content).includes("@")) {
-      const names: any[] = (await queryDB("SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?", [message.room_id]).catch(() => [])) || [];
-      mentioned = names.filter((n) => n.name && String(message.content).includes(`@${n.name}`)).map((n) => Number(n.id));
-    }
+    // "@Name" / "@all" in a group: those members hear about it even if they muted the group.
+    const mentioned = isGroup ? await mentionedIdsFor(queryDB, message) : [];
     const bodyText =
       message.message_type === "image"
         ? "📷 Photo"
+        : message.message_type === "poll"
+        ? `📊 Poll: ${message.content || ""}`
+        : message.message_type === "location"
+        ? "📍 Location"
+        : message.message_type === "contact"
+        ? `👤 ${message.content || "Contact"}`
+        : message.message_type === "video"
+        ? "🎥 Video"
         : message.message_type === "audio"
         ? "🎤 Voice message"
         : message.message_type === "file"
@@ -105,11 +160,54 @@ export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], messag
         roomId: String(message.room_id),
         messageId: String(message.id)
       },
-      mentioned
+      mentioned,
+      // For phones that draw the notification themselves (ChatNotify.java): the chat's name, who wrote, and the line
+      // without the "Sender: " prefix — the app lays a group chat out as a conversation.
+      {
+        roomTitle: String(title || ""),
+        isGroup: isGroup ? "1" : "0",
+        sender: String(message.sender_name || ""),
+        senderId: String(message.sender_id || ""),
+        text: String(bodyText || "")
+      }
     );
   } catch {
     // Best-effort — see sendPushToRoomMembers; a push failure never affects
     // the message itself, which is already delivered via Socket.IO/REST.
+  }
+}
+
+/**
+ * A push to the AUTHOR of a message when someone reacts to it (Module Access -> Chat: notification options, off by
+ * default). Skips: own message, a muted chat, a "Mentions only" chat, an author without the switch or without Chat, and
+ * the same person reacting to the same message again within 10 minutes (taking it off and putting it back is not news).
+ * Best-effort — never affects the reaction itself. Exported for the test.
+ */
+const reactionPushSeen = new Map<string, number>();
+export async function notifyReaction(queryDB: (sql: string, params?: any[]) => Promise<any>, msg: any, reactorId: number, emoji: string): Promise<boolean> {
+  try {
+    const authorId = Number(msg.sender_id);
+    if (!authorId || authorId === reactorId || msg.message_type === "system") return false;
+    const key = `${msg.id}:${reactorId}`;
+    const now = Date.now();
+    if ((reactionPushSeen.get(key) || 0) > now - 10 * 60 * 1000) return false;
+    const rows: any[] = (await queryDB(
+      `SELECT u.id FROM users u
+        JOIN chat_room_members m ON m.user_id = u.id AND m.room_id = ?
+        LEFT JOIN chat_room_settings st ON st.user_id = u.id AND st.room_id = m.room_id
+       WHERE u.id = ? AND (u.role = 'superadmin' OR (COALESCE(u.can_use_chat, 1) <> 0 AND u.can_use_chat_notify_options = 1))
+         AND COALESCE(st.muted_until, '1970-01-01') <= NOW() AND COALESCE(st.notify_mode, 'all') = 'all'`,
+      [msg.room_id, authorId]
+    )) || [];
+    if (!rows.length) return false;
+    if (reactionPushSeen.size > 5000) for (const [k, t] of reactionPushSeen) if (t < now - 10 * 60 * 1000) reactionPushSeen.delete(k);
+    reactionPushSeen.set(key, now);
+    const preview = msg.message_type === "image" ? "📷 Photo" : msg.message_type === "video" ? "🎥 Video" : msg.message_type === "audio" ? "🎤 Voice message" : msg.message_type === "file" ? `📎 ${msg.attachment_filename || "File"}` : String(msg.content || "").slice(0, 80);
+    const reactorName = (((await queryDB("SELECT name FROM users WHERE id = ?", [reactorId])) || [])[0] || {}).name;
+    await sendPushToUserIds(queryDB, [authorId], `${reactorName || "Someone"} reacted ${emoji}`, `to: ${preview}`.trim(), { roomId: String(msg.room_id), messageId: String(msg.id) }, reactorId);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -123,11 +221,37 @@ interface ChatSocketDeps {
 // would make it a third bigger and hold it in memory twice); Nginx's
 // client_max_body_size has to allow it too (deploy/nginx.conf.example).
 const MAX_CHAT_ATTACHMENT_BYTES = 50 * 1024 * 1024;
-// Read only for this route, after the login and chat checks passed.
-const rawChatBody = express.raw({
-  type: (req: any) => !String(req.headers["content-type"] || "").includes("json"),
-  limit: MAX_CHAT_ATTACHMENT_BYTES
-});
+// An upload is NOT read into memory: streamChatBody (in registerChatRoutes) writes it to a temp file as it arrives.
+
+// How much one account may send. A message is at most MAX_CHAT_TEXT letters; at most CHAT_SEND_PER_10S messages
+// in 10 seconds and CHAT_UPLOAD_PER_MIN files in a minute (per server process). Generous for a person, a wall
+// for a stuck loop or a script. Scheduled messages, system lines and call logs do not count.
+export const MAX_CHAT_TEXT = 4000;
+const SEND_PER_10S = Math.max(5, Number(process.env.CHAT_SEND_PER_10S) || 40);
+const UPLOAD_PER_MIN = Math.max(3, Number(process.env.CHAT_UPLOAD_PER_MIN) || 15);
+// "@all" pings per account per hour (the message still goes; only the group-wide notification is skipped).
+const ALL_PINGS_PER_HOUR = Math.max(1, Number(process.env.CHAT_ALL_PINGS_PER_HOUR) || 10);
+const ALL_TOKEN = /(^|[\s(])@(all|everyone)(?![A-Za-z0-9_])/i;
+const sendHits = new Map<string, number[]>();
+/** 0 = fine (and counted); otherwise the seconds to wait. */
+export function chatRateCheck(kind: "msg" | "file" | "ping", userId: number): number {
+  const windowMs = kind === "msg" ? 10_000 : kind === "file" ? 60_000 : 3600_000;
+  const max = kind === "msg" ? SEND_PER_10S : kind === "file" ? UPLOAD_PER_MIN : ALL_PINGS_PER_HOUR;
+  const key = `${kind}:${userId}`;
+  const now = Date.now();
+  const hits = (sendHits.get(key) || []).filter((t) => now - t < windowMs);
+  if (hits.length >= max) {
+    sendHits.set(key, hits);
+    return Math.max(1, Math.ceil((windowMs - (now - hits[0])) / 1000));
+  }
+  hits.push(now);
+  sendHits.set(key, hits);
+  if (sendHits.size > 5000) for (const [k, v] of sendHits) if (!v.some((t) => now - t < 3600_000)) sendHits.delete(k);
+  return 0;
+}
+const TOO_FAST = (secs: number) => `You are sending too fast — wait ${secs} second${secs === 1 ? "" : "s"} and try again.`;
+const TOO_LONG = `A message can be up to ${MAX_CHAT_TEXT.toLocaleString("en-US")} letters — split it into two.`;
+
 
 // Self-healing migration — same pattern as ensureAssetManagementSchema in
 // AssetManagementRoutes.ts: CREATE TABLE IF NOT EXISTS means a normal server
@@ -187,7 +311,7 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
     // as every other enum widening in server.ts's ensureSchemaMigrations.
     try {
       // 'system': "X changed the group name", "Y added Z" … (centred notes).
-      await dbPool.query(`ALTER TABLE chat_messages MODIFY COLUMN message_type ENUM('text','image','file','audio','system') NOT NULL DEFAULT 'text'`);
+      await dbPool.query(`ALTER TABLE chat_messages MODIFY COLUMN message_type ENUM('text','image','file','audio','video','poll','location','contact','system') NOT NULL DEFAULT 'text'`);
     } catch (err: any) {
       console.warn("⚠️ Could not add 'audio' to chat_messages.message_type: " + err.message);
     }
@@ -262,6 +386,21 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       // Group invite link: anyone with Chat who has the code can join.
       ["ALTER TABLE chat_rooms ADD COLUMN invite_code VARCHAR(40) NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_rooms ADD UNIQUE INDEX uniq_chat_rooms_invite (invite_code)", "ER_DUP_KEYNAME"],
+      // Group join controls (Module Access -> Chat: group join controls): the link can expire, and joining through it can
+      // need a group admin's approval.
+      ["ALTER TABLE chat_rooms ADD COLUMN invite_expires_at DATETIME NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE chat_rooms ADD COLUMN join_approval TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_use_chat_join_controls TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      // Department / project groups (Module Access -> Chat: department / project groups): a group linked to a department or a
+      // project keeps its people in step with it; members it added itself are marked auto_linked, so people an admin added by hand stay.
+      ["ALTER TABLE chat_rooms ADD COLUMN link_type VARCHAR(12) NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE chat_rooms ADD COLUMN link_id INT NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE chat_room_members ADD COLUMN auto_linked TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_use_chat_linked_groups TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_summarize_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_transcribe_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_use_chat_threads TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_view_chat_notices TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // The chat list, each account's own (like WhatsApp): Archive, Pin (at
       // most 3, on top), Mark as unread, Favorites, and "Delete chat" — the
       // chat leaves this account's list until a message newer than
@@ -270,7 +409,21 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE chat_room_settings ADD COLUMN pinned_at DATETIME NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_room_settings ADD COLUMN marked_unread TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_room_settings ADD COLUMN favorite TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
-      ["ALTER TABLE chat_room_settings ADD COLUMN hidden_after_id INT NULL", "ER_DUP_FIELDNAME"]
+      ["ALTER TABLE chat_room_settings ADD COLUMN hidden_after_id INT NULL", "ER_DUP_FIELDNAME"],
+      // "Mentions only" (Module Access -> Chat: notification options): this chat alerts only for @you / @all.
+      ["ALTER TABLE chat_room_settings ADD COLUMN notify_mode VARCHAR(10) NOT NULL DEFAULT 'all'", "ER_DUP_FIELDNAME"],
+      // The sending device's own id for a message: a retry of the same one
+      // (lost connection, ack never arrived) is recognised, never posted twice.
+      // Chat -> last seen & privacy (users.can_use_chat_privacy): when the account was last online, and its two choices.
+      ["ALTER TABLE users ADD COLUMN chat_last_seen DATETIME NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN chat_hide_last_seen TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN chat_receipts_off TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      // A phone whose app draws chat notifications itself (Reply / Mark read, one per chat) — PushNotificationService.ts.
+      ["ALTER TABLE chat_push_tokens ADD COLUMN native_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      // A location / contact card keeps its details here as JSON (content holds the readable label).
+      ["ALTER TABLE chat_messages ADD COLUMN payload MEDIUMTEXT NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE chat_messages ADD COLUMN client_id VARCHAR(40) NULL", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE chat_messages ADD UNIQUE KEY uniq_chat_client (sender_id, client_id)", "ER_DUP_KEYNAME"]
     ] as [string, string][]) {
       await dbPool.query(sql).catch((err: any) => {
         if (err?.code !== ignore) console.warn("⚠️ Chat: " + err.message);
@@ -278,6 +431,107 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
     }
     // Old attachments still in the database go to the folder, in the background.
     void moveOldChatAttachments(dbPool);
+    // Polls (message_type 'poll'): the question is the message's content.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_polls (
+        message_id INT NOT NULL PRIMARY KEY,
+        multi TINYINT(1) NOT NULL DEFAULT 0,
+        closed_at DATETIME NULL,
+        closed_by INT NULL,
+        FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_poll_options (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        message_id INT NOT NULL,
+        position INT NOT NULL DEFAULT 0,
+        text VARCHAR(200) NOT NULL,
+        KEY idx_poll_options_msg (message_id),
+        FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_poll_votes (
+        option_id INT NOT NULL,
+        user_id INT NOT NULL,
+        message_id INT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (option_id, user_id),
+        KEY idx_poll_votes_msg (message_id, user_id),
+        FOREIGN KEY (option_id) REFERENCES chat_poll_options(id) ON DELETE CASCADE,
+        FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    // Chat data policy (docs/plans/chat-data-policy.md; Admin Panel -> Chat Data, Superadmin only):
+    // how long messages are kept (NULL = for ever, the default), chats frozen by a legal hold, and a
+    // log of every use of these powers. None of it changes anything until a Superadmin sets it.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_policy (
+        id TINYINT NOT NULL PRIMARY KEY,
+        retention_days INT NULL,
+        updated_by INT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    await dbPool.query("INSERT IGNORE INTO chat_policy (id, retention_days) VALUES (1, NULL)");
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_legal_holds (
+        room_id INT NOT NULL PRIMARY KEY,
+        reason VARCHAR(500) NOT NULL,
+        placed_by INT NULL,
+        placed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        released_at DATETIME NULL,
+        released_by INT NULL,
+        FOREIGN KEY (room_id) REFERENCES chat_rooms(id) ON DELETE CASCADE
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_audit (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        actor_id INT NULL,
+        action VARCHAR(40) NOT NULL,
+        room_id INT NULL,
+        detail TEXT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_chat_audit_time (created_at)
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    // Messages written now to be sent later (message_type 'text' when sent).
+    // status: pending -> sending -> sent | failed | cancelled.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_scheduled (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        room_id INT NOT NULL,
+        sender_id INT NOT NULL,
+        content TEXT NOT NULL,
+        send_at DATETIME NOT NULL,
+        status ENUM('pending','sending','sent','failed','cancelled') NOT NULL DEFAULT 'pending',
+        error VARCHAR(255) NULL,
+        message_id INT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_chat_sched_due (status, send_at),
+        KEY idx_chat_sched_sender (sender_id, status),
+        FOREIGN KEY (room_id) REFERENCES chat_rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
+      ) DEFAULT CHARSET=utf8mb4
+    `);
+    // What a pasted link looked like when last read (LinkPreviewService.ts): kept
+    // a week (a link with nothing to show, a day) so a link is opened once, not
+    // once per person who sees it.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_link_previews (
+        url_hash CHAR(40) NOT NULL PRIMARY KEY,
+        url VARCHAR(2048) NOT NULL,
+        found TINYINT(1) NOT NULL DEFAULT 0,
+        title VARCHAR(300) NULL,
+        description VARCHAR(600) NULL,
+        site_name VARCHAR(150) NULL,
+        image_data MEDIUMTEXT NULL,
+        fetched_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      ) DEFAULT CHARSET=utf8mb4
+    `);
     await dbPool.query(`
       CREATE TABLE IF NOT EXISTS chat_message_hidden (
         message_id INT NOT NULL,
@@ -285,6 +539,32 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (message_id, user_id),
         FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+    // Someone who used an invite link of a group that needs approval waits here until a group admin decides.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_join_requests (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        room_id INT NOT NULL,
+        user_id INT NOT NULL,
+        status VARCHAR(10) NOT NULL DEFAULT 'pending',
+        decided_by INT NULL,
+        decided_at DATETIME NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uniq_chat_join_request (room_id, user_id),
+        FOREIGN KEY (room_id) REFERENCES chat_rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+    // Someone who left (or was taken out of) a linked group on purpose is not put back by the next sync.
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_link_optout (
+        room_id INT NOT NULL,
+        user_id INT NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (room_id, user_id),
+        FOREIGN KEY (room_id) REFERENCES chat_rooms(id) ON DELETE CASCADE,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       )
     `);
@@ -414,30 +694,80 @@ export async function insertChatMessage(
   params: {
     roomId: number;
     senderId: number;
-    messageType: "text" | "image" | "file" | "audio" | "system";
+    messageType: "text" | "image" | "file" | "audio" | "video" | "poll" | "location" | "contact" | "system";
     content: string | null;
     attachmentBuffer?: Buffer | null;
+    // An upload already streamed to a temp file (chatFiles.ts streamToChatTemp): moved into place, not copied through memory.
+    attachmentTmp?: { path: string } | null;
     attachmentMimetype?: string | null;
     attachmentFilename?: string | null;
     // An already-saved file (a forwarded copy points at the same file).
     attachmentPath?: string | null;
     replyToId?: number | null;
     forwarded?: boolean;
+    // The sender's own id for this message (see chat_messages.client_id).
+    clientId?: string | null;
+    // A location / contact card's details (JSON text).
+    payload?: string | null;
+    // Members the sender picked from the @ list (ids). Kept on the message only for members of this group named in the text.
+    mentionIds?: unknown;
   }
 ): Promise<any> {
+  // The same message sent again (the first try's answer was lost): hand back
+  // the one already stored, flagged so the caller does not announce it twice.
+  const clientId = params.clientId ? String(params.clientId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || null : null;
+  if (clientId) {
+    const had = (await loadMessages(queryDB, "cm.sender_id = ? AND cm.client_id = ?", [params.senderId, clientId]))[0];
+    if (had) return { ...had, duplicate: true };
+  }
+  // "@all" / "@everyone" in a group: allowed to an account with the Module Access switch (a Superadmin always),
+  // a few times an hour. The permission is decided HERE, once, and kept on the message (payload {"all":1}) —
+  // a message without it is just text, whatever it says.
+  let payload = params.payload ?? null;
+  if (!payload && params.messageType === "text" && !params.forwarded && params.content) {
+    const extra: { all?: number; mentions?: number[] } = {};
+    if (ALL_TOKEN.test(params.content)) {
+      try {
+        const room: any = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [params.roomId])) || [])[0];
+        const me: any = ((await queryDB("SELECT role, can_mention_all_chat AS ok FROM users WHERE id = ?", [params.senderId])) || [])[0];
+        if (room && room.type !== "direct" && me && (me.role === "superadmin" || Number(me.ok)) && chatRateCheck("ping", Number(params.senderId)) === 0) extra.all = 1;
+      } catch {
+        /* plain text */
+      }
+    }
+    // "@Name" picked from the list: kept by member id, so two people with one name are told apart. Only members of this group other
+    // than the sender, and only if "@their name" is still in the text (so nobody is pinged by a name that was deleted).
+    const picked = Array.isArray(params.mentionIds) ? [...new Set((params.mentionIds as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n > 0 && n !== Number(params.senderId)))].slice(0, 50) : [];
+    if (picked.length && params.content.includes("@")) {
+      try {
+        const rows: any[] = (await queryDB(`SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id IN (${picked.map(() => "?").join(",")})`, [params.roomId, ...picked])) || [];
+        const kept = rows.filter((r) => r.name && params.content!.includes(`@${r.name}`)).map((r) => Number(r.id));
+        if (kept.length) extra.mentions = kept;
+      } catch {
+        /* no picked mentions */
+      }
+    }
+    if (extra.all || extra.mentions) payload = JSON.stringify(extra);
+  }
   // The file goes to the chat folder; the row keeps only where it is.
   const attachmentPath =
     params.attachmentPath ||
-    (params.attachmentBuffer ? await saveChatFile(params.attachmentBuffer, params.attachmentMimetype, params.attachmentFilename, params.messageType) : null);
+    (params.attachmentBuffer
+      ? await saveChatFile(params.attachmentBuffer, params.attachmentMimetype, params.attachmentFilename, params.messageType)
+      : params.attachmentTmp
+        ? await adoptChatTempFile(params.attachmentTmp.path, params.attachmentMimetype, params.attachmentFilename, params.messageType)
+        : null);
   // Disappearing messages on in this chat: the message gets its end time.
   const ttl =
     params.messageType === "system"
       ? 0
       : Number((((await queryDB("SELECT disappear_seconds FROM chat_rooms WHERE id = ?", [params.roomId]).catch(() => [])) || [])[0] || {}).disappear_seconds || 0);
-  const result = await queryDB(
+  let result: any;
+  try {
+    result = await queryDB(
     `INSERT INTO chat_messages
-      (room_id, sender_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, reply_to_id, is_forwarded, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${ttl > 0 ? `DATE_ADD(NOW(), INTERVAL ${Math.floor(ttl)} SECOND)` : "NULL"})`,
+      (room_id, sender_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, reply_to_id, is_forwarded, client_id, payload, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${ttl > 0 ? `DATE_ADD(NOW(), INTERVAL ${Math.floor(ttl)} SECOND)` : "NULL"})`,
     [
       params.roomId,
       params.senderId,
@@ -447,9 +777,22 @@ export async function insertChatMessage(
       params.attachmentMimetype ?? null,
       attachmentPath,
       params.replyToId ?? null,
-      params.forwarded ? 1 : 0
+      params.forwarded ? 1 : 0,
+      clientId,
+      payload
     ]
-  );
+    );
+  } catch (err: any) {
+    // Two tries of the same message at the same moment: the other one won.
+    if (clientId && err?.code === "ER_DUP_ENTRY") {
+      const had = (await loadMessages(queryDB, "cm.sender_id = ? AND cm.client_id = ?", [params.senderId, clientId]))[0];
+      if (had) {
+        if (!params.attachmentPath) await removeChatFileIfUnused(queryDB, attachmentPath);
+        return { ...had, duplicate: true };
+      }
+    }
+    throw err;
+  }
   return (await loadMessages(queryDB, "cm.id = ?", [result.insertId]))[0];
 }
 
@@ -459,11 +802,12 @@ export async function insertChatMessage(
 const MESSAGE_SELECT = `
   SELECT cm.id, cm.room_id, cm.sender_id, u.name AS sender_name, cm.message_type, cm.content,
          cm.attachment_filename, cm.attachment_mimetype, (cm.attachment_path IS NOT NULL OR cm.attachment_data IS NOT NULL) AS has_attachment,
-         cm.reply_to_id, cm.created_at, cm.unsent_at, cm.edited_at, cm.is_forwarded, cm.expires_at,
+         cm.reply_to_id, cm.created_at, cm.unsent_at, cm.edited_at, cm.is_forwarded, cm.expires_at, cm.client_id, cm.payload,
          CASE WHEN rt.unsent_at IS NOT NULL THEN 'This message was deleted'
               WHEN rt.content IS NOT NULL AND rt.content <> '' THEN rt.content
               WHEN rt.message_type = 'image' THEN '📷 Photo'
               WHEN rt.message_type = 'audio' THEN '🎤 Voice message'
+              WHEN rt.message_type = 'video' THEN '🎥 Video'
               WHEN rt.message_type = 'file' THEN CONCAT('📎 ', COALESCE(rt.attachment_filename, 'File'))
               ELSE rt.content END AS reply_to_content,
          rtu.name AS reply_to_sender_name
@@ -471,10 +815,45 @@ const MESSAGE_SELECT = `
   JOIN users u ON u.id = cm.sender_id
   LEFT JOIN chat_messages rt ON rt.id = cm.reply_to_id
   LEFT JOIN users rtu ON rtu.id = rt.sender_id`;
-export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: string, params: any[], tail = "", viewerId?: number): Promise<any[]> {
+// A poll's state for the viewer: its options with the number of votes, which
+// ones the viewer picked, and how many people voted in all.
+async function pollsFor(queryDB: ChatRouteDeps["queryDB"], ids: number[], viewerId?: number): Promise<Map<number, any>> {
+  const out = new Map<number, any>();
+  if (!ids.length) return out;
+  const ph = ids.map(() => "?").join(",");
+  const head: any[] = (await queryDB(`SELECT message_id, multi, closed_at FROM chat_polls WHERE message_id IN (${ph})`, ids).catch(() => [])) || [];
+  const opts: any[] =
+    (await queryDB(
+      `SELECT o.id, o.message_id, o.text, (SELECT COUNT(*) FROM chat_poll_votes v WHERE v.option_id = o.id) AS votes,
+              ${viewerId ? "(SELECT COUNT(*) FROM chat_poll_votes v WHERE v.option_id = o.id AND v.user_id = ?)" : "0"} AS mine
+         FROM chat_poll_options o WHERE o.message_id IN (${ph}) ORDER BY o.message_id, o.position, o.id`,
+      viewerId ? [viewerId, ...ids] : ids
+    ).catch(() => [])) || [];
+  const voters: any[] = (await queryDB(`SELECT message_id, COUNT(DISTINCT user_id) AS n FROM chat_poll_votes WHERE message_id IN (${ph}) GROUP BY message_id`, ids).catch(() => [])) || [];
+  const nBy = new Map(voters.map((v) => [Number(v.message_id), Number(v.n)]));
+  for (const h of head) {
+    const id = Number(h.message_id);
+    out.set(id, {
+      multi: !!Number(h.multi),
+      closed: !!h.closed_at,
+      voters: nBy.get(id) || 0,
+      options: opts.filter((o) => Number(o.message_id) === id).map((o) => ({ id: Number(o.id), text: o.text, votes: Number(o.votes), mine: !!Number(o.mine) }))
+    });
+  }
+  return out;
+}
+// Search is a plain LIKE on purpose: a FULLTEXT index was tried and rejected — it finds nothing in Bangla text, only
+// whole words / word starts (no "port" inside "report") and nothing shorter than 3 letters. Instead a search that
+// takes longer than SEARCH_SECONDS is stopped by the database itself (MariaDB max_statement_time) so one heavy search
+// can never hold the server; the person is told to search more exactly or inside one chat.
+export const SEARCH_SECONDS = Number(process.env.CHAT_SEARCH_SECONDS || 5);
+export const SEARCH_TOO_SLOW = { error: "This search took too long. Try a more exact word, or search inside one chat.", code: "SEARCH_TOO_SLOW" };
+const isStatementTimeout = (err: any) => err?.errno === 1969 || err?.code === "ER_STATEMENT_TIMEOUT" || /max_statement_time/i.test(String(err?.message || ""));
+export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: string, params: any[], tail = "", viewerId?: number, maxSeconds?: number): Promise<any[]> {
   // A disappearing message is gone once its time is up (the clean-up job
   // then removes it for good).
-  const rows: any[] = (await queryDB(`${MESSAGE_SELECT} WHERE (${where}) AND (cm.expires_at IS NULL OR cm.expires_at > NOW()) ${tail}`, params)) || [];
+  const limit = maxSeconds ? `SET STATEMENT max_statement_time=${Number(maxSeconds)} FOR ` : "";
+  const rows: any[] = (await queryDB(`${limit}${MESSAGE_SELECT} WHERE (${where}) AND (cm.expires_at IS NULL OR cm.expires_at > NOW()) ${tail}`, params)) || [];
   if (!rows.length) return rows;
   const ids = rows.map((r) => Number(r.id));
   // Which of these the viewer starred (their own bookmarks only).
@@ -496,7 +875,31 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
     list.push({ emoji: r.emoji, user_id: Number(r.user_id), name: r.name });
     byMsg.set(Number(r.message_id), list);
   }
-  return rows.map((r) => ({ ...r, reactions: byMsg.get(Number(r.id)) || [], starred: starred.has(Number(r.id)) }));
+  const polls = await pollsFor(queryDB, rows.filter((r) => r.message_type === "poll" && !r.unsent_at).map((r) => Number(r.id)), viewerId);
+  return rows.map((r) => ({ ...r, reactions: byMsg.get(Number(r.id)) || [], starred: starred.has(Number(r.id)), ...(polls.has(Number(r.id)) ? { poll: polls.get(Number(r.id)) } : {}) }));
+}
+
+// Reply threads (Module Access -> Chat: reply threads, off by default). A "thread" is only the replies that already exist
+// (chat_messages.reply_to_id), so nothing new is stored; the switch decides whether the server counts / returns them.
+async function threadsOn(queryDB: ChatRouteDeps["queryDB"], userId: number): Promise<boolean> {
+  const me: any[] = (await queryDB("SELECT role, can_use_chat_threads AS ok FROM users WHERE id = ?", [userId]).catch(() => [])) || [];
+  return me[0]?.role === "superadmin" || !!Number(me[0]?.ok);
+}
+// How many replies each message has, as the viewer would see them (not deleted, unsent, expired or "deleted for me").
+async function replyCounts(queryDB: ChatRouteDeps["queryDB"], ids: number[], viewerId: number): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  if (!ids.length) return out;
+  const rows: any[] =
+    (await queryDB(
+      `SELECT cm.reply_to_id AS id, COUNT(*) AS n FROM chat_messages cm
+        WHERE cm.reply_to_id IN (${ids.map(() => "?").join(",")}) AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL
+          AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+          AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)
+        GROUP BY cm.reply_to_id`,
+      [...ids, viewerId]
+    ).catch(() => [])) || [];
+  for (const r of rows) out.set(Number(r.id), Number(r.n));
+  return out;
 }
 
 // Group settings: may this account change the group's name / photo /
@@ -516,6 +919,84 @@ async function roomRules(queryDB: ChatRouteDeps["queryDB"], roomId: number, user
   };
 }
 const SEND_ADMINS_ONLY = "Only group admins can send messages in this group.";
+
+// Chat -> last seen & privacy. An account with the "Chat: last seen & privacy"
+// switch (or a Superadmin) may hide its last seen / online dot and turn read
+// receipts off. The two choices only count for such accounts, so without the
+// switch nothing changes from before. Both are reciprocal, like WhatsApp: hide
+// yours and you do not see others' either.
+type Privacy = { on: boolean; hideSeen: boolean; receiptsOff: boolean };
+async function privacyOf(queryDB: ChatRouteDeps["queryDB"], ids: number[]): Promise<Map<number, Privacy>> {
+  const out = new Map<number, Privacy>();
+  const uniq = [...new Set(ids.filter((n) => Number.isFinite(n) && n > 0))];
+  if (!uniq.length) return out;
+  const rows: any[] = (await queryDB(`SELECT id, role, can_use_chat_privacy, chat_hide_last_seen, chat_receipts_off FROM users WHERE id IN (${uniq.map(() => "?").join(",")})`, uniq).catch(() => [])) || [];
+  for (const r of rows) {
+    const on = r.role === "superadmin" || !!Number(r.can_use_chat_privacy);
+    out.set(Number(r.id), { on, hideSeen: on && !!Number(r.chat_hide_last_seen), receiptsOff: on && !!Number(r.chat_receipts_off) });
+  }
+  return out;
+}
+
+  // A chat under a legal hold cannot lose messages: no Unsend / Edit for everyone, no group delete, no
+// disappearing sweep, no retention clean-up. ("Delete for me" only hides, so it stays allowed.)
+export async function roomOnHold(queryDB: ChatRouteDeps["queryDB"], roomId: number): Promise<boolean> {
+  const rows: any[] = (await queryDB("SELECT 1 FROM chat_legal_holds WHERE room_id = ? AND released_at IS NULL LIMIT 1", [roomId]).catch(() => [])) || [];
+  return rows.length > 0;
+}
+export const HOLD_MESSAGE = "This chat is under a legal hold — messages in it cannot be deleted or changed for everyone.";
+const HELD_SQL = "SELECT room_id FROM chat_legal_holds WHERE released_at IS NULL";
+
+// The linked-group sync, set once the routes are registered (so a test or another module can run it).
+export const linkedGroupSync: { run: ((roomId: number) => Promise<{ added: number; removed: number } | null>) | null } = { run: null };
+
+export async function chatAudit(queryDB: ChatRouteDeps["queryDB"], actorId: number | null, action: string, roomId: number | null, detail: unknown) {
+  await queryDB("INSERT INTO chat_audit (actor_id, action, room_id, detail) VALUES (?, ?, ?, ?)", [actorId, action, roomId, detail == null ? null : JSON.stringify(detail).slice(0, 4000)]).catch(() => {});
+}
+
+// How many messages the retention period would erase now (rooms under a hold excluded).
+export async function retentionPreview(queryDB: ChatRouteDeps["queryDB"], days: number): Promise<{ messages: number; rooms: number; files: number }> {
+  const row: any = ((await queryDB(
+    `SELECT COUNT(*) AS n, COUNT(DISTINCT room_id) AS r, SUM(attachment_path IS NOT NULL) AS f FROM chat_messages
+      WHERE created_at < NOW() - INTERVAL ? DAY AND room_id NOT IN (${HELD_SQL})`, [days])) || [])[0] || {};
+  return { messages: Number(row.n || 0), rooms: Number(row.r || 0), files: Number(row.f || 0) };
+}
+
+// Erases messages (and their files) older than the retention period; returns how many. Does nothing
+// when no period is set. Called by the daily job and by "Run now" (Admin Panel -> Chat Data).
+export async function runChatRetention(queryDB: ChatRouteDeps["queryDB"], actorId: number | null): Promise<{ messages: number; rooms: number }> {
+  const pol: any = ((await queryDB("SELECT retention_days FROM chat_policy WHERE id = 1").catch(() => [])) || [])[0];
+  const days = Number(pol?.retention_days || 0);
+  if (!days) return { messages: 0, rooms: 0 };
+  let total = 0;
+  const rooms = new Set<number>();
+  for (let round = 0; round < 40; round++) {
+    const batch: any[] = (await queryDB(
+      `SELECT id, room_id, attachment_path FROM chat_messages WHERE created_at < NOW() - INTERVAL ? DAY AND room_id NOT IN (${HELD_SQL}) ORDER BY id LIMIT 500`, [days])) || [];
+    if (!batch.length) break;
+    await queryDB(`DELETE FROM chat_messages WHERE id IN (${batch.map(() => "?").join(",")})`, batch.map((b) => Number(b.id)));
+    for (const b of batch) {
+      rooms.add(Number(b.room_id));
+      if (b.attachment_path) await removeChatFileIfUnused(queryDB, b.attachment_path);
+    }
+    total += batch.length;
+  }
+  if (total) await chatAudit(queryDB, actorId, "retention_run", null, { days, messages: total, rooms: rooms.size, by: actorId ? "superadmin" : "daily job" });
+  return { messages: total, rooms: rooms.size };
+}
+
+// "X has read it" goes to the room — except that someone who turned read
+// receipts off neither sends nor gets it (their own read is still recorded,
+// for their unread count).
+async function emitRead(io: SocketIOServer, queryDB: ChatRouteDeps["queryDB"], roomId: number, readerId: number, messageId: number) {
+    const members: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ?", [roomId]).catch(() => [])) || [];
+    const priv = await privacyOf(queryDB, members.map((m) => Number(m.user_id)));
+    if (priv.get(readerId)?.receiptsOff) return;
+    const hiding = members.map((m) => Number(m.user_id)).filter((id) => priv.get(id)?.receiptsOff);
+    let target = io.to(`room:${roomId}`);
+    if (hiding.length) target = target.except(hiding.map((id) => `user:${id}`));
+    target.emit("message_read", { roomId, userId: readerId, messageId });
+  }
 
 async function upsertRead(queryDB: ChatRouteDeps["queryDB"], roomId: number, userId: number, messageId: number): Promise<void> {
   await queryDB(
@@ -684,7 +1165,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
                 r.info_admins_only, r.send_admins_only, r.disappear_seconds,
                 IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,
                 COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,
-                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id,
+                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,
                 m.role AS my_role,
                 lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,
                 lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,
@@ -870,7 +1351,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         return res.status(403).json({ error: "Not a member of this room." });
       }
       const rows = await queryDB(
-        `SELECT m.user_id, u.name, u.email, u.username, m.role, m.joined_at
+        `SELECT m.user_id, u.name, u.email, u.username, m.role, m.joined_at,
+                (SELECT e.employee_id FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS employee_code,
+                (SELECT e.designation FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS designation,
+                (SELECT e.department FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS department
          FROM chat_room_members m JOIN users u ON u.id = m.user_id
          WHERE m.room_id = ? AND ${CHAT_PERSON_SQL("u")} ORDER BY (m.role = 'admin') DESC, u.name ASC`,
         [roomId]
@@ -923,6 +1407,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       const r = await queryDB("DELETE FROM chat_room_members WHERE room_id = ? AND user_id = ?", [roomId, targetUserId]);
       if (r?.affectedRows) {
+        // A linked group does not put someone back who left / was taken out on purpose.
+        await queryDB("INSERT IGNORE INTO chat_link_optout (room_id, user_id) SELECT id, ? FROM chat_rooms WHERE id = ? AND link_type IS NOT NULL", [targetUserId, roomId]).catch(() => {});
         io.in(`user:${targetUserId}`).socketsLeave(`room:${roomId}`);
         await postSystem(roomId, req.user.id, isSelf ? `${await nameOf(req.user.id)} left` : `${await nameOf(req.user.id)} removed ${await nameOf(targetUserId)}`);
       }
@@ -979,7 +1465,34 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         `ORDER BY cm.id DESC LIMIT ${limit}`,
         req.user.id
       );
+      if (rows.length && (await threadsOn(queryDB, req.user.id))) {
+        const counts = await replyCounts(queryDB, rows.map((r: any) => Number(r.id)), req.user.id);
+        for (const r of rows) if (counts.has(Number(r.id))) r.reply_count = counts.get(Number(r.id));
+      }
       res.json(rows.reverse()); // oldest-first, ready to append/prepend in the UI
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // GET /api/chat/rooms/:id/unread-marker — where this account stopped reading and how many messages from
+  // others are waiting after that point (same rules as the chat list's badge). Asked for when a chat opens,
+  // BEFORE it is marked read, so the thread can show "N unread messages" and start there.
+  app.get("/api/chat/rooms/:id/unread-marker", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      const rr: any[] = (await queryDB("SELECT last_read_message_id FROM chat_room_reads WHERE room_id = ? AND user_id = ?", [roomId, req.user.id])) || [];
+      const lastReadId = Number(rr[0]?.last_read_message_id || 0);
+      const rows: any[] = await queryDB(
+        `SELECT COUNT(*) AS unread, MIN(cm.id) AS first_id
+           FROM chat_messages cm
+          WHERE cm.room_id = ? AND cm.sender_id != ? AND cm.deleted_at IS NULL AND cm.message_type <> 'system'
+            AND (cm.expires_at IS NULL OR cm.expires_at > NOW()) AND cm.id > ?
+            AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
+        [roomId, req.user.id, lastReadId, req.user.id]
+      );
+      res.json({ lastReadId, unread: Number(rows[0]?.unread || 0), firstUnreadId: rows[0]?.first_id ? Number(rows[0].first_id) : null });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -988,30 +1501,146 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // POST /api/chat/rooms/:id/messages — REST send path, used for image/file
   // messages (base64 body) and as a fallback when the socket isn't connected.
   // Body: { content?, messageType, attachment_base64?, attachment_mimetype?,
-  //          attachment_filename?, replyToId? }
+  //          attachment_filename?, replyToId?, clientId? }
   // or the file itself as the body (any non-JSON Content-Type), with
   // ?messageType=&filename=&mimetype=&replyToId= in the query string.
-  app.post("/api/chat/rooms/:id/messages", authenticateToken, requireChat, rawChatBody, async (req: any, res) => {
+  // The file arrives as the request body (any non-JSON Content-Type). It is checked BEFORE it is read — a member
+  // who may send, within the rate limit and size cap — and then streamed to a temp file, so a 50 MB video never
+  // sits in server memory (20 people sending at once did before). req.uploadTmp = { path, size }.
+  const streamChatBody = async (req: any, res: any, next: any) => {
+    const ct = String(req.headers["content-type"] || "");
+    const hasBody = !!req.headers["transfer-encoding"] || Number(req.headers["content-length"] || 0) > 0;
+    if (ct.includes("json") || !hasBody) return next();
+    // The client may still be sending: answer, then close the connection so the rest is not read.
+    const refuse = (status: number, body: any) => {
+      res.setHeader("Connection", "close");
+      res.status(status).json(body);
+      req.resume();
+    };
+    try {
+      const roomId = Number(req.params.id);
+      if (!(await isMember(queryDB, roomId, req.user.id))) return refuse(403, { error: "Not a member of this room." });
+      if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return refuse(403, { error: SEND_ADMINS_ONLY });
+      if (Number(req.headers["content-length"] || 0) > MAX_CHAT_ATTACHMENT_BYTES) return refuse(413, { error: "Attachment must be 50 MB or less." });
+      const wait = chatRateCheck("file", Number(req.user.id));
+      if (wait) return refuse(429, { error: TOO_FAST(wait), code: "RATE_LIMITED" });
+      req.uploadTmp = await streamToChatTemp(req, MAX_CHAT_ATTACHMENT_BYTES);
+      req.body = {};
+      next();
+    } catch (err: any) {
+      if (res.headersSent) return;
+      if (err instanceof UploadTooBig) return refuse(413, { error: "Attachment must be 50 MB or less." });
+      // The phone dropped the connection part-way: nothing to answer, the temp file is already removed.
+      res.status(400).json({ error: "The upload was cut off. Try again." });
+    }
+  };
+
+  app.post("/api/chat/rooms/:id/messages", authenticateToken, requireChat, streamChatBody, async (req: any, res) => {
+    const up: { path: string; size: number } | undefined = req.uploadTmp;
     try {
       const roomId = Number(req.params.id);
       if (!(await isMember(queryDB, roomId, req.user.id))) {
         return res.status(403).json({ error: "Not a member of this room." });
       }
       if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return res.status(403).json({ error: SEND_ADMINS_ONLY });
-      const raw = Buffer.isBuffer(req.body);
+      const raw = !!up;
+      if (!raw) {
+        // A typed message / poll / location / contact: the per-account rate and the length cap.
+        const wait = chatRateCheck("msg", Number(req.user.id));
+        if (wait) return res.status(429).json({ error: TOO_FAST(wait), code: "RATE_LIMITED" });
+        if (String(req.body?.content || "").length > MAX_CHAT_TEXT) return res.status(400).json({ error: TOO_LONG, code: "TOO_LONG" });
+      }
       // A file sent as the raw body may carry its caption in ?caption= (the
       // attach preview, ChatAttachPreview.tsx) — shown under the photo / file.
       const q = req.query || {};
       const { content, messageType, attachment_base64, attachment_mimetype, attachment_filename, replyToId } = raw
         ? { content: typeof q.caption === "string" && q.caption.trim() ? q.caption.slice(0, 4000) : null, messageType: q.messageType, attachment_base64: null, attachment_mimetype: q.mimetype || req.headers["content-type"], attachment_filename: q.filename, replyToId: q.replyToId }
         : req.body || {};
-      const type = ["text", "image", "file", "audio"].includes(messageType) ? messageType : "text";
-      let attachmentBuffer: Buffer | null = raw && req.body.length ? req.body : null;
+      // A poll, a location or a contact card: its own switch (Module Access ->
+      // Chat), checked here; seeing and answering one needs nothing.
+      if (["poll", "location", "contact"].includes(messageType)) {
+        if (raw) return res.status(400).json({ error: "Send this as JSON." });
+        const kind: "poll" | "location" | "contact" = messageType;
+        const flag = { poll: "can_send_chat_poll", location: "can_send_chat_location", contact: "can_send_chat_contact" }[kind];
+        const me: any[] = (await queryDB(`SELECT role, ${flag} AS ok FROM users WHERE id = ?`, [req.user.id])) || [];
+        if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) {
+          return res.status(403).json({ error: `Sending a ${kind} is not turned on for your account.`, code: `${kind.toUpperCase()}_NOT_ALLOWED` });
+        }
+        const b = req.body || {};
+        let richContent = "";
+        let richPayload: string | null = null;
+        let pollDef: { options: string[]; multi: boolean } | null = null;
+        if (kind === "poll") {
+          const question = String(b.poll?.question || "").replace(/\s+/g, " ").trim();
+          const seen = new Set<string>();
+          const options = (Array.isArray(b.poll?.options) ? b.poll.options : [])
+            .map((o: any) => String(o ?? "").replace(/\s+/g, " ").trim())
+            .filter((o: string) => o && !seen.has(o.toLowerCase()) && !!seen.add(o.toLowerCase()));
+          if (!question || question.length > 300) return res.status(400).json({ error: "A poll needs a question (up to 300 letters)." });
+          if (options.length < 2 || options.length > 10) return res.status(400).json({ error: "A poll needs 2 to 10 different options." });
+          if (options.some((o: string) => o.length > 100)) return res.status(400).json({ error: "An option can be up to 100 letters." });
+          richContent = question;
+          pollDef = { options, multi: !!b.poll?.multi };
+        } else if (kind === "location") {
+          const lat = Number(b.location?.lat);
+          const lng = Number(b.location?.lng);
+          const acc = b.location?.accuracy == null ? null : Number(b.location.accuracy);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return res.status(400).json({ error: "That is not a valid location." });
+          richContent = "📍 Location";
+          richPayload = JSON.stringify({ lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, accuracy: acc != null && Number.isFinite(acc) && acc >= 0 && acc < 1e6 ? Math.round(acc) : null });
+        } else {
+          const uid = Number(b.contactUserId);
+          const who = ((await queryDB("SELECT id, name, email FROM users WHERE id = ?", [uid]).catch(() => [])) || [])[0];
+          if (!who) return res.status(404).json({ error: "That person was not found." });
+          const emp = ((await queryDB("/*unscoped*/ SELECT designation, department, email, phone, branch FROM all_employees WHERE user_id = ? ORDER BY is_active DESC LIMIT 1", [uid]).catch(() => [])) || [])[0];
+          richContent = `👤 ${who.name}`;
+          richPayload = JSON.stringify({ userId: Number(who.id), name: who.name, designation: emp?.designation || "", department: emp?.department || "", branch: emp?.branch || "", phone: emp?.phone || "", email: emp?.email || who.email || "" });
+        }
+        const message = await insertChatMessage(queryDB, {
+          roomId, senderId: req.user.id, messageType: kind, content: richContent, payload: richPayload,
+          replyToId: b.replyToId ? Number(b.replyToId) : null, clientId: b.clientId
+        });
+        let out = message;
+        if (!message.duplicate && pollDef) {
+          await queryDB("INSERT INTO chat_polls (message_id, multi) VALUES (?, ?)", [message.id, pollDef.multi ? 1 : 0]);
+          for (let i = 0; i < pollDef.options.length; i++) await queryDB("INSERT INTO chat_poll_options (message_id, position, text) VALUES (?, ?, ?)", [message.id, i, pollDef.options[i]]);
+          out = (await loadMessages(queryDB, "cm.id = ?", [message.id], "", req.user.id))[0];
+        }
+        if (!message.duplicate) {
+          io.to(`room:${roomId}`).emit("receive_message", out);
+          void notifyNewMessage(queryDB, out);
+          void deliverToOnline(io, queryDB, out);
+        }
+        return res.json(out);
+      }
+      let type = ["text", "image", "file", "audio", "video"].includes(messageType) ? messageType : "text";
+      // A video — by its type or by what the file is — needs the Send videos
+      // switch (Module Access -> Chat); the file would otherwise take server
+      // disk with nothing to ask for it. Everyone can watch one.
+      let mime = String(attachment_mimetype || "").toLowerCase();
+      const videoExt = /\.(mp4|m4v|mov|webm|mkv|avi|3gp)$/i.exec(String(attachment_filename || ""))?.[1]?.toLowerCase();
+      // A voice message recorded in a browser is a .webm too — audio stays audio.
+      const isAudio = type === "audio" || mime.startsWith("audio/");
+      if (type !== "text" && !isAudio && !mime.startsWith("video/") && videoExt) {
+        // A phone that names a video but calls it "octet-stream": still a video.
+        mime = ({ mov: "video/quicktime", webm: "video/webm", "3gp": "video/3gpp", mkv: "video/x-matroska", avi: "video/x-msvideo" } as Record<string, string>)[videoExt] || "video/mp4";
+      }
+      if (type === "video" || (type !== "text" && !isAudio && mime.startsWith("video/"))) {
+        if (!mime.startsWith("video/")) return res.status(400).json({ error: "That file is not a video." });
+        type = "video";
+        const me: any[] = (await queryDB("SELECT role, can_send_chat_video FROM users WHERE id = ?", [req.user.id])) || [];
+        if (me[0]?.role !== "superadmin" && !Number(me[0]?.can_send_chat_video)) {
+          return res.status(403).json({ error: "Sending videos is not turned on for your account.", code: "VIDEO_NOT_ALLOWED" });
+        }
+      }
+      let attachmentBuffer: Buffer | null = null;
+      // (the older JSON + base64 form still works; it is small enough to be read as JSON)
       if (attachment_base64) attachmentBuffer = Buffer.from(attachment_base64, "base64");
       if (attachmentBuffer && attachmentBuffer.length > MAX_CHAT_ATTACHMENT_BYTES) {
         return res.status(413).json({ error: "Attachment must be 50 MB or less." });
       }
-      if (!content && !attachmentBuffer) return res.status(400).json({ error: "Empty message." });
+      const attachmentTmp = up && up.size > 0 ? up : null;
+      if (!content && !attachmentBuffer && !attachmentTmp) return res.status(400).json({ error: "Empty message." });
 
       const message = await insertChatMessage(queryDB, {
         roomId,
@@ -1019,16 +1648,25 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         messageType: type,
         content: content ? String(content) : null,
         attachmentBuffer,
-        attachmentMimetype: attachment_mimetype || null,
+        attachmentTmp,
+        attachmentMimetype: (type === "video" ? mime : attachment_mimetype) || null,
         attachmentFilename: attachment_filename || null,
-        replyToId: replyToId ? Number(replyToId) : null
+        replyToId: replyToId ? Number(replyToId) : null,
+        clientId: raw ? q.clientId : req.body?.clientId,
+        mentionIds: raw ? undefined : req.body?.mentionIds
       });
-      io.to(`room:${roomId}`).emit("receive_message", message);
-      void notifyNewMessage(queryDB, message);
-      void deliverToOnline(io, queryDB, message);
+      // A retry of a message that already went: answer with it, announce nothing.
+      if (!message.duplicate) {
+        io.to(`room:${roomId}`).emit("receive_message", message);
+        void notifyNewMessage(queryDB, message);
+        void deliverToOnline(io, queryDB, message);
+      }
       res.json(message);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
+    } finally {
+      // Moved into place if the message was accepted; otherwise (refused, duplicate, error) it is removed.
+      if (up) fs.promises.unlink(up.path).catch(() => {});
     }
   });
 
@@ -1075,7 +1713,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       await upsertRead(queryDB, roomId, req.user.id, messageId);
       // Opening a chat marked as unread reads it.
       await queryDB("UPDATE chat_room_settings SET marked_unread = 0 WHERE user_id = ? AND room_id = ? AND marked_unread = 1", [req.user.id, roomId]).catch(() => {});
-      io.to(`room:${roomId}`).emit("message_read", { roomId, userId: req.user.id, messageId });
+      await emitRead(io, queryDB, roomId, Number(req.user.id), messageId);
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1097,7 +1735,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
            WHERE m.room_id = ? AND m.user_id <> ? AND ${CHAT_PERSON_SQL("pu")}`,
           [roomId, req.user.id]
         )) || [];
-      res.json({ others: rows.map((r) => ({ id: Number(r.id), read: Number(r.read), delivered: Number(r.delivered) })) });
+      // Read receipts turned off (theirs or yours): no blue — only delivered.
+      const priv = await privacyOf(queryDB, [req.user.id, ...rows.map((r) => Number(r.id))]);
+      const iHide = !!priv.get(Number(req.user.id))?.receiptsOff;
+      res.json({ others: rows.map((r) => ({ id: Number(r.id), read: iHide || priv.get(Number(r.id))?.receiptsOff ? 0 : Number(r.read), delivered: Number(r.delivered) })) });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1114,6 +1755,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!room) return res.status(404).json({ error: "Chat not found." });
       if (room.type === "direct") return res.status(400).json({ error: "A one-to-one chat can't be deleted for everyone." });
       if (!(await isRoomAdmin(queryDB, roomId, req.user))) return res.status(403).json({ error: "Only an admin of this group can delete it." });
+      if (await roomOnHold(queryDB, roomId)) return res.status(409).json({ error: HOLD_MESSAGE, code: "LEGAL_HOLD" });
       const files: any[] = (await queryDB("SELECT DISTINCT attachment_path FROM chat_messages WHERE room_id = ? AND attachment_path IS NOT NULL", [roomId])) || [];
       // Tell everyone in it first (their sockets leave right after).
       io.to(`room:${roomId}`).emit("room_deleted", { roomId });
@@ -1150,7 +1792,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
          ORDER BY rr.updated_at ASC`,
         [msg.room_id, msg.sender_id, messageId]
       );
-      res.json(rows);
+      const priv = await privacyOf(queryDB, [req.user.id, ...rows.map((r: any) => Number(r.id))]);
+      if (priv.get(Number(req.user.id))?.receiptsOff) return res.json([]);
+      res.json(rows.filter((r: any) => !priv.get(Number(r.id))?.receiptsOff));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1158,7 +1802,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
 
   // ---- WhatsApp-style message actions -------------------------------------
   const UNSEND_WINDOW_MS = 48 * 60 * 60 * 1000;
-  const messageRow = async (id: number) => ((await queryDB("SELECT id, room_id, sender_id, message_type, content, created_at, unsent_at FROM chat_messages WHERE id = ?", [id])) || [])[0];
+  const messageRow = async (id: number) => ((await queryDB("SELECT id, room_id, sender_id, message_type, content, attachment_filename, created_at, unsent_at FROM chat_messages WHERE id = ?", [id])) || [])[0];
   const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
   // POST /api/chat/messages/:id/edit — { content }: the sender changes a text
@@ -1170,10 +1814,12 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!(await isMember(queryDB, msg.room_id, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
       if (Number(msg.sender_id) !== Number(req.user.id)) return res.status(403).json({ error: "You can only edit your own messages." });
       if (msg.unsent_at) return res.status(400).json({ error: "This message was deleted." });
+      if (await roomOnHold(queryDB, msg.room_id)) return res.status(409).json({ error: HOLD_MESSAGE, code: "LEGAL_HOLD" });
       if (msg.message_type !== "text") return res.status(400).json({ error: "Only text messages can be edited." });
       if (Date.now() - new Date(msg.created_at).getTime() > EDIT_WINDOW_MS) return res.status(400).json({ error: "Too late to edit — a message can be edited within 15 minutes of sending." });
       const content = String(req.body?.content ?? "").trim();
       if (!content) return res.status(400).json({ error: "The message can't be empty." });
+      if (content.length > MAX_CHAT_TEXT) return res.status(400).json({ error: TOO_LONG, code: "TOO_LONG" });
       if (content === String(msg.content || "")) return res.json({ unchanged: true });
       await queryDB("UPDATE chat_messages SET content = ?, edited_at = NOW() WHERE id = ?", [content, msg.id]);
       const [updated] = await loadMessages(queryDB, "cm.id = ?", [msg.id]);
@@ -1188,45 +1834,90 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // the message (text and / or attachment) goes to up to 5 chats this
   // account is in, or to people (their direct chat, made if needed). The
   // copies show "Forwarded" and carry no reply quote.
+  // Forwarding, shared by one message and by "select several": where it may go (up to 5 chats, people become
+  // their direct chat) and the copy in each chat the sender may write in.
+  const forwardable = (src: any): string | null =>
+    src.unsent_at
+      ? "This message was deleted."
+      : src.message_type === "system"
+      ? "This note can't be forwarded."
+      : ["poll", "location", "contact"].includes(src.message_type)
+      ? `A ${src.message_type} can't be forwarded.`
+      : null;
+  const forwardTargets = async (req: any): Promise<{ roomIds: Set<number> } | { error: string }> => {
+    const toNum = (v: any) => (Array.isArray(v) ? v : []).map(Number).filter((n: number) => Number.isFinite(n) && n > 0);
+    const roomIds = new Set<number>(toNum(req.body?.roomIds));
+    const people = await withChat(toNum(req.body?.userIds).filter((n: number) => n !== Number(req.user.id)));
+    for (const uid of people) roomIds.add(await findOrCreateDirectRoom(queryDB, Number(req.user.id), uid));
+    if (!roomIds.size) return { error: "Pick at least one chat." };
+    if (roomIds.size > 5) return { error: "You can forward to up to 5 chats at a time." };
+    return { roomIds };
+  };
+  const forwardInto = async (req: any, src: any, roomId: number): Promise<boolean> => {
+    if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return false;
+    const message = await insertChatMessage(queryDB, {
+      roomId,
+      senderId: req.user.id,
+      messageType: src.message_type,
+      content: src.content,
+      attachmentPath: src.attachment_path || null,
+      attachmentBuffer: !src.attachment_path && src.attachment_data ? (Buffer.isBuffer(src.attachment_data) ? src.attachment_data : Buffer.from(src.attachment_data)) : null,
+      attachmentMimetype: src.attachment_mimetype,
+      attachmentFilename: src.attachment_filename,
+      forwarded: true
+    });
+    // A direct chat just made for this: its sockets join the room now.
+    io.in(`user:${req.user.id}`).socketsJoin(`room:${roomId}`);
+    const others: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ?", [roomId])) || [];
+    for (const o of others) io.in(`user:${o.user_id}`).socketsJoin(`room:${roomId}`);
+    io.to(`room:${roomId}`).emit("receive_message", message);
+    void notifyNewMessage(queryDB, message);
+    void deliverToOnline(io, queryDB, message);
+    return true;
+  };
+  const FORWARD_COLUMNS = "id, room_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, attachment_data, unsent_at";
+
+  // Several at once (Chat: select several messages): up to 20 messages, oldest first, into up to 5 chats. Needs the
+  // Module Access switch — checked here, not only by hiding the button. Messages that cannot be forwarded (a
+  // poll, a location, a deleted one) are skipped and counted. Declared before the one-message route so that
+  // "forward-many" is not read as a message id.
+  app.post("/api/chat/messages/forward-many", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me: any[] = (await queryDB("SELECT role, can_select_chat_messages AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Forwarding several messages is not turned on for your account.", code: "SELECT_NOT_ALLOWED" });
+      const ids = [...new Set<number>((Array.isArray(req.body?.messageIds) ? req.body.messageIds : []).map(Number).filter((n: number) => n > 0))];
+      if (!ids.length) return res.status(400).json({ error: "Pick at least one message." });
+      if (ids.length > 20) return res.status(400).json({ error: "You can forward up to 20 messages at a time." });
+      const srcs: any[] = (await queryDB(`SELECT ${FORWARD_COLUMNS} FROM chat_messages WHERE id IN (${ids.map(() => "?").join(",")}) AND deleted_at IS NULL ORDER BY id`, ids)) || [];
+      if (srcs.length !== ids.length) return res.status(404).json({ error: "A message was not found." });
+      for (const src of srcs) if (!(await isMember(queryDB, src.room_id, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      const ok = srcs.filter((m) => !forwardable(m));
+      if (!ok.length) return res.status(400).json({ error: "None of these messages can be forwarded." });
+      const t = await forwardTargets(req);
+      if ("error" in t) return res.status(400).json({ error: t.error });
+      const sent: number[] = [];
+      for (const roomId of t.roomIds) {
+        let any = false;
+        for (const src of ok) any = (await forwardInto(req, src, roomId)) || any;
+        if (any) sent.push(roomId);
+      }
+      res.json({ forwarded: sent.length, roomIds: sent, messages: ok.length, skipped: srcs.length - ok.length });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.post("/api/chat/messages/:id/forward", authenticateToken, requireChat, async (req: any, res) => {
     try {
-      const src: any = ((await queryDB(
-        "SELECT id, room_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, attachment_data, unsent_at FROM chat_messages WHERE id = ? AND deleted_at IS NULL",
-        [Number(req.params.id)]
-      )) || [])[0];
+      const src: any = ((await queryDB(`SELECT ${FORWARD_COLUMNS} FROM chat_messages WHERE id = ? AND deleted_at IS NULL`, [Number(req.params.id)])) || [])[0];
       if (!src) return res.status(404).json({ error: "Message not found." });
       if (!(await isMember(queryDB, src.room_id, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
-      if (src.unsent_at) return res.status(400).json({ error: "This message was deleted." });
-      if (src.message_type === "system") return res.status(400).json({ error: "This note can't be forwarded." });
-      const toNum = (v: any) => (Array.isArray(v) ? v : []).map(Number).filter((n: number) => Number.isFinite(n) && n > 0);
-      const roomIds = new Set<number>(toNum(req.body?.roomIds));
-      const people = await withChat(toNum(req.body?.userIds).filter((n: number) => n !== Number(req.user.id)));
-      for (const uid of people) roomIds.add(await findOrCreateDirectRoom(queryDB, Number(req.user.id), uid));
-      if (!roomIds.size) return res.status(400).json({ error: "Pick at least one chat." });
-      if (roomIds.size > 5) return res.status(400).json({ error: "You can forward to up to 5 chats at a time." });
+      const why = forwardable(src);
+      if (why) return res.status(400).json({ error: why });
+      const t = await forwardTargets(req);
+      if ("error" in t) return res.status(400).json({ error: t.error });
       const sent: number[] = [];
-      for (const roomId of roomIds) {
-        if (!(await roomRules(queryDB, roomId, req.user))?.canSend) continue;
-        const message = await insertChatMessage(queryDB, {
-          roomId,
-          senderId: req.user.id,
-          messageType: src.message_type,
-          content: src.content,
-          attachmentPath: src.attachment_path || null,
-          attachmentBuffer: !src.attachment_path && src.attachment_data ? (Buffer.isBuffer(src.attachment_data) ? src.attachment_data : Buffer.from(src.attachment_data)) : null,
-          attachmentMimetype: src.attachment_mimetype,
-          attachmentFilename: src.attachment_filename,
-          forwarded: true
-        });
-        // A direct chat just made for this: its sockets join the room now.
-        io.in(`user:${req.user.id}`).socketsJoin(`room:${roomId}`);
-        const others: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ?", [roomId])) || [];
-        for (const o of others) io.in(`user:${o.user_id}`).socketsJoin(`room:${roomId}`);
-        io.to(`room:${roomId}`).emit("receive_message", message);
-        void notifyNewMessage(queryDB, message);
-        void deliverToOnline(io, queryDB, message);
-        sent.push(roomId);
-      }
+      for (const roomId of t.roomIds) if (await forwardInto(req, src, roomId)) sent.push(roomId);
       res.json({ forwarded: sent.length, roomIds: sent });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1319,6 +2010,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const [updated] = await loadMessages(queryDB, "cm.id = ?", [msg.id]);
       io.to(`room:${msg.room_id}`).emit("message_reactions", { roomId: msg.room_id, messageId: msg.id, reactions: updated?.reactions || [] });
       res.json({ reactions: updated?.reactions || [] });
+      // "Rahim reacted 👍 to your message" — only for a reaction put on (not taken off), only to the author, never for
+      // your own message, and only when the author has Module Access -> Chat: notification options.
+      if (emoji && mine[0]?.emoji !== emoji) void notifyReaction(queryDB, msg, Number(req.user.id), emoji);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1333,6 +2027,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!msg) return res.status(404).json({ error: "Message not found." });
       if (!(await isMember(queryDB, msg.room_id, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
       if (msg.unsent_at) return res.json({ success: true });
+      if (await roomOnHold(queryDB, msg.room_id)) return res.status(409).json({ error: HOLD_MESSAGE, code: "LEGAL_HOLD" });
       const own = Number(msg.sender_id) === Number(req.user.id);
       const room = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [msg.room_id])) || [])[0];
       const asAdmin = room && room.type !== "direct" && (await isRoomAdmin(queryDB, msg.room_id, req.user));
@@ -1424,6 +2119,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         const secs = Number(b.disappear_seconds);
         if (secs !== 0 && !DISAPPEAR_LABEL[secs]) return res.status(400).json({ error: "Choose off, 24 hours, 7 days or 90 days." });
         if (!direct && !rules.canEditInfo) return res.status(403).json({ error: "Only group admins can change disappearing messages." });
+        if (secs !== 0 && (await roomOnHold(queryDB, roomId))) return res.status(409).json({ error: HOLD_MESSAGE, code: "LEGAL_HOLD" });
         // Turning them ON needs its own switch (users.can_use_disappearing,
         // Module Access; off by default) — those messages are deleted for
         // good. Turning them off is always allowed.
@@ -1578,6 +2274,31 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       );
       const row = ((await queryDB("SELECT muted_until FROM chat_room_settings WHERE user_id = ? AND room_id = ?", [req.user.id, roomId])) || [])[0];
       res.json({ muted_until: row?.muted_until || null });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Per-chat "Mentions only" (group / community): this chat alerts only when you are @mentioned or @all'd.
+  // "all" can always be set (so a revoked switch never traps anyone); "mentions" needs Module Access ->
+  // Chat: notification options, checked here and not only by hiding the option.
+  app.put("/api/chat/rooms/:id/notify-mode", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      const mode = String(req.body?.mode || "");
+      if (mode !== "all" && mode !== "mentions") return res.status(400).json({ error: "mode must be all or mentions." });
+      if (mode === "mentions") {
+        const me: any[] = (await queryDB("SELECT role, can_use_chat_notify_options AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+        if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Notification options are not turned on for your account.", code: "NOTIFY_OPTIONS_NOT_ALLOWED" });
+        const room = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+        if (!room || room.type === "direct") return res.status(400).json({ error: "Mentions only is for groups and communities." });
+      }
+      await queryDB(
+        "INSERT INTO chat_room_settings (user_id, room_id, notify_mode) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE notify_mode = VALUES(notify_mode)",
+        [req.user.id, roomId, mode]
+      );
+      res.json({ notify_mode: mode });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1746,32 +2467,542 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
          AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
         [roomId, like, like, req.user.id],
         "ORDER BY cm.id DESC LIMIT 50",
-        req.user.id
+        req.user.id,
+        SEARCH_SECONDS
       );
       res.json(rows);
+    } catch (err: any) {
+      if (isStatementTimeout(err)) return res.status(503).json(SEARCH_TOO_SLOW);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // GET /api/chat/search?q=&kind=messages|files|links — search across every
+  // chat this account is in (the list's search box). Only chats the account is a
+  // member of; what it deleted for itself, unsent and expired messages are left
+  // out, exactly as in the chat itself. Each result carries its chat's name.
+  app.get("/api/chat/search", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const q = String(req.query.q || "").trim().slice(0, 100);
+      if (q.length < 2) return res.json([]);
+      const kind = ["messages", "files", "links"].includes(String(req.query.kind)) ? String(req.query.kind) : "messages";
+      const like = `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+      const match =
+        kind === "files"
+          ? "(cm.attachment_path IS NOT NULL OR cm.attachment_data IS NOT NULL) AND (cm.attachment_filename LIKE ? OR cm.content LIKE ?)"
+          : kind === "links"
+          ? "cm.content REGEXP 'https?://' AND cm.content LIKE ?"
+          : "(cm.content LIKE ? OR cm.attachment_filename LIKE ?)";
+      const mParams = kind === "links" ? [like] : [like, like];
+      const rows = await loadMessages(
+        queryDB,
+        `cm.room_id IN (SELECT room_id FROM chat_room_members WHERE user_id = ?)
+         AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND cm.message_type <> 'system'
+         AND ${match}
+         AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
+        [req.user.id, ...mParams, req.user.id],
+        "ORDER BY cm.id DESC LIMIT 40",
+        req.user.id,
+        SEARCH_SECONDS
+      );
+      if (!rows.length) return res.json([]);
+      const ids = [...new Set(rows.map((r: any) => Number(r.room_id)))];
+      const rooms: any[] =
+        (await queryDB(
+          `SELECT r.id, r.type, r.title,
+                  (SELECT u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = r.id AND m.user_id <> ? ORDER BY m.id LIMIT 1) AS other_name
+             FROM chat_rooms r WHERE r.id IN (${ids.map(() => "?").join(",")})`,
+          [req.user.id, ...ids]
+        )) || [];
+      const byId = new Map(rooms.map((r) => [Number(r.id), r]));
+      res.json(
+        rows.map((r: any) => {
+          const room = byId.get(Number(r.room_id));
+          return { ...r, room_type: room?.type || "group", room_name: room?.type === "direct" ? room?.other_name || "Chat" : room?.title || "Group" };
+        })
+      );
+    } catch (err: any) {
+      if (isStatementTimeout(err)) return res.status(503).json(SEARCH_TOO_SLOW);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // POST /api/chat/messages/:id/translate { to?: "en" | "bn" } — the tapped message's text, translated
+  // (English <-> Bangla). Needs "Chat: translate messages". Only that one message's text is sent to the AI
+  // service (AiAssistantRoutes.ts geminiTranslate): no names, no chat, nothing stored — the answer goes
+  // back to the person who asked and nowhere else. Unsent, expired and "deleted for me" messages are refused.
+  const translateRate = new Map<number, { n: number; reset: number }>();
+  app.post("/api/chat/messages/:id/translate", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me: any[] = (await queryDB("SELECT role, can_translate_chat AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Translate is not turned on for your account.", code: "TRANSLATE_NOT_ALLOWED" });
+      const now = Date.now();
+      const r = translateRate.get(req.user.id);
+      if (!r || r.reset < now) translateRate.set(req.user.id, { n: 1, reset: now + 60000 });
+      else if (++r.n > 20) return res.status(429).json({ error: "Too many translations — try again in a minute." });
+      const id = Number(req.params.id);
+      const msg: any = ((await queryDB(
+        `SELECT cm.room_id, cm.content, cm.message_type FROM chat_messages cm
+          WHERE cm.id = ? AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+            AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
+        [id, req.user.id]
+      )) || [])[0];
+      if (!msg || !(await isMember(queryDB, msg.room_id, req.user.id))) return res.status(404).json({ error: "Message not found." });
+      const text = String(msg.content || "").trim();
+      if (!text || ["system", "location", "contact"].includes(msg.message_type)) return res.status(400).json({ error: "There is no text to translate." });
+      if (text.length > 3000) return res.status(400).json({ error: "This message is too long to translate (3000 letters at most)." });
+      const to: "en" | "bn" = req.body?.to === "en" || req.body?.to === "bn" ? req.body.to : /[\u0980-\u09FF]/.test(text) ? "en" : "bn";
+      const { geminiTranslate } = await import("./AiAssistantRoutes");
+      try {
+        res.json({ text: await geminiTranslate(text, to), to });
+      } catch (err: any) {
+        if (err?.unavailable || err?.quotaExhausted) return res.status(503).json({ error: "Translation is not available right now. Try again later.", code: "TRANSLATE_UNAVAILABLE" });
+        return res.status(502).json({ error: "Could not translate this message." });
+      }
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });
 
+  // GET /api/chat/messages/:id/thread — the message and every reply to it (and replies to those), oldest first (Module Access ->
+  // Chat: reply threads, off by default). Same visibility as the chat itself: members only, nothing the viewer deleted for
+  // themselves, unsent or expired; at most 200 replies, 10 levels deep. Nothing is stored.
+  app.get("/api/chat/messages/:id/thread", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      if (!(await threadsOn(queryDB, req.user.id))) return res.status(403).json({ error: "Reply threads are not turned on for your account.", code: "THREADS_NOT_ALLOWED" });
+      const id = Number(req.params.id);
+      const root: any = ((await queryDB("SELECT room_id FROM chat_messages WHERE id = ? AND deleted_at IS NULL", [id])) || [])[0];
+      if (!root || !(await isMember(queryDB, root.room_id, req.user.id))) return res.status(404).json({ error: "Message not found." });
+      const ids: any[] =
+        (await queryDB(
+          `WITH RECURSIVE t(id, depth) AS (
+             SELECT id, 0 FROM chat_messages WHERE id = ?
+             UNION ALL
+             SELECT c.id, t.depth + 1 FROM chat_messages c JOIN t ON c.reply_to_id = t.id WHERE t.depth < 10 AND c.room_id = ?
+           ) SELECT id FROM t WHERE depth > 0 LIMIT 200`,
+          [id, root.room_id]
+        )) || [];
+      const list = ids.map((r) => Number(r.id));
+      const hidden = `NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`;
+      const [message] = await loadMessages(queryDB, `cm.id = ? AND ${hidden}`, [id, req.user.id], "", req.user.id);
+      const replies = list.length
+        ? await loadMessages(queryDB, `cm.id IN (${list.map(() => "?").join(",")}) AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND ${hidden}`, [...list, req.user.id], "ORDER BY cm.id ASC", req.user.id)
+        : [];
+      if (!message) return res.status(404).json({ error: "Message not found." });
+      res.json({ message, replies });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // POST /api/chat/messages/:id/transcribe — the tapped voice message written out as text (Module Access -> Chat: transcribe
+  // voice messages, off by default). The audio of THAT message goes to the AI service (Gemini) for the moment it takes; nothing is
+  // stored, and the text goes back only to the person who asked. Unsent / expired / "deleted for me" messages, chats under a legal
+  // hold and disappearing chats are never sent. A recording over 4 MB is refused (about 4 minutes).
+  const transcribeRate = new Map<number, { n: number; reset: number }>();
+  const TRANSCRIBE_MAX_BYTES = 4 * 1024 * 1024;
+  app.post("/api/chat/messages/:id/transcribe", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me: any[] = (await queryDB("SELECT role, can_transcribe_chat AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Transcribe is not turned on for your account.", code: "TRANSCRIBE_NOT_ALLOWED" });
+      const now = Date.now();
+      const rt = transcribeRate.get(req.user.id);
+      if (!rt || rt.reset < now) transcribeRate.set(req.user.id, { n: 1, reset: now + 60000 });
+      else if (++rt.n > 8) return res.status(429).json({ error: "Too many transcriptions — try again in a minute." });
+      const id = Number(req.params.id);
+      const msg: any = ((await queryDB(
+        `SELECT cm.room_id, cm.message_type, cm.attachment_mimetype, cm.attachment_path, cm.attachment_data FROM chat_messages cm
+          WHERE cm.id = ? AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+            AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
+        [id, req.user.id]
+      )) || [])[0];
+      if (!msg || !(await isMember(queryDB, msg.room_id, req.user.id))) return res.status(404).json({ error: "Message not found." });
+      if (msg.message_type !== "audio" || (!msg.attachment_path && !msg.attachment_data)) return res.status(400).json({ error: "This is not a voice message." });
+      const room: any = ((await queryDB("SELECT disappear_seconds FROM chat_rooms WHERE id = ?", [msg.room_id])) || [])[0];
+      if (Number(room?.disappear_seconds) > 0 || (await roomOnHold(queryDB, msg.room_id))) {
+        return res.status(409).json({ error: "Voice messages in disappearing chats and chats under a legal hold are never sent to the AI service.", code: "TRANSCRIBE_EXCLUDED" });
+      }
+      let audio: Buffer | null = null;
+      if (msg.attachment_path) {
+        const full = resolveChatPath(msg.attachment_path);
+        if (!full || !fs.existsSync(full)) return res.status(404).json({ error: "The voice message is missing on the server." });
+        if (fs.statSync(full).size > TRANSCRIBE_MAX_BYTES) return res.status(413).json({ error: "This voice message is too long to transcribe (about 4 minutes at most)." });
+        audio = fs.readFileSync(full);
+      } else {
+        audio = Buffer.isBuffer(msg.attachment_data) ? msg.attachment_data : Buffer.from(msg.attachment_data);
+        if (audio.length > TRANSCRIBE_MAX_BYTES) return res.status(413).json({ error: "This voice message is too long to transcribe (about 4 minutes at most)." });
+      }
+      const { geminiTranscribe } = await import("./AiAssistantRoutes");
+      try {
+        res.json({ text: await geminiTranscribe(audio, msg.attachment_mimetype || "audio/webm") });
+      } catch (err: any) {
+        if (err?.unavailable || err?.quotaExhausted) return res.status(503).json({ error: "Transcription is not available right now. Try again later.", code: "TRANSCRIBE_UNAVAILABLE" });
+        return res.status(502).json({ error: "Could not transcribe this voice message." });
+      }
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // POST /api/chat/rooms/:id/summary { afterId } — "Summarize what I missed" (Module Access -> Chat: AI summary of unread
+  // messages, off by default). Only the TEXT of messages this person could see themselves (member, not hidden by them,
+  // not unsent / expired) after `afterId`, newest 200 at most, goes to the AI service (Gemini) for the moment it takes.
+  // People are sent as P1, P2 … (never names or ids) and the names are put back here. Nothing is stored. Chats under a
+  // legal hold and disappearing chats are never sent to the AI service.
+  const summaryRate = new Map<number, { n: number; reset: number }>();
+  app.post("/api/chat/rooms/:id/summary", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me: any[] = (await queryDB("SELECT role, can_summarize_chat AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "AI summary is not turned on for your account.", code: "SUMMARY_NOT_ALLOWED" });
+      const roomId = Number(req.params.id);
+      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      const now = Date.now();
+      const rt = summaryRate.get(req.user.id);
+      if (!rt || rt.reset < now) summaryRate.set(req.user.id, { n: 1, reset: now + 60000 });
+      else if (++rt.n > 6) return res.status(429).json({ error: "Too many summaries — try again in a minute." });
+      const room: any = ((await queryDB("SELECT disappear_seconds FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+      if (!room) return res.status(404).json({ error: "Chat not found." });
+      if (Number(room.disappear_seconds) > 0) return res.status(409).json({ error: "Disappearing chats are never sent to the AI service.", code: "SUMMARY_EXCLUDED" });
+      if (await roomOnHold(queryDB, roomId)) return res.status(409).json({ error: "A chat under a legal hold is never sent to the AI service.", code: "SUMMARY_EXCLUDED" });
+      const afterId = Math.max(0, Number(req.body?.afterId) || 0);
+      const rows: any[] = (await queryDB(
+        `SELECT * FROM (
+           SELECT cm.id, cm.sender_id, cm.content, cm.message_type, u.name AS sender_name FROM chat_messages cm
+             LEFT JOIN users u ON u.id = cm.sender_id
+            WHERE cm.room_id = ? AND cm.id > ? AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL
+              AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+              AND cm.message_type = 'text'
+              AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)
+            ORDER BY cm.id DESC LIMIT 200) t ORDER BY id`,
+        [roomId, afterId, req.user.id]
+      )) || [];
+      const lines: string[] = [];
+      const who = new Map<number, string>();
+      for (const r of rows) {
+        const text = String(r.content || "").replace(/\s+/g, " ").trim();
+        if (!text || r.message_type !== "text") continue; // photos, files, voice and polls have no text to summarise
+        if (!who.has(r.sender_id)) who.set(r.sender_id, "P" + (who.size + 1));
+        lines.push(`${who.get(r.sender_id)}: ${text.slice(0, 600)}`);
+      }
+      if (lines.length < 2) return res.json({ summary: null, count: lines.length, message: "There is not enough to summarise." });
+      const { geminiSummarize } = await import("./AiAssistantRoutes");
+      try {
+        let summary = await geminiSummarize(lines.join("\n"));
+        const names = new Map<string, string>();
+        for (const r of rows) if (who.has(r.sender_id)) names.set(who.get(r.sender_id)!, String(r.sender_name || "Someone"));
+        summary = summary.replace(/\bP(\d{1,3})\b/g, (m) => names.get(m) || m);
+        res.json({ summary, count: lines.length });
+      } catch (err: any) {
+        if (err?.unavailable || err?.quotaExhausted) return res.status(503).json({ error: "AI summary is not available right now. Try again later.", code: "SUMMARY_UNAVAILABLE" });
+        return res.status(502).json({ error: "Could not summarise these messages." });
+      }
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ---- Polls --------------------------------------------------------------
+  // Anyone in the chat may vote (no switch); creating one needs "Chat: create
+  // polls". One vote per option per person; a single-answer poll keeps only the
+  // latest pick. Votes can be changed until the poll is closed (by whoever
+  // made it, or a group admin). Who voted what is visible to the chat.
+  const pollMessage = async (id: number, userId: number) => {
+    const m: any = ((await queryDB("SELECT id, room_id, sender_id, unsent_at FROM chat_messages WHERE id = ? AND message_type = 'poll'", [id])) || [])[0];
+    if (!m || m.unsent_at || !(await isMember(queryDB, m.room_id, userId))) return null;
+    return m;
+  };
+  app.get("/api/chat/polls/:id", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const m = await pollMessage(Number(req.params.id), req.user.id);
+      if (!m) return res.status(404).json({ error: "Poll not found." });
+      res.json((await pollsFor(queryDB, [m.id], req.user.id)).get(m.id));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/polls/:id/vote", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const m = await pollMessage(Number(req.params.id), req.user.id);
+      if (!m) return res.status(404).json({ error: "Poll not found." });
+      const head: any = ((await queryDB("SELECT multi, closed_at FROM chat_polls WHERE message_id = ?", [m.id])) || [])[0];
+      if (!head) return res.status(404).json({ error: "Poll not found." });
+      if (head.closed_at) return res.status(400).json({ error: "This poll is closed." });
+      const asked = [...new Set<number>((Array.isArray(req.body?.optionIds) ? req.body.optionIds : []).map(Number).filter((n: number) => Number.isFinite(n)))];
+      if (!Number(head.multi) && asked.length > 1) return res.status(400).json({ error: "Pick one option." });
+      const valid: any[] = asked.length ? (await queryDB(`SELECT id FROM chat_poll_options WHERE message_id = ? AND id IN (${asked.map(() => "?").join(",")})`, [m.id, ...asked])) || [] : [];
+      if (valid.length !== asked.length) return res.status(400).json({ error: "That option is not in this poll." });
+      await queryDB("DELETE FROM chat_poll_votes WHERE message_id = ? AND user_id = ?", [m.id, req.user.id]);
+      for (const o of valid) await queryDB("INSERT INTO chat_poll_votes (option_id, user_id, message_id) VALUES (?, ?, ?)", [o.id, req.user.id, m.id]);
+      io.to(`room:${m.room_id}`).emit("poll_updated", { roomId: m.room_id, messageId: m.id });
+      res.json((await pollsFor(queryDB, [m.id], req.user.id)).get(m.id));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.get("/api/chat/polls/:id/voters", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const m = await pollMessage(Number(req.params.id), req.user.id);
+      if (!m) return res.status(404).json({ error: "Poll not found." });
+      const rows: any[] = (await queryDB("SELECT v.option_id, u.id AS user_id, u.name FROM chat_poll_votes v JOIN users u ON u.id = v.user_id WHERE v.message_id = ? ORDER BY v.created_at", [m.id])) || [];
+      res.json(rows.map((r) => ({ option_id: Number(r.option_id), user_id: Number(r.user_id), name: r.name })));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/polls/:id/close", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const m = await pollMessage(Number(req.params.id), req.user.id);
+      if (!m) return res.status(404).json({ error: "Poll not found." });
+      const rules = await roomRules(queryDB, m.room_id, req.user);
+      if (Number(m.sender_id) !== Number(req.user.id) && !rules?.admin) return res.status(403).json({ error: "Only who made the poll, or a group admin, can close it." });
+      await queryDB("UPDATE chat_polls SET closed_at = NOW(), closed_by = ? WHERE message_id = ? AND closed_at IS NULL", [req.user.id, m.id]);
+      io.to(`room:${m.room_id}`).emit("poll_updated", { roomId: m.room_id, messageId: m.id });
+      res.json((await pollsFor(queryDB, [m.id], req.user.id)).get(m.id));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // GET /api/chat/link-preview?url= — the card under a message with a link:
+  // title, description, site and a small picture. Needs the "Chat: link
+  // previews" switch (Module Access; Superadmin always) because the server
+  // opens the address (LinkPreviewService.ts guards that against SSRF).
+  const linkRate = new Map<number, { n: number; reset: number }>();
+  const linkInflight = new Map<string, Promise<LinkPreview | null>>();
+  app.get("/api/chat/link-preview", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me: any[] = (await queryDB("SELECT role, can_use_link_preview FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.can_use_link_preview)) {
+        return res.status(403).json({ error: "Link previews are not turned on for your account.", code: "LINK_PREVIEW_NOT_ALLOWED" });
+      }
+      const now = Date.now();
+      const r = linkRate.get(req.user.id);
+      if (!r || r.reset < now) linkRate.set(req.user.id, { n: 1, reset: now + 60000 });
+      else if (++r.n > 40) return res.status(429).json({ error: "Too many link previews — try again in a minute." });
+      let u: URL;
+      try {
+        u = new URL(String(req.query.url || "").slice(0, 2048));
+      } catch {
+        return res.status(400).json({ error: "Not a link." });
+      }
+      const bad = checkUrl(u);
+      if (bad || u.host === req.headers.host) return res.status(404).json({ error: bad || "No preview for this site." });
+      const key = linkHash(u.toString());
+      const cached: any[] =
+        (await queryDB(
+          `SELECT found, url, title, description, site_name, image_data FROM chat_link_previews
+            WHERE url_hash = ? AND ((found = 1 AND fetched_at > NOW() - INTERVAL 7 DAY) OR (found = 0 AND fetched_at > NOW() - INTERVAL 1 DAY))`,
+          [key]
+        )) || [];
+      if (cached[0]) {
+        return Number(cached[0].found)
+          ? res.json({ url: cached[0].url, title: cached[0].title, description: cached[0].description, siteName: cached[0].site_name, image: cached[0].image_data })
+          : res.status(404).json({ error: "No preview." });
+      }
+      let work = linkInflight.get(key);
+      if (!work) {
+        work = fetchLinkPreview(u.toString()).catch(() => null);
+        linkInflight.set(key, work);
+        void work.finally(() => linkInflight.delete(key));
+      }
+      const got = await work;
+      await queryDB(
+        `REPLACE INTO chat_link_previews (url_hash, url, found, title, description, site_name, image_data, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [key, u.toString().slice(0, 2048), got ? 1 : 0, got?.title ?? null, got?.description ?? null, got?.siteName ?? null, got?.image ?? null]
+      ).catch(() => {});
+      return got ? res.json(got) : res.status(404).json({ error: "No preview." });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ---- Last seen & privacy -------------------------------------------------
+  app.get("/api/chat/me/privacy", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const row: any = ((await queryDB("SELECT role, can_use_chat_privacy, chat_hide_last_seen, chat_receipts_off FROM users WHERE id = ?", [req.user.id])) || [])[0];
+      const enabled = row?.role === "superadmin" || !!Number(row?.can_use_chat_privacy);
+      res.json({ enabled, hideLastSeen: enabled && !!Number(row?.chat_hide_last_seen), receiptsOff: enabled && !!Number(row?.chat_receipts_off) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.put("/api/chat/me/privacy", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const p = (await privacyOf(queryDB, [req.user.id])).get(Number(req.user.id));
+      if (!p?.on) return res.status(403).json({ error: "Privacy settings are not turned on for your account.", code: "PRIVACY_NOT_ALLOWED" });
+      const sets: string[] = [];
+      const vals: any[] = [];
+      if (typeof req.body?.hideLastSeen === "boolean") { sets.push("chat_hide_last_seen = ?"); vals.push(req.body.hideLastSeen ? 1 : 0); }
+      if (typeof req.body?.receiptsOff === "boolean") { sets.push("chat_receipts_off = ?"); vals.push(req.body.receiptsOff ? 1 : 0); }
+      if (sets.length) await queryDB(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`, [...vals, req.user.id]);
+      // Hiding now: everyone's online dot for this account goes at once.
+      if (req.body?.hideLastSeen === true) io.emit("presence_change", { userId: Number(req.user.id), online: false });
+      else if (req.body?.hideLastSeen === false && (await io.in(`user:${req.user.id}`).fetchSockets()).length > 0) io.emit("presence_change", { userId: Number(req.user.id), online: true });
+      const row: any = ((await queryDB("SELECT chat_hide_last_seen, chat_receipts_off FROM users WHERE id = ?", [req.user.id])) || [])[0];
+      res.json({ enabled: true, hideLastSeen: !!Number(row?.chat_hide_last_seen), receiptsOff: !!Number(row?.chat_receipts_off) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  // When someone was last online — only between two accounts that both have the
+  // switch, neither hiding it, who share a chat.
+  app.get("/api/chat/last-seen/:userId", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const target = Number(req.params.userId);
+      const priv = await privacyOf(queryDB, [req.user.id, target]);
+      const me = priv.get(Number(req.user.id));
+      const them = priv.get(target);
+      const shared: any[] = (await queryDB("SELECT 1 FROM chat_room_members a JOIN chat_room_members b ON b.room_id = a.room_id AND b.user_id = ? WHERE a.user_id = ? LIMIT 1", [target, req.user.id])) || [];
+      if (!me?.on || !them?.on || me.hideSeen || them.hideSeen || !shared.length) return res.json({ visible: false, lastSeen: null });
+      const row: any = ((await queryDB("SELECT UNIX_TIMESTAMP(chat_last_seen) AS ts FROM users WHERE id = ?", [target])) || [])[0];
+      res.json({ visible: true, lastSeen: row?.ts ? new Date(Number(row.ts) * 1000).toISOString() : null });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ---- Scheduled messages --------------------------------------------------
+  // Write now, send later (text only). Needs "Chat: schedule messages" to make
+  // one; seeing and cancelling your own needs nothing. The message is sent by
+  // the background job (one process) as the sender, after checking again that
+  // Chat is still on for them and they may still write in that chat.
+  const SCHEDULE_MIN_MS = 55 * 1000;
+  const SCHEDULE_MAX_MS = 90 * 24 * 3600 * 1000;
+  const MAX_PENDING_SCHEDULED = 20;
+  const scheduledOf = async (userId: number, id?: number) => {
+    const rows: any[] =
+      (await queryDB(
+        `SELECT s.id, s.room_id, s.content, UNIX_TIMESTAMP(s.send_at) AS ts, s.status, s.error, r.type AS room_type, r.title AS room_title,
+                (SELECT u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = r.id AND m.user_id <> ? ORDER BY m.id LIMIT 1) AS other_name
+           FROM chat_scheduled s JOIN chat_rooms r ON r.id = s.room_id
+          WHERE s.sender_id = ? AND ${id ? "s.id = ?" : "s.status IN ('pending','sending','failed')"} ORDER BY s.send_at, s.id`,
+        id ? [userId, userId, id] : [userId, userId]
+      )) || [];
+    return rows.map((x) => ({
+      id: Number(x.id), room_id: Number(x.room_id), content: x.content, send_at: new Date(Number(x.ts) * 1000).toISOString(), status: x.status, error: x.error || null,
+      room_name: x.room_type === "direct" ? x.other_name || "Chat" : x.room_title || "Group"
+    }));
+  };
+  const dispatchScheduled = async (id: number) => {
+    const claim: any = await queryDB("UPDATE chat_scheduled SET status = 'sending' WHERE id = ? AND status = 'pending'", [id]);
+    if (!Number(claim?.affectedRows)) return;
+    const row: any = ((await queryDB("SELECT * FROM chat_scheduled WHERE id = ?", [id])) || [])[0];
+    if (!row) return;
+    try {
+      const who: any = ((await queryDB("SELECT role FROM users WHERE id = ?", [row.sender_id])) || [])[0];
+      if (!(await canUseChat(queryDB, Number(row.sender_id)))) throw new Error("Chat is not turned on for this account any more.");
+      const rules = await roomRules(queryDB, Number(row.room_id), { id: Number(row.sender_id), role: String(who?.role || "") });
+      if (!rules?.member) throw new Error("No longer in this chat.");
+      if (!rules.canSend) throw new Error(SEND_ADMINS_ONLY);
+      const message = await insertChatMessage(queryDB, { roomId: Number(row.room_id), senderId: Number(row.sender_id), messageType: "text", content: row.content, clientId: `sched-${id}` });
+      if (!message.duplicate) {
+        io.to(`room:${row.room_id}`).emit("receive_message", message);
+        void notifyNewMessage(queryDB, message);
+        void deliverToOnline(io, queryDB, message);
+      }
+      // The text now lives in the message itself (where Unsend can wipe it); the waiting copy is emptied.
+      await queryDB("UPDATE chat_scheduled SET status = 'sent', message_id = ?, error = NULL, content = '' WHERE id = ?", [message.id, id]);
+    } catch (err: any) {
+      await queryDB("UPDATE chat_scheduled SET status = 'failed', error = ? WHERE id = ?", [String(err?.message || "Could not send").slice(0, 250), id]).catch(() => {});
+    }
+    io.to(`user:${row.sender_id}`).emit("scheduled_changed");
+  };
+  app.post("/api/chat/rooms/:id/scheduled", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const me: any[] = (await queryDB("SELECT role, can_schedule_chat_message AS ok FROM users WHERE id = ?", [req.user.id])) || [];
+      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Scheduling messages is not turned on for your account.", code: "SCHEDULE_NOT_ALLOWED" });
+      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return res.status(403).json({ error: SEND_ADMINS_ONLY });
+      const content = String(req.body?.content ?? "").trim();
+      if (!content || content.length > 4000) return res.status(400).json({ error: "Write the message (up to 4000 letters)." });
+      const at = new Date(String(req.body?.sendAt || ""));
+      const ms = at.getTime() - Date.now();
+      if (!Number.isFinite(ms) || ms < SCHEDULE_MIN_MS) return res.status(400).json({ error: "Pick a time at least a minute from now." });
+      if (ms > SCHEDULE_MAX_MS) return res.status(400).json({ error: "You can schedule up to 90 days ahead." });
+      const n: any = ((await queryDB("SELECT COUNT(*) AS n FROM chat_scheduled WHERE sender_id = ? AND status IN ('pending','sending')", [req.user.id])) || [])[0];
+      if (Number(n?.n) >= MAX_PENDING_SCHEDULED) return res.status(400).json({ error: `You can have ${MAX_PENDING_SCHEDULED} scheduled messages waiting. Cancel one first.` });
+      const r: any = await queryDB("INSERT INTO chat_scheduled (room_id, sender_id, content, send_at) VALUES (?, ?, ?, FROM_UNIXTIME(?))", [roomId, req.user.id, content, Math.floor(at.getTime() / 1000)]);
+      res.json((await scheduledOf(req.user.id, Number(r.insertId)))[0]);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.get("/api/chat/scheduled", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      res.json(await scheduledOf(req.user.id));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.delete("/api/chat/scheduled/:id", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const r: any = await queryDB("UPDATE chat_scheduled SET status = 'cancelled', content = '' WHERE id = ? AND sender_id = ? AND status IN ('pending','failed')", [Number(req.params.id), req.user.id]);
+      if (!Number(r?.affectedRows)) return res.status(404).json({ error: "That message is not waiting any more." });
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/scheduled/:id/send-now", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const mine: any = ((await queryDB("SELECT id FROM chat_scheduled WHERE id = ? AND sender_id = ? AND status = 'pending'", [Number(req.params.id), req.user.id])) || [])[0];
+      if (!mine) return res.status(404).json({ error: "That message is not waiting any more." });
+      await dispatchScheduled(Number(mine.id));
+      res.json((await scheduledOf(req.user.id, Number(mine.id)))[0]);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  if (runsBackgroundJobs()) {
+    const tick = async () => {
+      try {
+        // A send that was interrupted (the server restarted mid-way): tried again — the same id stops a double post.
+        await queryDB("UPDATE chat_scheduled SET status = 'pending' WHERE status = 'sending' AND updated_at < NOW() - INTERVAL 5 MINUTE");
+        const due: any[] = (await queryDB("SELECT id FROM chat_scheduled WHERE status = 'pending' AND send_at <= NOW() ORDER BY send_at LIMIT 50")) || [];
+        for (const d of due) await dispatchScheduled(Number(d.id));
+      } catch {
+        // tried again next round
+      }
+    };
+    setInterval(() => void tick(), 30 * 1000).unref?.();
+    setTimeout(() => void tick(), 20 * 1000).unref?.();
+  }
+
   // ---- Group invite link ---------------------------------------------------
   // A group admin makes (or resets / turns off) a link; anyone who has Chat
-  // and the link can see the group's name and size and join it.
+  // and the link can see the group's name and size and join it — or, when the
+  // group needs approval, ask to join. Group join controls (Module Access ->
+  // Chat: group join controls): the link can expire and joining can need an
+  // admin's OK; setting either is checked on the server for the account, the
+  // rules themselves (an expired link, "needs approval") apply to everyone.
   const newInviteCode = () => crypto.randomBytes(16).toString("base64url");
+  const EXPIRY_SQL: Record<string, string | null> = { "1d": "DATE_ADD(NOW(), INTERVAL 1 DAY)", "7d": "DATE_ADD(NOW(), INTERVAL 7 DAY)", "30d": "DATE_ADD(NOW(), INTERVAL 30 DAY)", never: null };
+  const hasJoinControls = async (user: any): Promise<boolean> => {
+    if (user?.role === "superadmin") return true;
+    const me: any[] = (await queryDB("SELECT can_use_chat_join_controls AS ok FROM users WHERE id = ?", [user.id])) || [];
+    return Number(me[0]?.ok) === 1;
+  };
+  const JOIN_CONTROLS_DENIED = { error: "Group join controls are not turned on for your account.", code: "JOIN_CONTROLS_NOT_ALLOWED" };
   app.post("/api/chat/rooms/:id/invite", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const roomId = Number(req.params.id);
       const rules = await roomRules(queryDB, roomId, req.user);
       if (!rules?.member || rules.room.type === "direct") return res.status(404).json({ error: "Group not found." });
       if (!rules.admin) return res.status(403).json({ error: "Only group admins can share the invite link." });
+      const expires = req.body?.expires === undefined ? undefined : String(req.body.expires);
+      if (expires !== undefined && !(expires in EXPIRY_SQL)) return res.status(400).json({ error: "expires must be 1d, 7d, 30d or never." });
+      if (expires !== undefined && expires !== "never" && !(await hasJoinControls(req.user))) return res.status(403).json(JOIN_CONTROLS_DENIED);
       const cur = ((await queryDB("SELECT invite_code FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
       let code = cur?.invite_code;
       if (!code || req.body?.reset) {
         code = newInviteCode();
-        await queryDB("UPDATE chat_rooms SET invite_code = ? WHERE id = ?", [code, roomId]);
+        await queryDB("UPDATE chat_rooms SET invite_code = ?, invite_expires_at = NULL WHERE id = ?", [code, roomId]);
         if (cur?.invite_code) await postSystem(roomId, req.user.id, `${await nameOf(req.user.id)} reset this group's invite link`);
       }
-      res.json({ code });
+      if (expires !== undefined) await queryDB(`UPDATE chat_rooms SET invite_expires_at = ${EXPIRY_SQL[expires] || "NULL"} WHERE id = ?`, [roomId]);
+      const row = ((await queryDB("SELECT invite_expires_at, join_approval FROM chat_rooms WHERE id = ?", [roomId])) || [])[0] || {};
+      res.json({ code, invite_expires_at: row.invite_expires_at || null, join_approval: !!Number(row.join_approval) });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1781,8 +3012,27 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const roomId = Number(req.params.id);
       const rules = await roomRules(queryDB, roomId, req.user);
       if (!rules?.admin || rules.room.type === "direct") return res.status(403).json({ error: "Only group admins can turn off the invite link." });
-      await queryDB("UPDATE chat_rooms SET invite_code = NULL WHERE id = ?", [roomId]);
+      await queryDB("UPDATE chat_rooms SET invite_code = NULL, invite_expires_at = NULL WHERE id = ?", [roomId]);
       res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  // "People who use the link need an admin's OK" — on or off. "Off" always works (a revoked switch never traps a group).
+  app.put("/api/chat/rooms/:id/join-approval", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const rules = await roomRules(queryDB, roomId, req.user);
+      if (!rules?.admin || rules.room.type === "direct") return res.status(403).json({ error: "Only group admins can change this." });
+      const on = !!req.body?.enabled;
+      if (on && !(await hasJoinControls(req.user))) return res.status(403).json(JOIN_CONTROLS_DENIED);
+      await queryDB("UPDATE chat_rooms SET join_approval = ? WHERE id = ?", [on ? 1 : 0, roomId]);
+      // Turning it off lets the people who are waiting in.
+      if (!on) {
+        const waiting: any[] = (await queryDB("SELECT id, user_id FROM chat_join_requests WHERE room_id = ? AND status = 'pending'", [roomId])) || [];
+        for (const w of waiting) await admitRequest(roomId, w, req.user.id, "approved");
+      }
+      res.json({ join_approval: on });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1790,30 +3040,60 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   const roomByInvite = async (code: string) =>
     code && /^[A-Za-z0-9_-]{10,40}$/.test(code)
       ? ((await queryDB(
-          "SELECT r.id, r.type, r.title, r.description, (r.avatar_data IS NOT NULL) AS has_avatar, (SELECT COUNT(*) FROM chat_room_members m WHERE m.room_id = r.id) AS member_count FROM chat_rooms r WHERE r.invite_code = ? AND r.type <> 'direct'",
+          "SELECT r.id, r.type, r.title, r.description, r.join_approval, r.invite_expires_at, (r.avatar_data IS NOT NULL) AS has_avatar, (SELECT COUNT(*) FROM chat_room_members m WHERE m.room_id = r.id) AS member_count FROM chat_rooms r WHERE r.invite_code = ? AND r.type <> 'direct' AND (r.invite_expires_at IS NULL OR r.invite_expires_at > NOW())",
           [code]
         )) || [])[0]
       : null;
+  const INVITE_GONE = "This invite link isn't valid any more (it may have expired). Ask a group admin for a new one.";
   app.get("/api/chat/invite/:code", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const room = await roomByInvite(String(req.params.code));
-      if (!room) return res.status(404).json({ error: "This invite link isn't valid any more. Ask a group admin for a new one." });
+      if (!room) return res.status(404).json({ error: INVITE_GONE });
+      const mine = ((await queryDB("SELECT status FROM chat_join_requests WHERE room_id = ? AND user_id = ?", [room.id, req.user.id])) || [])[0];
       res.json({
         id: room.id,
         type: room.type,
         title: room.title,
         description: room.description || "",
         member_count: Number(room.member_count),
-        already_member: !!(await isMember(queryDB, room.id, req.user.id))
+        already_member: !!(await isMember(queryDB, room.id, req.user.id)),
+        needs_approval: !!Number(room.join_approval),
+        request_status: mine?.status || null
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });
+  // Puts a person into the group (used for an approval and for "approval turned off").
+  const admitRequest = async (roomId: number, reqRow: { id: number; user_id: number }, deciderId: number, status: "approved" | "denied") => {
+    await queryDB("UPDATE chat_join_requests SET status = ?, decided_by = ?, decided_at = NOW() WHERE id = ?", [status, deciderId, reqRow.id]);
+    if (status !== "approved") return;
+    const r = await queryDB("INSERT IGNORE INTO chat_room_members (room_id, user_id, role) VALUES (?, ?, 'member')", [roomId, reqRow.user_id]);
+    if (r?.affectedRows) {
+      io.in(`user:${reqRow.user_id}`).socketsJoin(`room:${roomId}`);
+      await postSystem(roomId, reqRow.user_id, `${await nameOf(reqRow.user_id)} joined using this group's invite link (approved by ${await nameOf(deciderId)})`);
+      io.to(`room:${roomId}`).emit("members_changed", { roomId });
+    }
+  };
   app.post("/api/chat/invite/:code/join", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const room = await roomByInvite(String(req.params.code));
-      if (!room) return res.status(404).json({ error: "This invite link isn't valid any more. Ask a group admin for a new one." });
+      if (!room) return res.status(404).json({ error: INVITE_GONE });
+      if (await isMember(queryDB, room.id, req.user.id)) return res.json({ id: room.id });
+      if (Number(room.join_approval)) {
+        const mine = ((await queryDB("SELECT id, status, decided_at FROM chat_join_requests WHERE room_id = ? AND user_id = ?", [room.id, req.user.id])) || [])[0];
+        if (mine?.status === "pending") return res.json({ id: room.id, pending: true });
+        // Declined: not again for 24 hours.
+        if (mine?.status === "denied" && Date.now() - new Date(mine.decided_at).getTime() < 24 * 3600_000) return res.status(403).json({ error: "A group admin declined your request. You can ask again tomorrow.", code: "JOIN_DECLINED" });
+        await queryDB(
+          "INSERT INTO chat_join_requests (room_id, user_id, status) VALUES (?, ?, 'pending') ON DUPLICATE KEY UPDATE status = 'pending', decided_by = NULL, decided_at = NULL, created_at = NOW()",
+          [room.id, req.user.id]
+        );
+        const admins: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ? AND role = 'admin'", [room.id])) || [];
+        for (const a of admins) io.in(`user:${a.user_id}`).emit("join_requests_changed", { roomId: room.id });
+        void sendPushToUserIds(queryDB, admins.map((a) => Number(a.user_id)), room.title || "Group", `${await nameOf(req.user.id)} asked to join`, { roomId: String(room.id) }, req.user.id);
+        return res.json({ id: room.id, pending: true });
+      }
       const r = await queryDB("INSERT IGNORE INTO chat_room_members (room_id, user_id, role) VALUES (?, ?, 'member')", [room.id, req.user.id]);
       if (r?.affectedRows) {
         io.in(`user:${req.user.id}`).socketsJoin(`room:${room.id}`);
@@ -1825,13 +3105,171 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       res.status(500).json({ error: err.message });
     }
   });
+  // The people waiting to join (group admins only), and the decision.
+  app.get("/api/chat/rooms/:id/join-requests", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const rules = await roomRules(queryDB, roomId, req.user);
+      if (!rules?.admin || rules.room.type === "direct") return res.status(403).json({ error: "Only group admins can see join requests." });
+      const rows: any[] =
+        (await queryDB(
+          `SELECT q.id, q.user_id, q.created_at, u.name, ae.employee_code, ae.designation, d.name AS department
+             FROM chat_join_requests q JOIN users u ON u.id = q.user_id
+             LEFT JOIN all_employees ae ON ae.user_id = u.id LEFT JOIN departments d ON d.id = ae.department_id
+            WHERE q.room_id = ? AND q.status = 'pending' ORDER BY q.id`, [roomId]
+        ).catch(() => queryDB("SELECT q.id, q.user_id, q.created_at, u.name FROM chat_join_requests q JOIN users u ON u.id = q.user_id WHERE q.room_id = ? AND q.status = 'pending' ORDER BY q.id", [roomId])) ) || [];
+      res.json({ rows });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/rooms/:id/join-requests/:reqId/:decision", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const rules = await roomRules(queryDB, roomId, req.user);
+      if (!rules?.admin || rules.room.type === "direct") return res.status(403).json({ error: "Only group admins can decide join requests." });
+      const decision = String(req.params.decision);
+      if (decision !== "approve" && decision !== "deny") return res.status(400).json({ error: "decision must be approve or deny." });
+      const row = ((await queryDB("SELECT id, user_id, status FROM chat_join_requests WHERE id = ? AND room_id = ?", [Number(req.params.reqId), roomId])) || [])[0];
+      if (!row) return res.status(404).json({ error: "Request not found." });
+      if (row.status !== "pending") return res.status(409).json({ error: "Someone already decided this request." });
+      await admitRequest(roomId, row, Number(req.user.id), decision === "approve" ? "approved" : "denied");
+      io.in(`user:${row.user_id}`).emit("join_requests_changed", { roomId });
+      res.json({ success: true, status: decision === "approve" ? "approved" : "denied" });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ---- Department / project groups -------------------------------------------
+  // A group admin (with Module Access -> Chat: department / project groups) links a group to a department or a project.
+  // From then on the group's people follow it: everyone active in the department (or on the project's Project Access list)
+  // who has Chat is added; someone who moves away or leaves the company is taken out. Only members THIS sync added
+  // (auto_linked) are ever removed — people an admin added by hand stay — and someone who left on purpose is not put back.
+  // The sync runs when the link is set, when an admin asks, and every 10 minutes.
+  const hasLinkSwitch = async (user: any): Promise<boolean> => {
+    if (user?.role === "superadmin") return true;
+    const me: any[] = (await queryDB("SELECT can_use_chat_linked_groups AS ok FROM users WHERE id = ?", [user.id])) || [];
+    return Number(me[0]?.ok) === 1;
+  };
+  const LINK_DENIED = { error: "Department / project groups are not turned on for your account.", code: "LINKED_GROUPS_NOT_ALLOWED" };
+  const linkSource = async (type: string, id: number): Promise<{ name: string; people: number[] } | null> => {
+    if (type === "department") {
+      const d = ((await queryDB("SELECT name FROM departments WHERE id = ?", [id])) || [])[0];
+      if (!d) return null;
+      const rows: any[] = (await queryDB(
+        `SELECT DISTINCT u.id FROM all_employees e JOIN users u ON u.id = e.user_id
+          WHERE e.department_id = ? AND e.is_active = 1 AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0)`, [id])) || [];
+      return { name: String(d.name), people: rows.map((r) => Number(r.id)) };
+    }
+    if (type === "project") {
+      const p = ((await queryDB("SELECT project_name AS name FROM projects WHERE id = ?", [id])) || [])[0];
+      if (!p) return null;
+      const rows: any[] = (await queryDB(
+        `SELECT DISTINCT u.id FROM user_project_permissions pp JOIN users u ON u.id = pp.user_id
+           LEFT JOIN all_employees e ON e.user_id = u.id
+          WHERE pp.project_id = ? AND (e.id IS NULL OR e.is_active = 1) AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0)`, [id])) || [];
+      return { name: String(p.name), people: rows.map((r) => Number(r.id)) };
+    }
+    return null;
+  };
+  // Brings one linked group in step. Returns what changed. Exported (below) for the test and the 10-minute job.
+  const reconcileLinkedRoom = async (roomId: number): Promise<{ added: number; removed: number } | null> => {
+    const room = ((await queryDB("SELECT id, type, title, link_type, link_id FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+    if (!room || !room.link_type || !room.link_id || room.type === "direct") return null;
+    const src = await linkSource(String(room.link_type), Number(room.link_id));
+    if (!src) return null; // the department / project is gone: leave the group as it is
+    const want = new Set(src.people);
+    const have: any[] = (await queryDB("SELECT user_id, role, auto_linked FROM chat_room_members WHERE room_id = ?", [roomId])) || [];
+    const haveIds = new Set(have.map((h) => Number(h.user_id)));
+    const out: any[] = (await queryDB("SELECT user_id FROM chat_link_optout WHERE room_id = ?", [roomId])) || [];
+    const optedOut = new Set(out.map((o) => Number(o.user_id)));
+    const toAdd = [...want].filter((id) => !haveIds.has(id) && !optedOut.has(id));
+    const toRemove = have.filter((h) => Number(h.auto_linked) === 1 && h.role !== "admin" && !want.has(Number(h.user_id))).map((h) => Number(h.user_id));
+    for (const id of toAdd) {
+      await queryDB("INSERT IGNORE INTO chat_room_members (room_id, user_id, role, auto_linked) VALUES (?, ?, 'member', 1)", [roomId, id]);
+      io.in(`user:${id}`).socketsJoin(`room:${roomId}`);
+    }
+    for (const id of toRemove) {
+      await queryDB("DELETE FROM chat_room_members WHERE room_id = ? AND user_id = ?", [roomId, id]);
+      io.in(`user:${id}`).socketsLeave(`room:${roomId}`);
+    }
+    if (toAdd.length || toRemove.length) {
+      const actor = Number(((await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ? AND role = 'admin' ORDER BY joined_at LIMIT 1", [roomId]).catch(() => [])) || [])[0]?.user_id || 0) || Number(((await queryDB("SELECT created_by FROM chat_rooms WHERE id = ?", [roomId])) || [])[0]?.created_by || 0);
+      if (actor) await postSystem(roomId, actor, `Updated from the ${room.link_type} "${src.name}": ${toAdd.length} added, ${toRemove.length} removed`);
+      io.to(`room:${roomId}`).emit("members_changed", { roomId });
+    }
+    return { added: toAdd.length, removed: toRemove.length };
+  };
+  linkedGroupSync.run = reconcileLinkedRoom;
+  // The pickers: departments and projects (names and head-count), for an account that has the switch.
+  app.get("/api/chat/link-options", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      if (!(await hasLinkSwitch(req.user))) return res.status(403).json(LINK_DENIED);
+      const departments: any[] = (await queryDB("SELECT d.id, d.name, (SELECT COUNT(*) FROM all_employees e WHERE e.department_id = d.id AND e.is_active = 1) AS people FROM departments d WHERE d.is_active = 1 ORDER BY d.name")) || [];
+      const projects: any[] = (await queryDB("SELECT p.id, p.project_name AS name, (SELECT COUNT(*) FROM user_project_permissions pp WHERE pp.project_id = p.id) AS people FROM projects p WHERE COALESCE(p.is_archived, 0) = 0 ORDER BY p.project_name")) || [];
+      res.json({ departments, projects });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  // Link (or, with type null, unlink). Linking needs the switch; unlinking never does.
+  app.put("/api/chat/rooms/:id/link", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const rules = await roomRules(queryDB, roomId, req.user);
+      if (!rules?.admin || rules.room.type !== "group") return res.status(403).json({ error: "Only an admin of a group can link it." });
+      const type = req.body?.type ? String(req.body.type) : null;
+      if (type === null) {
+        await queryDB("UPDATE chat_rooms SET link_type = NULL, link_id = NULL WHERE id = ?", [roomId]);
+        await queryDB("UPDATE chat_room_members SET auto_linked = 0 WHERE room_id = ?", [roomId]);
+        await queryDB("DELETE FROM chat_link_optout WHERE room_id = ?", [roomId]);
+        return res.json({ link_type: null });
+      }
+      if (type !== "department" && type !== "project") return res.status(400).json({ error: "type must be department or project." });
+      if (!(await hasLinkSwitch(req.user))) return res.status(403).json(LINK_DENIED);
+      const id = Number(req.body?.id);
+      const src = Number.isFinite(id) && id > 0 ? await linkSource(type, id) : null;
+      if (!src) return res.status(404).json({ error: `That ${type} was not found.` });
+      await queryDB("UPDATE chat_rooms SET link_type = ?, link_id = ? WHERE id = ?", [type, id, roomId]);
+      await queryDB("DELETE FROM chat_link_optout WHERE room_id = ?", [roomId]);
+      const r = await reconcileLinkedRoom(roomId);
+      res.json({ link_type: type, link_id: id, link_name: src.name, ...(r || { added: 0, removed: 0 }) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/rooms/:id/link-sync", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const rules = await roomRules(queryDB, roomId, req.user);
+      if (!rules?.admin || rules.room.type !== "group") return res.status(403).json({ error: "Only an admin of a group can sync it." });
+      const r = await reconcileLinkedRoom(roomId);
+      if (!r) return res.status(400).json({ error: "This group is not linked to a department or project." });
+      res.json(r);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  if (runsBackgroundJobs()) {
+    const syncAll = async () => {
+      try {
+        const rooms: any[] = (await queryDB("SELECT id FROM chat_rooms WHERE link_type IS NOT NULL")) || [];
+        for (const r of rooms) await reconcileLinkedRoom(Number(r.id)).catch(() => {});
+      } catch {
+        // next round
+      }
+    };
+    setTimeout(() => void syncAll(), 90_000).unref?.();
+    setInterval(() => void syncAll(), 10 * 60_000).unref?.();
+  }
 
   // Disappearing messages: once their time is up they are removed for good
   // (with the file, when nothing else uses it). One worker does this.
   if (runsBackgroundJobs()) {
     const sweep = async () => {
       try {
-        const gone: any[] = (await queryDB("SELECT id, attachment_path FROM chat_messages WHERE expires_at IS NOT NULL AND expires_at <= NOW() AND deleted_at IS NULL LIMIT 500")) || [];
+        const gone: any[] = (await queryDB(`SELECT id, attachment_path FROM chat_messages WHERE expires_at IS NOT NULL AND expires_at <= NOW() AND deleted_at IS NULL AND room_id NOT IN (${HELD_SQL}) LIMIT 500`)) || [];
         if (!gone.length) return;
         const ids = gone.map((g) => Number(g.id));
         await queryDB(
@@ -1843,7 +3281,13 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         // tried again next round
       }
     };
+    // The retention period (Admin Panel -> Chat Data): checked every 6 hours; does nothing unless a period is set.
+    setInterval(() => void runChatRetention(queryDB, null).catch(() => {}), 6 * 3600 * 1000).unref?.();
+    setTimeout(() => void runChatRetention(queryDB, null).catch(() => {}), 90 * 1000).unref?.();
     setInterval(() => void sweep(), 5 * 60 * 1000).unref?.();
+    // Temp files left by a crash mid-upload.
+    setInterval(() => void sweepChatTemp().catch(() => 0), 3600 * 1000).unref?.();
+    setTimeout(() => void sweepChatTemp().catch(() => 0), 60 * 1000).unref?.();
     setTimeout(() => void sweep(), 30 * 1000).unref?.();
   }
 
@@ -1875,7 +3319,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const roomId = Number(req.params.id);
       if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
       const room = ((await queryDB(
-        "SELECT r.id, r.type, r.title, r.created_at, r.description, r.info_admins_only, r.send_admins_only, r.disappear_seconds, r.invite_code, u.name AS created_by_name FROM chat_rooms r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ?",
+        "SELECT r.id, r.type, r.title, r.created_at, r.description, r.info_admins_only, r.send_admins_only, r.disappear_seconds, r.invite_code, r.invite_expires_at, r.join_approval, r.link_type, r.link_id, u.name AS created_by_name FROM chat_rooms r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ?",
         [roomId]
       )) || [])[0];
       if (!room) return res.status(404).json({ error: "Room not found." });
@@ -1954,6 +3398,13 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           disappear_seconds: Number(room.disappear_seconds || 0),
           // Only an admin sees (and shares) the invite link.
           invite_code: iAmAdmin ? room.invite_code || null : undefined,
+          invite_expires_at: iAmAdmin ? room.invite_expires_at || null : undefined,
+          join_approval: iAmAdmin ? !!Number(room.join_approval) : undefined,
+          // A linked group shows to everyone where its people come from.
+          link_type: room.link_type || null,
+          link_name: room.link_type && room.link_id ? (((await queryDB(room.link_type === "department" ? "SELECT name FROM departments WHERE id = ?" : "SELECT project_name AS name FROM projects WHERE id = ?", [room.link_id])) || [])[0] || {}).name || null : null,
+          link_id: iAmAdmin ? room.link_id || null : undefined,
+          pending_join_requests: iAmAdmin ? Number((((await queryDB("SELECT COUNT(*) AS n FROM chat_join_requests WHERE room_id = ? AND status = 'pending'", [roomId])) || [])[0] || {}).n || 0) : undefined,
           id: room.id,
           type: room.type,
           title: room.title,
@@ -1981,10 +3432,13 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     try {
       const { token, platform } = req.body || {};
       if (!token || typeof token !== "string") return res.status(400).json({ error: "token is required." });
+      // native: the app can draw chat notifications itself (Reply / Mark read). An older app never says so and keeps
+      // getting the plain notification. Whether this account gets the rich ones is still its switch, checked per push.
+      const native = req.body?.native === true ? 1 : 0;
       await queryDB(
-        `INSERT INTO chat_push_tokens (user_id, token, platform) VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), platform = VALUES(platform)`,
-        [req.user.id, token, platform || "android"]
+        `INSERT INTO chat_push_tokens (user_id, token, platform, native_chat) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), platform = VALUES(platform), native_chat = VALUES(native_chat)`,
+        [req.user.id, token, platform || "android", native]
       );
       res.json({ success: true });
     } catch (err: any) {
@@ -2046,7 +3500,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
     const userId = Number(user.id);
     socket.join(`user:${userId}`);
 
-    if ((await socketsOfUser(userId)) === 1) io.emit("presence_change", { userId, online: true });
+    if ((await socketsOfUser(userId)) === 1 && !(await privacyOf(queryDB, [userId])).get(userId)?.hideSeen) io.emit("presence_change", { userId, online: true });
 
     // Auto-join every room this account belongs to so 'receive_message' /
     // 'user_typing' / 'message_read' reach it without a 'join_room' round
@@ -2071,7 +3525,13 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
       if (typeof ack !== "function") return;
       if (!(await chatOn())) return ack([]);
       io.fetchSockets()
-        .then((all) => ack(Array.from(new Set(all.map((x) => Number((x.data as any)?.user?.id)).filter((id) => id > 0)))))
+        .then(async (all) => {
+          const ids = Array.from(new Set(all.map((x) => Number((x.data as any)?.user?.id)).filter((id) => id > 0)));
+          // Hidden accounts are not listed, and an account that hides its own sees nobody's.
+          const priv = await privacyOf(queryDB, [userId, ...ids]);
+          if (priv.get(userId)?.hideSeen) return ack([]);
+          ack(ids.filter((id) => id === userId || !priv.get(id)?.hideSeen));
+        })
         .catch(() => ack([]));
     });
 
@@ -2095,7 +3555,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
     // Text-only — see module comment for why image/file always goes via REST.
     socket.on(
       "send_message",
-      async (data: { roomId: number; content: string; replyToId?: number | null }, ack?: (res: any) => void) => {
+      async (data: { roomId: number; content: string; replyToId?: number | null; clientId?: string; mentionIds?: number[] }, ack?: (res: any) => void) => {
         try {
           const roomId = Number(data?.roomId);
           if (!(await chatOn())) throw new Error("Chat is not turned on for your account.");
@@ -2104,19 +3564,26 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
           if (!(await roomRules(queryDB, roomId, { id: userId, role: String(user.role || "") }))?.canSend) throw new Error(SEND_ADMINS_ONLY);
           const content = String(data?.content || "").trim();
           if (!content) throw new Error("Empty message.");
+          if (content.length > MAX_CHAT_TEXT) throw Object.assign(new Error(TOO_LONG), { code: "TOO_LONG" });
+          const wait = chatRateCheck("msg", userId);
+          if (wait) throw Object.assign(new Error(TOO_FAST(wait)), { code: "RATE_LIMITED" });
           const message = await insertChatMessage(queryDB, {
             roomId,
             senderId: userId,
             messageType: "text",
             content,
-            replyToId: data.replyToId ? Number(data.replyToId) : null
+            replyToId: data.replyToId ? Number(data.replyToId) : null,
+            clientId: data.clientId,
+            mentionIds: data.mentionIds
           });
-          io.to(`room:${roomId}`).emit("receive_message", message);
-          void notifyNewMessage(queryDB, message);
-          void deliverToOnline(io, queryDB, message);
+          if (!message.duplicate) {
+            io.to(`room:${roomId}`).emit("receive_message", message);
+            void notifyNewMessage(queryDB, message);
+            void deliverToOnline(io, queryDB, message);
+          }
           if (ack) ack({ ok: true, message });
         } catch (err: any) {
-          if (ack) ack({ ok: false, error: err.message });
+          if (ack) ack({ ok: false, error: err.message, ...(err.code ? { code: err.code } : {}) });
         }
       }
     );
@@ -2128,7 +3595,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
         if (!Number.isFinite(roomId) || !Number.isFinite(messageId)) return;
         if (!socket.rooms.has(`room:${roomId}`) || !(await chatOn())) return;
         await upsertRead(queryDB, roomId, userId, messageId);
-        io.to(`room:${roomId}`).emit("message_read", { roomId, userId, messageId });
+        await emitRead(io, queryDB, roomId, userId, messageId);
       } catch {
         // Best-effort — a missed read receipt is corrected by the next one.
       }
@@ -2136,7 +3603,10 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
 
     socket.on("disconnect", async () => {
       // This socket has already left its rooms here.
-      if ((await socketsOfUser(userId)) === 0) io.emit("presence_change", { userId, online: false });
+      if ((await socketsOfUser(userId)) === 0) {
+        await queryDB("UPDATE users SET chat_last_seen = NOW() WHERE id = ?", [userId]).catch(() => {});
+        if (!(await privacyOf(queryDB, [userId])).get(userId)?.hideSeen) io.emit("presence_change", { userId, online: false });
+      }
     });
   });
 }

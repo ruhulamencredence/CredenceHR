@@ -727,6 +727,98 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_disappearing column: " + err.message);
   }
   try {
+    // Chat -> sending videos (ChatRoutes.ts): a video is big (up to 50 MB of
+    // server disk each), so sending one needs this switch — OFF until given
+    // in Module Access. Watching a video someone sent needs nothing.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_send_chat_video TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_send_chat_video column: " + err.message);
+  }
+  try {
+    // Chat -> link previews (ChatRoutes.ts GET /api/chat/link-preview): the
+    // server opens the pasted address to read its title and picture, so this is
+    // OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_link_preview TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_link_preview column: " + err.message);
+  }
+  try {
+    // Chat -> poll (ChatRoutes.ts POST /api/chat/rooms/:id/messages (messageType poll)): sending one needs this switch — OFF until
+    // given in Module Access. Seeing / answering one needs nothing.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_send_chat_poll TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_send_chat_poll column: " + err.message);
+  }
+  try {
+    // Chat -> location (ChatRoutes.ts POST /api/chat/rooms/:id/messages (messageType location)): sending one needs this switch — OFF until
+    // given in Module Access. Seeing / answering one needs nothing.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_send_chat_location TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_send_chat_location column: " + err.message);
+  }
+  try {
+    // Chat -> contact (ChatRoutes.ts POST /api/chat/rooms/:id/messages (messageType contact)): sending one needs this switch — OFF until
+    // given in Module Access. Seeing / answering one needs nothing.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_send_chat_contact TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_send_chat_contact column: " + err.message);
+  }
+  try {
+    // Chat -> approvals sheet (src/components/chat/ChatApprovals.tsx (uses the existing approval endpoints)): the button shows only with this
+    // switch — OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_chat_approvals TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_chat_approvals column: " + err.message);
+  }
+  try {
+    // Chat -> scheduled messages (ChatRoutes.ts /api/chat/rooms/:id/scheduled): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_schedule_chat_message TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_schedule_chat_message column: " + err.message);
+  }
+  try {
+    // Chat -> last seen and privacy (ChatRoutes.ts /api/chat/me/privacy): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_chat_privacy TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_chat_privacy column: " + err.message);
+  }
+  try {
+    // Chat -> screen sharing (CallLayer.tsx / GroupCallLayer.tsx; the server drops the share signal of an account without it): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_share_screen TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_share_screen column: " + err.message);
+  }
+  try {
+    // Chat -> notification options (a push when someone reacts to your message; "Mentions only" per group chat): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_chat_notify_options TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_chat_notify_options column: " + err.message);
+  }
+  try {
+    // Chat -> photo albums (several photos sent together show as one grid bubble; display only): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_view_chat_albums TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_view_chat_albums column: " + err.message);
+  }
+  try {
+    // Chat -> select several messages (forward them together: ChatRoutes.ts POST /api/chat/messages/forward-many): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_select_chat_messages TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_select_chat_messages column: " + err.message);
+  }
+  try {
+    // Chat -> @all / @everyone in a group (ChatRoutes.ts notifyNewMessage; the message box suggests it only to these accounts): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_mention_all_chat TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_mention_all_chat column: " + err.message);
+  }
+  try {
+    // Chat -> translate (ChatRoutes.ts POST /api/chat/messages/:id/translate): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_translate_chat TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_translate_chat column: " + err.message);
+  }
+  try {
     // Chat audio/video calls (CallRoutes.ts) — a Self Service switch, OFF
     // until a Superadmin turns it on per account in Module Access.
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_calls TINYINT(1) NOT NULL DEFAULT 0`);

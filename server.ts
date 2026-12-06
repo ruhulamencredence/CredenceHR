@@ -46,6 +46,7 @@ import { registerAuthRoutes } from "./AuthRoutes";
 import { ensureLoginGuardSchema } from "./LoginGuard";
 import { maskDatabaseErrors, apiNotFoundAndErrors } from "./ApiErrors";
 import { ensureFeedbackSchema, registerFeedbackRoutes } from "./FeedbackRoutes";
+import { ensureChatReportSchema, registerChatReportRoutes } from "./ChatReportRoutes";
 import { ensureFingerprintSchema, registerFingerprintRoutes } from "./FingerprintRoutes";
 import { ensureSchemaMigrations } from "./schemaMigrations";
 import { renameConveyanceClaimToBillClaim } from "./billClaimRename";
@@ -115,6 +116,7 @@ import { registerHROperationsRoutes, ensureHROperationsSchema, applyDueHrActions
 import { registerEmployee360Routes, ensureEmployee360Schema } from "./HrOps360Routes";
 import { registerEmployeeActivityRoutes } from "./EmployeeActivityRoutes";
 import { registerMyTeamRoutes } from "./MyTeamRoutes";
+import { registerChatDataRoutes } from "./ChatDataRoutes";
 import { ensureUserAccessLogSchema, userAccessLogMiddleware } from "./UserAccessLog";
 import { registerHrReportsRoutes, ensureHrReportsSchema } from "./HrOpsReportsRoutes";
 import { registerHrQuickReportsRoutes, ensureHrQuickReportsSchema } from "./HrQuickReports";
@@ -332,6 +334,8 @@ async function initDB() {
     await ensureLoginGuardSchema(dbPool);
     // User feedback about the app (FeedbackRoutes.ts).
     await ensureFeedbackSchema(dbPool);
+    // Report a message to HR (ChatReportRoutes.ts).
+    await ensureChatReportSchema(dbPool);
     await ensureFingerprintSchema(dbPool);
     // 360 ERP -> CredenceHR sign-in: partner apps, one-time links, logs.
     await ensureErp360InboundSsoSchema(dbPool);
@@ -428,7 +432,7 @@ const BILL_CLAIM_CATEGORIES = ["Transport", "Fuel", "Toll", "Parking", "Others"]
 // running day-to-day without also giving them the full Admin Panel ->
 // Vehicle Management tab (fleet CRUD, the Approval Workflow's own queue,
 // etc.). See the two routes' own comments for what the bypass does.
-const ADMIN_MODULE_KEYS = ["projects", "branches", "mprs", "imports", "reports", "users", "attendance", "timesheet_corrections", "attendance_reports", "leave_applications", "recycle", "editlog", "notices", "claims", "approvals", "bill_claim", "disbursement", "employees", "departments", "designations", "tracking", "office_attendance", "holidays", "payroll", "asset_management", "vehicle_management", "vehicle_maintainer", "exit_offboarding", "performance_management", "recruitment", "grievance_disciplinary", "hr_analytics", "management_dashboard", "data_import", "document_vault", "hr_operations", "admin_dashboard", "task_management", "mobile_bill", "target_reports", "mail_admin", "duty_roster", "break_time", "user_feedback"] as const;
+const ADMIN_MODULE_KEYS = ["projects", "branches", "mprs", "imports", "reports", "users", "attendance", "timesheet_corrections", "attendance_reports", "leave_applications", "recycle", "editlog", "notices", "claims", "approvals", "bill_claim", "disbursement", "employees", "departments", "designations", "tracking", "office_attendance", "holidays", "payroll", "asset_management", "vehicle_management", "vehicle_maintainer", "exit_offboarding", "performance_management", "recruitment", "grievance_disciplinary", "hr_analytics", "management_dashboard", "data_import", "document_vault", "hr_operations", "admin_dashboard", "task_management", "mobile_bill", "target_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports"] as const;
 
 // Granular per-module action layers — mirrors PermissionLayerKey/
 // PERMISSION_LAYERS in src/types.ts (single source of truth is duplicated
@@ -442,7 +446,7 @@ const PERMISSION_LAYER_KEYS = ["read", "edit_add", "entry_upload", "delete_trash
 const USERS_LAYER_KEYS = [...PERMISSION_LAYER_KEYS, "block_account", "password_requests", "merge_accounts"] as const;
 // Which modules currently enforce PERMISSION_LAYER_KEYS — mirrors
 // PERMISSION_LAYER_MODULES in src/types.ts. Rolled out module by module.
-const PERMISSION_LAYER_MODULES = ["editlog", "notices", "departments", "designations", "projects", "approvals", "users", "reports", "tracking", "payroll", "mobile_bill", "office_attendance", "bill_claim", "hr_operations", "exit_offboarding", "target_reports", "attendance_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "document_vault", "employees", "recruitment", "data_import", "vehicle_management", "management_dashboard", "disbursement"] as const;
+const PERMISSION_LAYER_MODULES = ["editlog", "notices", "departments", "designations", "projects", "approvals", "users", "reports", "tracking", "payroll", "mobile_bill", "office_attendance", "bill_claim", "hr_operations", "exit_offboarding", "target_reports", "attendance_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports", "document_vault", "employees", "recruitment", "data_import", "vehicle_management", "management_dashboard", "disbursement"] as const;
 // Employee Tracking's layers: "read" = the live map, history and status
 // cards; "stay_report" = the Stay Report (TrackingStayReport.ts). Both are
 // reading, so an account with Employee Tracking and no saved layers has both.
@@ -561,6 +565,8 @@ const DUTY_ROSTER_LAYER_KEYS = ["read", "roster_manage", "ot_approve", "guard_po
 const BREAK_LAYER_KEYS = ["read", "break_manage"] as const;
 // User Feedback: "feedback_resolve" = mark a piece of feedback Done / Pending again.
 const FEEDBACK_LAYER_KEYS = ["read", "feedback_resolve"] as const;
+// Chat Reports: "report_resolve" = close / dismiss / reopen a reported message (explicit only).
+const CHAT_REPORT_LAYER_KEYS = ["read", "report_resolve"] as const;
 // Management Dashboard: one layer per part of the page, so an account sees
 // only the parts it is given (ManagementDashboardRoutes.ts leaves the rest
 // out of the reply). "md_money" (Salary cost, Money out) is explicit-only;
@@ -651,6 +657,7 @@ const MODULE_LAYER_KEY_SETS: Record<string, readonly string[]> = {
   duty_roster: DUTY_ROSTER_LAYER_KEYS,
   break_time: BREAK_LAYER_KEYS,
   user_feedback: FEEDBACK_LAYER_KEYS,
+  chat_reports: CHAT_REPORT_LAYER_KEYS,
   management_dashboard: MANAGEMENT_DASHBOARD_LAYER_KEYS,
   recruitment: RECRUITMENT_LAYER_KEYS,
   vehicle_management: VEHICLE_LAYER_KEYS,
@@ -3259,7 +3266,7 @@ async function startServer() {
   // on for a module is never a silent regression; a Superadmin only actually
   // restricts anything once they explicitly save a narrower set in the
   // Module Access modal.
-  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "claim_report") =>
+  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "claim_report") =>
     async (req: any, res: any, next: any) => {
       if (!req.user) return res.status(401).json({ error: "Access token required" });
       if (req.user.onb) return res.status(403).json({ error: "Admin access required" });
@@ -3292,7 +3299,7 @@ async function startServer() {
               ? ["read", "rules_readers"]
             : moduleKey === "notices"
               ? ["read"]
-            : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "exit_offboarding" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management"
+            : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "exit_offboarding" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management"
               ? ["read"]
               : moduleKey === "mobile_bill"
                 ? [...MOBILE_BILL_LAYER_KEYS]
@@ -3338,7 +3345,7 @@ async function startServer() {
           ? ["read"]
         : moduleKey === "notices"
           ? ["read"]
-        : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "exit_offboarding" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management"
+        : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "exit_offboarding" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management"
           ? ["read"]
           : moduleKey === "mobile_bill"
             ? MOBILE_BILL_LAYER_KEYS
@@ -3794,6 +3801,8 @@ async function startServer() {
   registerEmployeeActivityRoutes(app, { authenticateToken, requireModule, requireModuleLayer, hasModuleLayer, getAdminModules, queryDB });
   // Self Service -> My Team: a Head / Supervisor's own people, read-only (no module — see the file).
   registerMyTeamRoutes(app, { authenticateToken, queryDB });
+  // Admin Panel -> Chat Data (Superadmin only): retention period, legal holds, export, audit log.
+  registerChatDataRoutes(app, { authenticateToken, requireSuperAdmin, queryDB });
   // Employee Reports: every Employee's 360 facts in one table, saved and
   // scheduled reports, previous-company name matching.
   registerHrReportsRoutes(app, { authenticateToken, requireModule, queryDB, getAdminModules, todayInDhaka, createAlert, hasModuleLayer });
@@ -4133,6 +4142,8 @@ async function startServer() {
 
   // Self Service -> Give feedback; Admin Panel -> User Feedback (FeedbackRoutes.ts).
   registerFeedbackRoutes(app, { authenticateToken, requireAdmin, requireSuperAdmin, requireModule, requireModuleLayer, hasModuleLayer, queryDB });
+  // Chat -> report a message; Admin Panel -> Chat Reports (ChatReportRoutes.ts).
+  registerChatReportRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, hasModuleLayer, queryDB });
 
   // An /api address no route answered: 404 JSON; bad JSON / thrown errors:
   // JSON too (ApiErrors.ts). After every route, before the web app.

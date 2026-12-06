@@ -90,7 +90,9 @@ export async function sendPushToUserIds(
   title: string,
   body: string,
   data: Record<string, string>,
-  excludeUserId?: number
+  excludeUserId?: number,
+  // Set only for a chat push (it has a roomId): phones that draw chat notifications get it data-only (richChatData).
+  rich?: Record<string, string>
 ): Promise<void> {
   // Browsers too (desktop notifications) — with or without Firebase.
   void sendWebPushToUserIds(queryDB, userIds, title, body, data, excludeUserId);
@@ -100,34 +102,108 @@ export async function sendPushToUserIds(
     const targetIds = excludeUserId ? userIds.filter((id) => id !== excludeUserId) : userIds;
     if (targetIds.length === 0) return;
     const rows = await queryDB(
-      `SELECT token FROM chat_push_tokens WHERE user_id IN (${targetIds.map(() => "?").join(",")})`,
+      `SELECT t.token, t.native_chat, ${rich ? RICH_OK_SQL : "0"} AS rich_ok FROM chat_push_tokens t JOIN users u ON u.id = t.user_id WHERE t.user_id IN (${targetIds.map(() => "?").join(",")})`,
       targetIds
     );
     if (rows.length === 0) return;
-    const result = await getMessaging(app).sendEachForMulticast({
-      tokens: rows.map((r: any) => r.token),
-      notification: { title, body },
-      data,
-      android: { priority: "high" }
-    });
-    const deadTokens: string[] = [];
-    result.responses.forEach((r, i) => {
-      if (!r.success && r.error?.code === "messaging/registration-token-not-registered") {
-        deadTokens.push(rows[i].token);
-      }
-    });
-    if (deadTokens.length > 0) {
-      await queryDB(`DELETE FROM chat_push_tokens WHERE token IN (${deadTokens.map(() => "?").join(",")})`, deadTokens);
-    }
+    await sendSplit(app, queryDB, rows, title, body, data, rich || {});
   } catch (err: any) {
     console.warn("⚠️ Push send failed: " + err.message);
   }
 }
 
+// Rich chat notifications (Android: Reply / Mark read buttons, one notification per chat, a sound per chat —
+// ChatNotify.java). Only a phone whose app can draw them says so when it registers (chat_push_tokens.native_chat = 1),
+// and only an account with "Chat: notification options" (users.can_use_chat_notify_options, off by default; a
+// Superadmin always) gets them. Such a phone is sent a DATA-ONLY message — the app builds the notification itself —
+// everyone else keeps the plain notification Android shows on its own. Pure, so the test can check the split.
+export interface ChatTokenRow {
+  token: string;
+  native_chat?: number | boolean | null;
+  rich_ok?: number | boolean | null;
+}
+export function splitChatTokens(rows: ChatTokenRow[]): { plain: string[]; rich: string[] } {
+  const plain: string[] = [];
+  const rich: string[] = [];
+  for (const r of rows || []) {
+    if (!r || !r.token) continue;
+    if (Number(r.native_chat) === 1 && Number(r.rich_ok) === 1) rich.push(r.token);
+    else plain.push(r.token);
+  }
+  return { plain, rich };
+}
+// The data a rich chat message carries: FCM data values must all be strings, and the whole message stays under
+// FCM's 4 KB — the body is cut to 500 characters (the notification shows a few lines anyway).
+export function richChatData(
+  data: Record<string, string>,
+  title: string,
+  body: string,
+  extra: Record<string, string> = {}
+): Record<string, string> {
+  const out: Record<string, string> = { ...data, type: "chat_message", title: String(title || "").slice(0, 120), body: String(body || "").slice(0, 500) };
+  for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== null) out[k] = String(v).slice(0, 500);
+  return out;
+}
+const RICH_OK_SQL = "(u.role = 'superadmin' OR COALESCE(u.can_use_chat_notify_options, 0) = 1)";
+
+async function sendSplit(
+  app: App,
+  queryDB: (sql: string, params?: any[]) => Promise<any>,
+  rows: ChatTokenRow[],
+  title: string,
+  body: string,
+  data: Record<string, string>,
+  extra: Record<string, string>
+): Promise<void> {
+  const { plain, rich } = splitChatTokens(rows);
+  const deadTokens: string[] = [];
+  const collect = (tokens: string[], result: any) =>
+    result.responses.forEach((r: any, i: number) => {
+      if (!r.success && r.error?.code === "messaging/registration-token-not-registered") deadTokens.push(tokens[i]);
+    });
+  if (plain.length) {
+    collect(
+      plain,
+      await getMessaging(app).sendEachForMulticast({ tokens: plain, notification: { title, body }, data, android: { priority: "high" } })
+    );
+  }
+  if (rich.length) {
+    collect(
+      rich,
+      await getMessaging(app).sendEachForMulticast({ tokens: rich, data: richChatData(data, title, body, extra), android: { priority: "high" } })
+    );
+  }
+  if (deadTokens.length > 0) {
+    await queryDB(`DELETE FROM chat_push_tokens WHERE token IN (${deadTokens.map(() => "?").join(",")})`, deadTokens);
+  }
+}
+
 // A member who muted this chat (Chat -> group / contact info -> Mute
 // notifications, chat_room_settings) gets no push for it until the mute ends.
+// A chat set to "Mentions only" (chat_room_settings.notify_mode) alerts only for @mentions, like a mute for the rest.
 const NOT_MUTED =
-  "NOT EXISTS (SELECT 1 FROM chat_room_settings st WHERE st.user_id = m.user_id AND st.room_id = m.room_id AND st.muted_until > NOW())";
+  "NOT EXISTS (SELECT 1 FROM chat_room_settings st WHERE st.user_id = m.user_id AND st.room_id = m.room_id AND (st.muted_until > NOW() OR st.notify_mode = 'mentions'))";
+
+// Every phone of the chat's members that should hear about a new message (not the sender, Chat still on, not muted
+// unless @mentioned), with whether it gets the app-drawn notification. Exported for the test.
+export async function roomTokenRows(
+  queryDB: (sql: string, params?: any[]) => Promise<any>,
+  roomId: number,
+  excludeUserId: number,
+  alwaysUserIds: number[] = []
+): Promise<ChatTokenRow[]> {
+  const always = alwaysUserIds.filter((n) => Number.isFinite(n));
+  const notMuted = always.length ? `(${NOT_MUTED} OR m.user_id IN (${always.map(() => "?").join(",")}))` : NOT_MUTED;
+  return (
+    (await queryDB(
+      `SELECT t.token, t.native_chat, ${RICH_OK_SQL} AS rich_ok FROM chat_push_tokens t
+       JOIN chat_room_members m ON m.user_id = t.user_id AND m.room_id = ?
+       JOIN users u ON u.id = t.user_id
+       WHERE t.user_id != ? AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0) AND ${notMuted}`,
+      [roomId, excludeUserId, ...always]
+    )) || []
+  );
+}
 
 export async function sendPushToRoomMembers(
   queryDB: (sql: string, params?: any[]) => Promise<any>,
@@ -137,7 +213,9 @@ export async function sendPushToRoomMembers(
   body: string,
   data: Record<string, string>,
   // @mentioned members: told even when they muted the chat (like WhatsApp).
-  alwaysUserIds: number[] = []
+  alwaysUserIds: number[] = [],
+  // Extra fields for phones that draw the notification themselves (richChatData).
+  rich: Record<string, string> = {}
 ): Promise<void> {
   const always = alwaysUserIds.filter((n) => Number.isFinite(n));
   const notMuted = always.length ? `(${NOT_MUTED} OR m.user_id IN (${always.map(() => "?").join(",")}))` : NOT_MUTED;
@@ -161,29 +239,9 @@ export async function sendPushToRoomMembers(
   const app = getFirebaseApp();
   if (!app) return;
   try {
-    const rows = await queryDB(
-      `SELECT t.token FROM chat_push_tokens t
-       JOIN chat_room_members m ON m.user_id = t.user_id AND m.room_id = ?
-       JOIN users u ON u.id = t.user_id
-       WHERE t.user_id != ? AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0) AND ${notMuted}`,
-      [roomId, excludeUserId, ...always]
-    );
+    const rows = await roomTokenRows(queryDB, roomId, excludeUserId, always);
     if (rows.length === 0) return;
-    const result = await getMessaging(app).sendEachForMulticast({
-      tokens: rows.map((r: any) => r.token),
-      notification: { title, body },
-      data,
-      android: { priority: "high" }
-    });
-    const deadTokens: string[] = [];
-    result.responses.forEach((r, i) => {
-      if (!r.success && r.error?.code === "messaging/registration-token-not-registered") {
-        deadTokens.push(rows[i].token);
-      }
-    });
-    if (deadTokens.length > 0) {
-      await queryDB(`DELETE FROM chat_push_tokens WHERE token IN (${deadTokens.map(() => "?").join(",")})`, deadTokens);
-    }
+    await sendSplit(app, queryDB, rows, title, body, data, rich);
   } catch (err: any) {
     console.warn("⚠️ Chat push send failed: " + err.message);
   }

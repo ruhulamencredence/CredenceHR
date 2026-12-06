@@ -20,6 +20,7 @@
 import { Capacitor } from '@capacitor/core';
 import { apiUrl } from './api';
 import { hasNativeLiveTracking, setLiveUntil } from './backgroundTracking';
+import { hasNativeChatNotify, startChatNotify, stopChatNotify } from './chatNotify';
 
 let registeredToken: string | null = null;
 
@@ -75,7 +76,9 @@ export async function initPushNotifications(token: string, handlers: PushTapHand
       fetch(apiUrl('/api/chat/push-token'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ token: result.value, platform: Capacitor.getPlatform() })
+        // native: this APK draws chat notifications itself (Reply / Mark read — chatNotify.ts); the server still
+        // decides per account (Chat: notification options) whether to send it those.
+        body: JSON.stringify({ token: result.value, platform: Capacitor.getPlatform(), native: hasNativeChatNotify() })
       }).catch(() => {
         // Offline right at registration — the next app open/token refresh retries.
       });
@@ -102,6 +105,9 @@ export async function initPushNotifications(token: string, handlers: PushTapHand
       }
     });
 
+    // The app's own chat notifications: their buttons' sign-in, and a tap opens the chat.
+    await startChatNotify(token, handlers.onChatTap);
+
     await PushNotifications.register();
   } catch {
     // @capacitor/push-notifications not installed/loadable, or the OS
@@ -112,6 +118,8 @@ export async function initPushNotifications(token: string, handlers: PushTapHand
 // Call on logout so a shared/reused device stops receiving this account's
 // pushes once signed out (see DELETE /api/chat/push-token).
 export async function clearPushToken(token: string): Promise<void> {
+  // Signed out: the notification buttons stop working and their notifications go.
+  void stopChatNotify();
   if (!registeredToken || !Capacitor.isNativePlatform()) return;
   try {
     await fetch(apiUrl('/api/chat/push-token'), {

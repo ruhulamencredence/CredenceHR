@@ -3,7 +3,7 @@ export type UserRole = 'superadmin' | 'admin' | 'user';
 // Every Admin Panel tab. A Superadmin implicitly has all of these; a plain Admin
 // only sees/uses the ones the Superadmin has explicitly granted via
 // PUT /api/users/:id/module-permissions. Mirrors ADMIN_MODULE_KEYS in server.ts.
-export type AdminModuleKey = 'projects' | 'branches' | 'mprs' | 'imports' | 'reports' | 'users' | 'recycle' | 'editlog' | 'attendance' | 'timesheet_corrections' | 'attendance_reports' | 'leave_applications' | 'notices' | 'claims' | 'approvals' | 'bill_claim' | 'disbursement' | 'employees' | 'departments' | 'designations' | 'tracking' | 'office_attendance' | 'holidays' | 'payroll' | 'asset_management' | 'vehicle_management' | 'vehicle_maintainer' | 'exit_offboarding' | 'performance_management' | 'recruitment' | 'grievance_disciplinary' | 'hr_analytics' | 'management_dashboard' | 'data_import' | 'document_vault' | 'hr_operations' | 'admin_dashboard' | 'task_management' | 'mobile_bill' | 'target_reports' | 'mail_admin' | 'duty_roster' | 'break_time' | 'user_feedback';
+export type AdminModuleKey = 'projects' | 'branches' | 'mprs' | 'imports' | 'reports' | 'users' | 'recycle' | 'editlog' | 'attendance' | 'timesheet_corrections' | 'attendance_reports' | 'leave_applications' | 'notices' | 'claims' | 'approvals' | 'bill_claim' | 'disbursement' | 'employees' | 'departments' | 'designations' | 'tracking' | 'office_attendance' | 'holidays' | 'payroll' | 'asset_management' | 'vehicle_management' | 'vehicle_maintainer' | 'exit_offboarding' | 'performance_management' | 'recruitment' | 'grievance_disciplinary' | 'hr_analytics' | 'management_dashboard' | 'data_import' | 'document_vault' | 'hr_operations' | 'admin_dashboard' | 'task_management' | 'mobile_bill' | 'target_reports' | 'mail_admin' | 'duty_roster' | 'break_time' | 'user_feedback' | 'chat_reports';
 
 // Admin Panel -> Reports & Insights is not its own module grant: it shows for
 // anyone holding at least one of the modules its reports come from (each
@@ -91,7 +91,8 @@ export const ADMIN_MODULES: { key: AdminModuleKey; label: string }[] = [
   // day — read by every attendance and payroll figure.
   { key: 'duty_roster', label: 'Duty Roster' },
   { key: 'break_time', label: 'Break Time' },
-  { key: 'user_feedback', label: 'User Feedback' }
+  { key: 'user_feedback', label: 'User Feedback' },
+  { key: 'chat_reports', label: 'Chat Reports' }
 ];
 
 // Granular per-module action layers, layered on top of the coarse module
@@ -99,7 +100,7 @@ export const ADMIN_MODULES: { key: AdminModuleKey; label: string }[] = [
 // combination of these per (Admin/User account, module) via Admin Panel ->
 // Users -> Module Access. Independent checkboxes, not hierarchical: having
 // 'delete_trash' does NOT imply 'edit_add' is also granted.
-export type PermissionLayerKey = 'read' | 'edit_add' | 'entry_upload' | 'delete_trash' | 'permanent_delete' | 'submission_status' | 'dispatch_material' | 'dispatch_all' | 'po_import' | 'stay_report' | 'salary_month' | 'salary_hold' | 'block_account' | 'merge_accounts' | 'merge_projects' | 'limit_history' | 'link_pins' | 'audit_approve' | 'accounts_pay' | 'access_log' | 'payroll_view' | 'live' | 'on_behalf' | 'rules_readers' | 'onboarding_create' | 'onboarding_review' | 'onboarding_approve' | 'exit_dues' | 'exit_pdf' | 'reminders_receive' | 'salary_bulk_upload' | 'target_export' | 'target_cancel' | 'exit_clearance_setup' | 'late_list' | 'mail_open' | 'mail_password' | 'mail_settings' | 'mail_groups' | 'mail_signature' | 'roster_manage' | 'break_manage' | 'feedback_resolve' | 'punch_rules' | 'password_requests' | 'sign_request' | 'esign_settings' | 'employee_delete' | 'requisitions' | 'email_candidates' | 'edit_candidates' | 'import_employees' | 'import_leave' | 'import_movement_claims' | 'import_bill_claims' | 'import_attendance' | 'import_office_attendance' | 'manage_drivers' | 'manage_vehicles' | 'dept_summary' | 'approval_sheet' | 'month_compare' | 'top_sheet' | 'custom_report' | 'notice_read_report' | 'notice_create' | 'notice_edit' | 'notice_publish' | 'notice_delete' | 'notice_email' | 'hrd_review' | 'notice_animations' | 'md_people' | 'md_attendance' | 'md_money' | 'md_approvals' | 'md_projects' | 'md_recruitment' | 'md_fleet' | 'md_calendar' | 'salary_amounts' | 'ot_rules' | 'ot_approve' | 'guard_posts' | 'quick_reports' | 'quick_ot' | 'tracking_schedule' | 'emp_headcount' | 'emp_export' | 'hr_headcount' | 'hr_emp_export' | 'sim_inventory' | 'attendance_edit' | 'close_short' | 'mpr_followup' | 'pickups' | 'trip_report' | 'p360_access' | 'claim_report';
+export type PermissionLayerKey = 'read' | 'edit_add' | 'entry_upload' | 'delete_trash' | 'permanent_delete' | 'submission_status' | 'dispatch_material' | 'dispatch_all' | 'po_import' | 'stay_report' | 'salary_month' | 'salary_hold' | 'block_account' | 'merge_accounts' | 'merge_projects' | 'limit_history' | 'link_pins' | 'audit_approve' | 'accounts_pay' | 'access_log' | 'payroll_view' | 'live' | 'on_behalf' | 'rules_readers' | 'onboarding_create' | 'onboarding_review' | 'onboarding_approve' | 'exit_dues' | 'exit_pdf' | 'reminders_receive' | 'salary_bulk_upload' | 'target_export' | 'target_cancel' | 'exit_clearance_setup' | 'late_list' | 'mail_open' | 'mail_password' | 'mail_settings' | 'mail_groups' | 'mail_signature' | 'roster_manage' | 'break_manage' | 'feedback_resolve' | 'report_resolve' | 'punch_rules' | 'password_requests' | 'sign_request' | 'esign_settings' | 'employee_delete' | 'requisitions' | 'email_candidates' | 'edit_candidates' | 'import_employees' | 'import_leave' | 'import_movement_claims' | 'import_bill_claims' | 'import_attendance' | 'import_office_attendance' | 'manage_drivers' | 'manage_vehicles' | 'dept_summary' | 'approval_sheet' | 'month_compare' | 'top_sheet' | 'custom_report' | 'notice_read_report' | 'notice_create' | 'notice_edit' | 'notice_publish' | 'notice_delete' | 'notice_email' | 'hrd_review' | 'notice_animations' | 'md_people' | 'md_attendance' | 'md_money' | 'md_approvals' | 'md_projects' | 'md_recruitment' | 'md_fleet' | 'md_calendar' | 'salary_amounts' | 'ot_rules' | 'ot_approve' | 'guard_posts' | 'quick_reports' | 'quick_ot' | 'tracking_schedule' | 'emp_headcount' | 'emp_export' | 'hr_headcount' | 'hr_emp_export' | 'sim_inventory' | 'attendance_edit' | 'close_short' | 'mpr_followup' | 'pickups' | 'trip_report' | 'p360_access' | 'claim_report';
 
 export const PERMISSION_LAYERS: { key: PermissionLayerKey; label: string }[] = [
   { key: 'read', label: 'Read Only' },
@@ -113,7 +114,7 @@ export const PERMISSION_LAYERS: { key: PermissionLayerKey; label: string }[] = [
 // being rolled out one module at a time. A module not listed here still only
 // has the old coarse on/off grant (module_permissions), unaffected by any of
 // this. Start: 'departments', then 'projects', then 'approvals', then 'users'.
-export const PERMISSION_LAYER_MODULES: AdminModuleKey[] = ['editlog', 'notices', 'departments', 'designations', 'projects', 'approvals', 'users', 'reports', 'tracking', 'payroll', 'mobile_bill', 'office_attendance', 'bill_claim', 'hr_operations', 'exit_offboarding', 'target_reports', 'attendance_reports', 'mail_admin', 'duty_roster', 'break_time', 'user_feedback', 'document_vault', 'employees', 'recruitment', 'data_import', 'vehicle_management', 'management_dashboard', 'disbursement'];
+export const PERMISSION_LAYER_MODULES: AdminModuleKey[] = ['editlog', 'notices', 'departments', 'designations', 'projects', 'approvals', 'users', 'reports', 'tracking', 'payroll', 'mobile_bill', 'office_attendance', 'bill_claim', 'hr_operations', 'exit_offboarding', 'target_reports', 'attendance_reports', 'mail_admin', 'duty_roster', 'break_time', 'user_feedback', 'chat_reports', 'document_vault', 'employees', 'recruitment', 'data_import', 'vehicle_management', 'management_dashboard', 'disbursement'];
 
 // A module that uses only some of the layers, with its own labels. PEPM
 // Reports: Read Only, Edit, Delete/Trash, Permanent Delete, and Budget
@@ -302,6 +303,12 @@ export const MODULE_LAYER_OPTIONS: Partial<Record<AdminModuleKey, { key: Permiss
     { key: 'read', label: 'See feedback' },
     { key: 'feedback_resolve', label: 'Mark feedback Done / Pending' }
   ],
+  // Chat Reports: reading the queue and the messages around a reported one;
+  // closing / dismissing / reopening a report (explicit only).
+  chat_reports: [
+    { key: 'read', label: 'See reported messages' },
+    { key: 'report_resolve', label: 'Resolve / dismiss / reopen reports' }
+  ],
   // Management Dashboard: each part of the page is its own tick; a part not
   // ticked is not sent by the server. Money is explicit only.
   management_dashboard: [
@@ -366,7 +373,7 @@ export const MODULE_LAYER_OPTIONS: Partial<Record<AdminModuleKey, { key: Permiss
 };
 // Layers an account has only when explicitly ticked — never part of the
 // "module granted, no layers saved yet" default (requireModuleLayer).
-export const EXPLICIT_ONLY_LAYERS: PermissionLayerKey[] = ['notice_create', 'notice_edit', 'notice_publish', 'notice_delete', 'permanent_delete', 'submission_status', 'dispatch_material', 'dispatch_all', 'po_import', 'salary_month', 'salary_hold', 'block_account', 'merge_accounts', 'merge_projects', 'link_pins', 'audit_approve', 'accounts_pay', 'access_log', 'live', 'on_behalf', 'onboarding_create', 'onboarding_review', 'onboarding_approve', 'exit_dues', 'exit_pdf', 'reminders_receive', 'salary_bulk_upload', 'target_export', 'target_cancel', 'exit_clearance_setup', 'late_list', 'mail_open', 'mail_password', 'mail_settings', 'mail_groups', 'mail_signature', 'roster_manage', 'break_manage', 'feedback_resolve', 'punch_rules', 'password_requests', 'sign_request', 'esign_settings', 'employee_delete', 'requisitions', 'email_candidates', 'edit_candidates', 'import_employees', 'import_leave', 'import_movement_claims', 'import_bill_claims', 'import_attendance', 'import_office_attendance', 'manage_drivers', 'manage_vehicles', 'notice_read_report', 'notice_email', 'hrd_review', 'notice_animations', 'md_money', 'salary_amounts', 'ot_rules', 'ot_approve', 'guard_posts', 'tracking_schedule', 'emp_export', 'hr_emp_export', 'attendance_edit', 'close_short', 'mpr_followup', 'pickups', 'trip_report', 'p360_access', 'claim_report'];
+export const EXPLICIT_ONLY_LAYERS: PermissionLayerKey[] = ['notice_create', 'notice_edit', 'notice_publish', 'notice_delete', 'permanent_delete', 'submission_status', 'dispatch_material', 'dispatch_all', 'po_import', 'salary_month', 'salary_hold', 'block_account', 'merge_accounts', 'merge_projects', 'link_pins', 'audit_approve', 'accounts_pay', 'access_log', 'live', 'on_behalf', 'onboarding_create', 'onboarding_review', 'onboarding_approve', 'exit_dues', 'exit_pdf', 'reminders_receive', 'salary_bulk_upload', 'target_export', 'target_cancel', 'exit_clearance_setup', 'late_list', 'mail_open', 'mail_password', 'mail_settings', 'mail_groups', 'mail_signature', 'roster_manage', 'break_manage', 'feedback_resolve', 'report_resolve', 'punch_rules', 'password_requests', 'sign_request', 'esign_settings', 'employee_delete', 'requisitions', 'email_candidates', 'edit_candidates', 'import_employees', 'import_leave', 'import_movement_claims', 'import_bill_claims', 'import_attendance', 'import_office_attendance', 'manage_drivers', 'manage_vehicles', 'notice_read_report', 'notice_email', 'hrd_review', 'notice_animations', 'md_money', 'salary_amounts', 'ot_rules', 'ot_approve', 'guard_posts', 'tracking_schedule', 'emp_export', 'hr_emp_export', 'attendance_edit', 'close_short', 'mpr_followup', 'pickups', 'trip_report', 'p360_access', 'claim_report'];
 export const layersFor = (moduleKey: AdminModuleKey) => MODULE_LAYER_OPTIONS[moduleKey] || PERMISSION_LAYERS;
 
 // Leave Manage's own operation-specific layers — same independent-checkbox
@@ -943,6 +950,37 @@ export interface User {
   can_use_calls?: boolean;
   // Chat: may turn ON disappearing messages (off by default).
   can_use_disappearing?: boolean;
+  // Chat: may send videos (Module Access -> Chat -> Send videos; off until given).
+  can_send_chat_video?: boolean;
+  // Chat: link preview cards under messages with a link (off until given).
+  can_use_link_preview?: boolean;
+  // Chat: Translate on a message (Module Access -> Chat; off until given).
+  can_translate_chat?: boolean;
+  can_mention_all_chat?: boolean;
+  can_select_chat_messages?: boolean;
+  can_view_chat_albums?: boolean;
+  can_use_chat_notify_options?: boolean;
+  can_report_chat_messages?: boolean;
+  can_use_chat_join_controls?: boolean;
+  can_use_chat_linked_groups?: boolean;
+  can_summarize_chat?: boolean;
+  can_transcribe_chat?: boolean;
+  can_use_chat_threads?: boolean;
+  can_view_chat_notices?: boolean;
+  // Calls: may share the screen (Module Access -> Chat; off until given).
+  can_share_screen?: boolean;
+  // Chat: last seen and privacy (Module Access -> Chat; off until given).
+  can_use_chat_privacy?: boolean;
+  // Chat: scheduled messages (Module Access -> Chat; off until given).
+  can_schedule_chat_message?: boolean;
+  // Chat: the Approvals button (Module Access -> Chat; off until given).
+  can_use_chat_approvals?: boolean;
+  // Chat: may send a contact (Module Access -> Chat; off until given).
+  can_send_chat_contact?: boolean;
+  // Chat: may send a location (Module Access -> Chat; off until given).
+  can_send_chat_location?: boolean;
+  // Chat: may send a poll (Module Access -> Chat; off until given).
+  can_send_chat_poll?: boolean;
   // Chat (ChatPanel.tsx) — Module Access switch, on unless turned off.
   can_use_chat?: boolean;
   can_use_mail?: boolean;
@@ -2310,7 +2348,7 @@ export interface AdminNavRequest {
   // EntriesRoutes.ts.
   // Every Admin Panel module (claims / conveyance go through ClaimsNavRequest)
   // plus the pages that aren't modules.
-  target: Exclude<AdminModuleKey, 'claims' | 'bill_claim'> | 'dashboard' | 'reports_insights' | 'data_import' | 'bill_claim_policy' | 'permanent_delete_log' | 'companies' | 'devices' | 'active_users' | 'servers';
+  target: Exclude<AdminModuleKey, 'claims' | 'bill_claim'> | 'dashboard' | 'reports_insights' | 'data_import' | 'bill_claim_policy' | 'permanent_delete_log' | 'companies' | 'devices' | 'active_users' | 'chat_data' | 'servers';
   ts: number;
 }
 
@@ -2378,7 +2416,7 @@ export interface ChatRoom {
   my_role: 'admin' | 'member';
   last_message_id: number | null;
   last_message_content: string | null;
-  last_message_type: 'text' | 'image' | 'file' | 'audio' | 'system' | null;
+  last_message_type: 'text' | 'image' | 'file' | 'audio' | 'video' | 'poll' | 'location' | 'contact' | 'system' | null;
   last_message_sender_id: number | null;
   last_message_at: string | null;
   unread_count: number;
@@ -2396,6 +2434,8 @@ export interface ChatRoom {
   send_admins_only?: number | boolean;
   // This account muted the chat until then (null = not muted).
   muted_until?: string | null;
+  // 'mentions' = this chat alerts only for @you / @all (Module Access -> Chat: notification options).
+  notify_mode?: 'all' | 'mentions';
   // Disappearing messages for new messages (seconds; 0 = off).
   disappear_seconds?: number;
   // This account's own chat list (chat/ChatListActions.tsx): archived,
@@ -2414,6 +2454,10 @@ export interface ChatRoomMember {
   username?: string | null;
   role: 'admin' | 'member';
   joined_at: string;
+  // From the Employee record (people with no Employee record have none).
+  employee_code?: string | null;
+  designation?: string | null;
+  department?: string | null;
 }
 
 // GET /api/chat/messages/:id/reads response row — used for the group "Seen
@@ -2430,7 +2474,7 @@ export interface ChatMessage {
   sender_id: number;
   sender_name: string;
   // 'system': a centred note ("Rahim added Karim") — no menu, no unread.
-  message_type: 'text' | 'image' | 'file' | 'audio' | 'system';
+  message_type: 'text' | 'image' | 'file' | 'audio' | 'video' | 'poll' | 'location' | 'contact' | 'system';
   content: string | null;
   attachment_filename: string | null;
   attachment_mimetype: string | null;
@@ -2451,6 +2495,26 @@ export interface ChatMessage {
   reactions?: ChatReaction[];
   // This account starred it (its own bookmark).
   starred?: boolean;
+  // How many replies it has (only with Module Access -> Chat: reply threads).
+  reply_count?: number;
+  // The sending device's own id for it (chatOutbox.ts) — matches a waiting bubble to the stored message.
+  client_id?: string | null;
+  // A location / contact card's details (JSON text); content holds its readable label.
+  payload?: string | null;
+  // A poll's state for the viewer (message_type 'poll').
+  poll?: ChatPoll;
+  // Only on a message still waiting to go (chatOutbox.ts outboxAsMessage).
+  _pending?: 'sending' | 'failed';
+  _error?: string;
+  _retryable?: boolean;
+  // 0-100 while a file is going up (chatOutbox.ts).
+  _progress?: number;
+}
+export interface ChatPoll {
+  multi: boolean;
+  closed: boolean;
+  voters: number;
+  options: { id: number; text: string; votes: number; mine: boolean }[];
 }
 export interface ChatReaction {
   emoji: string;

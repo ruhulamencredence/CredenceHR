@@ -35,6 +35,9 @@ public class LiveWakeMessagingService extends MessagingService {
         // when the call ends elsewhere.
         if ("call_incoming".equals(data.get("type"))) IncomingCall.show(getApplicationContext(), data);
         if ("call_cancel".equals(data.get("type"))) IncomingCall.cancel(getApplicationContext(), data.get("callId"));
+        // A chat message for a phone that draws chat notifications itself
+        // (Reply / Mark read, one per chat, a sound per chat — ChatNotify).
+        if ("chat_message".equals(data.get("type"))) ChatNotify.show(getApplicationContext(), data);
         super.onMessageReceived(remoteMessage);
     }
 }

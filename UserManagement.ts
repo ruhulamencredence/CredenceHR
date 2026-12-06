@@ -508,7 +508,7 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
   app.get("/api/users", authenticateToken, requireAdmin, requireModule("users"), async (req: any, res) => {
     try {
       const users = await queryDB(
-        "SELECT id, name, email, username, role, created_at, last_login_lat, last_login_lng, last_login_at, can_edit_delivery_date, can_job_edit, can_use_attendance, can_view_login_location, can_access_user_panel, can_manage_leave, can_view_movement_claims, can_view_bill_claims, can_use_tracking, can_view_budget_module, can_view_leave_summary, can_view_timesheet, can_view_leave_application, can_view_my_leave, can_use_calls, can_use_disappearing, can_use_chat, can_use_mail, can_view_mail_directory, can_use_mail_groups, can_receive_material, can_return_dispatch, can_give_feedback, can_use_fingerprint, can_view_roster, can_view_my_ot, can_approve_team_ot, can_view_team_checkinout, can_take_break, can_save_ride_places, can_update_check_out, can_add_adhoc_approver, can_use_assistant_voice, can_sign_documents, can_view_payslip, can_request_items, can_email_reports, can_view_group_dashboard, can_view_tasks, can_view_mobile_bill, can_view_service_book, can_view_loan_request, can_view_targets, can_use_ai_assistant, can_handle_assistant_support, can_export_assistant_reports, can_grant_module_access, attendance_project_id, is_blocked, blocked_reason, blocked_at FROM users ORDER BY created_at DESC"
+        "SELECT id, name, email, username, role, created_at, last_login_lat, last_login_lng, last_login_at, can_edit_delivery_date, can_job_edit, can_use_attendance, can_view_login_location, can_access_user_panel, can_manage_leave, can_view_movement_claims, can_view_bill_claims, can_use_tracking, can_view_budget_module, can_view_leave_summary, can_view_timesheet, can_view_leave_application, can_view_my_leave, can_use_calls, can_use_disappearing, can_send_chat_video, can_use_link_preview, can_translate_chat, can_mention_all_chat, can_select_chat_messages, can_view_chat_albums, can_use_chat_notify_options, can_report_chat_messages, can_use_chat_join_controls, can_use_chat_linked_groups, can_summarize_chat, can_transcribe_chat, can_use_chat_threads, can_view_chat_notices, can_share_screen, can_use_chat_privacy, can_schedule_chat_message, can_use_chat_approvals, can_send_chat_contact, can_send_chat_location, can_send_chat_poll, can_use_chat, can_use_mail, can_view_mail_directory, can_use_mail_groups, can_receive_material, can_return_dispatch, can_give_feedback, can_use_fingerprint, can_view_roster, can_view_my_ot, can_approve_team_ot, can_view_team_checkinout, can_take_break, can_save_ride_places, can_update_check_out, can_add_adhoc_approver, can_use_assistant_voice, can_sign_documents, can_view_payslip, can_request_items, can_email_reports, can_view_group_dashboard, can_view_tasks, can_view_mobile_bill, can_view_service_book, can_view_loan_request, can_view_targets, can_use_ai_assistant, can_handle_assistant_support, can_export_assistant_reports, can_grant_module_access, attendance_project_id, is_blocked, blocked_reason, blocked_at FROM users ORDER BY created_at DESC"
       );
       // Attach each Admin's module_permissions so the Superadmin's "Module Access"
       // UI has them without a separate round trip per row. Only role='admin' rows
@@ -636,6 +636,27 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
         can_view_timesheet: u.role === "superadmin" ? true : !!Number(u.can_view_timesheet),
         can_use_calls: u.role === "superadmin" ? true : !!Number(u.can_use_calls),
         can_use_disappearing: u.role === "superadmin" ? true : !!Number(u.can_use_disappearing || 0),
+        can_send_chat_video: u.role === "superadmin" ? true : !!Number(u.can_send_chat_video || 0),
+        can_use_link_preview: u.role === "superadmin" ? true : !!Number(u.can_use_link_preview || 0),
+        can_translate_chat: u.role === "superadmin" ? true : !!Number(u.can_translate_chat || 0),
+        can_mention_all_chat: u.role === "superadmin" ? true : !!Number(u.can_mention_all_chat || 0),
+        can_select_chat_messages: u.role === "superadmin" ? true : !!Number(u.can_select_chat_messages || 0),
+        can_view_chat_albums: u.role === "superadmin" ? true : !!Number(u.can_view_chat_albums || 0),
+        can_use_chat_notify_options: u.role === "superadmin" ? true : !!Number(u.can_use_chat_notify_options || 0),
+        can_report_chat_messages: u.role === "superadmin" ? true : !!Number(u.can_report_chat_messages || 0),
+        can_use_chat_join_controls: u.role === "superadmin" ? true : !!Number(u.can_use_chat_join_controls || 0),
+        can_use_chat_linked_groups: u.role === "superadmin" ? true : !!Number(u.can_use_chat_linked_groups || 0),
+        can_summarize_chat: u.role === "superadmin" ? true : !!Number(u.can_summarize_chat || 0),
+        can_transcribe_chat: u.role === "superadmin" ? true : !!Number(u.can_transcribe_chat || 0),
+        can_use_chat_threads: u.role === "superadmin" ? true : !!Number(u.can_use_chat_threads || 0),
+        can_view_chat_notices: u.role === "superadmin" ? true : !!Number(u.can_view_chat_notices || 0),
+        can_share_screen: u.role === "superadmin" ? true : !!Number(u.can_share_screen || 0),
+        can_use_chat_privacy: u.role === "superadmin" ? true : !!Number(u.can_use_chat_privacy || 0),
+        can_schedule_chat_message: u.role === "superadmin" ? true : !!Number(u.can_schedule_chat_message || 0),
+        can_use_chat_approvals: u.role === "superadmin" ? true : !!Number(u.can_use_chat_approvals || 0),
+        can_send_chat_contact: u.role === "superadmin" ? true : !!Number(u.can_send_chat_contact || 0),
+        can_send_chat_location: u.role === "superadmin" ? true : !!Number(u.can_send_chat_location || 0),
+        can_send_chat_poll: u.role === "superadmin" ? true : !!Number(u.can_send_chat_poll || 0),
         can_use_chat: u.role === "superadmin" ? true : Number(u.can_use_chat ?? 1) !== 0,
         can_use_mail: u.role === "superadmin" ? true : !!Number(u.can_use_mail),
         can_view_mail_directory: u.role === "superadmin" ? true : !!Number(u.can_view_mail_directory || 0),
@@ -1907,6 +1928,361 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
       }
       await queryDB("UPDATE users SET can_use_assistant_voice = ? WHERE id = ?", [enabled ? 1 : 0, id]);
       res.json({ success: true, can_use_assistant_voice: enabled });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> poll (ChatRoutes.ts POST /api/chat/rooms/:id/messages (messageType poll)).
+  app.put("/api/users/:id/chat-poll-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_send_chat_poll;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_send_chat_poll = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_send_chat_poll: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> location (ChatRoutes.ts POST /api/chat/rooms/:id/messages (messageType location)).
+  app.put("/api/users/:id/chat-location-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_send_chat_location;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_send_chat_location = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_send_chat_location: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> contact (ChatRoutes.ts POST /api/chat/rooms/:id/messages (messageType contact)).
+  app.put("/api/users/:id/chat-contact-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_send_chat_contact;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_send_chat_contact = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_send_chat_contact: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> approvals sheet (src/components/chat/ChatApprovals.tsx (uses the existing approval endpoints)).
+  app.put("/api/users/:id/chat-approvals-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_use_chat_approvals;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_use_chat_approvals = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_use_chat_approvals: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> scheduled messages (ChatRoutes.ts /api/chat/rooms/:id/scheduled).
+  app.put("/api/users/:id/chat-schedule-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_schedule_chat_message;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_schedule_chat_message = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_schedule_chat_message: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> last seen and privacy (ChatRoutes.ts /api/chat/me/privacy).
+  app.put("/api/users/:id/chat-privacy-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_use_chat_privacy;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_use_chat_privacy = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_use_chat_privacy: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> screen sharing (CallLayer.tsx / GroupCallLayer.tsx; the server drops the share signal of an account without it).
+  app.put("/api/users/:id/chat-screen-share-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_share_screen;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_share_screen = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_share_screen: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> transcribe voice messages (ChatRoutes.ts POST /api/chat/messages/:id/transcribe).
+  app.put("/api/users/:id/chat-transcribe-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_transcribe_chat;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_transcribe_chat = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_transcribe_chat: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.put("/api/users/:id/chat-threads-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_use_chat_threads;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_use_chat_threads = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_use_chat_threads: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.put("/api/users/:id/chat-notices-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_view_chat_notices;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_view_chat_notices = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_view_chat_notices: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> AI summary of unread messages (ChatRoutes.ts POST /api/chat/rooms/:id/summary).
+  app.put("/api/users/:id/chat-summary-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_summarize_chat;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_summarize_chat = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_summarize_chat: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> department / project groups (a group whose people follow a department or a project).
+  app.put("/api/users/:id/chat-linked-groups-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_use_chat_linked_groups;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_use_chat_linked_groups = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_use_chat_linked_groups: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> group join controls (invite-link expiry, approval of new members).
+  app.put("/api/users/:id/chat-join-controls-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_use_chat_join_controls;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_use_chat_join_controls = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_use_chat_join_controls: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> report a message to HR (ChatReportRoutes.ts).
+  app.put("/api/users/:id/chat-report-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_report_chat_messages;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_report_chat_messages = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_report_chat_messages: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> notification options.
+  app.put("/api/users/:id/chat-notify-options-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_use_chat_notify_options;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_use_chat_notify_options = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_use_chat_notify_options: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> photo albums (display only).
+  app.put("/api/users/:id/chat-albums-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_view_chat_albums;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_view_chat_albums = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_view_chat_albums: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> select several messages (forward them together).
+  app.put("/api/users/:id/chat-select-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_select_chat_messages;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_select_chat_messages = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_select_chat_messages: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> @all / @everyone in a group.
+  app.put("/api/users/:id/chat-mention-all-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_mention_all_chat;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_mention_all_chat = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_mention_all_chat: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> translate (ChatRoutes.ts POST /api/chat/messages/:id/translate).
+  app.put("/api/users/:id/chat-translate-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_translate_chat;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_translate_chat = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_translate_chat: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> link previews (ChatRoutes.ts GET /api/chat/link-preview).
+  app.put("/api/users/:id/chat-link-preview-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_use_link_preview;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_use_link_preview = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_use_link_preview: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chat -> sending videos (ChatRoutes.ts POST /api/chat/rooms/:id/messages).
+  app.put("/api/users/:id/chat-video-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_send_chat_video;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_send_chat_video = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_send_chat_video: canUse });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

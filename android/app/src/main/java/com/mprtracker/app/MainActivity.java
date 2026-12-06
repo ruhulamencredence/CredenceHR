@@ -103,6 +103,17 @@ public class MainActivity extends BridgeActivity {
     // Opened from the incoming-call notification (Accept / tap): hand the
     // call to the page (CallAudioPlugin.takePendingCall / "callAction"),
     // stop the ringing, and show over the lock screen.
+    // Opened from a chat notification (ChatNotify): the page opens that chat
+    // (ChatNotifyPlugin "chatOpen" / takePendingRoom), and its notification goes.
+    private void handleChatIntent(Intent intent) {
+        if (intent == null || !intent.hasExtra(ChatNotify.EXTRA_ROOM_ID)) return;
+        long roomId = intent.getLongExtra(ChatNotify.EXTRA_ROOM_ID, -1);
+        intent.removeExtra(ChatNotify.EXTRA_ROOM_ID);
+        if (roomId < 0) return;
+        ChatNotify.clearRoom(this, roomId);
+        ChatNotifyPlugin.setPendingRoom(roomId);
+    }
+
     private void handleCallIntent(Intent intent) {
         if (intent == null) return;
         String callId = intent.getStringExtra(IncomingCall.EXTRA_CALL_ID);
@@ -130,6 +141,7 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         handleCallIntent(intent);
+        handleChatIntent(intent);
     }
     private ActivityResultLauncher<String[]> mediaPermissionLauncher;
 
@@ -154,8 +166,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LocationAccessPlugin.class);
         registerPlugin(CallAudioPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
+        registerPlugin(ChatNotifyPlugin.class);
         super.onCreate(savedInstanceState);
         handleCallIntent(getIntent());
+        handleChatIntent(getIntent());
 
         // Set up edge-to-edge natively, synchronously, right here -- rather
         // than solely relying on App.tsx's StatusBar.setOverlaysWebView({

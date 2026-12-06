@@ -22,6 +22,8 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import { Transform } from "stream";
+import { pipeline } from "stream/promises";
 
 export type ChatFileKind = "voice" | "image" | "video" | "document";
 const KINDS: ChatFileKind[] = ["voice", "image", "video", "document"];
@@ -80,6 +82,78 @@ export async function saveChatFile(buffer: Buffer, mimetype: string | null | und
   await fs.promises.mkdir(dir, { recursive: true });
   await fs.promises.writeFile(path.join(dir, rel[2]), buffer, { flag: "wx" });
   return [kind, ...rel].join("/");
+}
+
+// ---- uploads are streamed, never held whole in memory ----------------------------------------------
+// The body of an upload goes straight to a temp file (CHAT_ATTACHMENT_DIR/tmp) while it arrives, with the size cap
+// enforced on the way in; once the message is accepted the file is moved into its folder under a random name.
+export function chatTempDir(): string {
+  return path.join(chatRootDir(), "tmp");
+}
+
+export class UploadTooBig extends Error {
+  code = "TOO_BIG";
+  constructor() {
+    super("Attachment is too big.");
+  }
+}
+
+export async function streamToChatTemp(source: NodeJS.ReadableStream, maxBytes: number): Promise<{ path: string; size: number }> {
+  await fs.promises.mkdir(chatTempDir(), { recursive: true });
+  const file = path.join(chatTempDir(), `${Date.now()}-${crypto.randomBytes(12).toString("hex")}.part`);
+  let size = 0;
+  const counter = new Transform({
+    transform(chunk, _enc, cb) {
+      size += chunk.length;
+      if (size > maxBytes) return cb(new UploadTooBig());
+      cb(null, chunk);
+    }
+  });
+  try {
+    await pipeline(source, counter, fs.createWriteStream(file, { flags: "wx" }));
+  } catch (err) {
+    await fs.promises.unlink(file).catch(() => {});
+    throw err;
+  }
+  return { path: file, size };
+}
+
+// Moves a finished temp file into its folder; returns the path to keep in the database (like saveChatFile).
+export async function adoptChatTempFile(tmp: string, mimetype: string | null | undefined, filename: string | null | undefined, messageType?: string | null): Promise<string> {
+  const kind = chatFileKind(mimetype, messageType);
+  const now = new Date();
+  const rel = [String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, "0"), `${crypto.randomBytes(16).toString("hex")}.${extensionFor(filename, mimetype)}`];
+  const dir = path.join(chatKindDir(kind), rel[0], rel[1]);
+  await fs.promises.mkdir(dir, { recursive: true });
+  const dest = path.join(dir, rel[2]);
+  try {
+    await fs.promises.rename(tmp, dest);
+  } catch (err: any) {
+    if (err?.code !== "EXDEV") throw err;
+    // The kind's folder is on another disk: copy, then remove the temp file.
+    await fs.promises.copyFile(tmp, dest, fs.constants.COPYFILE_EXCL);
+    await fs.promises.unlink(tmp).catch(() => {});
+  }
+  return [kind, ...rel].join("/");
+}
+
+// A temp file whose upload was cut off (or whose message was refused) is removed by its request; this catches
+// the ones left by a crash.
+export async function sweepChatTemp(olderThanMs = 60 * 60 * 1000): Promise<number> {
+  let n = 0;
+  try {
+    for (const f of await fs.promises.readdir(chatTempDir())) {
+      const full = path.join(chatTempDir(), f);
+      const st = await fs.promises.stat(full).catch(() => null);
+      if (st?.isFile() && Date.now() - st.mtimeMs > olderThanMs) {
+        await fs.promises.unlink(full).catch(() => {});
+        n++;
+      }
+    }
+  } catch {
+    // no temp folder yet
+  }
+  return n;
 }
 
 // Removes a file once no message points at it any more (a forwarded copy

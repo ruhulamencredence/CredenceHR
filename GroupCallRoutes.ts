@@ -40,13 +40,16 @@
 import type { Server as SocketIOServer, Socket } from "socket.io";
 import crypto from "crypto";
 import { insertChatMessage, notifyNewMessage } from "./ChatRoutes";
-import { inOneToOneCall } from "./CallRoutes";
+import { inOneToOneCall, mayShareScreen } from "./CallRoutes";
+import { sfuConfig, sfuJoinInfo, sfuMaxParticipants } from "./SfuService";
 import { sendSilentPushToUserIds } from "./PushNotificationService";
 import { webRing, type WebRing } from "./WebPushService";
 
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 
+// A mesh call (one connection to everyone) stays small; with the media server (SfuService.ts) it can be big.
 export const MAX_PARTICIPANTS = 8;
+const maxPeople = () => (sfuConfig() ? sfuMaxParticipants() : MAX_PARTICIPANTS);
 // Everyone left: the call waits this long (a dropped phone may come back).
 const EMPTY_END_MS = 20 * 1000;
 
@@ -146,7 +149,7 @@ export function setupGroupCallSocket(io: SocketIOServer, deps: { queryDB: QueryD
       const users = new Set(Array.from(c.participants.values()).map((p) => p.userId));
       // The same account on a new connection replaces its old one.
       for (const [sid, p] of Array.from(c.participants.entries())) if (p.userId === me && sid !== socketId) removeSocket(c, sid);
-      if (!users.has(me) && users.size >= MAX_PARTICIPANTS) return { ok: false, error: `This call is full — up to ${MAX_PARTICIPANTS} people can be in a group call.` };
+      if (!users.has(me) && users.size >= maxPeople()) return { ok: false, error: `This call is full — up to ${maxPeople()} people can be in a group call.` };
       const others = Array.from(c.participants.entries()).map(([sid, p]) => ({ socketId: sid, userId: p.userId, name: p.name }));
       c.participants.set(socketId, { userId: me, name: String(data?.name || "Someone"), joinedAt: Date.now() });
       if (c.endTimer) clearTimeout(c.endTimer);
@@ -155,7 +158,9 @@ export function setupGroupCallSocket(io: SocketIOServer, deps: { queryDB: QueryD
       io.to(`user:${me}`).except(socketId).emit("gcall:stop-ring", { callId: c.id });
       stopRingPush(c, [me]);
       roomState(c, c.roomId);
-      return { ok: true, callId: c.id, roomId: c.roomId, title: c.title, kind: c.kind, startedAt: c.startedAt, participants: others };
+      // With a media server the phones connect to it (not to each other): hand over its address and a token.
+      const sfu = await sfuJoinInfo({ callId: c.id, userId: me, socketId, name: String(data?.name || "Someone"), canShareScreen: await mayShareScreen(queryDB, me) }).catch(() => null);
+      return { ok: true, callId: c.id, roomId: c.roomId, title: c.title, kind: c.kind, startedAt: c.startedAt, participants: sfu ? [] : others, ...(sfu ? { sfu } : {}) };
     }
     if (type === "signal") {
       const to = String(data?.to || "");
@@ -276,7 +281,11 @@ export function setupGroupCallSocket(io: SocketIOServer, deps: { queryDB: QueryD
         ack && ack({ ok: false, error: err?.message || "Couldn't join the call." });
       }
     });
-    socket.on("gcall:signal", (data: { callId: string; to: string; data: any }) => void handleOrRelay("signal", String(data?.callId), me, socket.id, { to: data?.to, data: data?.data }));
+    socket.on("gcall:signal", async (data: { callId: string; to: string; data: any }) => {
+      // Same rule as a one-to-one call: no "I am sharing" signal without the switch.
+      if (data?.data?.screen === true && !(await mayShareScreen(queryDB, me))) return;
+      void handleOrRelay("signal", String(data?.callId), me, socket.id, { to: data?.to, data: data?.data });
+    });
     socket.on("gcall:leave", (data: { callId: string }) => void handleOrRelay("leave", String(data?.callId), me, socket.id, null));
     socket.on("gcall:decline", (data: { callId: string }) => {
       const callId = String(data?.callId);

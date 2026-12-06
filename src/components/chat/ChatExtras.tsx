@@ -15,12 +15,13 @@
 //     groups, the wallpaper picker; and editing one's own About.
 
 import React, { useEffect, useState } from 'react';
-import { Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star } from 'lucide-react';
+import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
 import type { ChatMessage, ChatReaction, ChatRoom, ChatDirectoryUser } from '../../types';
 import { UserAvatar } from '../UserAvatar';
+import { EmojiPicker } from './EmojiPicker';
 
 // ---- Wallpapers ---------------------------------------------------------------
 // A light doodle tile (chat bubbles, a pencil, a hard hat, stars) like
@@ -175,14 +176,23 @@ export const MessageMenu: React.FC<{
   onUnpin: () => void;
   // Starred: this account's own bookmark of the message.
   onStarred: (starred: boolean) => void;
+  // Translate (Module Access -> Chat: translate messages): shown only when allowed.
+  onTranslate?: () => void;
+  onTranscribe?: () => void;
+  // Select several messages (Module Access -> Chat: select several messages): shown only when allowed.
+  onSelect?: () => void;
+  // Report to HR (Module Access -> Chat: report a message): shown only when allowed, never on your own message.
+  onReport?: () => void;
   onClose: () => void;
   onReacted: (reactions: ChatReaction[]) => void;
   onHidden: () => void;
   onUnsent: () => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSelect, onReport, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  // The "+" after the six quick reactions: any emoji.
+  const [moreReactions, setMoreReactions] = useState(false);
   const mine = msg.sender_id === meId;
   const unsent = !!msg.unsent_at;
   const canUnsend = !unsent && ((mine && Date.now() - new Date(msg.created_at).getTime() < UNSEND_WINDOW_MS) || isRoomAdmin);
@@ -207,6 +217,13 @@ export const MessageMenu: React.FC<{
       setBusy('');
     }
   };
+  const reactWith = async (e: string) => {
+    const data = await call(`react${e}`, `/api/chat/messages/${msg.id}/react`, { emoji: e });
+    if (data) {
+      onReacted(data.reactions || []);
+      onClose();
+    }
+  };
   const item = (key: string, icon: React.ReactNode, label: string, onClick: () => void, danger = false) => (
     <button
       key={key}
@@ -218,7 +235,7 @@ export const MessageMenu: React.FC<{
       {busy === key ? <Loader2 className="w-4 h-4 animate-spin" /> : icon} {label}
     </button>
   );
-  const preview = unsent ? 'This message was deleted' : msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
+  const preview = unsent ? 'This message was deleted' : msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'video' ? '🎥 Video' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
   return (
     <Popup title="Message" icon={<Smile className="w-4 h-4" />} size="md" onClose={busy ? () => {} : onClose}>
       <div className="space-y-3 text-left">
@@ -233,19 +250,30 @@ export const MessageMenu: React.FC<{
                 key={e}
                 type="button"
                 disabled={!!busy}
-                onClick={async () => {
-                  const data = await call(`react${e}`, `/api/chat/messages/${msg.id}/react`, { emoji: e });
-                  if (data) {
-                    onReacted(data.reactions || []);
-                    onClose();
-                  }
-                }}
+                onClick={() => void reactWith(e)}
                 className={`w-10 h-10 rounded-full text-2xl leading-none flex items-center justify-center transition-transform hover:scale-110 ${myReaction === e ? 'bg-violet-100 ring-1 ring-violet-300' : ''}`}
                 aria-label={`React ${e}`}
               >
                 {e}
               </button>
             ))}
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => setMoreReactions((v) => !v)}
+              className={`w-10 h-10 rounded-full text-xl leading-none flex items-center justify-center hover:bg-black/10 ${moreReactions ? 'bg-black/10' : ''}`}
+              aria-label="More reactions"
+              aria-expanded={moreReactions}
+              title="More reactions"
+              data-testid="more-reactions"
+            >
+              +
+            </button>
+          </div>
+        )}
+        {!unsent && moreReactions && (
+          <div className="liquid-glass-inset rounded-[20px] p-2">
+            <EmojiPicker onPick={(e) => void reactWith(e)} />
           </div>
         )}
         <div className="liquid-glass-inset rounded-[20px] overflow-hidden divide-y divide-slate-200/60">
@@ -286,9 +314,38 @@ export const MessageMenu: React.FC<{
               onForward();
               onClose();
             })}
+          {!!onReport &&
+            !mine &&
+            !unsent &&
+            msg.message_type !== 'system' &&
+            item('report', <Flag className="w-4 h-4" />, 'Report to HR', () => {
+              onReport();
+              onClose();
+            })}
+          {!!onSelect &&
+            item('select', <CheckSquare className="w-4 h-4" />, 'Select', () => {
+              onSelect();
+              onClose();
+            })}
           {canEdit &&
             item('edit', <EditIcon className="w-4 h-4" />, 'Edit', () => {
               onEdit();
+              onClose();
+            })}
+          {!unsent &&
+            !!onTranslate &&
+            !!msg.content &&
+            !['location', 'contact'].includes(msg.message_type) &&
+            item('translate', <Languages className="w-4 h-4" />, 'Translate', () => {
+              onTranslate();
+              onClose();
+            })}
+          {!unsent &&
+            !!onTranscribe &&
+            msg.message_type === 'audio' &&
+            !!msg.has_attachment &&
+            item('transcribe', <Languages className="w-4 h-4" />, 'Transcribe', () => {
+              onTranscribe();
               onClose();
             })}
           {!unsent &&
@@ -400,11 +457,19 @@ export interface ChatProfile {
     disappear_seconds?: number;
     // Only for group admins.
     invite_code?: string | null;
+    // Group join controls (admins only): when the link stops working, whether joining needs approval, how many wait.
+    invite_expires_at?: string | null;
+    join_approval?: boolean;
+    pending_join_requests?: number;
+    // Department / project group: where its people come from (everyone sees the name; admins also get the id).
+    link_type?: 'department' | 'project' | null;
+    link_name?: string | null;
+    link_id?: number | null;
   };
   links?: { message_id: number; url: string; created_at: string; sender_name: string }[];
   person: null | { id: number; name: string; username: string; about: string; email: string; phone: string; designation: string; department: string; branch: string; employee_id: string };
   commonGroups: { id: number; type: string; title: string | null }[];
-  media: { id: number; message_type: 'image' | 'file' | 'audio'; attachment_filename: string | null; created_at: string; sender_name: string }[];
+  media: { id: number; message_type: 'image' | 'file' | 'audio' | 'video'; attachment_filename: string | null; created_at: string; sender_name: string }[];
   starredCount?: number;
 }
 
@@ -515,7 +580,7 @@ export const SharedMedia: React.FC<{
             <button key={m.id} type="button" onClick={() => onOpenFile(m.id)} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-left">
               {m.message_type === 'audio' ? <Mic className="w-4 h-4 text-slate-400 shrink-0" /> : <FileText className="w-4 h-4 text-slate-400 shrink-0" />}
               <div className="min-w-0">
-                <div className="text-sm text-slate-800 truncate">{m.message_type === 'audio' ? 'Voice message' : m.attachment_filename || 'File'}</div>
+                <div className="text-sm text-slate-800 truncate">{m.message_type === 'audio' ? 'Voice message' : m.attachment_filename || (m.message_type === 'video' ? 'Video' : 'File')}</div>
                 <div className="text-[11px] text-slate-400">{m.sender_name} · {formatDate(m.created_at)}</div>
               </div>
             </button>
@@ -544,7 +609,29 @@ export const CommonGroups: React.FC<{ groups: ChatProfile['commonGroups']; onOpe
   ) : null;
 
 // One's own "About" line (shown on one's chat profile to others).
-export const MyAboutPopup: React.FC<{ token: string; onClose: () => void }> = ({ token, onClose }) => {
+export const MyAboutPopup: React.FC<{ token: string; onClose: () => void; privacyEnabled?: boolean; onPrivacyChanged?: () => void }> = ({ token, onClose, privacyEnabled, onPrivacyChanged }) => {
+  // Last seen & privacy (Module Access -> Chat: last seen & privacy): each choice saves as it is flipped.
+  const [priv, setPriv] = useState<{ hideLastSeen: boolean; receiptsOff: boolean } | null>(null);
+  useEffect(() => {
+    if (!privacyEnabled) return;
+    fetch(apiUrl('/api/chat/me/privacy'), { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setPriv({ hideLastSeen: !!d.hideLastSeen, receiptsOff: !!d.receiptsOff }))
+      .catch(() => {});
+  }, [token, privacyEnabled]);
+  const setPrivacy = async (patch: Partial<{ hideLastSeen: boolean; receiptsOff: boolean }>) => {
+    const before = priv;
+    setPriv((p) => (p ? { ...p, ...patch } : p)); // the tick moves at once; put back if the server says no
+    try {
+      const res = await fetch(apiUrl('/api/chat/me/privacy'), { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(patch) });
+      if (!res.ok) throw new Error('no');
+      const d = await res.json();
+      setPriv({ hideLastSeen: !!d.hideLastSeen, receiptsOff: !!d.receiptsOff });
+      onPrivacyChanged?.();
+    } catch {
+      setPriv(before);
+    }
+  };
   const [about, setAbout] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -600,6 +687,19 @@ export const MyAboutPopup: React.FC<{ token: string; onClose: () => void }> = ({
           ))}
         </div>
         <p className="text-[11px] text-slate-500">Shown to the people you chat with, on your chat profile.</p>
+        {privacyEnabled && priv && (
+          <div className="pt-2 mt-2 border-t border-slate-200/70 space-y-2" data-testid="chat-privacy">
+            <div className="text-xs font-semibold uppercase text-slate-500">Privacy</div>
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="mt-1" checked={priv.hideLastSeen} onChange={(e) => void setPrivacy({ hideLastSeen: e.target.checked })} data-testid="privacy-hide-seen" />
+              <span>Hide my last seen and online<span className="block text-[11px] text-slate-500">Others will not see when you were online — and you will not see theirs.</span></span>
+            </label>
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="mt-1" checked={priv.receiptsOff} onChange={(e) => void setPrivacy({ receiptsOff: e.target.checked })} data-testid="privacy-receipts-off" />
+              <span>Turn read receipts off<span className="block text-[11px] text-slate-500">People will not see when you have read their messages (no blue ticks) — and you will not see when they read yours. Delivered ticks stay.</span></span>
+            </label>
+          </div>
+        )}
         {error && <div className="text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
       </div>
     </Popup>
@@ -613,13 +713,15 @@ const FORWARD_MAX = 5;
 export const ForwardPopup: React.FC<{
   token: string;
   msg: ChatMessage;
+  // Several selected messages (Chat: select several messages): sent together, in order, by forward-many.
+  msgs?: ChatMessage[];
   meId: number;
   rooms: ChatRoom[];
   directory: ChatDirectoryUser[];
   roomName: (r: ChatRoom) => string;
   onClose: () => void;
   onDone: (text: string, roomIds: number[]) => void;
-}> = ({ token, msg, meId, rooms, directory, roomName, onClose, onDone }) => {
+}> = ({ token, msg, msgs, meId, rooms, directory, roomName, onClose, onDone }) => {
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<string[]>([]); // "r:<roomId>" / "u:<userId>"
   const [busy, setBusy] = useState(false);
@@ -635,17 +737,23 @@ export const ForwardPopup: React.FC<{
     setBusy(true);
     setError('');
     try {
-      const res = await fetch(apiUrl(`/api/chat/messages/${msg.id}/forward`), {
+      const many = !!msgs && msgs.length > 1;
+      const res = await fetch(apiUrl(many ? '/api/chat/messages/forward-many' : `/api/chat/messages/${msg.id}/forward`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
+          ...(many ? { messageIds: msgs!.map((m) => m.id) } : {}),
           roomIds: picked.filter((k) => k.startsWith('r:')).map((k) => Number(k.slice(2))),
           userIds: picked.filter((k) => k.startsWith('u:')).map((k) => Number(k.slice(2)))
         })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not forward');
-      onDone(`Forwarded to ${data.forwarded} chat${data.forwarded === 1 ? '' : 's'}.`, data.roomIds || []);
+      const skipped = Number(data.skipped || 0);
+      onDone(
+        `Forwarded${many ? ` ${data.messages} messages` : ''} to ${data.forwarded} chat${data.forwarded === 1 ? '' : 's'}.${skipped ? ` ${skipped} could not be forwarded (poll, location or deleted).` : ''}`,
+        data.roomIds || []
+      );
     } catch (e: any) {
       setError(e.message);
       setBusy(false);
@@ -667,10 +775,10 @@ export const ForwardPopup: React.FC<{
       </button>
     );
   };
-  const preview = msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
+  const preview = msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'video' ? '🎥 Video' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
   return (
     <Popup
-      title="Forward message"
+      title={msgs && msgs.length > 1 ? `Forward ${msgs.length} messages` : 'Forward message'}
       icon={<Forward className="w-4 h-4" />}
       size="md"
       onClose={busy ? () => {} : onClose}
@@ -684,7 +792,7 @@ export const ForwardPopup: React.FC<{
       }
     >
       <div className="space-y-3 text-left">
-        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600 line-clamp-2">{preview}</div>
+        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600 line-clamp-2">{msgs && msgs.length > 1 ? `${msgs.length} messages · ${preview}` : preview}</div>
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input className={`${inputCls.replace('text-sm', 'text-base sm:text-sm')} pl-9`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats, people, ID or department" />
@@ -716,6 +824,70 @@ export const ForwardPopup: React.FC<{
   );
 };
 
+// "Report to HR": pick what is wrong and add a note. HR sees the message and a few around it; the person is not told.
+const REPORT_CATEGORIES: [string, string][] = [
+  ['harassment', 'Harassment or abuse'],
+  ['inappropriate', 'Inappropriate content'],
+  ['confidential', 'Confidential information shared'],
+  ['spam', 'Spam'],
+  ['other', 'Something else']
+];
+export const ReportPopup: React.FC<{ token: string; msg: ChatMessage; onClose: () => void; onDone: (text: string) => void }> = ({ token, msg, onClose, onDone }) => {
+  const [category, setCategory] = useState('harassment');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const go = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch(apiUrl(`/api/chat/messages/${msg.id}/report`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ category, note })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not send the report');
+      onDone(data.already ? 'You already reported this message — HR has it.' : 'Reported to HR. Thank you.');
+    } catch (e: any) {
+      setError(e.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Popup
+      title="Report to HR"
+      icon={<Flag className="w-4 h-4" />}
+      size="md"
+      onClose={busy ? () => {} : onClose}
+      footer={
+        <>
+          <button type="button" className={ghostBtn} onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="button" data-testid="report-send" className={primaryBtn} onClick={() => void go()} disabled={busy}>
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Flag className="w-4 h-4" />} Send report
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-left">
+        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600 line-clamp-3">{msg.sender_name}: {pinPreview(msg)}</div>
+        <label className="block text-xs font-semibold text-slate-600">
+          What is wrong?
+          <select data-testid="report-category" className={`${inputCls} mt-1`} value={category} onChange={(e) => setCategory(e.target.value)}>
+            {REPORT_CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </label>
+        <label className="block text-xs font-semibold text-slate-600">
+          Anything HR should know? (optional)
+          <textarea data-testid="report-note" className={`${inputCls} mt-1 min-h-[72px]`} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <p className="text-[11px] text-slate-500">HR will see this message and up to 5 messages on each side of it, so it can be understood. The person is not told who reported.</p>
+        {error && <div className="text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
+      </div>
+    </Popup>
+  );
+};
+
 // ---- Pinned messages ------------------------------------------------------------
 export interface ChatPin {
   message: ChatMessage;
@@ -724,7 +896,7 @@ export interface ChatPin {
   pinned_by_name: string;
 }
 export const pinPreview = (m: ChatMessage) =>
-  m.content || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'audio' ? '🎤 Voice message' : `📎 ${m.attachment_filename || 'File'}`);
+  m.content || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'video' ? '🎥 Video' : m.message_type === 'audio' ? '🎤 Voice message' : `📎 ${m.attachment_filename || 'File'}`);
 
 // "Choose how long your pin lasts" — like WhatsApp; at most 3 per chat.
 export const PinPopup: React.FC<{ token: string; msg: ChatMessage; pinnedCount: number; onClose: () => void; onDone: (text: string) => void }> = ({ token, msg, pinnedCount, onClose, onDone }) => {

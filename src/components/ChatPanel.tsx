@@ -14,31 +14,40 @@
 // see profileRoutes.ts). Either path ends up broadcasting the same
 // 'receive_message' socket event to every member's open ChatPanel.
 
-import { ChatImageViewer, useChatImageUrl, type ChatImageItem } from './chat/ChatImageViewer';
+import { ChatImageViewer, type ChatImageItem } from './chat/ChatImageViewer';
+import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
 import { MultiSelectFilter } from './MultiSelectFilter';
-import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
+import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import {
-  ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck,
-  Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, MapPin
-} from 'lucide-react';
+import { ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
-import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinInvitePopup } from './chat/GroupInfo';
+import { clearChatNotification } from '../lib/chatNotify';
+import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, ChatSoundRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
+import { getDraft, setDraft, useDraftsVersion } from '../lib/chatDrafts';
+import { EmojiPicker } from './chat/EmojiPicker';
+import { VoiceNote } from './chat/VoiceNote';
+import { ChatApprovals, useApprovalCount } from './chat/ChatApprovals';
+import { AttachMenu, ScheduleComposer, useScheduled, PollComposer, LocationComposer, ContactComposer, PollBubble, LocationCard, ContactCard, type RichKind } from './chat/ChatRich';
+import { ThreadSheet } from './chat/ChatThread';
+import { NoticesPopup, useChatNotices, unreadNotices } from './chat/ChatNotices';
+import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
-import { useKeyboardInset } from '../lib/useKeyboardInset';
 import { confirmDialog } from '../lib/confirmDialog';
 import { CallSetupSheet, callSetupMissing, useCallSetup } from './CallSetupCard';
 import { enableWebPush, webPushPermission } from '../lib/webPush';
 import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
+import { timeOnly, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
+import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
+export { firstLink, buildAlbums };
 
 interface ChatPanelProps {
   token: string;
@@ -68,135 +77,10 @@ const MyAvatar: React.FC<{ token: string; user: User }> = ({ token, user }) => (
   <UserAvatar userId={user.id} name={user.name} token={token} className="w-8 h-8 text-[11px] ring-2 ring-white" />
 );
 
-function timeOnly(iso: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return '';
-  let hours = d.getHours();
-  const minutes = String(d.getMinutes()).padStart(2, '0');
-  const ampm = hours >= 12 ? 'PM' : 'AM';
-  hours = hours % 12 || 12;
-  return `${hours}:${minutes} ${ampm}`;
-}
-
-function formatRecordingTime(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
-}
-
-function roomDisplayName(room: ChatRoom, meId: number): string {
-  if (room.type === 'direct') return room.other_participant?.name || 'Unknown';
-  return room.title || (room.type === 'community' ? 'Community' : 'Group');
-}
-
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  return (parts[0][0] + (parts[1]?.[0] || '')).toUpperCase();
-}
-
-// What the 📎 picker offers (a paste or a drop can bring any file).
-const CHAT_ATTACH_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.zip';
-
-const AVATAR_PALETTE = ['var(--g-avatar-1, #7F00FF)', '#059669', '#0891b2', '#d97706', '#dc2626', '#4f46e5', '#be185d', '#0d9488'];
-function avatarColor(seed: string): string {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
-}
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-// Highlights "@FullName" occurrences that match a CURRENT room member's name
-// (inserted via the @mention picker — see insertMention in ChatPanel).
-// Longest names first so "@John" doesn't shadow a match for "@John Doe".
-function renderMessageContent(content: string, members: ChatRoomMember[]): React.ReactNode {
-  if (members.length === 0) return content;
-  const names = [...new Set(members.map((m) => m.name))].sort((a, b) => b.length - a.length);
-  if (names.length === 0) return content;
-  const pattern = new RegExp(`@(${names.map(escapeRegExp).join('|')})`, 'g');
-  const parts: React.ReactNode[] = [];
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-  while ((match = pattern.exec(content)) !== null) {
-    if (match.index > lastIndex) parts.push(content.slice(lastIndex, match.index));
-    parts.push(
-      <span key={key++} className="font-semibold text-blue-700">
-        @{match[1]}
-      </span>
-    );
-    lastIndex = match.index + match[0].length;
-  }
-  if (lastIndex < content.length) parts.push(content.slice(lastIndex));
-  return parts;
-}
-
-// Fetches one message's attachment (auth'd — <img src> can't send a Bearer
-// header, so this can't just be a plain <img src={apiUrl(...)}>) as an
-// object URL. Same fetch/blob/revoke pattern as useProfilePhoto.ts.
-// Shared by AttachmentImage and AudioAttachment below — auth'd fetch (an
-// <img>/<audio> src can't send a Bearer header on its own) turned into an
-// object URL. Same fetch/blob/revoke pattern as useProfilePhoto.ts.
-function useAttachmentUrl(token: string, messageId: number): string | null {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    let objectUrl: string | null = null;
-    (async () => {
-      try {
-        const res = await fetch(apiUrl(`/api/chat/messages/${messageId}/attachment`), {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (!res.ok || cancelled) return;
-        const blob = await res.blob();
-        objectUrl = URL.createObjectURL(blob);
-        if (!cancelled) setUrl(objectUrl);
-      } catch {
-        // Offline or attachment gone — bubble just stays a placeholder below.
-      }
-    })();
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [token, messageId]);
-  return url;
-}
-
-// A photo in a bubble (or the Photos grid); tapping it opens the in-app
-// viewer with every photo of the conversation (chat/ChatImageViewer.tsx).
-const AttachmentImage: React.FC<{ token: string; messageId: number; onOpen?: () => void }> = ({ token, messageId, onOpen }) => {
-  const url = useChatImageUrl(token, messageId);
-  if (!url) return <div className="w-48 h-32 bg-slate-200 rounded-lg animate-pulse" />;
-  return (
-    <img
-      src={url}
-      alt="attachment"
-      data-testid="chat-photo"
-      className="max-w-[240px] max-h-[240px] rounded-lg object-cover cursor-pointer"
-      onClick={onOpen}
-    />
-  );
-};
-
-// Voice message bubble — the browser's own <audio controls> UI (play/pause,
-// scrubber, duration) rather than a hand-built player, same reasoning as
-// reusing native <input type="file"> elsewhere in this app instead of a
-// custom picker.
-const AudioAttachment: React.FC<{ token: string; messageId: number }> = ({ token, messageId }) => {
-  const url = useAttachmentUrl(token, messageId);
-  if (!url) {
-    return (
-      <div className="flex items-center gap-2 w-56 h-9 bg-slate-200 rounded-full animate-pulse px-3">
-        <Mic className="w-3.5 h-3.5 text-slate-400" />
-      </div>
-    );
-  }
-  return <audio controls src={url} className="w-56 max-w-full h-9" />;
-};
+// A member as people know them: what to search by, and the line shown under the name (Employee ID · Designation · Department).
+const memberHay = (m: ChatRoomMember) => [m.name, m.employee_code, m.designation, m.department, m.username].map((v) => String(v || '').toLowerCase()).join(' ');
+const memberSub = (m: ChatRoomMember) => [m.employee_code, m.designation, m.department].filter(Boolean).join(' · ');
+const MEMBERS_PAGE = 50;
 
 export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile }) => {
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
@@ -211,7 +95,41 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename })),
     [messages]
   );
+  // Select several messages (Module Access -> Chat: select several messages). null = not selecting.
+  const canSelect = user.role === 'superadmin' || !!user.can_select_chat_messages;
+  const SELECT_MAX = 20;
+  // Photo albums (Module Access -> Chat: photo albums): display only.
+  const canAlbums = user.role === 'superadmin' || !!user.can_view_chat_albums;
+  // Reply threads (Module Access -> Chat: reply threads): "N replies" under a message opens just that conversation.
+  const canThreads = user.role === 'superadmin' || !!user.can_use_chat_threads;
+  const [threadRootId, setThreadRootId] = useState<number | null>(null);
+  // Notices in Chat (Module Access -> Chat: Notices): the Notice Board's own list, here for convenience.
+  const canNotices = user.role === 'superadmin' || !!user.can_view_chat_notices;
+  const chatNotices = useChatNotices(token, canNotices);
+  const [showNotices, setShowNotices] = useState(false);
+  const [selectIds, setSelectIds] = useState<number[] | null>(null);
+  const [forwardMany, setForwardMany] = useState<ChatMessage[] | null>(null);
+  const [selectBusy, setSelectBusy] = useState(false);
   useEffect(() => setPhotoViewer(null), [activeRoomId]);
+  // Select mode ends when you open another chat, and with Esc.
+  useEffect(() => setSelectIds(null), [activeRoomId]);
+  useEffect(() => setThreadRootId(null), [activeRoomId]);
+  // The chat is open: its Android notification (Reply / Mark read) goes.
+  useEffect(() => {
+    if (activeRoomId) clearChatNotification(activeRoomId);
+  }, [activeRoomId]);
+  // Replies per message: what the server counted when the page loaded, or what is on screen now if that is more (a reply that just arrived).
+  const replyCountOf = useMemo(() => {
+    const local = new Map<number, number>();
+    if (canThreads) for (const m of messages) if (m.reply_to_id && !m.unsent_at) local.set(m.reply_to_id, (local.get(m.reply_to_id) || 0) + 1);
+    return (m: ChatMessage) => (canThreads ? Math.max(m.reply_count || 0, local.get(m.id) || 0) : 0);
+  }, [messages, canThreads]);
+  useEffect(() => {
+    if (selectIds === null) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !forwardMany && setSelectIds(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectIds === null, forwardMany]);
   const [roomSearch, setRoomSearch] = useState('');
   // Chat list: only one-to-one chats with people of these Departments (empty = all).
   const [roomDepts, setRoomDepts] = useState<string[]>([]);
@@ -246,6 +164,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     setIosPushMsg(r.status === 'denied' ? 'Blocked — open iPhone Settings → Notifications → CredenceHR and allow them.' : r.status === 'failed' ? (r as { reason: string }).reason : '');
   };
   const [messageInput, setMessageInput] = useState('');
+  // The unsent text that was in the box when a message edit began (put back after).
+  const editStashRef = useRef('');
+  useDraftsVersion(); // the chat list shows "Draft: …"; re-render when one changes
   const [sending, setSending] = useState(false);
   const [typingByRoom, setTypingByRoom] = useState<Record<number, Set<number>>>({});
   const [onlineUserIds, setOnlineUserIds] = useState<Set<number>>(new Set());
@@ -297,6 +218,20 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const recordedChunksRef = useRef<Blob[]>([]);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Hold-to-record (the mic button): while the finger is down, what releasing
+  // will do — send ('hold'), cancel (slid left) or lock (slid up, keep recording).
+  const [holdUi, setHoldUi] = useState<null | 'hold' | 'cancel' | 'lock'>(null);
+  // How loud the voice is right now (browser recording only), newest last.
+  const [recLevels, setRecLevels] = useState<number[]>([]);
+  const levelTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const levelCtxRef = useRef<AudioContext | null>(null);
+  const stopLevels = useCallback(() => {
+    if (levelTimerRef.current) clearInterval(levelTimerRef.current);
+    levelTimerRef.current = null;
+    void levelCtxRef.current?.close().catch(() => {});
+    levelCtxRef.current = null;
+    setRecLevels([]);
+  }, []);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   // Swipe-to-reply on a phone: the message being pulled and how far.
   const swipeRef = useRef<{ id: number; x: number; y: number; dx: number; el: HTMLElement | null } | null>(null);
@@ -347,7 +282,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setMessages(have);
       await new Promise((r) => setTimeout(r, 60));
     }
-    const el = messagesContainerRef.current?.querySelector(`[data-msg-id="${id}"]`) as HTMLElement | null;
+    const el = (messagesContainerRef.current?.querySelector(`[data-msg-id="${id}"]`) || messagesContainerRef.current?.querySelector(`[data-album-member="${id}"]`)?.closest('[data-msg-id]')) as HTMLElement | null;
     if (!el || !messagesContainerRef.current) {
       setToast('That message is no longer in this chat.');
       setTimeout(() => setToast(''), 2500);
@@ -362,12 +297,55 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   jumpToMessageRef.current = jumpToMessage;
   const [showInfoPanel, setShowInfoPanel] = useState(false);
   const [members, setMembers] = useState<ChatRoomMember[]>([]);
+  // Group Info -> Members: type to search (name, Employee ID, designation, department); 50 at a time.
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberLimit, setMemberLimit] = useState(MEMBERS_PAGE);
+  useEffect(() => { setMemberSearch(''); setMemberLimit(MEMBERS_PAGE); }, [activeRoomId, showInfoPanel]);
+  const shownMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    return q ? members.filter((m) => memberHay(m).includes(q)) : members;
+  }, [members, memberSearch]);
+  // "N unread messages": where this account stopped reading when the chat was opened (asked for before the chat
+  // is marked read). Kept while the chat stays open; the thread starts there instead of at the bottom.
+  const [unreadMark, setUnreadMark] = useState<{ roomId: number; afterId: number; count: number } | null>(null);
+  const unreadMarkRef = useRef(unreadMark);
+  unreadMarkRef.current = unreadMark;
+  // Scrolled up away from the newest message: a ↓ button comes back to it.
+  const [scrolledUp, setScrolledUp] = useState(false);
   // Starred messages: this chat's (info panel) or every chat's (list menu).
   const [starredFor, setStarredFor] = useState<{ roomId: number | null } | null>(null);
   // Search inside the open chat.
   const [msgSearchOpen, setMsgSearchOpen] = useState(false);
   const [msgSearch, setMsgSearch] = useState('');
   const [msgResults, setMsgResults] = useState<ChatMessage[] | null>(null);
+  // Search across every chat (the list's search box): messages, files or links.
+  type GlobalHit = ChatMessage & { room_name: string; room_type: string };
+  const [globalKind, setGlobalKind] = useState<'messages' | 'files' | 'links'>('messages');
+  const [globalHits, setGlobalHits] = useState<GlobalHit[] | null>(null);
+  const [globalErr, setGlobalErr] = useState('');
+  const globalRunRef = useRef(0);
+  useEffect(() => {
+    const q = roomSearch.trim();
+    const run = ++globalRunRef.current;
+    if (q.length < 2) {
+      setGlobalHits(null);
+      setGlobalErr('');
+      return;
+    }
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(apiUrl(`/api/chat/search?q=${encodeURIComponent(q)}&kind=${globalKind}`), { headers: { Authorization: `Bearer ${token}` } });
+        if (run !== globalRunRef.current) return;
+        // A search the database had to stop (too slow) says so instead of "nothing found".
+        const slow = res.status === 503 ? (await res.json().catch(() => ({}))).error || 'This search took too long.' : '';
+        setGlobalErr(slow);
+        setGlobalHits(res.ok ? await res.json() : []);
+      } catch {
+        if (run === globalRunRef.current) setGlobalHits([]);
+      }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [roomSearch, globalKind, token]);
   // A group call on in the open chat (GroupCallRoutes.ts gcall:room).
   const [groupCall, setGroupCall] = useState<{ callId: string; kind: 'audio' | 'video'; count: number } | null>(null);
   useEffect(() => {
@@ -416,6 +394,122 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // impossible: it can never move anything outside itself.
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  // The emoji picker over the message box; an emoji goes in where the cursor was.
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const caretRef = useRef<number | null>(null);
+  const emojiBoxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!emojiOpen) return;
+    const close = (ev: Event) => {
+      const t = ev.target as Node | null;
+      if (t && emojiBoxRef.current?.contains(t)) return;
+      if (t instanceof Element && t.closest('[data-emoji-toggle]')) return;
+      setEmojiOpen(false);
+    };
+    const esc = (ev: KeyboardEvent) => ev.key === 'Escape' && setEmojiOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('touchstart', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('touchstart', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [emojiOpen]);
+  useEffect(() => setEmojiOpen(false), [activeRoomId]);
+  // Sending videos is a Module Access switch (Chat: send videos); watching needs none.
+  const canSendVideo = user.role === 'superadmin' || !!user.can_send_chat_video;
+  // Poll / location / contact card: each its own switch (Module Access -> Chat); the 📎 menu lists only what is allowed.
+  const canPoll = user.role === 'superadmin' || !!user.can_send_chat_poll;
+  const canLocation = user.role === 'superadmin' || !!user.can_send_chat_location;
+  const canContact = user.role === 'superadmin' || !!user.can_send_chat_contact;
+  const canSchedule = user.role === 'superadmin' || !!user.can_schedule_chat_message;
+  // Translate (Module Access -> Chat: translate messages): the text of the tapped message goes to the AI
+  // service and the answer shows under it, for this person only; nothing is kept.
+  const canTranslate = user.role === 'superadmin' || !!user.can_translate_chat;
+  // AI summary of the unread messages (Module Access -> Chat: AI summary of unread messages): asked for from the
+  // "N unread messages" line; the answer shows under it for this person only and is not kept.
+  const canSummarize = user.role === 'superadmin' || !!user.can_summarize_chat;
+  const [summary, setSummary] = useState<{ roomId: number; state: 'loading' | 'done' | 'error'; text?: string; error?: string } | null>(null);
+  const summarizeUnread = async (roomId: number, afterId: number) => {
+    setSummary({ roomId, state: 'loading' });
+    try {
+      const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/summary`), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ afterId }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not summarise.');
+      setSummary({ roomId, state: 'done', text: d.summary || d.message || 'There is not enough to summarise.' });
+    } catch (e: any) {
+      setSummary({ roomId, state: 'error', error: e.message });
+    }
+  };
+  // Report to HR (Module Access -> Chat: report a message).
+  const canReport = user.role === 'superadmin' || !!user.can_report_chat_messages;
+  const [reportMsg, setReportMsg] = useState<ChatMessage | null>(null);
+  const [translations, setTranslations] = useState<Record<number, { state: 'loading' | 'done' | 'error'; text?: string; error?: string }>>({});
+  const translateMessage = async (m: ChatMessage) => {
+    setTranslations((p) => ({ ...p, [m.id]: { state: 'loading' } }));
+    try {
+      const res = await fetch(apiUrl(`/api/chat/messages/${m.id}/translate`), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{}' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not translate.');
+      setTranslations((p) => ({ ...p, [m.id]: { state: 'done', text: d.text } }));
+    } catch (e: any) {
+      setTranslations((p) => ({ ...p, [m.id]: { state: 'error', error: e.message } }));
+    }
+  };
+  // Transcribe a voice message (Module Access -> Chat: transcribe voice messages): the audio of the tapped voice message goes
+  // to the AI service and the written text shows under it, for this person only; nothing is kept.
+  const canTranscribe = user.role === 'superadmin' || !!user.can_transcribe_chat;
+  const [transcripts, setTranscripts] = useState<Record<number, { state: 'loading' | 'done' | 'error'; text?: string; error?: string }>>({});
+  const transcribeMessage = async (m: ChatMessage) => {
+    setTranscripts((p) => ({ ...p, [m.id]: { state: 'loading' } }));
+    try {
+      const res = await fetch(apiUrl(`/api/chat/messages/${m.id}/transcribe`), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{}' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not transcribe.');
+      setTranscripts((p) => ({ ...p, [m.id]: { state: 'done', text: d.text } }));
+    } catch (e: any) {
+      setTranscripts((p) => ({ ...p, [m.id]: { state: 'error', error: e.message } }));
+    }
+  };
+  // Last seen & privacy (Module Access -> Chat: last seen & privacy).
+  const canPrivacy = user.role === 'superadmin' || !!user.can_use_chat_privacy;
+  const [hideSeen, setHideSeen] = useState(false);
+  const hideSeenRef = useRef(false);
+  hideSeenRef.current = hideSeen;
+  const reloadPrivacy = useCallback(async () => {
+    if (!canPrivacy) return;
+    try {
+      const res = await fetch(apiUrl('/api/chat/me/privacy'), { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) {
+        const d = await res.json();
+        setHideSeen(!!d.hideLastSeen);
+        if (d.hideLastSeen) setOnlineUserIds(new Set());
+        else getChatSocket()?.emit('presence_list', (ids: number[]) => Array.isArray(ids) && setOnlineUserIds(new Set(ids.map(Number))));
+      }
+    } catch {
+      // offline — the settings keep their last value
+    }
+  }, [canPrivacy, token]);
+  useEffect(() => void reloadPrivacy(), [reloadPrivacy]);
+  // "last seen …" in a one-to-one chat's header (only while the other is not online).
+  const [lastSeen, setLastSeen] = useState<{ userId: number; at: string | null } | null>(null);
+  const anyRich = canPoll || canLocation || canContact || canSchedule;
+  const [scheduled, reloadScheduled] = useScheduled(token, canSchedule, getChatSocket());
+  // The Approvals button (Module Access -> Chat: approvals): own pending approvals, decided here.
+  const canApprovals = user.role === 'superadmin' || !!user.can_use_chat_approvals;
+  const [showApprovals, setShowApprovals] = useState(false);
+  const [approvalCount, reloadApprovalCount] = useApprovalCount(token, canApprovals);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [richComposer, setRichComposer] = useState<RichKind | null>(null);
+  useEffect(() => {
+    setAttachMenuOpen(false);
+    setRichComposer(null);
+  }, [activeRoomId]);
+  // Link cards under messages (Module Access -> Chat: link previews).
+  const canLinkPreview = user.role === 'superadmin' || !!user.can_use_link_preview;
+  const attachAccept = canSendVideo ? CHAT_ATTACH_ACCEPT_VIDEO : CHAT_ATTACH_ACCEPT;
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Ref mirror of activeRoomId so the socket listeners below (registered
@@ -431,6 +525,27 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useBackButtonClose(!!menuMsg, () => setMenuMsg(null));
 
   const activeRoom = useMemo(() => rooms.find((r) => r.id === activeRoomId) || null, [rooms, activeRoomId]);
+  const otherId = activeRoom?.type === 'direct' ? activeRoom.other_participant?.id ?? null : null;
+  const otherOnline = otherId != null && onlineUserIds.has(otherId);
+  useEffect(() => {
+    setLastSeen(null);
+    if (!canPrivacy || hideSeen || otherId == null || otherOnline) return;
+    let off = false;
+    fetch(apiUrl(`/api/chat/last-seen/${otherId}`), { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => !off && d?.visible && setLastSeen({ userId: otherId, at: d.lastSeen }))
+      .catch(() => {});
+    return () => {
+      off = true;
+    };
+  }, [canPrivacy, hideSeen, otherId, otherOnline, token]);
+  const lastSeenText = (() => {
+    if (!lastSeen || lastSeen.userId !== otherId || !lastSeen.at) return '';
+    const d = new Date(lastSeen.at);
+    const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+    return `last seen ${days <= 0 ? 'today' : days === 1 ? 'yesterday' : formatDate(lastSeen.at)} ${days <= 1 ? 'at ' + t : ''}`.trim();
+  })();
   // Contact / group info page: About, work details, shared media, common groups.
   const profile = useChatProfile(token, showInfoPanel ? activeRoomId : null, profileTick);
 
@@ -477,6 +592,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     fetchDirectory();
   }, [fetchRooms, fetchDirectory]);
 
+  // Waiting messages (lib/chatOutbox.ts): drawn at the end of their chat,
+  // and added to the chat for real once the server has them.
+  const outbox = useOutbox();
+  useEffect(() => {
+    configureOutbox(token, user.id, user.name);
+    return onSent((m) => {
+      if (m.room_id === activeRoomIdRef.current) setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+    });
+  }, [token, user.id, user.name]);
+  const shownMessages = useMemo(() => {
+    const waiting = outbox.filter((o) => o.roomId === activeRoomId).map(outboxAsMessage);
+    return waiting.length ? [...messages, ...waiting] : messages;
+  }, [messages, outbox, activeRoomId]);
+  // Photo albums among the messages on screen (off while selecting: every photo is then its own row).
+  const albums = useMemo(() => (canAlbums && selectIds === null ? buildAlbums(shownMessages) : { heads: new Map<number, ChatMessage[]>(), memberOf: new Map<number, number>() }), [canAlbums, selectIds === null, shownMessages]);
+  // The message the "N unread messages" line sits above: the first one from someone else after where reading stopped
+  // (or the oldest loaded one when the unread run starts before it).
+  const unreadFirstId = useMemo(() => {
+    if (!unreadMark || unreadMark.roomId !== activeRoomId) return null;
+    const m = messages.find((x) => x.id > unreadMark.afterId && x.sender_id !== user.id && x.message_type !== 'system');
+    return m ? m.id : null;
+  }, [messages, unreadMark, activeRoomId, user.id]);
+
   // Live socket listeners — attached once per mount, not per active room, so
   // a message arriving for a room that ISN'T open still updates its unread
   // badge/preview in the sidebar.
@@ -506,6 +644,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         next.unshift(room);
         return next;
       });
+      settleByClientId(msg.client_id);
       if (msg.room_id === activeRoomIdRef.current) {
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
         if (msg.sender_id !== user.id) socket.emit('mark_read', { roomId: msg.room_id, messageId: msg.id });
@@ -544,6 +683,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       fetchRooms();
     };
     const onPresence = ({ userId, online }: { userId: number; online: boolean }) => {
+      if (hideSeenRef.current) return; // you hide yours: you do not see others' either
       setOnlineUserIds((prev) => {
         const next = new Set(prev);
         if (online) next.add(userId);
@@ -573,6 +713,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const onReactions = ({ roomId, messageId, reactions }: { roomId: number; messageId: number; reactions: ChatReaction[] }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { reactions });
     };
+    const onPollUpdated = async ({ roomId, messageId }: { roomId: number; messageId: number }) => {
+      if (roomId !== activeRoomIdRef.current) return;
+      try {
+        const res = await fetch(apiUrl(`/api/chat/polls/${messageId}`), { headers: { Authorization: `Bearer ${token}` } });
+        if (res.ok) patchMessage(messageId, { poll: await res.json() });
+      } catch {
+        // offline — the next reload shows it
+      }
+    };
     const onUnsent = ({ roomId, messageId }: { roomId: number; messageId: number }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { unsent_at: new Date().toISOString(), content: null, has_attachment: false, attachment_filename: null, reactions: [] });
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: 'This message was deleted', last_message_type: 'text' } : r)));
@@ -587,6 +736,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     socket.on('pins_changed', onPins);
     socket.on('message_reactions', onReactions);
+    socket.on('poll_updated', onPollUpdated);
     socket.on('message_edited', onEdited);
     socket.on('message_unsent', onUnsent);
     socket.on('user_typing', onTyping);
@@ -595,16 +745,52 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     socket.on('room_deleted', onRoomDeleted);
     socket.on('presence_change', onPresence);
     socket.on('members_changed', onMembersChanged);
+    // Someone asked to join a group I administer (or my own request was decided): refresh the group info / list.
+    const onJoinRequests = () => {
+      setProfileTick((t) => t + 1);
+      fetchRooms();
+    };
+    socket.on('join_requests_changed', onJoinRequests);
     // Who is online right now — presence_change only reports changes, and
     // the socket is usually connected (for calls) before Chat opens.
     const askPresence = () => socket.emit('presence_list', (ids: number[]) => Array.isArray(ids) && setOnlineUserIds(new Set(ids.map(Number))));
     askPresence();
     socket.on('connect', askPresence);
+    // The connection came back after a break: send what was waiting, and
+    // catch up on what was said while away (new, edited and deleted messages
+    // of the open chat, and every chat's preview and unread count).
+    const catchUp = async () => {
+      void flushOutbox();
+      fetchRooms();
+      const roomId = activeRoomIdRef.current;
+      if (!roomId) return;
+      try {
+        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=50`), { headers: { Authorization: `Bearer ${token}` } });
+        if (!res.ok || roomId !== activeRoomIdRef.current) return;
+        const fresh: ChatMessage[] = await res.json();
+        if (!fresh.length) return;
+        const cutoff = fresh[0].id;
+        setMessages((prev) => {
+          const lastKnown = prev.length ? prev[prev.length - 1].id : 0;
+          // Nothing older than the page is lost; if more than a page was missed, show the newest page.
+          return lastKnown >= cutoff ? [...prev.filter((m) => m.id < cutoff), ...fresh] : fresh;
+        });
+        const lastId = fresh[fresh.length - 1].id;
+        socket.emit('mark_read', { roomId, messageId: lastId });
+      } catch {
+        // still offline — the next reconnect tries again
+      }
+    };
+    socket.io.on('reconnect', catchUp);
+    window.addEventListener('online', askPresence);
     return () => {
+      socket.io.off('reconnect', catchUp);
+      window.removeEventListener('online', askPresence);
       socket.off('connect', askPresence);
       socket.off('receive_message', onReceive);
       socket.off('pins_changed', onPins);
       socket.off('message_reactions', onReactions);
+      socket.off('poll_updated', onPollUpdated);
       socket.off('message_edited', onEdited);
       socket.off('message_unsent', onUnsent);
       socket.off('user_typing', onTyping);
@@ -613,11 +799,56 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       socket.off('room_deleted', onRoomDeleted);
       socket.off('presence_change', onPresence);
       socket.off('members_changed', onMembersChanged);
+      socket.off('join_requests_changed', onJoinRequests);
       socket.off('room_updated', onRoomUpdated);
       socket.off('gcall:room', onGroupCall);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchRooms, fetchMembers, user.id, patchMessage, fetchPins]);
+
+  // "Message" on a contact card: the one-to-one chat with that person.
+  const openDirectWith = async (userId: number) => {
+    try {
+      const res = await fetch(apiUrl('/api/chat/rooms'), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ type: 'direct', memberIds: [userId] }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.id) throw new Error(d.error || 'Could not open that chat');
+      await fetchRooms();
+      await openRoom(d.id);
+    } catch (e: any) {
+      setToast(e.message || 'Could not open that chat');
+      setTimeout(() => setToast(''), 2500);
+    }
+  };
+
+  const insertEmoji = (emoji: string) => {
+    const at = Math.min(caretRef.current ?? messageInput.length, messageInput.length);
+    const el = messageInputRef.current;
+    const end = el && document.activeElement === el ? Math.max(el.selectionEnd ?? at, at) : at;
+    const next = messageInput.slice(0, at) + emoji + messageInput.slice(end);
+    const pos = at + emoji.length;
+    caretRef.current = pos;
+    handleTyping(next, pos);
+    requestAnimationFrame(() => messageInputRef.current?.setSelectionRange(pos, pos));
+  };
+
+  // Drafts (lib/chatDrafts.ts): each chat keeps its own unsent text. Opening a
+  // chat puts its draft in the box; typing saves it; sending or emptying clears it.
+  const draftRoomRef = useRef<number | null>(null);
+  const skipDraftSaveRef = useRef(false);
+  useEffect(() => {
+    if (draftRoomRef.current === activeRoomId) return;
+    draftRoomRef.current = activeRoomId;
+    skipDraftSaveRef.current = true; // the box still holds the other chat's text this render
+    setMessageInput(activeRoomId ? getDraft(user.id, activeRoomId) : '');
+  }, [activeRoomId, user.id]);
+  useEffect(() => {
+    if (skipDraftSaveRef.current) {
+      skipDraftSaveRef.current = false;
+      return;
+    }
+    if (!activeRoomId || draftRoomRef.current !== activeRoomId || editing) return;
+    setDraft(user.id, activeRoomId, messageInput);
+  }, [messageInput, activeRoomId, editing, user.id]);
 
   const openRoom = useCallback(
     async (roomId: number) => {
@@ -640,12 +871,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       // handleTyping/mentionCandidates below.
       const room = rooms.find((r) => r.id === roomId);
       if (room && room.type !== 'direct') fetchMembers(roomId);
+      setUnreadMark(null);
+      setScrolledUp(false);
       try {
-        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=50`), {
-          headers: { Authorization: `Bearer ${token}` }
-        });
+        const [res, marker] = await Promise.all([
+          fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=50`), { headers: { Authorization: `Bearer ${token}` } }),
+          fetch(apiUrl(`/api/chat/rooms/${roomId}/unread-marker`), { headers: { Authorization: `Bearer ${token}` } })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        ]);
         if (res.ok) {
-          const data: ChatMessage[] = await res.json();
+          let data: ChatMessage[] = await res.json();
+          // More unread than one page: load earlier pages until the first unread one is on screen (at most 10 pages).
+          if (marker && marker.unread > 0 && marker.firstUnreadId) {
+            for (let i = 0; i < 10 && data.length && data[0].id > marker.firstUnreadId; i++) {
+              const older = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=100&beforeId=${data[0].id}`), { headers: { Authorization: `Bearer ${token}` } })
+                .then((r) => (r.ok ? r.json() : []))
+                .catch(() => []);
+              if (!older.length) break;
+              data = [...older, ...data];
+            }
+          }
+          if (marker && marker.unread > 0 && activeRoomIdRef.current === roomId) setUnreadMark({ roomId, afterId: marker.lastReadId, count: marker.unread });
           setMessages(data);
           const lastId = data[data.length - 1]?.id;
           if (lastId) {
@@ -716,16 +963,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       openedScrollRoom.current = null;
       return;
     }
-    if (loadingMessages || !messages.length) return;
+    if (loadingMessages || !shownMessages.length) return;
     if (openedScrollRoom.current === activeRoomId) {
       scrollMessagesToBottom(true);
       return;
     }
     openedScrollRoom.current = activeRoomId;
-    scrollMessagesToBottom(false);
-    const timers = [60, 200, 500, 1000].map((ms) => setTimeout(() => scrollMessagesToBottom(false), ms));
+    // With unread messages the thread starts at "N unread messages", otherwise at the newest one.
+    const place = () => {
+      const el = messagesContainerRef.current;
+      const mark = unreadMarkRef.current;
+      const div = mark && mark.roomId === activeRoomId ? (el?.querySelector('[data-testid="chat-unread-divider"]') as HTMLElement | null) : null;
+      if (el && div) el.scrollTop = Math.max(0, div.offsetTop - 12);
+      else scrollMessagesToBottom(false);
+    };
+    place();
+    const timers = [60, 200, 500, 1000].map((ms) => setTimeout(place, ms));
     return () => timers.forEach(clearTimeout);
-  }, [messages.length, activeRoomId, loadingMessages, scrollMessagesToBottom]);
+  }, [shownMessages.length, activeRoomId, loadingMessages, scrollMessagesToBottom]);
 
   // window.visualViewport is the standards-based, actually-reliable way to
   // know the real visible area in a WebView, keyboard included — unlike
@@ -817,7 +1072,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       // without needing to close the mention first.
       if (activeRoom?.type !== 'direct') {
         const beforeCursor = text.slice(0, cursorPos);
-        const match = beforeCursor.match(/(?:^|\s)@([a-zA-Z0-9 ]{0,40})$/);
+        const match = beforeCursor.match(/(?:^|\s)@([\p{L}\p{N}\p{M}. ]{0,40})$/u);
         setMentionQuery(match ? match[1] : null);
       }
     },
@@ -826,19 +1081,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
 
   // Candidates shown in the @mention dropdown — every room member (besides
   // yourself) whose name contains what's typed after "@" so far.
+  // "@all": offered only to an account with "Chat: @all in groups", in a group of three or more.
+  const canMentionAll = user.role === 'superadmin' || !!user.can_mention_all_chat;
+  const allOption = useMemo(() => {
+    if (!canMentionAll || mentionQuery === null || !activeRoom || activeRoom.type === 'direct' || members.length < 3) return false;
+    const q = mentionQuery.trim().toLowerCase();
+    return !q || 'all'.startsWith(q) || 'everyone'.startsWith(q);
+  }, [canMentionAll, mentionQuery, activeRoom, members.length]);
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.trim().toLowerCase();
-    return members.filter((m) => m.user_id !== user.id && (!q || m.name.toLowerCase().includes(q)));
+    return members.filter((m) => m.user_id !== user.id && (!q || memberHay(m).includes(q))).slice(0, 12);
   }, [mentionQuery, members, user.id]);
 
+  // Who was picked from the @ list, by id (name -> ids). Sent with the message so two people with one name are told apart.
+  const mentionPicksRef = useRef<Map<string, number>>(new Map());
   const insertMention = useCallback(
-    (name: string) => {
+    (name: string, id?: number) => {
+      if (id) mentionPicksRef.current.set(name + '#' + id, id);
       const input = messageInputRef.current;
       const cursorPos = input?.selectionStart ?? messageInput.length;
       const before = messageInput.slice(0, cursorPos);
       const after = messageInput.slice(cursorPos);
-      const newBefore = before.replace(/@([a-zA-Z0-9 ]{0,40})$/, `@${name} `);
+      const newBefore = before.replace(/@([\p{L}\p{N}\p{M}. ]{0,40})$/u, `@${name} `);
       const newText = newBefore + after;
       setMessageInput(newText);
       setMentionQuery(null);
@@ -853,6 +1118,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const sendTextMessage = useCallback(() => {
     const content = messageInput.trim();
     if (!content || !activeRoomId || sending) return;
+    // The server refuses a longer message (ChatRoutes.ts MAX_CHAT_TEXT); the counter under the box says so.
+    if (content.length > CHAT_TEXT_MAX) return;
     setSending(true);
     if (editing) {
       setEditError('');
@@ -866,40 +1133,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           if (!res.ok) throw new Error(data.error || 'Could not edit the message');
           if (!data.unchanged) setMessages((prev) => prev.map((m) => (m.id === editing.id ? { ...m, content: data.content, edited_at: data.edited_at } : m)));
           setEditing(null);
-          setMessageInput('');
+          setMessageInput(editStashRef.current);
         })
         .catch((e) => setEditError(e.message))
         .finally(() => setSending(false));
       return;
     }
-    const socket = getChatSocket();
-    const payload = { roomId: activeRoomId, content, replyToId: replyTo?.id || null };
-    const finish = () => {
-      setSending(false);
-      setMessageInput('');
-      setReplyTo(null);
-      setMentionQuery(null);
-    };
-    if (socket?.connected) {
-      socket.emit('send_message', payload, (ack: { ok: boolean; message?: ChatMessage; error?: string }) => {
-        finish();
-        if (ack?.ok && ack.message) {
-          setMessages((prev) => (prev.some((m) => m.id === ack.message!.id) ? prev : [...prev, ack.message!]));
-        }
-      });
-    } else {
-      fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/messages`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ content, messageType: 'text', replyToId: replyTo?.id || null })
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((message: ChatMessage | null) => {
-          finish();
-          if (message) setMessages((prev) => [...prev, message]);
-        })
-        .catch(() => finish());
-    }
+    // Into the outbox: it shows at once with a clock, goes when it can, and is
+    // never lost (lib/chatOutbox.ts). The box clears straight away.
+    // Picked @names still in the text, as member ids.
+    const mentionIds = [...new Set([...mentionPicksRef.current.entries()].filter(([k]) => content.includes('@' + k.slice(0, k.lastIndexOf('#')))).map(([, id]) => id))];
+    mentionPicksRef.current = new Map();
+    sendText(activeRoomId, content, replyTo, mentionIds);
+    setSending(false);
+    setMessageInput('');
+    setReplyTo(null);
+    setMentionQuery(null);
   }, [messageInput, activeRoomId, sending, replyTo, token, editing]);
 
   // Message box grows with its content (now a <textarea>, so Enter can make
@@ -919,42 +1168,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // same REST endpoint (see the module comment's text-over-socket /
   // attachment-over-REST split).
   const uploadAttachmentMessage = useCallback(
-    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number }) => {
+    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number }) => {
       const roomId = params.roomId ?? activeRoomId;
       if (!roomId) return false;
+      // A big photo is made smaller first (lib/imageCompress.ts); anything else goes as it is.
+      if (params.messageType === 'image') {
+        const small = await compressChatPhoto(params.blob, params.filename);
+        if (small) params = { ...params, blob: small.blob, filename: small.filename, mimetype: small.mimetype };
+      }
       if (params.blob.size > 50 * 1024 * 1024) {
         alert('Attachment must be 50 MB or less.');
         return false;
       }
-      try {
-        // The file itself is the body (no base64) — up to 50 MB. Its caption
-        // (attach preview) rides in the query string.
-        const qs = new URLSearchParams({ messageType: params.messageType, filename: params.filename, mimetype: params.mimetype || 'application/octet-stream' });
-        if (params.caption?.trim()) qs.set('caption', params.caption.trim());
-        if (params.replyToId) qs.set('replyToId', String(params.replyToId));
-        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?${qs}`), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream', Authorization: `Bearer ${token}` },
-          body: params.blob
-        });
-        if (res.ok) {
-          const message: ChatMessage = await res.json();
-          // The server also broadcasts this new message over the socket's
-          // 'receive_message' event (see the onReceive handler above) to
-          // every room member, sender included — whichever of the two
-          // arrives second needs to no-op instead of adding a duplicate.
-          if (Number(message.room_id) === Number(activeRoomIdRef.current)) setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
-          return true;
-        } else {
-          const d = await res.json().catch(() => ({}));
-          alert(d.error || (res.status === 413 ? 'Attachment must be 50 MB or less.' : 'Could not send the attachment.'));
-        }
-      } catch {
-        alert('Could not send — check your connection and try again.');
-      }
-      return false;
+      // Into the outbox (lib/chatOutbox.ts): it shows at once with a clock and is never lost.
+      sendFile(roomId, { blob: params.blob, messageType: params.messageType, filename: params.filename, mimetype: params.mimetype || 'application/octet-stream', caption: params.caption, replyToId: params.replyToId });
+      return true;
     },
-    [activeRoomId, token]
+    [activeRoomId]
   );
 
   // Attach preview (ChatAttachPreview.tsx): files from 📎, Ctrl+V or a drop
@@ -963,9 +1193,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const openAttach = useCallback((files: FileList | File[] | null | undefined) => {
     if (!files || !files.length) return;
     // Read the files now: the picker's FileList empties once its value is reset.
-    const drafts = toDrafts(files);
+    let list = Array.from(files);
+    if (!canSendVideo && list.some(isVideoFile)) {
+      list = list.filter((f) => !isVideoFile(f));
+      setToast('Sending videos is not turned on for your account.');
+      setTimeout(() => setToast(''), 3000);
+      if (!list.length) return;
+    }
+    const drafts = toDrafts(list);
     setAttachDrafts((prev) => [...(prev || []), ...drafts].slice(0, MAX_ATTACH_FILES));
-  }, []);
+  }, [canSendVideo]);
   // One message per file, in order, each with its own caption; the first
   // one carries the reply (if a message was being replied to).
   const sendDrafts = useCallback(
@@ -979,7 +1216,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         const { file, caption } = drafts[i];
         const ok = await uploadAttachmentMessage({
           blob: file,
-          messageType: file.type.startsWith('image/') ? 'image' : 'file',
+          messageType: file.type.startsWith('image/') ? 'image' : isVideoFile(file) ? 'video' : 'file',
           filename: file.name,
           mimetype: file.type,
           caption,
@@ -1049,6 +1286,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       };
       recorder.start();
       mediaRecorderRef.current = recorder;
+      try {
+        const AC = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx: AudioContext = new AC();
+        const an = ctx.createAnalyser();
+        an.fftSize = 512;
+        ctx.createMediaStreamSource(stream).connect(an);
+        const buf = new Uint8Array(an.fftSize);
+        levelCtxRef.current = ctx;
+        levelTimerRef.current = setInterval(() => {
+          an.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) sum += ((buf[i] - 128) / 128) ** 2;
+          const level = Math.min(1, Math.sqrt(sum / buf.length) * 4);
+          setRecLevels((prev) => [...prev.slice(-27), level]);
+        }, 90);
+      } catch {
+        // no level meter — recording itself is unaffected
+      }
       setIsRecording(true);
       setRecordingSeconds(0);
       recordingTimerRef.current = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
@@ -1060,6 +1315,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // send=false discards the recording (mic X button); send=true uploads it.
   const stopRecording = useCallback(
     (send: boolean) => {
+      stopLevels();
       if (Capacitor.isNativePlatform()) {
         if (recordingTimerRef.current) {
           clearInterval(recordingTimerRef.current);
@@ -1100,8 +1356,53 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       recorder.stop();
       mediaRecorderRef.current = null;
     },
-    [sendAudioMessage]
+    [sendAudioMessage, stopLevels]
   );
+
+  // Mic button, pressed: recording starts at once. A quick tap leaves it
+  // recording (the bar with Discard / Send, as before); holding it records
+  // while held — release sends, slide left cancels, slide up locks it on.
+  // A hold shorter than a second is dropped (like WhatsApp).
+  const onMicPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const t0 = Date.now();
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let mode: 'hold' | 'cancel' | 'lock' = 'hold';
+    const started = startRecording();
+    setHoldUi('hold');
+    const move = (ev: PointerEvent) => {
+      if (Date.now() - t0 < 350) return;
+      const dx = ev.clientX - x0;
+      const dy = ev.clientY - y0;
+      const next = dx < -80 ? 'cancel' : dy < -70 ? 'lock' : 'hold';
+      if (next !== mode) {
+        mode = next;
+        setHoldUi(next);
+      }
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      setHoldUi(null);
+      const held = Date.now() - t0;
+      if (held < 350 || mode === 'lock') return; // a tap, or locked: keeps recording
+      void started.then(() => {
+        if (mode === 'cancel') return stopRecording(false);
+        if (held < 1000) {
+          stopRecording(false);
+          setToast('Hold the mic to record, release to send.');
+          setTimeout(() => setToast(''), 2500);
+          return;
+        }
+        stopRecording(true);
+      });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
 
   // Never leave the microphone open if this page unmounts mid-recording
   // (e.g. the account taps Back while recording).
@@ -1109,6 +1410,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     return () => {
       recordingStreamRef.current?.getTracks().forEach((t) => t.stop());
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      if (levelTimerRef.current) clearInterval(levelTimerRef.current);
+      void levelCtxRef.current?.close().catch(() => {});
       if (Capacitor.isNativePlatform()) {
         VoiceRecorder.stopRecording().catch(() => {
           // Nothing was recording — expected the vast majority of the time.
@@ -1224,6 +1527,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             <ArrowLeft className="w-5 h-5" />
           </button>
           <h2 className="font-bold text-slate-900 text-lg flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : 'Chats'}</h2>
+          {canApprovals && (
+            <button type="button" onClick={() => setShowApprovals(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Approvals" aria-label={approvalCount ? `Approvals, ${approvalCount} waiting` : 'Approvals'} data-testid="chat-approvals-button">
+              <ClipboardCheck className="w-5 h-5" />
+              {approvalCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" data-testid="chat-approvals-badge">{approvalCount > 99 ? '99+' : approvalCount}</span>
+              )}
+            </button>
+          )}
+          {canNotices && (
+            <button type="button" onClick={() => setShowNotices(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Notices" aria-label={unreadNotices(chatNotices.notices) ? `Notices, ${unreadNotices(chatNotices.notices)} unread` : 'Notices'} data-testid="chat-notices-button">
+              <Bell className="w-5 h-5" />
+              {unreadNotices(chatNotices.notices) > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" data-testid="chat-notices-badge">{unreadNotices(chatNotices.notices) > 99 ? '99+' : unreadNotices(chatNotices.notices)}</span>
+              )}
+            </button>
+          )}
           <button type="button" onClick={() => setStarredFor({ roomId: null })} className="p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Starred messages" aria-label="Starred messages">
             <Star className="w-5 h-5" />
           </button>
@@ -1348,7 +1667,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             </button>
           )}
           {filteredRooms.length === 0 && showArchived && <div className="p-8 text-center text-sm text-slate-400">No archived chats.</div>}
-          {filteredRooms.length === 0 && !showArchived && (
+          {filteredRooms.length === 0 && !showArchived && roomSearch.trim().length < 2 && (
             <div className="p-8 text-center text-sm text-slate-400">
               {roomDepts.length > 0 || roomPlaces.length > 0
                 ? `No chat with anyone in ${roomDepts.length ? 'these departments' : roomPlaces.map((k) => PLACE_NAME[k]).join(' / ')} yet — tap + to start one.`
@@ -1360,10 +1679,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           {filteredRooms.map((room) => {
             const name = roomDisplayName(room, user.id);
             const isOnline = room.type === 'direct' && room.other_participant && onlineUserIds.has(room.other_participant.id);
+            const roomDraft = room.id === activeRoomId ? '' : getDraft(user.id, room.id);
             const previewPrefix = room.last_message_sender_id === user.id && room.last_message_type !== 'system' ? 'You: ' : '';
             const previewText =
-              room.last_message_type === 'image'
+              room.last_message_type === 'poll'
+                ? `📊 ${room.last_message_content || 'Poll'}`
+                : room.last_message_type === 'location'
+                ? '📍 Location'
+                : room.last_message_type === 'contact'
+                ? room.last_message_content || '👤 Contact'
+                : room.last_message_type === 'image'
                 ? '📷 Photo'
+                : room.last_message_type === 'video'
+                ? '🎥 Video'
                 : room.last_message_type === 'audio'
                 ? '🎤 Voice message'
                 : room.last_message_type === 'file'
@@ -1457,7 +1785,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     {room.last_message_at && <span className="text-[11px] text-slate-400 shrink-0">{timeOnly(room.last_message_at)}</span>}
                   </div>
                   <div className="flex justify-between items-center gap-2">
-                    <span className="text-xs text-slate-500 truncate">{previewPrefix}{previewText}</span>
+                    <span className="text-xs text-slate-500 truncate">
+                      {roomDraft ? (
+                        <>
+                          <span className="text-emerald-600 font-semibold" data-testid="chat-draft-label">Draft: </span>
+                          {roomDraft.replace(/\s+/g, ' ')}
+                        </>
+                      ) : (
+                        <>
+                          {previewPrefix}
+                          {previewText}
+                        </>
+                      )}
+                    </span>
                     <span className="shrink-0 flex items-center gap-1">
                       {isMuted(room) && <BellOff className="w-3.5 h-3.5 text-slate-400" aria-label="Muted" />}
                       {room.pinned && !showArchived && <Pin className="w-3.5 h-3.5 text-slate-400 rotate-45" aria-label="Pinned" />}
@@ -1498,6 +1838,64 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </button>
             );
           })}
+
+          {roomSearch.trim().length >= 2 && (
+            <div className="border-t border-slate-100" data-testid="chat-global-search">
+              <div className="px-4 pt-3 pb-1 flex items-center gap-1.5">
+                {(['messages', 'files', 'links'] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setGlobalKind(k)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold border ${globalKind === k ? 'bg-[rgb(var(--g-accent-rgb,127,0,255))] text-white border-transparent' : 'bg-white text-slate-600 border-slate-200'}`}
+                  >
+                    {k === 'messages' ? 'Messages' : k === 'files' ? 'Files' : 'Links'}
+                  </button>
+                ))}
+              </div>
+              {globalHits === null && <div className="px-4 py-3 text-xs text-slate-400">Searching…</div>}
+              {globalHits !== null && globalHits.length === 0 && globalErr && <div data-testid="chat-search-slow" className="px-4 py-3 text-xs text-amber-700">{globalErr}</div>}
+              {globalHits !== null && globalHits.length === 0 && !globalErr && <div className="px-4 py-3 text-xs text-slate-400">{filteredRooms.length ? `No ${globalKind === 'messages' ? 'messages' : globalKind} found.` : 'Nothing found.'}</div>}
+              {globalHits?.map((h) => {
+                const q = roomSearch.trim();
+                const cand = (globalKind === 'files' ? [h.attachment_filename, h.content] : [h.content, h.attachment_filename]).filter(Boolean) as string[];
+                const text = cand.find((c) => c.toLowerCase().includes(q.toLowerCase())) || cand[0] || '';
+                const at = text.toLowerCase().indexOf(q.toLowerCase());
+                const from = at > 30 ? at - 30 : 0;
+                const before = text.slice(from, Math.max(at, 0));
+                const hit = at >= 0 ? text.slice(at, at + q.length) : '';
+                const after = text.slice(at >= 0 ? at + q.length : 0, (at >= 0 ? at + q.length : 0) + 70);
+                return (
+                  <button
+                    key={h.id}
+                    type="button"
+                    data-testid="chat-global-hit"
+                    onClick={async () => {
+                      setRoomSearch('');
+                      if (activeRoomIdRef.current !== h.room_id) {
+                        await openRoom(h.room_id);
+                        setTimeout(() => void jumpToMessageRef.current(h.id), 400);
+                      } else void jumpToMessage(h.id);
+                    }}
+                    className="w-full text-left px-4 py-2 border-b border-slate-100 hover:bg-slate-50"
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm font-semibold text-slate-800 truncate">{h.room_name}</span>
+                      <span className="text-[11px] text-slate-400 shrink-0">{formatDate(h.created_at)}</span>
+                    </div>
+                    <div className="text-xs text-slate-500 truncate">
+                      <span className="text-slate-400">{h.sender_id === user.id ? 'You' : h.sender_name.split(' ')[0]}: </span>
+                      {globalKind === 'files' && <Paperclip className="inline w-3 h-3 mr-1 -mt-0.5" />}
+                      {from > 0 && '…'}
+                      {before}
+                      <mark className="bg-amber-200/80 text-slate-900 rounded px-0.5">{hit}</mark>
+                      {after}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {rowMenu && (
@@ -1659,7 +2057,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       : activeRoom.type === 'direct'
                       ? activeRoom.other_participant && onlineUserIds.has(activeRoom.other_participant.id)
                         ? 'Online'
-                        : 'Tap for contact info'
+                        : lastSeenText || 'Tap for contact info'
                       : 'Tap for group info'}
                   </span>
                 </div>
@@ -1802,6 +2200,80 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </div>
             )}
 
+            {selectIds !== null && (
+              <div data-testid="chat-select-bar" className="flex items-center gap-1 px-3 py-2 bg-white/90 border-b border-slate-200">
+                <button type="button" onClick={() => setSelectIds(null)} className="p-2 rounded-full text-slate-500 hover:bg-slate-100" aria-label="Stop selecting" title="Stop selecting">
+                  <X className="w-4 h-4" />
+                </button>
+                <span data-testid="chat-select-count" className="text-sm font-semibold text-slate-700 flex-1">{selectIds.length} selected</span>
+                {(() => {
+                  const chosen = messages.filter((m) => selectIds.includes(m.id) && !m.unsent_at);
+                  const none = !chosen.length || selectBusy;
+                  const btn = 'p-2 rounded-full text-slate-600 hover:bg-slate-100 disabled:opacity-35';
+                  return (
+                    <>
+                      <button type="button" disabled={none || !chosen.some((m) => m.content)} className={btn} aria-label="Copy" title="Copy" data-testid="chat-select-copy"
+                        onClick={() => {
+                          const text = chosen.filter((m) => m.content).map((m) => `[${formatDate(m.created_at)} ${timeOnly(m.created_at)}] ${m.sender_id === user.id ? 'You' : m.sender_name}: ${m.content}`).join('\n');
+                          void navigator.clipboard?.writeText(text).catch(() => {});
+                          setToast('Copied.');
+                          setTimeout(() => setToast(''), 2000);
+                          setSelectIds(null);
+                        }}>
+                        <Copy className="w-4 h-4" />
+                      </button>
+                      <button type="button" disabled={none} className={btn} aria-label="Star" title="Star" data-testid="chat-select-star"
+                        onClick={async () => {
+                          setSelectBusy(true);
+                          let done = 0;
+                          for (const m of chosen) {
+                            try {
+                              const r = await fetch(apiUrl(`/api/chat/messages/${m.id}/star`), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ starred: true }) });
+                              if (r.ok) {
+                                patchMessage(m.id, { starred: true });
+                                done++;
+                              }
+                            } catch {}
+                          }
+                          setSelectBusy(false);
+                          setToast(done ? `Starred ${done} message${done === 1 ? '' : 's'}.` : 'Could not star them.');
+                          setTimeout(() => setToast(''), 2500);
+                          setSelectIds(null);
+                        }}>
+                        <Star className="w-4 h-4" />
+                      </button>
+                      <button type="button" disabled={none} className={btn} aria-label="Forward" title="Forward" data-testid="chat-select-forward"
+                        onClick={() => setForwardMany(chosen)}>
+                        <Forward className="w-4 h-4" />
+                      </button>
+                      <button type="button" disabled={none} className={`${btn} !text-rose-600`} aria-label="Delete for me" title="Delete for me" data-testid="chat-select-delete"
+                        onClick={async () => {
+                          if (!(await confirmDialog(`Delete ${chosen.length} message${chosen.length === 1 ? '' : 's'} for you? Others still see them.`, { tone: 'danger' }))) return;
+                          setSelectBusy(true);
+                          try {
+                            const r = await fetch(apiUrl('/api/chat/messages/hide'), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ messageIds: chosen.map((m) => m.id) }) });
+                            if (r.ok) {
+                              const gone = new Set(chosen.map((m) => m.id));
+                              setMessages((prev) => prev.filter((m) => !gone.has(m.id)));
+                              setSelectIds(null);
+                            } else {
+                              setToast('Could not delete them.');
+                              setTimeout(() => setToast(''), 2500);
+                            }
+                          } catch {
+                            setToast('Could not delete them.');
+                            setTimeout(() => setToast(''), 2500);
+                          }
+                          setSelectBusy(false);
+                        }}>
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+
             <PinnedBar
               pins={pins}
               index={pinIndex}
@@ -1815,9 +2287,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             {/* The account's wallpaper for this chat (Contact / Group info ->
                 Chat wallpaper); "Soft" — a soft lavender wash — when none is
                 picked. */}
+            <div className="relative flex-1 min-h-0 flex flex-col">
             <div
               ref={messagesContainerRef}
-              className="chat-thread flex-1 overflow-y-auto p-4 space-y-2"
+              onScroll={(e) => {
+                const t = e.currentTarget;
+                const far = t.scrollHeight - t.scrollTop - t.clientHeight > 400;
+                setScrolledUp((v) => (v === far ? v : far));
+              }}
+              className="chat-thread flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
               style={{ background: wallpaperCss(activeRoom.wallpaper) }}
               onDragOver={(e) => {
                 if (!cannotSend && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
@@ -1829,7 +2307,41 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               }}
             >
               {loadingMessages && <div className="text-center text-xs text-slate-400 py-4">Loading...</div>}
-              {messages.map((msg) => {
+              {shownMessages.flatMap((msg) => {
+                // "N unread messages" goes above the first message from someone else after where reading stopped.
+                const divider =
+                  unreadMark && unreadMark.roomId === activeRoomId && msg.id === unreadFirstId ? (
+                    <div key={`unread-${msg.id}`} data-testid="chat-unread-divider" className="flex items-center gap-3 py-1" role="separator" aria-label={`${unreadMark.count} unread messages`}>
+                      <span className="flex-1 h-px bg-violet-300/70" />
+                      <span className="text-[11px] font-semibold text-violet-700 bg-white/90 border border-violet-200 rounded-full px-3 py-0.5 shadow-sm">
+                        {unreadMark.count === 1 ? '1 unread message' : `${unreadMark.count} unread messages`}
+                      </span>
+                      <span className="flex-1 h-px bg-violet-300/70" />
+                    </div>
+                  ) : null;
+                const summaryCard =
+                  divider && canSummarize && unreadMark && unreadMark.count >= 3 ? (
+                    <div key={`summary-${msg.id}`} className="flex flex-col items-center gap-2 pb-1">
+                      {(!summary || summary.roomId !== activeRoomId) && (
+                        <button type="button" data-testid="chat-summarize" onClick={() => void summarizeUnread(unreadMark.roomId, unreadMark.afterId)} className="text-[11px] font-semibold text-violet-700 bg-white/90 border border-violet-200 rounded-full px-3 py-1 shadow-sm hover:bg-violet-50 flex items-center gap-1">
+                          <Sparkles className="w-3 h-3" /> Summarize with AI
+                        </button>
+                      )}
+                      {summary && summary.roomId === activeRoomId && (
+                        <div data-testid="chat-summary" className="liquid-glass-inset rounded-2xl px-3 py-2 max-w-[90%] text-xs text-slate-800 whitespace-pre-wrap">
+                          {summary.state === 'loading' && <span className="flex items-center gap-1 text-slate-500"><Loader2 className="w-3 h-3 animate-spin" /> Summarising…</span>}
+                          {summary.state === 'done' && (
+                            <>
+                              <div className="font-semibold text-violet-700 mb-1 flex items-center gap-1"><Sparkles className="w-3 h-3" /> AI summary — only you see this</div>
+                              {summary.text}
+                            </>
+                          )}
+                          {summary.state === 'error' && <span className="text-rose-600">{summary.error}</span>}
+                        </div>
+                      )}
+                    </div>
+                  ) : null;
+                const el = ((): React.ReactElement | null => {
                 // "Rahim added Karim", "… changed the group name": a centred note.
                 if (msg.message_type === 'system')
                   return (
@@ -1839,20 +2351,51 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       </span>
                     </div>
                   );
+                // A photo of an album that another row already shows.
+                const albumHead = albums.memberOf.get(msg.id);
+                if (albumHead !== undefined && albumHead !== msg.id) return null;
+                const album = albums.heads.get(msg.id) || null;
+                // The footer (time, ticks, star) is the last photo's — it is the newest.
+                const stat = album ? album[album.length - 1] : msg;
                 const isMe = msg.sender_id === user.id;
-                const isRead = isMe && minRead > 0 && msg.id <= minRead;
-                const isDelivered = isMe && minDelivered > 0 && msg.id <= minDelivered;
+                const isRead = isMe && minRead > 0 && stat.id <= minRead;
+                const isDelivered = isMe && minDelivered > 0 && stat.id <= minDelivered;
                 const unsent = !!msg.unsent_at;
                 // Long-press (phone) or right-click / the ⌄ button (computer)
                 // opens the message menu: react, reply, copy, delete.
-                const openMenu = () => setMenuMsg(msg);
+                const selecting = selectIds !== null;
+                const picked = selecting && selectIds!.includes(msg.id);
+                const toggleSelect = () => {
+                  if (msg._pending || unsent) return;
+                  setSelectIds((cur) => {
+                    if (!cur) return cur;
+                    if (cur.includes(msg.id)) return cur.filter((i) => i !== msg.id);
+                    if (cur.length >= SELECT_MAX) {
+                      setToast(`You can select up to ${SELECT_MAX} messages.`);
+                      setTimeout(() => setToast(''), 2500);
+                      return cur;
+                    }
+                    return [...cur, msg.id];
+                  });
+                };
+                // An album: the menu is for the photo that was pressed.
+                const albumPick = (t: EventTarget | null): ChatMessage => {
+                  if (!album) return msg;
+                  const id = Number((t as HTMLElement | null)?.closest?.('[data-album-member]')?.getAttribute('data-album-member'));
+                  return album.find((m) => m.id === id) || msg;
+                };
+                const openMenu = (t?: EventTarget | null) => {
+                  if (selecting) return;
+                  const target = albumPick(t || null);
+                  if (!target._pending) setMenuMsg(target);
+                };
                 const cancelPress = () => {
                   if (longPressRef.current) clearTimeout(longPressRef.current);
                   longPressRef.current = null;
                 };
                 // Not in a group where only admins may send (the box is hidden there).
                 const startReply = () => {
-                  if (cannotSend) return;
+                  if (cannotSend || msg._pending) return;
                   setEditing(null);
                   setReplyTo(msg);
                   messageInputRef.current?.focus();
@@ -1861,10 +2404,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <div
                     key={msg.id}
                     data-msg-id={msg.id}
-                    className={`group/row flex items-center gap-1 ${isMe ? 'justify-end' : 'justify-start'} rounded-2xl transition-colors`}
+                    className={`group/row flex items-center gap-1 ${isMe ? 'justify-end' : 'justify-start'} rounded-2xl transition-colors ${picked ? 'bg-violet-200/40' : ''} ${selecting ? 'cursor-pointer' : ''}`}
+                    data-selected={picked ? '1' : undefined}
+                    // Selecting: a tap anywhere on the row ticks it (links, players and menus are not triggered).
+                    onClickCapture={(e) => {
+                      if (!selecting) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      toggleSelect();
+                    }}
                     // Phone: pull a message to the right to reply (like WhatsApp).
                     onTouchStart={(e) => {
-                      if (unsent) return;
+                      if (unsent || selecting) return;
                       swipeRef.current = { id: msg.id, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, el: e.currentTarget.querySelector('[data-swipe]') as HTMLElement | null };
                     }}
                     onTouchMove={(e) => {
@@ -1895,8 +2446,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       }
                     }}
                   >
+                    {selecting && (
+                      <span
+                        data-testid="chat-select-box"
+                        className={`order-first shrink-0 w-5 h-5 rounded-full border flex items-center justify-center ${picked ? 'bg-violet-600 border-violet-600 text-white' : unsent || msg._pending ? 'border-slate-200 opacity-40' : 'border-slate-400 bg-white/80'}`}
+                      >
+                        {picked && <Check className="w-3.5 h-3.5" />}
+                      </span>
+                    )}
                     {/* Computer: Reply / Forward beside your own message. */}
-                    {isMe && !unsent && (
+                    {isMe && !unsent && !selecting && (
                       <span className="hidden md:flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
                         <button type="button" onClick={() => setForwardMsg(msg)} className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80" aria-label="Forward" title="Forward">
                           <Forward className="w-4 h-4" />
@@ -1913,14 +2472,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       <div
                         onContextMenu={(e) => {
                           e.preventDefault();
-                          openMenu();
+                          openMenu(e.target);
                         }}
-                        onTouchStart={() => {
+                        onTouchStart={(e) => {
                           cancelPress();
+                          const pressed = e.target;
                           longPressRef.current = setTimeout(() => {
                             longPressRef.current = null;
                             navigator.vibrate?.(15);
-                            openMenu();
+                            openMenu(pressed);
                           }, 450);
                         }}
                         onTouchEnd={cancelPress}
@@ -1935,7 +2495,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       >
                         <button
                           type="button"
-                          onClick={openMenu}
+                          onClick={() => openMenu()}
                           className="hidden md:flex absolute top-1 right-1 w-6 h-6 items-center justify-center rounded-full bg-white/90 text-slate-500 shadow-sm opacity-0 group-hover:opacity-100 focus:opacity-100"
                           aria-label="Message menu"
                           title="React, reply, delete"
@@ -1964,10 +2524,42 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 <div className="line-clamp-3 whitespace-pre-wrap break-words">{msg.reply_to_content}</div>
                               </button>
                             )}
-                            {msg.message_type === 'image' && msg.has_attachment && (
+                            {album && (
+                              <div
+                                data-testid="chat-album"
+                                className={`grid gap-0.5 w-[240px] max-w-full rounded-lg overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
+                              >
+                                {album.slice(0, 4).map((m, i) => (
+                                  <div
+                                    key={m.id}
+                                    data-album-member={m.id}
+                                    className={`relative aspect-square bg-slate-200 ${album.length === 3 && i === 0 ? 'col-span-2 aspect-[2/1]' : ''}`}
+                                  >
+                                    <AttachmentImage tile token={token} messageId={m.id} onOpen={() => setPhotoViewer({ images: conversationPhotos(), startId: m.id })} />
+                                    {i === 3 && album.length > 4 && (
+                                      <button
+                                        type="button"
+                                        data-testid="chat-album-more"
+                                        onClick={() => setPhotoViewer({ images: conversationPhotos(), startId: m.id })}
+                                        className="absolute inset-0 bg-black/55 text-white text-xl font-semibold flex items-center justify-center"
+                                      >
+                                        +{album.length - 3}
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {!album && msg.message_type === 'image' && msg.has_attachment && (
                               <AttachmentImage token={token} messageId={msg.id} onOpen={() => setPhotoViewer({ images: conversationPhotos(), startId: msg.id })} />
                             )}
-                            {msg.message_type === 'audio' && msg.has_attachment && <AudioAttachment token={token} messageId={msg.id} />}
+                            {msg.message_type === 'poll' && (
+                              <PollBubble msg={msg} token={token} meId={user.id} canClose={isMe || activeRoom.type !== 'direct' && members.some((m) => m.user_id === user.id && m.role === 'admin')} onChanged={(poll) => patchMessage(msg.id, { poll })} />
+                            )}
+                            {msg.message_type === 'location' && <LocationCard msg={msg} />}
+                            {msg.message_type === 'contact' && <ContactCard msg={msg} token={token} meId={user.id} onMessage={(uid) => void openDirectWith(uid)} />}
+                            {msg.message_type === 'video' && msg.has_attachment && <VideoAttachment token={token} messageId={msg.id} filename={msg.attachment_filename} />}
+                            {msg.message_type === 'audio' && msg.has_attachment && <VoiceNote token={token} messageId={msg.id} mine={isMe} />}
                             {msg.message_type === 'file' && msg.has_attachment && (
                               <a
                                 href="#"
@@ -1980,19 +2572,80 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 <Paperclip className="w-4 h-4" /> {msg.attachment_filename || 'Attachment'}
                               </a>
                             )}
-                            {msg.content && <p className="whitespace-pre-wrap break-words">{renderMessageContent(msg.content, members)}</p>}
+                            {msg._pending && msg.attachment_filename && (
+                              <div className="min-w-[10rem]">
+                                <div className="flex items-center gap-2 text-slate-600">
+                                  <Paperclip className="w-4 h-4 shrink-0" /> <span className="truncate">{msg.attachment_filename}</span>
+                                </div>
+                                {msg._pending === 'sending' && msg._progress !== undefined && (
+                                  <div className="mt-1.5 flex items-center gap-2" data-testid="chat-upload-progress">
+                                    <div className="h-1.5 flex-1 rounded-full bg-black/10 overflow-hidden">
+                                      <div className="h-full bg-[rgb(var(--g-accent-rgb,127,0,255))] transition-[width]" style={{ width: `${msg._progress}%` }} />
+                                    </div>
+                                    <span className="text-[10px] text-slate-500 tabular-nums w-8 text-right">{msg._progress}%</span>
+                                    <button type="button" onClick={() => cancelSend(msg.client_id!)} className="p-0.5 rounded-full text-slate-500 hover:text-slate-800 hover:bg-black/10" aria-label="Cancel upload" title="Cancel upload">
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {stat.content && !['poll', 'location', 'contact'].includes(msg.message_type) && <p className="whitespace-pre-wrap break-words">{renderMessageContent(stat.content, members, messageMentionsAll(stat))}</p>}
+                            {canLinkPreview && !msg._pending && msg.message_type === 'text' && firstLink(msg.content) && <LinkPreviewCard token={token} url={firstLink(msg.content)!} />}
                           </>
                         )}
                         <div className="flex justify-end items-center gap-1 mt-1 text-[10px] text-slate-400">
                           {msg.expires_at && !unsent && <Timer className="w-3 h-3" aria-label="Disappearing message" />}
-                          {msg.starred && !unsent && <Star className="w-3 h-3 fill-amber-400 text-amber-400" aria-label="Starred" />}
-                          {msg.edited_at && !unsent && <span className="italic">Edited</span>}
-                          <span>{timeOnly(msg.created_at)}</span>
-                          {isMe && !unsent && (isRead ? <CheckCheck size={14} className="text-sky-500" aria-label="Seen" /> : isDelivered ? <CheckCheck size={14} aria-label="Delivered" /> : <Check size={14} aria-label="Sent" />)}
+                          {(album ? album.some((m) => m.starred) : msg.starred) && !unsent && <Star className="w-3 h-3 fill-amber-400 text-amber-400" aria-label="Starred" />}
+                          {stat.edited_at && !unsent && <span className="italic">Edited</span>}
+                          <span>{timeOnly(stat.created_at)}</span>
+                          {msg._pending === 'sending' && <Clock size={13} aria-label="Sending" />}
+                          {isMe && !unsent && !msg._pending && (isRead ? <CheckCheck size={14} className="text-sky-500" aria-label="Seen" /> : isDelivered ? <CheckCheck size={14} aria-label="Delivered" /> : <Check size={14} aria-label="Sent" />)}
                         </div>
                       </div>
-                      <ReactionChips reactions={msg.reactions} meId={user.id} mine={isMe} onOpen={() => setWhoMsg(msg)} />
-                      {isMe && activeRoom.type !== 'direct' && msg.id === lastOwnMessageId && seenByLastOwnMessage.length > 0 && (
+                      {msg._pending === 'failed' && (
+                        <div className="mt-0.5 mr-1 flex flex-wrap items-center justify-end gap-x-2 text-[11px] text-rose-600" role="alert">
+                          <span>Not sent{msg._error ? ` — ${msg._error}` : ''}</span>
+                          {msg._retryable !== false && (
+                            <button type="button" onClick={() => retrySend(msg.client_id!)} className="inline-flex items-center gap-1 font-semibold underline">
+                              <RotateCw className="w-3 h-3" /> Retry
+                            </button>
+                          )}
+                          <button type="button" onClick={() => discardSend(msg.client_id!)} className="font-semibold underline">
+                            Delete
+                          </button>
+                        </div>
+                      )}
+                      {transcripts[msg.id] && (
+                        <div className="mt-1 max-w-full rounded-xl bg-white/70 border border-white px-2.5 py-1.5 text-[13px] text-slate-700" data-testid="chat-transcript">
+                          {transcripts[msg.id].state === 'loading' && <span className="text-slate-500">Transcribing…</span>}
+                          {transcripts[msg.id].state === 'error' && <span className="text-rose-600">{transcripts[msg.id].error}</span>}
+                          {transcripts[msg.id].state === 'done' && <span className="whitespace-pre-wrap break-words">{transcripts[msg.id].text}</span>}
+                          <button type="button" className="ml-2 text-[11px] underline text-slate-500" onClick={() => setTranscripts((p) => { const n = { ...p }; delete n[msg.id]; return n; })}>Hide</button>
+                        </div>
+                      )}
+                      {translations[msg.id] && (
+                        <div className="mt-1 max-w-full rounded-xl bg-white/70 border border-white px-2.5 py-1.5 text-[13px] text-slate-700" data-testid="chat-translation">
+                          {translations[msg.id].state === 'loading' && <span className="text-slate-500">Translating…</span>}
+                          {translations[msg.id].state === 'error' && <span className="text-rose-600">{translations[msg.id].error}</span>}
+                          {translations[msg.id].state === 'done' && <span className="whitespace-pre-wrap break-words">{translations[msg.id].text}</span>}
+                          <button type="button" className="ml-2 text-[11px] underline text-slate-500" onClick={() => setTranslations((p) => { const n = { ...p }; delete n[msg.id]; return n; })}>Hide</button>
+                        </div>
+                      )}
+                      {canThreads && !unsent && replyCountOf(msg) > 0 && (
+                        <button
+                          type="button"
+                          data-testid="chat-thread-open"
+                          onClick={() => setThreadRootId(msg.id)}
+                          className="mt-0.5 -ml-1 px-2 min-h-[34px] inline-flex items-center text-[12px] font-semibold text-[rgb(var(--g-accent-rgb,127,0,255))] hover:underline"
+                        >
+                          {replyCountOf(msg)} {replyCountOf(msg) === 1 ? 'reply' : 'replies'}
+                        </button>
+                      )}
+                      {(album || [msg]).map((m) => (
+                        <ReactionChips key={m.id} reactions={m.reactions} meId={user.id} mine={isMe} onOpen={() => setWhoMsg(m)} />
+                      ))}
+                      {isMe && activeRoom.type !== 'direct' && stat.id === lastOwnMessageId && seenByLastOwnMessage.length > 0 && (
                         <div className="text-[10px] text-slate-400 text-right mr-1 mt-0.5 truncate">
                           Seen by {seenByLastOwnMessage.slice(0, 3).map((r) => r.name.split(' ')[0]).join(', ')}
                           {seenByLastOwnMessage.length > 3 ? ` +${seenByLastOwnMessage.length - 3}` : ''}
@@ -2012,7 +2665,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     )}
                   </div>
                 );
+                })();
+                return divider ? [divider, ...(summaryCard ? [summaryCard] : []), el] : el ? [el] : [];
               })}
+            </div>
+              {scrolledUp && (
+                <button
+                  type="button"
+                  data-testid="chat-scroll-bottom"
+                  onClick={() => scrollMessagesToBottom(true)}
+                  className="liquid-glass-chip absolute right-4 bottom-3 z-10 w-10 h-10 rounded-full flex items-center justify-center text-slate-700 shadow-lg"
+                  aria-label="Scroll to the newest message"
+                >
+                  <ChevronDown className="w-5 h-5" />
+                </button>
+              )}
             </div>
 
             {editing && (
@@ -2027,7 +2694,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   onClick={() => {
                     setEditing(null);
                     setEditError('');
-                    setMessageInput('');
+                    setMessageInput(editStashRef.current);
                   }}
                   className="p-1 text-slate-400 hover:text-slate-700"
                   aria-label="Cancel editing"
@@ -2040,7 +2707,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <div className="px-4 py-2 bg-slate-100 border-t border-slate-200 flex items-center justify-between gap-2 min-w-0">
                 <div className="text-xs text-slate-600 line-clamp-2 break-words min-w-0 flex-1">
                   Replying to <span className="font-semibold">{replyTo.sender_id === user.id ? 'yourself' : replyTo.sender_name}</span>:{' '}
-                  {replyTo.content || (replyTo.message_type === 'image' ? '📷 Photo' : replyTo.message_type === 'audio' ? '🎤 Voice message' : `📎 ${replyTo.attachment_filename || 'File'}`)}
+                  {replyTo.content || (replyTo.message_type === 'image' ? '📷 Photo' : replyTo.message_type === 'video' ? '🎥 Video' : replyTo.message_type === 'audio' ? '🎤 Voice message' : `📎 ${replyTo.attachment_filename || 'File'}`)}
                 </div>
                 <button type="button" onClick={() => setReplyTo(null)} className="p-1 text-slate-400 hover:text-slate-700">
                   <X className="w-4 h-4" />
@@ -2054,17 +2721,32 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </div>
             )}
             <div className={`relative p-3 bg-white/85 border-t border-violet-100/70 items-center gap-2 ${cannotSend ? 'hidden' : 'flex'}`}>
-              {mentionQuery !== null && activeRoom.type !== 'direct' && mentionCandidates.length > 0 && (
+              {mentionQuery !== null && activeRoom.type !== 'direct' && (mentionCandidates.length > 0 || allOption) && (
                 <div className="absolute bottom-full left-3 right-3 mb-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-10">
+                  {allOption && (
+                    <button
+                      type="button"
+                      data-testid="mention-all-option"
+                      onClick={() => insertMention('all')}
+                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-amber-50 text-left text-sm border-b border-slate-100"
+                    >
+                      <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><Users className="w-3.5 h-3.5" /></span>
+                      <span><b>@all</b> <span className="text-slate-500">— notify everyone ({members.length - 1})</span></span>
+                    </button>
+                  )}
                   {mentionCandidates.map((m) => (
                     <button
                       key={m.user_id}
                       type="button"
-                      onClick={() => insertMention(m.name)}
+                      data-testid="mention-option"
+                      onClick={() => insertMention(m.name, m.user_id)}
                       className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-left text-sm"
                     >
                       <UserAvatar userId={m.user_id} name={m.name} token={token} className="w-6 h-6 text-[10px]" />
-                      {m.name}
+                      <span className="min-w-0">
+                        <span className="block truncate">{m.name}</span>
+                        {memberSub(m) && <span className="block truncate text-[11px] text-slate-500">{memberSub(m)}</span>}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -2079,9 +2761,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   >
                     <Trash2 className="w-5 h-5" />
                   </button>
-                  <div className="flex-1 flex items-center gap-2 py-2.5 px-4 bg-slate-100 rounded-full text-sm text-slate-600">
+                  <div className={`flex-1 min-w-0 flex items-center gap-2 py-2.5 px-4 rounded-full text-sm ${holdUi === 'cancel' ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-600'}`} data-testid="chat-recording">
                     <span className="w-2.5 h-2.5 bg-rose-500 rounded-full animate-pulse shrink-0" />
-                    Recording... {formatRecordingTime(recordingSeconds)}
+                    <span className="tabular-nums shrink-0">{formatRecordingTime(recordingSeconds)}</span>
+                    {recLevels.length > 0 && (
+                      <span className="flex items-center gap-[2px] h-5 flex-1 min-w-0 overflow-hidden justify-end" data-testid="chat-rec-level" aria-hidden="true">
+                        {recLevels.map((l, i) => (
+                          <span key={i} className="w-[3px] rounded-full bg-rose-400 shrink-0" style={{ height: `${Math.max(12, Math.round(l * 100))}%` }} />
+                        ))}
+                      </span>
+                    )}
+                    {holdUi && (
+                      <span className="text-[11px] shrink-0 whitespace-nowrap" data-testid="chat-hold-hint">
+                        {holdUi === 'cancel' ? 'Release to cancel' : holdUi === 'lock' ? 'Release to lock' : '‹ slide to cancel · ↑ lock'}
+                      </span>
+                    )}
+                    {!holdUi && recLevels.length === 0 && <span className="text-xs">Recording…</span>}
                   </div>
                   <button
                     type="button"
@@ -2097,7 +2792,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept={CHAT_ATTACH_ACCEPT}
+                    accept={attachAccept}
                     multiple
                     className="hidden"
                     onChange={(e) => {
@@ -2105,12 +2800,77 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       e.target.value = '';
                     }}
                   />
-                  <button type="button" onClick={() => fileInputRef.current?.click()} className="p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0">
+                  {attachMenuOpen && (
+                    <AttachMenu
+                      canPoll={canPoll}
+                      canLocation={canLocation}
+                      canContact={canContact}
+                      canSchedule={canSchedule}
+                      scheduledCount={scheduled.length}
+                      onFiles={() => fileInputRef.current?.click()}
+                      onPick={setRichComposer}
+                      onClose={() => setAttachMenuOpen(false)}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    data-attach-toggle
+                    aria-label="Attach"
+                    aria-expanded={anyRich ? attachMenuOpen : undefined}
+                    onClick={() => (anyRich ? setAttachMenuOpen((v) => !v) : fileInputRef.current?.click())}
+                    className="p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0"
+                  >
                     <Paperclip className="w-5 h-5" />
                   </button>
+                  {/* Phone: straight to the camera (a photo, or a video where videos are allowed). */}
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept={canSendVideo ? 'image/*,video/*' : 'image/*'}
+                    capture="environment"
+                    className="hidden"
+                    data-testid="chat-camera-input"
+                    onChange={(e) => {
+                      openAttach(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button type="button" onClick={() => cameraInputRef.current?.click()} className="md:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
+                    <Camera className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-emoji-toggle
+                    onClick={() => setEmojiOpen((v) => !v)}
+                    className={`p-2 rounded-full shrink-0 ${emojiOpen ? 'bg-slate-100 text-slate-800' : 'text-slate-500 hover:bg-slate-100'}`}
+                    aria-label="Emoji"
+                    aria-expanded={emojiOpen}
+                    title="Emoji"
+                  >
+                    <Smile className="w-5 h-5" />
+                  </button>
+                  {emojiOpen && (
+                    <div ref={emojiBoxRef} className="absolute bottom-full left-2 mb-2 z-20 w-[21rem] max-w-[calc(100%-1rem)]">
+                      <div className="liquid-glass liquid-glass-in rounded-[24px] p-3">
+                        <EmojiPicker onPick={insertEmoji} />
+                      </div>
+                    </div>
+                  )}
+                  {messageInput.length > CHAT_TEXT_MAX - 500 && (
+                    <span
+                      data-testid="chat-length-counter"
+                      className={`absolute bottom-full right-3 mb-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-white/90 ${messageInput.trim().length > CHAT_TEXT_MAX ? 'text-rose-600' : 'text-slate-500'}`}
+                      role="status"
+                    >
+                      {messageInput.length.toLocaleString('en-US')} / {CHAT_TEXT_MAX.toLocaleString('en-US')}
+                      {messageInput.trim().length > CHAT_TEXT_MAX ? ' — too long, split it' : ''}
+                    </span>
+                  )}
                   <textarea
                     ref={messageInputRef}
                     value={messageInput}
+                    onBlur={(e) => (caretRef.current = e.currentTarget.selectionStart)}
+                    onSelect={(e) => (caretRef.current = e.currentTarget.selectionStart)}
                     onChange={(e) => handleTyping(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                     onKeyDown={(e) => {
                       if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
@@ -2149,9 +2909,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   ) : (
                     <button
                       type="button"
-                      onClick={startRecording}
-                      className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 shrink-0"
+                      onPointerDown={onMicPointerDown}
+                      onClick={(e) => {
+                        if (e.detail === 0) void startRecording(); // the keyboard (Enter / Space)
+                      }}
+                      onContextMenu={(e) => e.preventDefault()}
+                      className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 shrink-0 touch-none select-none"
                       title="Record a voice message"
+                      aria-label="Record a voice message"
+                      data-testid="chat-mic"
                     >
                       <Mic className="w-4 h-4" />
                     </button>
@@ -2232,6 +2998,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             {/* Mute, starred messages, and (admins) the group settings. */}
             <div className="divide-y divide-slate-100">
               <MuteRow token={token} room={activeRoom} onChanged={fetchRooms} />
+              <MentionsOnlyRow token={token} room={activeRoom} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} onChanged={fetchRooms} />
+              <ChatSoundRow room={activeRoom} title={activeRoom.type === 'direct' ? String(activeRoom.other_participant?.name || activeRoom.title || '') : String(activeRoom.title || '')} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} />
               <DisappearRow
                 token={token}
                 roomId={activeRoom.id}
@@ -2244,7 +3012,30 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 }}
               />
               {activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin') && (
-                <InviteLinkRow token={token} roomId={activeRoom.id} code={profile?.room.invite_code} onChanged={() => setProfileTick((t) => t + 1)} confirm={(m) => confirmDialog(m, { tone: 'danger' })} />
+                <InviteLinkRow
+                  token={token}
+                  roomId={activeRoom.id}
+                  code={profile?.room.invite_code}
+                  controls={{ allowed: user.role === 'superadmin' || !!user.can_use_chat_join_controls, expiresAt: profile?.room.invite_expires_at, approval: profile?.room.join_approval }}
+                  onChanged={() => setProfileTick((t) => t + 1)}
+                  confirm={(m) => confirmDialog(m, { tone: 'danger' })}
+                />
+              )}
+              {activeRoom.type === 'group' && (
+                <LinkedGroupRow
+                  token={token}
+                  roomId={activeRoom.id}
+                  allowed={user.role === 'superadmin' || !!user.can_use_chat_linked_groups}
+                  isAdmin={isRoomAdmin || user.role === 'superadmin'}
+                  linkType={profile?.room.link_type}
+                  linkName={profile?.room.link_name}
+                  linkId={profile?.room.link_id}
+                  onChanged={() => { setProfileTick((t) => t + 1); fetchRooms(); }}
+                  confirm={(m) => confirmDialog(m, { tone: 'danger' })}
+                />
+              )}
+              {activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin') && (
+                <JoinRequestsRow token={token} roomId={activeRoom.id} count={Number(profile?.room.pending_join_requests || 0)} onChanged={() => setProfileTick((t) => t + 1)} />
               )}
               <button type="button" onClick={() => setStarredFor({ roomId: activeRoom.id })} className="w-full px-4 py-3 flex items-center gap-3 text-sm text-slate-800 hover:bg-slate-50 text-left">
                 <Star className="w-4 h-4 text-slate-500" />
@@ -2292,18 +3083,36 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             {activeRoom.type !== 'direct' && (
               <div>
                 <div className="px-4 py-2 flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase text-slate-400">Members</span>
+                  <span className="text-xs font-semibold uppercase text-slate-400">Members ({members.length})</span>
                   {isRoomAdmin && (
                     <button type="button" onClick={() => setShowAddMembers(true)} className="text-xs font-semibold text-blue-600 flex items-center gap-1">
                       <UserPlus className="w-3.5 h-3.5" /> Add
                     </button>
                   )}
                 </div>
-                {members.map((m) => (
-                  <div key={m.user_id} className="px-4 py-2 flex items-center gap-3">
+                {members.length > 8 && (
+                  <div className="px-4 pb-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        data-testid="member-search"
+                        value={memberSearch}
+                        onChange={(e) => { setMemberSearch(e.target.value); setMemberLimit(MEMBERS_PAGE); }}
+                        placeholder="Search name, ID, designation or department..."
+                        aria-label="Search members"
+                        className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+                {memberSearch.trim() && shownMembers.length === 0 && <div className="px-4 py-3 text-sm text-slate-500" data-testid="member-none">No member matches “{memberSearch.trim()}”.</div>}
+                {shownMembers.slice(0, memberLimit).map((m) => (
+                  <div key={m.user_id} data-testid="member-row" className="px-4 py-2 flex items-center gap-3">
                     <UserAvatar userId={m.user_id} name={m.name} token={token} className="w-9 h-9 text-xs" />
                     <div className="flex-1 min-w-0">
                       <div className="text-sm text-slate-900 truncate">{m.name}{m.user_id === user.id ? ' (You)' : ''}</div>
+                      {memberSub(m) && <div className="text-[11px] text-slate-500 truncate">{memberSub(m)}</div>}
                       {m.role === 'admin' && <div className="text-[11px] text-emerald-600 font-medium">Admin</div>}
                     </div>
                     {isRoomAdmin && m.user_id !== user.id && (
@@ -2342,6 +3151,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     )}
                   </div>
                 ))}
+                {shownMembers.length > memberLimit && (
+                  <button type="button" data-testid="member-more" onClick={() => setMemberLimit((n) => n + MEMBERS_PAGE)} className="w-full px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-blue-50 text-left">
+                    Show more ({shownMembers.length - memberLimit} more)
+                  </button>
+                )}
                 {activeRoom.type === 'community' && isRoomAdmin && (
                   <button
                     type="button"
@@ -2467,6 +3281,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           meId={user.id}
           isRoomAdmin={activeRoom.type !== 'direct' && isRoomAdmin}
           confirm={(m) => confirmDialog(m, { tone: 'danger' })}
+          onTranslate={canTranslate ? () => void translateMessage(menuMsg) : undefined}
+          onTranscribe={canTranscribe ? () => void transcribeMessage(menuMsg) : undefined}
+          onSelect={canSelect ? () => setSelectIds([menuMsg.id]) : undefined}
+          onReport={canReport ? () => setReportMsg(menuMsg) : undefined}
           onClose={() => setMenuMsg(null)}
           onReply={() => {
             setEditing(null);
@@ -2481,6 +3299,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onEdit={() => {
             setReplyTo(null);
             setEditError('');
+            editStashRef.current = editing ? editStashRef.current : messageInput;
             setEditing(menuMsg);
             setMessageInput(menuMsg.content || '');
             setTimeout(() => messageInputRef.current?.focus(), 50);
@@ -2488,6 +3307,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onReacted={(reactions) => patchMessage(menuMsg.id, { reactions })}
           onHidden={() => setMessages((prev) => prev.filter((m) => m.id !== menuMsg.id))}
           onUnsent={() => patchMessage(menuMsg.id, unsentPatch)}
+        />
+      )}
+      {canNotices && showNotices && (
+        <NoticesPopup token={token} notices={chatNotices.notices} setNotices={chatNotices.setNotices} error={chatNotices.error} loaded={chatNotices.loaded} onClose={() => { setShowNotices(false); chatNotices.reload(); }} />
+      )}
+      {canThreads && threadRootId && activeRoomId && (
+        <ThreadSheet
+          token={token}
+          rootId={threadRootId}
+          meId={user.id}
+          refreshKey={messages.reduce((a, m) => Math.max(a, m.id), 0)}
+          onClose={() => setThreadRootId(null)}
+          onSend={(text, root) => sendText(activeRoomId, text, root)}
         />
       )}
       {whoMsg && (
@@ -2508,14 +3340,52 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           }}
         />
       )}
+      {showApprovals && <ChatApprovals token={token} onClose={() => setShowApprovals(false)} onChanged={reloadApprovalCount} />}
+      {richComposer === 'schedule' && activeRoomId && activeRoom && (
+        <ScheduleComposer token={token} roomId={activeRoomId} roomName={roomDisplayName(activeRoom, user.id)} initialText={messageInput} items={scheduled} onReload={reloadScheduled} onScheduled={() => setMessageInput('')} onClose={() => setRichComposer(null)} />
+      )}
+      {richComposer === 'poll' && activeRoomId && <PollComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
+      {richComposer === 'location' && activeRoomId && <LocationComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
+      {richComposer === 'contact' && activeRoomId && <ContactComposer directory={directory} meId={user.id} onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {attachDrafts && attachDrafts.length > 0 && activeRoom && (
         <ChatAttachPreview
           drafts={attachDrafts}
           roomName={roomDisplayName(activeRoom, user.id)}
-          accept={CHAT_ATTACH_ACCEPT}
+          accept={attachAccept}
           onChange={setAttachDrafts}
           onCancel={() => setAttachDrafts(null)}
           onSend={(d) => void sendDrafts(d)}
+        />
+      )}
+      {reportMsg && (
+        <ReportPopup
+          token={token}
+          msg={reportMsg}
+          onClose={() => setReportMsg(null)}
+          onDone={(text) => {
+            setReportMsg(null);
+            setToast(text);
+            setTimeout(() => setToast(''), 3500);
+          }}
+        />
+      )}
+      {forwardMany && forwardMany.length > 0 && (
+        <ForwardPopup
+          token={token}
+          msg={forwardMany[0]}
+          msgs={forwardMany}
+          meId={user.id}
+          rooms={rooms}
+          directory={directory}
+          roomName={(r) => roomDisplayName(r, user.id)}
+          onClose={() => setForwardMany(null)}
+          onDone={(text) => {
+            setForwardMany(null);
+            setSelectIds(null);
+            setToast(text);
+            setTimeout(() => setToast(''), 3500);
+            fetchRooms();
+          }}
         />
       )}
       {forwardMsg && (
@@ -2538,7 +3408,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[80] px-4 py-2 rounded-full bg-slate-900/85 text-white text-xs shadow-lg">{toast}</div>
       )}
-      {showMyAbout && <MyAboutPopup token={token} onClose={() => setShowMyAbout(false)} />}
+      {showMyAbout && <MyAboutPopup token={token} onClose={() => setShowMyAbout(false)} privacyEnabled={canPrivacy} onPrivacyChanged={reloadPrivacy} />}
 
       {/* New Chat / Group / Community modal */}
       {showNewChatModal && (
@@ -2587,312 +3457,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         />
       )}
       {photoViewer && <ChatImageViewer token={token} images={photoViewer.images} startId={photoViewer.startId} onClose={() => setPhotoViewer(null)} />}
-    </div>
-  );
-};
-
-// Head Office / Project — the same choice a Notice's audience has: each
-// person by the type of their Branch (Admin Panel -> Branches; server:
-// /api/chat/directory's place). Shown before the Department filter, which
-// then lists only the departments of the place(s) picked.
-type ChatPlace = 'head_office' | 'project';
-const PLACE_NAME: Record<ChatPlace, string> = { head_office: 'All Head Office', project: 'All Projects' };
-const inPlaces = (d: ChatDirectoryUser, places: ChatPlace[]) => !places.length || (!!d.place && places.includes(d.place));
-const PlaceChips: React.FC<{ people: ChatDirectoryUser[]; selected: ChatPlace[]; onChange: (v: ChatPlace[]) => void }> = ({ people, selected, onChange }) => {
-  if (!people.some((d) => d.place)) return null;
-  return (
-    <div className="mt-2">
-      <p className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase mb-1">Head Office / Project</p>
-      <div className="flex flex-wrap gap-1.5">
-        {(['head_office', 'project'] as const).map((k) => {
-          const on = selected.includes(k);
-          return (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={on}
-              onClick={() => onChange(on ? selected.filter((x) => x !== k) : [...selected, k])}
-              className={`shrink-0 px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${on ? 'border-transparent text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}
-              style={on ? { background: 'var(--g-accent, #7f00ff)' } : undefined}
-            >
-              {PLACE_NAME[k]} · {people.filter((d) => d.place === k).length}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-};
-
-// Departments in the chat directory, with how many people each — the options
-// of the Department filters below.
-const deptOptionsOf = (people: ChatDirectoryUser[]) => {
-  const n = new Map<string, number>();
-  for (const d of people) {
-    const k = (d.department || '').trim();
-    if (k) n.set(k, (n.get(k) || 0) + 1);
-  }
-  return [...n.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([value, count]) => ({ value, label: value, count }));
-};
-
-// Shared "pick people from the directory" list used by both the New Chat/
-// Group/Community modal and the Add Members modal below.
-const PICKER_BATCH = 40;
-const MemberPickerModal: React.FC<{
-  directory: ChatDirectoryUser[];
-  title: string;
-  confirmLabel?: string;
-  // New Chat picks one person; groups / communities / Add Members pick many.
-  single?: boolean;
-  onClose: () => void;
-  onConfirm: (ids: number[]) => void;
-  loaded?: boolean;
-}> = ({ directory, title, confirmLabel = 'Add', single = false, loaded = true, onClose, onConfirm }) => {
-  const [search, setSearch] = useState('');
-  const [depts, setDepts] = useState<string[]>([]);
-  const [places, setPlaces] = useState<ChatPlace[]>([]);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  useBackButtonClose(true, onClose);
-  // Phone keyboard: lift the sheet above it (the fixed backdrop doesn't
-  // shrink when the keyboard opens, so the list ended up underneath it).
-  const keyboardInset = useKeyboardInset();
-
-  const q = search.trim().toLowerCase();
-  const filtered = directory.filter(
-    (d) =>
-      inPlaces(d, places) &&
-      (!depts.length || depts.includes((d.department || '').trim())) &&
-      `${d.name} ${d.employee_code || ''} ${d.department || ''} ${d.designation || ''} ${d.location || ''}`.toLowerCase().includes(q)
-  );
-  // Only the first batch is drawn: a company-wide list is hundreds of rows,
-  // and each row asks the server for that person's photo — drawing them all
-  // at once made "New chat" hang. Typing narrows the list; "Show more" adds.
-  const [shown, setShown] = useState(PICKER_BATCH);
-  useEffect(() => setShown(PICKER_BATCH), [search, depts, places]);
-  const visible = filtered.slice(0, shown);
-  const allShownOn = filtered.length > 0 && filtered.every((d) => selected.has(d.id));
-  const toggleAllShown = () =>
-    setSelected((prev) => {
-      const next = new Set(prev);
-      for (const d of filtered) {
-        if (allShownOn) next.delete(d.id);
-        else next.add(d.id);
-      }
-      return next;
-    });
-
-  return (
-    <div
-      data-kb-self=""
-      className="fixed inset-0 liquid-glass-backdrop z-30 flex items-end md:items-center justify-center p-2 md:p-4"
-      style={keyboardInset ? { paddingBottom: keyboardInset + 8 } : undefined}
-      onClick={onClose}
-    >
-      <div
-        className="liquid-glass liquid-glass-in rounded-[32px] w-full md:w-96 flex flex-col overflow-hidden"
-        // Fixed height (not max-height): the popup used to grow and shrink
-        // with every letter typed in the search box, so it jumped around.
-        // 100% = the box this popup covers: the screen, or — opened from the
-        // dashboard's chat head — the chat window, which shrinks to the part
-        // above the keyboard; a fixed 600px sheet stood taller than that
-        // window and its title and search box were cut off at the top.
-        style={{ height: keyboardInset ? `calc(100dvh - ${keyboardInset + 24}px)` : 'min(100%, 80dvh, 600px)', maxHeight: '100%' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 pt-4 pb-3 flex items-center justify-between shrink-0">
-          <h3 className="font-bold text-slate-900">{title}</h3>
-          <button type="button" onClick={onClose} aria-label="Close" className="liquid-glass-chip w-8 h-8 rounded-full flex items-center justify-center text-slate-600">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-        <div className="px-3 pb-3 shrink-0">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, ID, project, designation or department..."
-              className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
-            />
-          </div>
-          <PlaceChips people={directory} selected={places} onChange={setPlaces} />
-          <div className="mt-2 flex items-center gap-2">
-            {directory.some((d) => d.department) && (
-              <MultiSelectFilter label="Department" options={deptOptionsOf(directory.filter((d) => inPlaces(d, places)))} selected={depts} onChange={setDepts} width={260} />
-            )}
-            {!single && filtered.length > 0 && (
-              <button type="button" onClick={toggleAllShown} className="ml-auto text-xs font-semibold text-emerald-700 hover:underline">
-                {allShownOn ? 'Unselect all shown' : `Select all shown (${filtered.length})`}
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="liquid-glass-inset mx-3 rounded-2xl flex-1 min-h-0 overflow-y-auto">
-          {!loaded && directory.length === 0 && <div className="p-6 text-center text-sm text-slate-400">Loading people…</div>}
-          {loaded && filtered.length === 0 && <div className="p-6 text-center text-sm text-slate-400">No one matches.</div>}
-          {visible.map((d) => {
-            const isSelected = selected.has(d.id);
-            return (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() =>
-                  setSelected((prev) => {
-                    const next = new Set(single ? [] : prev);
-                    if (prev.has(d.id)) next.delete(d.id);
-                    else next.add(d.id);
-                    return next;
-                  })
-                }
-                className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/50"
-              >
-                <UserAvatar userId={d.id} name={d.name} className="w-9 h-9 text-xs" />
-                <span className="flex-1 min-w-0 text-left">
-                  <span className="block text-sm text-slate-900 truncate">{d.name}</span>
-                  {(d.employee_code || d.designation || d.department) && (
-                    <span className="block text-[11px] text-slate-500 truncate">{[d.employee_code, d.designation, d.department].filter(Boolean).join(' · ')}</span>
-                  )}
-                  {/* Found by where they work: show it, so it's clear why they're listed. */}
-                  {q && d.location && d.location.toLowerCase().includes(q) && (
-                    <span className="flex items-center gap-1 text-[11px] text-slate-500 truncate">
-                      <MapPin className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{d.location}</span>
-                    </span>
-                  )}
-                </span>
-                <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${isSelected ? 'bg-emerald-500 border-emerald-500' : 'border-slate-300'}`}>
-                  {isSelected && <Check className="w-3.5 h-3.5 text-white" />}
-                </div>
-              </button>
-            );
-          })}
-          {filtered.length > visible.length && (
-            <button type="button" onClick={() => setShown((n) => n + PICKER_BATCH)} className="w-full py-2.5 text-xs font-semibold text-emerald-700 hover:underline">
-              Showing {visible.length} of {filtered.length} — type to search, or show more
-            </button>
-          )}
-        </div>
-        <div className="p-3 shrink-0">
-          <button
-            type="button"
-            disabled={selected.size === 0}
-            onClick={() => onConfirm([...selected])}
-            className="liquid-glass-button rounded-full w-full py-2.5 bg-emerald-600 text-white font-semibold disabled:opacity-40"
-          >
-            {confirmLabel} ({selected.size})
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const NewRoomModal: React.FC<{
-  type: 'direct' | 'group' | 'community';
-  directory: ChatDirectoryUser[];
-  loaded?: boolean;
-  onClose: () => void;
-  onCreate: (type: 'direct' | 'group' | 'community', title: string, memberIds: number[]) => void;
-}> = ({ type, directory, loaded = true, onClose, onCreate }) => {
-  const [title, setTitle] = useState('');
-  const [step, setStep] = useState<'members' | 'details'>('members');
-  const [pendingIds, setPendingIds] = useState<number[]>([]);
-
-  if (type === 'direct') {
-    return (
-      <MemberPickerModal
-        directory={directory}
-        loaded={loaded}
-        title="New Chat"
-        confirmLabel="Start Chat"
-        single
-        onClose={onClose}
-        onConfirm={(ids) => ids[0] && onCreate('direct', '', [ids[0]])}
-      />
-    );
-  }
-
-  if (step === 'members') {
-    return (
-      <MemberPickerModal
-        directory={directory}
-        loaded={loaded}
-        title={type === 'group' ? 'New Group: Add Members' : 'New Community: Add Members'}
-        confirmLabel="Next"
-        onClose={onClose}
-        onConfirm={(ids) => {
-          setPendingIds(ids);
-          setStep('details');
-        }}
-      />
-    );
-  }
-
-  return (
-    <div className="fixed inset-0 bg-black/40 z-30 flex items-end md:items-center justify-center" onClick={onClose}>
-      <div className="bg-white w-full md:w-96 md:rounded-2xl rounded-t-2xl p-5" onClick={(e) => e.stopPropagation()}>
-        <h3 className="font-bold text-slate-900 mb-3">{type === 'group' ? 'Name your Group' : 'Name your Community'}</h3>
-        <input
-          type="text"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder={type === 'group' ? 'e.g. Finance Team' : 'e.g. Head Office'}
-          autoFocus
-          className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none mb-4"
-        />
-        <div className="flex gap-2">
-          <button type="button" onClick={onClose} className="flex-1 py-2.5 bg-slate-100 text-slate-700 font-semibold rounded-xl">
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={!title.trim()}
-            onClick={() => onCreate(type, title.trim(), pendingIds)}
-            className="flex-1 py-2.5 bg-emerald-600 text-white font-semibold rounded-xl disabled:opacity-40"
-          >
-            Create
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const LinkGroupModal: React.FC<{
-  candidateGroups: ChatRoom[];
-  onClose: () => void;
-  onConfirm: (groupRoomId: number) => void;
-}> = ({ candidateGroups, onClose, onConfirm }) => {
-  useBackButtonClose(true, onClose);
-  return (
-    <div className="fixed inset-0 bg-black/40 z-30 flex items-end md:items-center justify-center" onClick={onClose}>
-      <div className="bg-white w-full md:w-96 md:rounded-2xl rounded-t-2xl max-h-[70vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="font-bold text-slate-900">Link an existing group</h3>
-          <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto">
-          {candidateGroups.length === 0 && (
-            <div className="p-6 text-center text-sm text-slate-400">
-              You need to be an admin of a standalone group (not already linked to a community) to attach it here.
-            </div>
-          )}
-          {candidateGroups.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() => onConfirm(g.id)}
-              className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 text-left"
-            >
-              <Users className="w-5 h-5 text-slate-400" />
-              <span className="text-sm text-slate-900">{g.title}</span>
-            </button>
-          ))}
-        </div>
-      </div>
     </div>
   );
 };
