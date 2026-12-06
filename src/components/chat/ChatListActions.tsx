@@ -111,7 +111,8 @@ export const ChatListChips: React.FC<{
   };
   return (
     <div className="mt-2">
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* One row that scrolls sideways (like WhatsApp), not several rows of chips. */}
+      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-3 px-3" data-testid="chat-chips">
         {([['all', 'All'], ['unread', unread ? `Unread ${unread}` : 'Unread'], ['favorites', 'Favorites'], ...(showGroups ? [['groups', 'Groups']] : [])] as [ChatChip, string][]).map(([k, label]) => (
           <button key={k} type="button" onClick={() => setChip(k)} aria-pressed={chip === k} className={`${base} ${on(chip === k)}`} style={accent(chip === k)}>
             {label}

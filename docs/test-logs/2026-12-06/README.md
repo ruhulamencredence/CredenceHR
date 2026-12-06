@@ -22,3 +22,15 @@ Not tested: a real phone (Android app) — the new tab and pill are web UI only,
 4. phone (375 px): the ⋮ is there, its menu stays on screen, no sideways scroll, no page errors
 
 Result: 27 checks, ALL PASS. Regression on the same build: chat-days-groups-communities (45), chat-multiselect, chat-unread-divider, chat-mobile-smoke — ALL PASS.
+
+## Chat list column + Contact / Group info made lighter (same day, later)
+
+`scripts/chat-list-and-info-layout.cjs` (dev server :3200, Chromium) — three fresh accounts, a chat with 8 photos, 4 lists:
+
+1. list header: Starred messages / My chat profile are no longer loose icons; the ⋮ has Starred messages, My chat profile, Join with a link, and Starred opens from it
+2. filters: Head Office / Project folded away at first; one Filters button opens Head Office / Project + Department; with All Head Office on and folded: "Showing: All Head Office  Clear", the button says "1 on", Clear takes it off. Chips one row (26 px) scrolling sideways with 4 lists; the first chat starts 162 px from the top (was ~320)
+3. contact info: × on a computer; order Search → About → Media → Mute → Starred → Clear chat → Delete chat; Clear / Delete inside the scroll at its end; 6 photos then See all 8; Search closes the info and opens the search box; Delete chat hides the chat for me and closes it
+4. group info: Search and (admin) Add under the photo; Clear chat, Leave Group, Delete Group for everyone at the end
+5. phone (375 px): ← on the info, no sideways scroll, no page errors
+
+Result: 25 checks, ALL PASS. `chat-privacy` (2 Dec) now opens the ⋮ before "My chat profile". Regression on this build: chat-header-menu, chat-privacy, chat-days-groups-communities, chat-multiselect, chat-mobile-smoke, chat-notices, chat-approvals, chat-join-controls — ALL PASS; chat-unread-divider failed once ("it takes you to the newest message") then passed 3 of 3.

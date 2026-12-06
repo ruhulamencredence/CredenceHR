@@ -529,15 +529,20 @@ export const SharedMedia: React.FC<{
   onOpenFile: (id: number) => void;
 }> = ({ media, links = [], renderImage, onOpenFile }) => {
   const [tab, setTab] = useState<'media' | 'docs' | 'links'>('media');
+  // A short preview (two rows of photos, a few files / links) with "See all", so the info isn't one long scroll of photos.
+  const [all, setAll] = useState(false);
   const images = media.filter((m) => m.message_type === 'image');
   const docs = media.filter((m) => m.message_type !== 'image');
+  const cap = (n: number) => (all ? Infinity : n);
+  const total = tab === 'media' ? images.length : tab === 'docs' ? docs.length : links.length;
+  const shownCap = tab === 'media' ? 6 : 4;
   return (
     <div className="px-4 py-3">
       <div className="flex items-center justify-between mb-2">
         <div className="text-xs font-semibold uppercase text-slate-400">Media, files and voice</div>
         <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
           {(['media', 'docs', 'links'] as const).map((k) => (
-            <button key={k} type="button" onClick={() => setTab(k)} className={`px-2 py-0.5 rounded-md ${tab === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>
+            <button key={k} type="button" onClick={() => { setTab(k); setAll(false); }} className={`px-2 py-0.5 rounded-md ${tab === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>
               {k === 'media' ? `Photos ${images.length}` : k === 'docs' ? `Files ${docs.length}` : `Links ${links.length}`}
             </button>
           ))}
@@ -546,7 +551,7 @@ export const SharedMedia: React.FC<{
       {tab === 'links' ? (
         links.length ? (
           <div className="space-y-1">
-            {links.map((l, i) => (
+            {links.slice(0, cap(4)).map((l, i) => (
               <a
                 key={`${l.message_id}-${i}`}
                 href={/^https?:\/\//i.test(l.url) ? l.url : `https://${l.url}`}
@@ -565,7 +570,7 @@ export const SharedMedia: React.FC<{
       ) : tab === 'media' ? (
         images.length ? (
           <div className="grid grid-cols-3 gap-1.5">
-            {images.map((m) => (
+            {images.slice(0, cap(6)).map((m) => (
               <div key={m.id} className="aspect-square overflow-hidden rounded-lg bg-slate-100 [&_img]:w-full [&_img]:h-full [&_img]:max-w-none [&_img]:max-h-none [&_img]:object-cover">
                 {renderImage(m.id)}
               </div>
@@ -576,7 +581,7 @@ export const SharedMedia: React.FC<{
         )
       ) : docs.length ? (
         <div className="space-y-1">
-          {docs.map((m) => (
+          {docs.slice(0, cap(4)).map((m) => (
             <button key={m.id} type="button" onClick={() => onOpenFile(m.id)} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-left">
               {m.message_type === 'audio' ? <Mic className="w-4 h-4 text-slate-400 shrink-0" /> : <FileText className="w-4 h-4 text-slate-400 shrink-0" />}
               <div className="min-w-0">
@@ -588,6 +593,11 @@ export const SharedMedia: React.FC<{
         </div>
       ) : (
         <p className="text-xs text-slate-400 py-2">No files yet.</p>
+      )}
+      {total > shownCap && (
+        <button type="button" onClick={() => setAll((v) => !v)} className="mt-2 text-xs font-semibold hover:underline" style={{ color: 'var(--g-accent, #7f00ff)' }} data-testid="media-see-all">
+          {all ? 'Show less' : `See all ${total}`}
+        </button>
       )}
     </div>
   );

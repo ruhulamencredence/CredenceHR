@@ -116,7 +116,7 @@ const presence = (s) => new Promise((res) => s.emit('presence_list', (ids) => re
   const UA = await open((await login(a.email, PASS)), bb.name);
   ok(/last seen today at/i.test(await UA.p.locator('header, body').first().innerText()), 'the header says "last seen today at …"');
   await UA.p.screenshot({ path: `${OUT}/chat-last-seen.png` });
-  await UA.p.getByLabel('My chat profile').click(); await UA.p.waitForTimeout(700);
+  await UA.p.getByTestId('chat-list-menu').click(); await UA.p.getByLabel('My chat profile').click(); await UA.p.waitForTimeout(700);
   ok(await UA.p.getByTestId('chat-privacy').count() === 1, 'the profile popup has the Privacy section with the switch');
   await UA.p.getByTestId('privacy-hide-seen').check(); await UA.p.waitForTimeout(800);
   ok(sql(`SELECT chat_hide_last_seen FROM users WHERE id=${a.uid}`) === '1', 'ticking Hide saves at once');
@@ -126,7 +126,7 @@ const presence = (s) => new Promise((res) => s.emit('presence_list', (ids) => re
   ok(UA.p.errs.length === 0, 'no page errors ' + JSON.stringify(UA.p.errs.slice(0, 2)));
   await UA.ctx.close();
   const UC = await open((await login(c.email, PASS)), a.name);
-  await UC.p.getByLabel('My chat profile').click(); await UC.p.waitForTimeout(700);
+  await UC.p.getByTestId('chat-list-menu').click(); await UC.p.getByLabel('My chat profile').click(); await UC.p.waitForTimeout(700);
   ok(await UC.p.getByTestId('chat-privacy').count() === 0, 'without the switch there is no Privacy section');
   ok(!/last seen/i.test(await UC.p.locator('body').innerText()), 'and no "last seen" anywhere');
   await UC.ctx.close();

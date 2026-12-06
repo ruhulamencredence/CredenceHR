@@ -22,7 +22,7 @@ import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical } from 'lucide-react';
+import { ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { clearChatNotification } from '../lib/chatNotify';
@@ -152,11 +152,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [headMenu, setHeadMenu] = useState<DOMRect | null>(null);
   // A row of the info panel to bring into view when it opens (⋮ -> Disappearing messages / Chat wallpaper).
   const [infoFocus, setInfoFocus] = useState<'disappear' | 'wallpaper' | null>(null);
+  // Contact / Group info: the round Audio / Video / Search / Add buttons under the photo.
+  const infoActionBtn = 'flex flex-col items-center gap-1 w-[72px] py-2 rounded-2xl border border-slate-200 text-violet-600 hover:bg-violet-50 text-xs font-medium';
   const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean; x: number; y: number }>({ timer: null, fired: false, x: 0, y: 0 });
   useBackButtonClose(showArchived && !rowMenu, () => setShowArchived(false));
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   // The list header's "+" menu (new chat / group / community / join).
   const [headMenuOpen, setHeadMenuOpen] = useState(false);
+  // The chat list's ⋮ (Starred messages, My chat profile, …) and its folded filters (Head Office / Project, Department).
+  const [listMenuOpen, setListMenuOpen] = useState(false);
+  const [showListFilters, setShowListFilters] = useState(false);
   const canCall = user.role === 'superadmin' || !!user.can_use_calls;
   // Android app: what this phone allows for calls with the app closed (CallSetupCard.tsx).
   const callSetup = useCallSetup();
@@ -363,6 +368,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [msgSearchOpen, setMsgSearchOpen] = useState(false);
   const [msgSearch, setMsgSearch] = useState('');
   const [msgResults, setMsgResults] = useState<ChatMessage[] | null>(null);
+  // Search in the open chat (header 🔍, ⋮ -> Search, Contact info -> Search): the box above the messages.
+  const openChatSearch = () => {
+    setShowInfoPanel(false);
+    setMsgSearchOpen(true);
+    setMsgSearch('');
+    setMsgResults(null);
+  };
   // Search across every chat (the list's search box): messages, files or links.
   type GlobalHit = ChatMessage & { room_name: string; room_type: string };
   const [globalKind, setGlobalKind] = useState<'messages' | 'files' | 'links'>('messages');
@@ -1626,29 +1638,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               )}
             </button>
           )}
-          <button type="button" onClick={() => setStarredFor({ roomId: null })} className="p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Starred messages" aria-label="Starred messages">
-            <Star className="w-5 h-5" />
-          </button>
-          <button type="button" onClick={() => setShowMyAbout(true)} className="p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="My chat profile (About)" aria-label="My chat profile">
-            <UserRound className="w-5 h-5" />
-          </button>
-          {/* Popup on a computer: move Chat into its own browser tab (/chat,
-              ChatStandalone.tsx), on the conversation open here. Not on a
-              phone or in the Android app — no tabs there. */}
-          {variant === 'modal' && !Capacitor.isNativePlatform() && (
-            <button
-              type="button"
-              onClick={() => {
-                window.open(activeRoomId ? `/chat?room=${activeRoomId}` : '/chat', '_blank', 'noopener');
-                onBack();
-              }}
-              className="max-md:hidden p-2 text-slate-600 hover:bg-slate-100 rounded-full"
-              title="Open in a new tab"
-              aria-label="Open chat in a new tab"
-            >
-              <ExternalLink className="w-5 h-5" />
-            </button>
-          )}
           <div className={`relative group ${variant === 'fullscreen' ? 'max-md:hidden' : ''}`}>
             {/* Opens on hover / focus on a computer, and on a tap too: Safari on
                 iPhone doesn't focus a tapped button, so focus-within alone
@@ -1672,36 +1661,123 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </button>
             </div>
           </div>
-        </div>
-        <div className="p-3 border-b border-slate-100">
+          {/* ⋮ — the less used things, so the header stays as light as WhatsApp's. */}
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={roomSearch}
-              onChange={(e) => setRoomSearch(e.target.value)}
-              placeholder="Search chats..."
-              className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
-            />
+            {listMenuOpen && <div className="fixed inset-0 z-10" onClick={() => setListMenuOpen(false)} />}
+            <button
+              type="button"
+              onClick={() => setListMenuOpen((v) => !v)}
+              aria-label="More options"
+              aria-haspopup="menu"
+              aria-expanded={listMenuOpen}
+              title="More options"
+              data-testid="chat-list-menu"
+              className={`relative z-20 p-2 text-slate-600 hover:bg-slate-100 rounded-full ${listMenuOpen ? 'bg-slate-100' : ''}`}
+            >
+              <MoreVertical className="w-5 h-5" />
+            </button>
+            {listMenuOpen && (
+              <div className="absolute right-0 top-full mt-1 w-56 z-20">
+                <div role="menu" aria-label="Chat options" className="liquid-glass liquid-glass-in rounded-[22px] p-1.5">
+                  <button type="button" onClick={() => { setListMenuOpen(false); setStarredFor({ roomId: null }); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
+                    <Star className="w-4 h-4 text-slate-500" /> Starred messages
+                  </button>
+                  <button type="button" onClick={() => { setListMenuOpen(false); setShowMyAbout(true); }} aria-label="My chat profile" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
+                    <UserRound className="w-4 h-4 text-slate-500" /> My chat profile
+                  </button>
+                  <button type="button" onClick={() => { setListMenuOpen(false); setJoinCode(''); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
+                    <LinkIcon className="w-4 h-4 text-slate-500" /> Join with a link
+                  </button>
+                  {/* Popup on a computer: move Chat into its own browser tab (/chat, ChatStandalone.tsx), on the
+                      conversation open here. Not on a phone or in the Android app — no tabs there. */}
+                  {variant === 'modal' && !Capacitor.isNativePlatform() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setListMenuOpen(false);
+                        window.open(activeRoomId ? `/chat?room=${activeRoomId}` : '/chat', '_blank', 'noopener');
+                        onBack();
+                      }}
+                      aria-label="Open chat in a new tab"
+                      className="max-md:hidden w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60"
+                    >
+                      <ExternalLink className="w-4 h-4 text-slate-500" /> Open in a new tab
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
-          {listTab !== 'groups' && <PlaceChips people={directory} selected={roomPlaces} onChange={setRoomPlaces} />}
-          {listTab !== 'groups' && directory.some((d) => d.department) && (
-            <div className="mt-2 flex items-center gap-2">
-              <MultiSelectFilter label="Department" options={deptOptionsOf(directory.filter((d) => inPlaces(d, roomPlaces)))} selected={roomDepts} onChange={setRoomDepts} width={260} />
-              {(roomDepts.length > 0 || roomPlaces.length > 0) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRoomDepts([]);
-                    setRoomPlaces([]);
-                  }}
-                  className="text-xs font-semibold text-slate-500 hover:underline"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-          )}
+        </div>
+        <div className="px-3 pt-3 pb-2 border-b border-slate-100">
+          {(() => {
+            // Head Office / Project and Department fold behind the ⧉ button in the search box (they took four rows).
+            const canFilter = listTab !== 'groups' && (directory.some((d) => d.place) || directory.some((d) => d.department));
+            const active = roomPlaces.length + roomDepts.length;
+            const clear = () => {
+              setRoomDepts([]);
+              setRoomPlaces([]);
+            };
+            return (
+              <>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={roomSearch}
+                    onChange={(e) => setRoomSearch(e.target.value)}
+                    placeholder="Search chats..."
+                    className={`w-full pl-9 ${canFilter ? 'pr-11' : 'pr-3'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none`}
+                  />
+                  {canFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setShowListFilters((v) => !v)}
+                      aria-label={active ? `Filters, ${active} on` : 'Filters'}
+                      aria-expanded={showListFilters}
+                      title="Head Office / Project and Department"
+                      data-testid="chat-list-filters"
+                      className={`absolute right-1 top-1/2 -translate-y-1/2 p-1.5 rounded-lg ${showListFilters || active ? 'text-white' : 'text-slate-500 hover:bg-slate-200/70'}`}
+                      style={showListFilters || active ? { background: 'var(--g-accent, #7f00ff)' } : undefined}
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
+                      {active > 0 && !showListFilters && (
+                        <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{active}</span>
+                      )}
+                    </button>
+                  )}
+                </div>
+                {canFilter && showListFilters && (
+                  <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200" data-testid="chat-list-filter-panel">
+                    <PlaceChips people={directory} selected={roomPlaces} onChange={setRoomPlaces} />
+                    {directory.some((d) => d.department) && (
+                      <div className="mt-2 flex items-center gap-2">
+                        <MultiSelectFilter label="Department" options={deptOptionsOf(directory.filter((d) => inPlaces(d, roomPlaces)))} selected={roomDepts} onChange={setRoomDepts} width={260} />
+                        {active > 0 && (
+                          <button type="button" onClick={clear} className="text-xs font-semibold text-slate-500 hover:underline">
+                            Clear
+                          </button>
+                        )}
+                        <button type="button" onClick={() => setShowListFilters(false)} className="ml-auto text-xs font-semibold hover:underline" style={{ color: 'var(--g-accent, #7f00ff)' }}>
+                          Done
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {canFilter && !showListFilters && active > 0 && (
+                  <div className="mt-2 flex items-center gap-2 text-xs text-slate-600" data-testid="chat-list-filter-summary">
+                    <span className="flex-1 min-w-0 truncate">
+                      Showing: {[...roomPlaces.map((k) => PLACE_NAME[k]), ...(roomDepts.length ? [roomDepts.length === 1 ? roomDepts[0] : `${roomDepts.length} departments`] : [])].join(' · ')}
+                    </span>
+                    <button type="button" onClick={clear} className="shrink-0 font-semibold text-slate-500 hover:underline">
+                      Clear
+                    </button>
+                  </div>
+                )}
+              </>
+            );
+          })()}
           {listTab !== 'calls' && !showArchived && (
             <ChatListChips chip={chip} setChip={setChip} rooms={rooms} lists={chatLists.lists} onCreate={chatLists.create} onRemove={chatLists.remove} showGroups={canGroupsFilter} />
           )}
@@ -3132,13 +3208,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         // see-through, so the messages showed through the info (index.css).
         <div className="w-full md:w-[340px] border-l border-slate-200 bg-white solid-pop flex flex-col absolute md:relative inset-x-0 top-[var(--native-safe-area-inset-top,env(safe-area-inset-top,0px))] bottom-[var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px))] md:inset-auto z-10">
           <div className="p-4 border-b border-slate-200 flex items-center gap-2">
-            <button type="button" onClick={() => setShowInfoPanel(false)} className="p-1.5 -ml-1.5 text-slate-500 hover:bg-slate-100 rounded-lg">
-              <ArrowLeft className="w-5 h-5" />
+            {/* Phone: ← back to the chat; computer: × closes the side panel (WhatsApp's way). */}
+            <button type="button" onClick={() => setShowInfoPanel(false)} aria-label="Close info" title="Close" className="p-1.5 -ml-1.5 text-slate-500 hover:bg-slate-100 rounded-lg">
+              <ArrowLeft className="w-5 h-5 md:hidden" />
+              <X className="w-5 h-5 max-md:hidden" />
             </button>
-            <h3 className="font-bold text-slate-900">{activeRoom.type === 'direct' ? 'Contact info' : activeRoom.type === 'community' ? 'Community Info' : 'Group Info'}</h3>
+            <h3 className="font-bold text-slate-900">{activeRoom.type === 'direct' ? 'Contact info' : activeRoom.type === 'community' ? 'Community info' : 'Group info'}</h3>
           </div>
-          <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+          <div className="flex-1 overflow-y-auto chat-info-sections">
             {activeRoom.type !== 'direct' ? (
+              <div>
               <GroupHeader
                 token={token}
                 room={activeRoom}
@@ -3154,6 +3233,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   setProfileTick((t) => t + 1);
                 }}
               />
+              <div className="pb-4 flex justify-center gap-3">
+                <button type="button" onClick={() => openChatSearch()} className={infoActionBtn} data-testid="info-search">
+                  <Search className="w-5 h-5" /> Search
+                </button>
+                {isRoomAdmin && (
+                  <button type="button" onClick={() => setShowAddMembers(true)} className={infoActionBtn}>
+                    <UserPlus className="w-5 h-5" /> Add
+                  </button>
+                )}
+              </div>
+              </div>
             ) : (
             <div className="p-5 text-center">
               {activeRoom.type === 'direct' ? (
@@ -3174,22 +3264,34 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               ) : (
                 <div className="text-xs text-slate-400">{activeRoom.type === 'community' ? 'Community' : 'Group'} · {members.length} members</div>
               )}
-              {activeRoom.type === 'direct' && activeRoom.other_participant && canCall && (
-                <div className="mt-3 flex justify-center gap-3">
-                  {(['audio', 'video'] as const).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => startCall(activeRoom, k)}
-                      className="flex flex-col items-center gap-1 px-4 py-2 rounded-2xl border border-slate-200 text-violet-600 hover:bg-violet-50 text-xs font-medium"
-                    >
+              <div className="mt-3 flex justify-center gap-3">
+                {activeRoom.type === 'direct' && activeRoom.other_participant && canCall &&
+                  (['audio', 'video'] as const).map((k) => (
+                    <button key={k} type="button" onClick={() => startCall(activeRoom, k)} className={infoActionBtn}>
                       {k === 'audio' ? <Phone className="w-5 h-5" /> : <Video className="w-5 h-5" />} {k === 'audio' ? 'Audio' : 'Video'}
                     </button>
                   ))}
-                </div>
-              )}
+                <button type="button" onClick={() => openChatSearch()} className={infoActionBtn} data-testid="info-search">
+                  <Search className="w-5 h-5" /> Search
+                </button>
+              </div>
             </div>
             )}
+            {activeRoom.type === 'direct' && (profile?.person ? <PersonDetails person={profile.person} /> : <div className="px-4 py-3 text-xs text-slate-400">Loading…</div>)}
+            {profile && <SharedMedia media={profile.media} links={profile.links} renderImage={(id) => (
+                  <AttachmentImage
+                    token={token}
+                    messageId={id}
+                    onOpen={() =>
+                      setPhotoViewer({
+                        images: profile.media
+                          .filter((m) => m.message_type === 'image')
+                          .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename })),
+                        startId: id
+                      })
+                    }
+                  />
+                )} onOpenFile={(id) => openChatAttachment(id)} />}
             {/* Mute, starred messages, and (admins) the group settings. */}
             <div className="divide-y divide-slate-100">
               <MuteRow token={token} room={activeRoom} onChanged={fetchRooms} />
@@ -3252,21 +3354,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 />
               )}
             </div>
-            {activeRoom.type === 'direct' && (profile?.person ? <PersonDetails person={profile.person} /> : <div className="px-4 py-3 text-xs text-slate-400">Loading…</div>)}
-            {profile && <SharedMedia media={profile.media} links={profile.links} renderImage={(id) => (
-                  <AttachmentImage
-                    token={token}
-                    messageId={id}
-                    onOpen={() =>
-                      setPhotoViewer({
-                        images: profile.media
-                          .filter((m) => m.message_type === 'image')
-                          .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename })),
-                        startId: id
-                      })
-                    }
-                  />
-                )} onOpenFile={(id) => openChatAttachment(id)} />}
             {activeRoom.type === 'direct' && profile && (
               <CommonGroups
                 groups={profile.commonGroups}
@@ -3366,64 +3453,86 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 )}
               </div>
             )}
-          </div>
-          <button
-            type="button"
-            onClick={async () => {
-              if (!(await confirmDialog('Clear this chat? Its messages are removed for you only (starred ones are kept). Others still see them.', { tone: 'danger' }))) return;
-              const res = await fetch(apiUrl(`/api/chat/rooms/${activeRoom.id}/clear`), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                body: JSON.stringify({ keepStarred: true })
-              });
-              if (res.ok) {
-                setMessages((prev) => prev.filter((m) => m.starred));
-                fetchRooms();
-              }
-            }}
-            className="p-4 border-t border-slate-100 flex items-center gap-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
-          >
-            <Eraser className="w-4 h-4" /> Clear chat
-          </button>
-          {activeRoom.type !== 'direct' && (
+            {/* Clear / Delete / Leave — at the end of the info, like WhatsApp, not a bar stuck under it. */}
+            <div className="divide-y divide-slate-100" data-testid="info-danger">
             <button
               type="button"
               onClick={async () => {
-                if (!(await confirmDialog('Leave this chat?', { tone: 'danger' }))) return;
-                await fetch(apiUrl(`/api/chat/rooms/${activeRoom.id}/members/${user.id}`), {
-                  method: 'DELETE',
-                  headers: { Authorization: `Bearer ${token}` }
+                if (!(await confirmDialog('Clear this chat? Its messages are removed for you only (starred ones are kept). Others still see them.', { tone: 'danger' }))) return;
+                const res = await fetch(apiUrl(`/api/chat/rooms/${activeRoom.id}/clear`), {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                  body: JSON.stringify({ keepStarred: true })
                 });
-                setShowInfoPanel(false);
-                setActiveRoomId(null);
-                fetchRooms();
-              }}
-              className="p-4 border-t border-slate-100 flex items-center gap-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
-            >
-              <LogOut className="w-4 h-4" /> Leave {activeRoom.type === 'community' ? 'Community' : 'Group'}
-            </button>
-          )}
-          {activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin') && (
-            <button
-              type="button"
-              onClick={async () => {
-                const what = activeRoom.type === 'community' ? 'community' : 'group';
-                if (!(await confirmDialog(`Delete this ${what} for everyone? All its messages, photos and files are removed for every member. This can't be undone.`, { tone: 'danger', confirmLabel: `Delete ${what}` }))) return;
-                const res = await fetch(apiUrl(`/api/chat/rooms/${activeRoom.id}`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-                if (!res.ok) {
-                  const d = await res.json().catch(() => ({}));
-                  await confirmDialog(d.error || 'Could not delete it.', { tone: 'danger', confirmLabel: 'OK', cancelLabel: 'Close' });
-                  return;
+                if (res.ok) {
+                  setMessages((prev) => prev.filter((m) => m.starred));
+                  fetchRooms();
                 }
-                setShowInfoPanel(false);
-                setActiveRoomId(null);
-                fetchRooms();
               }}
-              className="p-4 border-t border-slate-100 flex items-center gap-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
+              className="w-full p-4 flex items-center gap-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
             >
-              <Trash2 className="w-4 h-4" /> Delete {activeRoom.type === 'community' ? 'Community' : 'Group'} for everyone
+              <Eraser className="w-4 h-4" /> Clear chat
             </button>
-          )}
+            {activeRoom.type !== 'direct' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!(await confirmDialog('Leave this chat?', { tone: 'danger' }))) return;
+                  await fetch(apiUrl(`/api/chat/rooms/${activeRoom.id}/members/${user.id}`), {
+                    method: 'DELETE',
+                    headers: { Authorization: `Bearer ${token}` }
+                  });
+                  setShowInfoPanel(false);
+                  setActiveRoomId(null);
+                  fetchRooms();
+                }}
+                className="w-full p-4 flex items-center gap-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
+              >
+                <LogOut className="w-4 h-4" /> Leave {activeRoom.type === 'community' ? 'Community' : 'Group'}
+              </button>
+            )}
+            {activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin') && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const what = activeRoom.type === 'community' ? 'community' : 'group';
+                  if (!(await confirmDialog(`Delete this ${what} for everyone? All its messages, photos and files are removed for every member. This can't be undone.`, { tone: 'danger', confirmLabel: `Delete ${what}` }))) return;
+                  const res = await fetch(apiUrl(`/api/chat/rooms/${activeRoom.id}`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+                  if (!res.ok) {
+                    const d = await res.json().catch(() => ({}));
+                    await confirmDialog(d.error || 'Could not delete it.', { tone: 'danger', confirmLabel: 'OK', cancelLabel: 'Close' });
+                    return;
+                  }
+                  setShowInfoPanel(false);
+                  setActiveRoomId(null);
+                  fetchRooms();
+                }}
+                className="w-full p-4 flex items-center gap-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
+              >
+                <Trash2 className="w-4 h-4" /> Delete {activeRoom.type === 'community' ? 'Community' : 'Group'} for everyone
+              </button>
+            )}
+              {activeRoom.type === 'direct' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const name = roomDisplayName(activeRoom, user.id);
+                    if (!(await confirmDialog(`Delete the chat with ${name}? Its messages are removed for you only; ${name} still sees them. A new message brings the chat back.`, { confirmLabel: 'Delete chat', tone: 'danger' }))) return;
+                    const res = await fetch(apiUrl(`/api/chat/rooms/${activeRoom.id}/delete-for-me`), { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+                    if (res.ok) {
+                      setShowInfoPanel(false);
+                      setActiveRoomId(null);
+                      setMessages([]);
+                      fetchRooms();
+                    }
+                  }}
+                  className="w-full p-4 flex items-center gap-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
+                >
+                  <Trash2 className="w-4 h-4" /> Delete chat
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
