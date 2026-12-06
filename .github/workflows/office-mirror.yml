@@ -78,6 +78,13 @@ jobs:
             git diff --name-status HEAD refs/office/current | awk '$1=="A"{print "  " $2}' | head -200
             echo "Files changed between them (office -> live):"
             git diff --shortstat refs/office/current HEAD
+            echo "Common history: $(git merge-base HEAD refs/office/current 2>/dev/null || echo none)"
+            echo "== Commits on the office branch that live does not have (newest first, with their files):"
+            git log --stat=200 --format='--- %h %ad %an: %s' --date=format:'%d-%b %H:%M' -30 HEAD..refs/office/current
+            echo "== Commits on live that the office branch does not have:"
+            git log --format='  %h %ad %s' --date=format:'%d-%b %H:%M' -30 refs/office/current..HEAD
+            echo "== Every file that differs (office -> live):"
+            git diff --stat=200 refs/office/current HEAD | head -300
             if [ "$REPLACE_CONFIRM" != "yes" ]; then
               echo "Compare only (replace_confirm is not 'yes'): nothing was changed."
               exit 0
