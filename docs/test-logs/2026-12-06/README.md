@@ -34,3 +34,20 @@ Result: 27 checks, ALL PASS. Regression on the same build: chat-days-groups-comm
 5. phone (375 px): ← on the info, no sideways scroll, no page errors
 
 Result: 25 checks, ALL PASS. `chat-privacy` (2 Dec) now opens the ⋮ before "My chat profile". Regression on this build: chat-header-menu, chat-privacy, chat-days-groups-communities, chat-multiselect, chat-mobile-smoke, chat-notices, chat-approvals, chat-join-controls — ALL PASS; chat-unread-divider failed once ("it takes you to the newest message") then passed 3 of 3.
+
+## AI Assistant phase 1: question log, 👍/👎, Assistant Insights, fewer Gemini calls, new reports (same day, later)
+
+`scripts/assistant-phase1.cjs` (dev server :3200 started with `GEMINI_API_KEYS=test-key-1,test-key-2` and `GOOGLE_GEMINI_BASE_URL` pointing at a local Gemini stub on :4599 the script runs, so it sees every request):
+
+1. log: a Gemini answer returns `log_id`; the row has engine, tools, outcome, Gemini calls; the answer text is not stored; 👍/👎 on one's own row, someone else's 404, a bad value 400, the note only with 👎
+2. Insights: 403 without `assistant_insights`, then allowed; totals, unanswered with the asker's name, 👎 with the note, keys by number only (no part of a key in the response)
+3. quota: a 429 on Key 1 moves to Key 2; with both resting the local engine answers and Insights shows why (`quota`, `keys_resting`)
+4. reports / cost: a leave question sends 20 tools, not 69 (18.8 KB vs 39.7 KB); a question of no known topic sends all; a small set that fits nothing is asked once more with all tools (`widened`); the same question within 5 min comes from the cache with no Gemini call; greetings and trained questions answer locally (`local_first`); `employee_custom_report` gives the same count as the Report Builder with the same config, salary columns hidden without Payroll, the export only with `can_export_assistant_reports`; `employee_360` (several matches -> asks which; one -> full profile; an employee without HR Operations -> no access); `compare_periods` (attendance, leave, claims, new employees)
+5. local engine: "<name> er sob tottho dao" -> 360, "gotomaser sathe ei maser hajira tulona" -> comparison, "… notun join tulona" -> year vs year; an employee asking "everything about <name>" gets the Directory entry, not the HR profile
+6. UI: the Insights page (keys, unanswered, 👎 tab), an employee sees no Assistant Insights anywhere, 👎 + note from the chat is saved and thanked
+
+Result: 54 checks, ALL PASS (run on a freshly started server: the quota part leaves the keys resting in memory, so a second run straight after fails until restart). Screenshots `shots/assistant-insights.png`, `shots/assistant-feedback.png`.
+
+Regression of the local engine, old code (HEAD before this change) vs new, 217 questions × 2 accounts (Superadmin, plain employee): 20 of 434 answers changed, all on purpose — the profile / comparison questions that used to get "didn't understand" or a greeting ("everything about rahim" matched "hi") now get the profile / comparison (or the Directory entry, or "no access", for an employee). Nothing else changed.
+
+Not tested: a real Gemini call (stub only) — how well the real model picks the new tools needs a check on live after deploy.

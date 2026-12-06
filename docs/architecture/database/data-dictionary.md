@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯২টি টেবিল, ৩১৬৮টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৩টি টেবিল, ৩১৮৩টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -45,6 +45,24 @@ Notice, Chat (রুম, মেসেজ, reaction, pin), Credence Mail (মে�
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
 
 Unique: `uq_assistant_learned_q`(question)
+
+### `assistant_question_log`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `company_id` | int(11) | হ্যাঁ |  | কোম্পানি-মালিকানা (code-level scope) |
+| `user_id` | int(11) | না |  | logical → `users` |
+| `question` | varchar(1000) | না |  | |
+| `engine` | varchar(10) | না |  | |
+| `fallback` | varchar(20) | হ্যাঁ |  | |
+| `tools` | varchar(400) | হ্যাঁ |  | |
+| `outcome` | varchar(12) | না |  | |
+| `gemini_calls` | tinyint(4) | না | default 0 | |
+| `ms` | int(11) | না | default 0 | |
+| `feedback` | tinyint(4) | হ্যাঁ |  | |
+| `feedback_note` | varchar(300) | হ্যাঁ |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
 ### `assistant_support_messages`
 
@@ -2258,6 +2276,8 @@ Unique: `uniq_session_key`(session_key)
 | `can_transcribe_chat` | tinyint(1) | না | default 0 | |
 | `can_use_chat_threads` | tinyint(1) | না | default 0 | |
 | `can_view_chat_notices` | tinyint(1) | না | default 0 | |
+| `can_use_chat_groups_filter` | tinyint(1) | না | default 0 | |
+| `can_view_chat_communities` | tinyint(1) | না | default 0 | |
 | `chat_last_seen` | datetime | হ্যাঁ |  | |
 | `chat_hide_last_seen` | tinyint(1) | না | default 0 | |
 | `chat_receipts_off` | tinyint(1) | না | default 0 | |

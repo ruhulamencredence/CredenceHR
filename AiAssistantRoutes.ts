@@ -30,6 +30,8 @@
 import type { Express } from "express";
 import { GoogleGenAI, type Content, type FunctionDeclaration } from "@google/genai";
 import { salaryPeriodFor } from "./PayrollRoutes";
+import { activeCompanyId } from "./companyContext";
+import { REPORT_COLUMNS } from "./HrOpsReportsRoutes";
 
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 
@@ -42,6 +44,8 @@ interface AiAssistantDeps {
   // a report's page checks a layer its API doesn't, so the Assistant shows
   // only what the page would.
   hasModuleLayer: (user: any, moduleKey: string, layer: string) => Promise<boolean>;
+  // Admin Panel module gate (server.ts) — Assistant Insights ("assistant_insights").
+  requireModule: (moduleKey: any) => any;
 }
 
 // A page the client can open. kind:target is understood by AiAssistant.tsx.
@@ -66,7 +70,13 @@ interface Ctx {
   // The question said "salary month" (set by localAnswer, which rewrites
   // those words before matching).
   salaryAsked?: boolean;
+  // What answering this question took — for the question log (Assistant
+  // Insights): the tools that ran, whether one was refused (no access) or
+  // failed, and how many times Gemini was asked.
+  trace?: Trace;
 }
+
+interface Trace { tools: string[]; ok: number; noAccess: boolean; failed: boolean; geminiCalls: number; widened?: boolean }
 
 interface ToolResult {
   ok: boolean;
@@ -155,6 +165,8 @@ interface Answer {
   // Gemini only: which tool / how-to entry answered, kept so the local engine
   // can answer the same question itself later (see "Learning" below).
   learn?: { tool?: string; help?: string; args?: Record<string, any> };
+  // The local engine didn't understand the question (its "দুঃখিত, প্রশ্নটা বুঝতে পারিনি" reply).
+  noMatch?: boolean;
 }
 
 const SELF_FLAGS = [
@@ -548,7 +560,8 @@ const monthShift = (ym: string, delta: number) => {
 interface Tool {
   name: string;
   description: string;
-  params?: Record<string, { type: string; description: string }>;
+  // JSON schema of each argument (Gemini reads these). `items` for an array.
+  params?: Record<string, { type: string; description: string; items?: any }>;
   available?: (c: Ctx) => boolean;
   run: (c: Ctx, args: any) => Promise<ToolResult>;
 }
@@ -890,6 +903,15 @@ export function parseAttendanceQuestion(text: string) {
 // "Rahim er chuti koto" -> "rahim": the word(s) right before a separate
 // "er" / "-এর" / "এর" ("ajker" and "মাসের" are not names).
 const NOT_NAMES = new Set(["amar", "আমার", "ei", "এই", "e", "এ", "ajker", "maser", "masher", "মাসের", "gotomaser", "গত", "tomar", "তোমার", "apnar", "আপনার", "kar", "কার", "sobar", "সবার", "team", "office", "company"]);
+// "everything about Rahim", "details of Karim", "রহিমের সব তথ্য": the person a
+// profile question is about (nameBefore covers "Rahim er …" / "Rahim-এর …").
+const personOf = (t: string) => {
+  const ok = (w?: string) => (w && !NOT_NAMES.has(w) && !topicWords().has(w) ? w : "");
+  const en = /(?:about|profile of|details of|info of|information of)\s+([a-z.]{2,}(?:\s+[a-z.]{2,})?)/.exec(t)?.[1]?.split(/\s+/).filter((w) => ok(w)).join(" ");
+  const bn = /([\u0980-\u09ff]{2,}?)(?:ের|র)\s+(?:সব|সকল|বিস্তারিত|প্রোফাইল|তথ্য)/.exec(t)?.[1];
+  return nameBefore(t) || en || ok(bn) || "";
+};
+
 const nameBefore = (t: string) => {
   const m = /([a-z.]{2,}(?:\s+[a-z.]{2,})?)\s+er\s/.exec(t) || /([\u0980-\u09ff]{2,}(?:\s+[\u0980-\u09ff]{2,})?)(?:-এর|\s+এর)\s/.exec(t);
   // "attendance er obostha": a word the assistant knows as a topic isn't a name.
@@ -942,6 +964,36 @@ const monthEndOf = (isoDate: string) => {
   const [y, m] = isoDate.split("-").map(Number);
   return iso(y, m, new Date(Date.UTC(y, m, 0)).getUTCDate());
 };
+
+// The Report Builder's columns for Gemini, by group ("Employee: name, …; Salary: gross_salary*, …").
+const COLUMN_CATALOG = (() => {
+  const by = new Map<string, string[]>();
+  for (const col of REPORT_COLUMNS) {
+    if (!by.has(col.group)) by.set(col.group, []);
+    by.get(col.group)!.push(col.key + (col.payroll ? "*" : ""));
+  }
+  return [...by.entries()].map(([g, ks]) => `${g}: ${ks.join(", ")}`).join("; ");
+})();
+
+// "2026-10" / "2026" / "2026-10-01..2026-10-15" (also "this_month", "last_month",
+// "this_year", "last_year") -> the dates it covers, never past today.
+function periodRange(v: string, today: string): { from: string; to: string; label: string } | null {
+  const s = v.trim().toLowerCase();
+  const ym = today.slice(0, 7);
+  const cap = (d: string) => (d > today ? today : d);
+  const monthEnd = (m: string) => { const [y, mo] = m.split("-").map(Number); return `${m}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, "0")}`; };
+  if (s === "this_month") return periodRange(ym, today);
+  if (s === "last_month") return periodRange(monthShift(ym, -1), today);
+  if (s === "this_year") return periodRange(today.slice(0, 4), today);
+  if (s === "last_year") return periodRange(String(Number(today.slice(0, 4)) - 1), today);
+  let m = /^(\d{4}-\d{2})$/.exec(s);
+  if (m) return { from: `${m[1]}-01`, to: cap(monthEnd(m[1])), label: m[1] };
+  m = /^(\d{4})$/.exec(s);
+  if (m) return { from: `${m[1]}-01-01`, to: cap(`${m[1]}-12-31`), label: m[1] };
+  m = /^(\d{4}-\d{2}-\d{2})\s*(?:\.\.|to|–|-{1,2}>?|,)\s*(\d{4}-\d{2}-\d{2})$/.exec(s);
+  if (m && m[1] <= m[2]) return { from: m[1], to: cap(m[2]), label: `${m[1]}..${m[2]}` };
+  return null;
+}
 
 const TOOLS: Tool[] = [
   {
@@ -3039,6 +3091,188 @@ const TOOLS: Tool[] = [
     }
   },
   {
+    name: "employee_custom_report",
+    description:
+      "HR Operations -> Employee Reports, built to order: any list / count of employees with the columns, filters and grouping the question needs " +
+      "(e.g. 'Sales er kara 5 bochorer beshi chakri korche', 'B+ blood group er female kara', 'probation 30 diner moddhe shesh', 'kar kar document missing', 'department onujayi gross salary', 'kara ei mase 3 dine beshi late'). " +
+      "Columns (* = needs Payroll; hidden otherwise): " + COLUMN_CATALOG + ". " +
+      "Filter ops — text: eq, neq, contains, not_contains, in (value 'a|b'), empty, not_empty; number/money: eq, neq, gt, gte, lt, lte, between (value 'a|b'); " +
+      "date (YYYY-MM-DD): before, after, between ('a|b'), next_days (N), past_days (N); list: contains, not_contains, count_gt, count_lt, empty, not_empty; bool: is_true, is_false. " +
+      "Attendance / claims columns are for `month` (YYYY-MM, default this month); leave / training / salary-year columns for `year`. Ex-employees only with include_inactive.",
+    params: {
+      columns: { type: "array", items: { type: "string" }, description: "Column keys to show (name is always first)." },
+      filters: { type: "array", items: { type: "object", properties: { key: { type: "string" }, op: { type: "string" }, value: { type: "string" } }, required: ["key", "op"] }, description: "Conditions on column keys." },
+      match: { type: "string", description: "all (default) = every filter; any = at least one." },
+      group_by: { type: "string", description: "Column key to count by (e.g. department, blood_group, gender)." },
+      sort_by: { type: "string", description: "Column key to sort by (optional)." },
+      sort: { type: "string", description: "asc or desc (default desc for numbers)." },
+      limit: { type: "string", description: "Show only the top N rows (optional)." },
+      month: { type: "string", description: "YYYY-MM for attendance / claims columns (default this month)." },
+      year: { type: "string", description: "YYYY for leave / training / salary-year columns (default this year)." },
+      include_inactive: { type: "string", description: "yes = include employees who have left." }
+    },
+    available: (c) => hasMod(c, "hr_operations"),
+    run: async (c, args) => {
+      const keys = new Set(REPORT_COLUMNS.map((x) => x.key));
+      const list = (v: any): any[] => (Array.isArray(v) ? v : typeof v === "string" && v.trim() ? (() => { try { const j = JSON.parse(v); return Array.isArray(j) ? j : [j]; } catch { return v.split(/[,;]/); } })() : []);
+      const columns = list(args?.columns).map((k) => String(k).trim()).filter((k) => keys.has(k)).slice(0, 14);
+      const filters = list(args?.filters)
+        .map((f: any) => (typeof f === "string" ? (() => { const m = /^\s*(\w+)\s+(\w+)\s*(.*)$/.exec(f); return m ? { key: m[1], op: m[2], value: m[3] } : null; })() : f))
+        .filter((f: any) => f && keys.has(String(f.key)) && typeof f.op === "string")
+        .map((f: any) => ({ key: String(f.key), op: String(f.op), value: typeof f.value === "string" && f.value.includes("|") ? f.value.split("|").map((x: string) => x.trim()) : f.value }))
+        .slice(0, 8);
+      const groupBy = keys.has(String(args?.group_by || "")) ? String(args.group_by) : null;
+      if (!columns.length && !filters.length && !groupBy) return { ok: false, text: "কোন তথ্যের তালিকা চান বুঝতে পারিনি — যেমন \"Sales-এর কারা ৫ বছরের বেশি চাকরি করছে\"।", data: { error: "no_columns" } };
+      const cols = columns.length ? columns : ["name", "employee_code", "designation", "department", ...filters.map((f: any) => f.key), ...(groupBy ? [groupBy] : [])];
+      const body = {
+        columns: [...new Set(cols)], filters, match: args?.match === "any" ? "any" : "all", group_by: groupBy,
+        month: /^\d{4}-\d{2}$/.test(String(args?.month || "")) ? args.month : "current",
+        year: /^\d{4}$/.test(String(args?.year || "")) ? args.year : "current",
+        include_inactive: /^(yes|true|1)$/i.test(String(args?.include_inactive || ""))
+      };
+      const r = await callApiPost(c.req, "/api/hr-ops/reports/run", body);
+      if (!r.ok) return fail(r.status);
+      const rcols: any[] = r.body?.columns || [];
+      let rows: any[] = r.body?.rows || [];
+      const sortBy = rcols.find((x) => x.key === args?.sort_by);
+      if (sortBy) {
+        const num = ["number", "money"].includes(sortBy.type);
+        const desc = args?.sort ? String(args.sort).toLowerCase() === "desc" : num;
+        rows = [...rows].sort((a, b) => {
+          const x = a[sortBy.key], y = b[sortBy.key];
+          const d = num ? (Number(x) || 0) - (Number(y) || 0) : String(x ?? "").localeCompare(String(y ?? ""));
+          return desc ? -d : d;
+        });
+      }
+      const limit = Number(args?.limit);
+      if (Number.isFinite(limit) && limit > 0) rows = rows.slice(0, Math.min(500, Math.floor(limit)));
+      const val = (v: any) => (Array.isArray(v) ? v.join(", ") : v === true ? "Yes" : v === false ? "No" : v ?? "");
+      const groups: any[] = r.body?.groups || [];
+      const hidden = cols.some((k) => REPORT_COLUMNS.find((x) => x.key === k)?.payroll) && !rcols.some((x) => x.payroll);
+      const shown = rcols.slice(0, 5);
+      const text = `**Employee report** — ${bn(rows.length)} জন\n` +
+        (groups.length ? groups.slice(0, 15).map((g) => `• ${g.key}: ${bn(g.count)} জন`).join("\n") + "\n" : "") +
+        rows.slice(0, 15).map((x) => "• " + shown.map((col) => val(x[col.key])).filter((v) => v !== "").join(" · ")).join("\n") +
+        (rows.length > 15 ? `\n…আরও ${bn(rows.length - 15)} জন (পুরোটা PDF / Excel-এ)` : "") +
+        (hidden ? "\n(বেতনের কলামগুলো দেখানো হয়নি — এর জন্য Payroll অনুমতি লাগে।)" : "");
+      return {
+        ok: true, text,
+        data: { total: rows.length, month: r.body?.month, year: r.body?.year, groups: groups.slice(0, 30).map((g) => ({ key: g.key, count: g.count })), columns: rcols.map((x) => x.label), rows: rows.slice(0, 40).map((x) => Object.fromEntries(rcols.map((col) => [col.label, val(x[col.key])]))), salary_hidden: hidden },
+        actions: [{ label: "HR Operations → Reports খুলুন", nav: "hrops:reports" }],
+        report: report("Employee report", `employees-${c.today}`, rcols.map((col) => col.label), rows.map((x) => rcols.map((col) => { const v = val(x[col.key]); return typeof v === "number" ? v : String(v); })),
+          [["Employees", String(rows.length)], ...(filters.length ? [["Filters", filters.map((f: any) => `${f.key} ${f.op} ${Array.isArray(f.value) ? f.value.join("–") : f.value ?? ""}`).join("; ")] as [string, string]] : []), ...(groupBy ? [["Grouped by", groupBy] as [string, string]] : [])])
+      };
+    }
+  },
+  {
+    name: "employee_360",
+    description:
+      "HR Operations: everything about ONE employee in one answer — job (ID, designation, department, supervisor, joining, service years, status, probation / contract), personal (age, blood group, contact), " +
+      "this month's attendance, leave taken / balance this year, claims, assets, documents missing / expired, disciplinary actions, last rating, and salary / loans (only with Payroll). employee = name or Employee ID.",
+    params: { employee: { type: "string", description: "Name (or part of it) or Employee ID." } },
+    available: (c) => hasMod(c, "hr_operations"),
+    run: async (c, args) => {
+      const q = String(args?.employee || "").trim();
+      if (q.length < 2) return { ok: false, text: "কার তথ্য চান? নাম বা Employee ID লিখুন — যেমন \"Rahim-এর সব তথ্য\"।", data: { error: "no_name" } };
+      const columns = ["name", "employee_code", "designation", "department", "branch", "project", "grade", "supervisor", "job_status", "service_status", "joining_date", "service_years", "probation_end_date", "contract_end_date",
+        "gender", "age", "blood_group", "mobile", "email", "att_present", "att_absent", "att_late", "att_leave", "att_percent", "leave_taken", "leave_remaining", "leave_pending", "claims_count", "claims_claimed", "claims_pending",
+        "assets_held", "asset_names", "missing_documents", "expired_documents", "disciplinary_count", "last_disciplinary", "last_rating", "exit_status", "gross_salary", "last_increment_date", "loan_outstanding"];
+      const look = (op: string, key: string) => callApiPost(c.req, "/api/hr-ops/reports/run", { columns, filters: [{ key, op, value: q }], match: "all", group_by: null, month: "current", year: "current", include_inactive: true });
+      let r = await look("eq", "employee_code");
+      if (r.ok && !(r.body?.rows || []).length) r = await look("contains", "name");
+      if (!r.ok) return fail(r.status);
+      const rows: any[] = r.body?.rows || [];
+      if (!rows.length) return { ok: true, text: `"${q}" নামে কাউকে পাওয়া যায়নি।`, data: { results: [] } };
+      if (rows.length > 1) {
+        return { ok: true, text: `"${q}" নামে ${bn(rows.length)} জন আছেন — কার তথ্য চান?\n` + rows.slice(0, 8).map((x) => `• **${x.name}** (${x.employee_code || "-"}) — ${x.designation || "-"}, ${x.department || "-"}`).join("\n"),
+          data: { several: rows.slice(0, 8).map((x) => ({ name: x.name, id: x.employee_code, designation: x.designation, department: x.department })) } };
+      }
+      const e = rows[0];
+      const rcols: any[] = r.body?.columns || [];
+      const has = (k: string) => rcols.some((x) => x.key === k);
+      const v = (k: string) => { const x = e[k]; return Array.isArray(x) ? (x.length ? x.join(", ") : "") : x === null || x === undefined ? "" : String(x); };
+      const line = (label: string, parts: [string, string][]) => { const t = parts.filter(([, x]) => x !== "").map(([l, x]) => (l ? `${l} ${x}` : x)).join(" · "); return t ? `• **${label}:** ${t}` : ""; };
+      const text = [
+        `**${e.name}** (${v("employee_code") || "-"}) — ${v("designation") || "-"}, ${v("department") || "-"}`,
+        line("চাকরি", [["যোগদান", e.joining_date ? bnDate(e.joining_date) : ""], ["", e.service_years !== null && e.service_years !== undefined ? `${bn(e.service_years)} বছর` : ""], ["", v("job_status")], ["", v("service_status")], ["Supervisor", v("supervisor")], ["Probation শেষ", e.probation_end_date ? bnDate(e.probation_end_date) : ""], ["Contract শেষ", e.contract_end_date ? bnDate(e.contract_end_date) : ""]]),
+        line("ব্যক্তিগত", [["", v("gender")], ["বয়স", e.age ? bn(e.age) : ""], ["Blood", v("blood_group")], ["📞", v("mobile")], ["", v("email")]]),
+        line("এই মাসের হাজিরা", [["উপস্থিত", bn(v("att_present"))], ["অনুপস্থিত", bn(v("att_absent"))], ["দেরি", bn(v("att_late"))], ["ছুটি", bn(v("att_leave"))], ["", e.att_percent !== null && e.att_percent !== undefined ? `${bn(e.att_percent)}%` : ""]]),
+        line("ছুটি (এ বছর)", [["নিয়েছেন", bn(v("leave_taken"))], ["বাকি", bn(v("leave_remaining"))], ["অপেক্ষায়", bn(v("leave_pending"))]]),
+        line("Claim (এই মাস)", [["", e.claims_count ? `${bn(e.claims_count)}টি` : ""], ["দাবি", e.claims_claimed ? money(e.claims_claimed) : ""], ["অপেক্ষায়", e.claims_pending ? money(e.claims_pending) : ""]]),
+        line("Asset", [["", e.assets_held ? `${bn(e.assets_held)}টি` : ""], ["", v("asset_names")]]),
+        line("কাগজপত্র", [["বাকি", v("missing_documents")], ["মেয়াদ শেষ", v("expired_documents")]]),
+        line("শৃঙ্খলা / মূল্যায়ন", [["Disciplinary", e.disciplinary_count ? bn(e.disciplinary_count) : ""], ["শেষ", v("last_disciplinary")], ["Rating", v("last_rating")], ["Exit", v("exit_status")]]),
+        has("gross_salary") ? line("বেতন", [["Gross", e.gross_salary !== null && e.gross_salary !== undefined ? money(e.gross_salary) : ""], ["শেষ increment", e.last_increment_date ? bnDate(e.last_increment_date) : ""], ["Loan বাকি", e.loan_outstanding ? money(e.loan_outstanding) : ""]]) : ""
+      ].filter(Boolean).join("\n");
+      return {
+        ok: true, text,
+        data: { employee: Object.fromEntries(rcols.map((col) => [col.label, Array.isArray(e[col.key]) ? e[col.key].join(", ") : e[col.key] ?? null])), salary_hidden: !has("gross_salary") },
+        actions: [{ label: "Employees খুলুন", nav: "admin:employees" }]
+      };
+    }
+  },
+  {
+    name: "compare_periods",
+    description:
+      "Compare the same figures for two periods (this month vs last month, this year vs last year, two months…): attendance (present / absent / late / leave days, attendance %), leave_applications, leave_taken, " +
+      "bill_claims, conveyance_bills, bill_disbursements, movement_claims, remote_attendance, vehicle_rides, asset_requisitions, joiners (new employees). " +
+      "period_a / period_b: YYYY-MM, YYYY, or YYYY-MM-DD..YYYY-MM-DD (default: last month vs this month). Optional department. For salary use payroll_month_comparison.",
+    params: {
+      metric: { type: "string", description: "attendance, leave_applications, leave_taken, bill_claims, conveyance_bills, bill_disbursements, movement_claims, remote_attendance, vehicle_rides, asset_requisitions or joiners" },
+      period_a: { type: "string", description: "The earlier period." },
+      period_b: { type: "string", description: "The later period." },
+      department: { type: "string", description: "Department name (optional)." }
+    },
+    available: (c) => isSuper(c) || c.role === "admin" || c.modules.length > 0,
+    run: async (c, args) => {
+      const metric = String(args?.metric || "attendance").trim().toLowerCase().replace(/\s+/g, "_");
+      const RI: Record<string, string> = { attendance: "attendance_summary", leave_applications: "leave_applications", leave_taken: "leave_taken", bill_claims: "bill_claims", conveyance_bills: "conveyance_bills",
+        bill_disbursements: "bill_disbursements", movement_claims: "movement_claims", remote_attendance: "remote_attendance", vehicle_rides: "vehicle_rides", asset_requisitions: "asset_requisitions" };
+      if (!RI[metric] && metric !== "joiners") return { ok: false, text: "কোন হিসাবের তুলনা চান বুঝতে পারিনি — যেমন হাজিরা, ছুটি, bill claim, নতুন যোগদান।", data: { error: "unknown_metric", metrics: [...Object.keys(RI), "joiners"] } };
+      const thisMonth = c.today.slice(0, 7);
+      const a = periodRange(String(args?.period_a || ""), c.today) || periodRange(monthShift(thisMonth, -1), c.today)!;
+      const b = periodRange(String(args?.period_b || ""), c.today) || periodRange(thisMonth, c.today)!;
+      const dept = String(args?.department || "").trim();
+      // name -> number for each period
+      const figures = async (p: { from: string; to: string }): Promise<{ ok: boolean; status?: number; vals: [string, number][] }> => {
+        if (metric === "joiners") {
+          if (!hasMod(c, "hr_operations")) return { ok: false, status: 403, vals: [] };
+          const r = await callApiPost(c.req, "/api/hr-ops/reports/run", { columns: ["name", "department"], filters: [{ key: "joining_date", op: "between", value: [p.from, p.to] }, ...(dept ? [{ key: "department", op: "contains", value: dept }] : [])], match: "all", group_by: null, month: "current", year: "current", include_inactive: true });
+          return r.ok ? { ok: true, vals: [["New employees", (r.body?.rows || []).length]] } : { ok: false, status: r.status, vals: [] };
+        }
+        const r = await callApiPost(c.req, "/api/reports-insights/run", { key: RI[metric], from: p.from, to: p.to, department: dept, employee: "", status: "" });
+        if (!r.ok) return { ok: false, status: r.status, vals: [] };
+        const vals: [string, number][] = ((r.body?.summary || []) as any[]).filter((x) => typeof x.value === "number" || /^-?\d+(\.\d+)?$/.test(String(x.value))).map((x) => [String(x.label), Number(x.value)]);
+        if (metric === "attendance") {
+          const rows: any[] = r.body?.rows || [];
+          const sum = (k: string) => rows.reduce((n, x) => n + (Number(x[k]) || 0), 0);
+          vals.push(["Leave days", sum("leave")]);
+          const pc = rows.map((x) => Number(x.attendance_percent)).filter((n) => Number.isFinite(n));
+          if (pc.length) vals.push(["Average attendance %", Math.round((pc.reduce((n, x) => n + x, 0) / pc.length) * 10) / 10]);
+        }
+        return { ok: true, vals };
+      };
+      const [fa, fb] = await Promise.all([figures(a), figures(b)]);
+      if (!fa.ok || !fb.ok) return fail(fa.status || fb.status || 500);
+      const labels = [...new Set([...fa.vals.map((x) => x[0]), ...fb.vals.map((x) => x[0])])];
+      const get = (vals: [string, number][], l: string) => vals.find((x) => x[0] === l)?.[1] ?? 0;
+      const fmt = (n: number) => bn(Math.round(n * 10) / 10);
+      const lines = labels.map((l) => {
+        const x = get(fa.vals, l), y = get(fb.vals, l), d = y - x;
+        const pct = x ? ` (${d >= 0 ? "+" : ""}${bn(Math.round((d / x) * 100))}%)` : "";
+        return { l, x, y, d, text: `• ${l}: ${fmt(x)} → **${fmt(y)}** ${d === 0 ? "(একই)" : `${d > 0 ? "▲" : "▼"} ${fmt(Math.abs(d))}${pct}`}` };
+      });
+      const name = (p: { from: string; to: string; label: string }) => `${p.label} (${bnDate(p.from)} – ${bnDate(p.to)})`;
+      const text = `**${metric.replace(/_/g, " ")}${dept ? ` — ${dept}` : ""}**: ${name(a)} বনাম ${name(b)}\n` + (lines.length ? lines.map((x) => x.text).join("\n") : "এই দুই সময়ে কিছু নেই।");
+      return {
+        ok: true, text,
+        data: { metric, department: dept || null, period_a: a, period_b: b, figures: lines.map((x) => ({ figure: x.l, a: x.x, b: x.y, change: x.d })) },
+        report: report(`Comparison: ${metric.replace(/_/g, " ")}`, `compare-${metric}-${a.from}-${b.to}`, ["Figure", `${a.label}`, `${b.label}`, "Change"], lines.map((x) => [x.l, x.x, x.y, x.d]),
+          [["Period A", `${enDate(a.from)} – ${enDate(a.to)}`], ["Period B", `${enDate(b.from)} – ${enDate(b.to)}`], ...(dept ? [["Department", dept] as [string, string]] : [])])
+      };
+    }
+  },
+  {
     name: "app_help",
     description: "How to do something in the CredenceHR app (apply leave, claim a bill, request an asset, change password, add employee, run payroll…). Returns the steps and the page to open.",
     params: { topic: { type: "string", description: "What the user wants to do, in their words." } },
@@ -3053,6 +3287,24 @@ const TOOLS: Tool[] = [
 ];
 
 const toolAvailable = (t: Tool, c: Ctx) => !t.available || t.available(c);
+
+// Every tool notes in the question's trace that it ran, and whether it was
+// refused or failed (Assistant Insights counts these).
+for (const t of TOOLS) {
+  const run = t.run;
+  t.run = async (c, args) => {
+    const r = await run(c, args);
+    if (c.trace) {
+      c.trace.tools.push(t.name);
+      if (r.ok) c.trace.ok++;
+      else {
+        if (r.data?.error === "no_access") c.trace.noAccess = true;
+        else if (r.data?.error === "failed") c.trace.failed = true;
+      }
+    }
+    return r;
+  };
+}
 
 // The parts of the daily HR report (daily_hr_report), in order. Parts that
 // only matter when something is there are left out when empty.
@@ -3262,6 +3514,25 @@ const INTENTS: Intent[] = [
   { tool: "attendance_department_summary", keys: ["department summary", "department wise attendance", "department onujayi hajira", "বিভাগ অনুযায়ী হাজিরা", "department e koto absent", "department wise absent", "ডিপার্টমেন্ট অনুযায়ী"],
     args: (t, c) => { const p = periodOf(t, c); return p.date ? { date: p.date } : p.month ? { month: p.month } : hasAny(t, ["mas", "month", "মাস"]) ? { month: c.today.slice(0, 7) } : {}; } },
   { tool: "payroll_month_comparison", keys: ["salary comparison", "beton er tulona", "বেতনের তুলনা", "salary difference", "beton keno barlo", "ager maser sathe beton", "বেতন কেন বাড়ল", "বেতন কেন কমল", "payroll comparison"], args: (t, c) => ({ month_year: periodOf(t, c).month_year }) },
+  // "gotomaser sathe ei maser hajira tulona koro", "gotobochorer sathe ei bochorer chuti" -> compare_periods.
+  { tool: "compare_periods", keys: ["tulona", "তুলনা", "compare", "comparison", "parthokko", "পার্থক্য", "ager maser sathe", "আগের মাসের সাথে", "gotomaser sathe", "গত মাসের সাথে", "gotobochorer sathe", "গত বছরের সাথে", "ager bochorer sathe", "আগের বছরের সাথে"],
+    args: (t) => {
+      const metric = /join|যোগদান|notun|নতুন|new employee|hire/.test(t) ? "joiners"
+        : /conveyance|কনভেয়েন্স/.test(t) ? "conveyance_bills"
+        : /disburs|ডিসবার্স|payment/.test(t) ? "bill_disbursements"
+        : /bill|বিল|claim|ক্লেইম/.test(t) ? "bill_claims"
+        : /movement|মুভমেন্ট/.test(t) ? "movement_claims"
+        : /gari|গাড়ি|ride|রাইড|vehicle/.test(t) ? "vehicle_rides"
+        : /abedon|আবেদন|application/.test(t) ? "leave_applications"
+        : /chuti|ছুটি|leave/.test(t) ? "leave_taken"
+        : "attendance";
+      const years = /bochor|বছর|year/.test(t);
+      const d = /([a-z&]{2,}|[ঀ-৿]{2,})\s+(?:department|dept|বিভাগ|বিভাগের|ডিপার্টমেন্ট)/.exec(t)?.[1];
+      return { metric, period_a: years ? "last_year" : "last_month", period_b: years ? "this_year" : "this_month", department: d && !["sob", "সব", "kon", "কোন", "er", "এর", "ei", "এই", "all"].includes(d) ? d : undefined };
+    } },
+  // "Rahim er sob tottho", "Karim-এর বিস্তারিত" -> employee_360.
+  { tool: "employee_360", keys: [" er sob tottho", " er sob info", " er details", " er biodata", " er profile", " er sob kichu", " er puro tottho", "এর সব তথ্য", "-এর সব তথ্য", "এর বিস্তারিত", "-এর বিস্তারিত", "এর প্রোফাইল", "all about", "everything about", "full profile of", "details of", "ের সব তথ্য", "র সব তথ্য", "ের বিস্তারিত"],
+    args: (t) => ({ employee: personOf(t) }) },
   { tool: "payroll_salary_sheet", keys: ["salary sheet", "বেতনের শীট", "salary list", "beton koto gese", "বেতন কত গেছে", "kar koto beton", "কার কত বেতন"], args: (t, c) => ({ month_year: periodOf(t, c).month_year }) },
   presetIntent("salary_register", ["salary register", "বেতন রেজিস্টার"]),
   presetIntent("loans_outstanding", ["loan outstanding", "কার কত লোন বাকি", "loan baki sobar", "sobar loan"]),
@@ -3563,9 +3834,20 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
     const own = OWN_TOOL[scored[0].i.tool];
     // "october er hajira" names a month, not a person: the asker's own.
     const noName = scored[0].i.tool === "employee_attendance" && !nameBefore(t);
-    const intent = own && (noName || hasAny(t, [" amar ", " ami ", "আমার", "আমি", " my ", " i "]))
+    let intent = own && (noName || hasAny(t, [" amar ", " ami ", "আমার", "আমি", " my ", " i "]))
       ? INTENTS.find((i) => i.tool === own)!
       : scored[0].i;
+    // HR-only answers an employee can't use: "Rahim er details" finds the
+    // colleague in the Directory instead; a comparison falls to the next
+    // best match ("amar gotomaser sathe hajira" -> their own attendance).
+    if (intent.tool === "employee_360" && !toolAvailable(TOOLS.find((x) => x.name === "employee_360")!, c)) {
+      const r = await TOOLS.find((x) => x.name === "find_colleague")!.run(c, { query: personOf(t) });
+      return { reply: r.text, actions: allowedActions(c, r.actions || []) };
+    }
+    if (intent.tool === "compare_periods" && !toolAvailable(TOOLS.find((x) => x.name === "compare_periods")!, c)) {
+      const next = scored.find((x) => x.i.tool !== "compare_periods" && toolAvailable(TOOLS.find((y) => y.name === x.i.tool)!, c));
+      if (next) intent = next.i;
+    }
     const tool = TOOLS.find((x) => x.name === intent.tool)!;
     if (!toolAvailable(tool, c)) return { reply: NO_ACCESS.text, actions: [] };
     // Form tools read the question as typed ("9.10" is a time, not "9 10").
@@ -3675,7 +3957,8 @@ async function localAnswer(c: Ctx, message: string, history: { role: string; tex
   }
   return {
     reply: "দুঃখিত, প্রশ্নটা বুঝতে পারিনি। এভাবে জিজ্ঞেস করে দেখুন:\n" + suggestionsFor(c).map((s) => `• ${s}`).join("\n") + "\n\nঅথবা একজন মানুষের সাথে সরাসরি কথা বলুন।",
-    actions: [{ label: "মানুষের সাথে কথা বলুন", nav: "support:request" }]
+    actions: [{ label: "মানুষের সাথে কথা বলুন", nav: "support:request" }],
+    noMatch: true
   };
 }
 
@@ -3691,7 +3974,7 @@ async function localAnswer(c: Ctx, message: string, history: { role: string; tex
 //     every word the engine knows before giving up.
 // ---------------------------------------------------------------------------
 const LEARNABLE = new Set(INTENTS.map((i) => i.tool));
-const LEARN_ARG_KEYS = new Set(["section", "field", "mode", "report", "preset", "kind"]);
+const LEARN_ARG_KEYS = new Set(["section", "field", "mode", "report", "preset", "kind", "metric"]);
 interface LearnedRow { question: string; tool: string | null; help_id: string | null; args: Record<string, any> | null; grams: Set<string> }
 // Built-in examples: questions worded the way people actually ask, each
 // with what answers it ("help:<id>" = a how-to entry). Known from the start,
@@ -3713,6 +3996,10 @@ const TRAINING: [string, string, Record<string, any>?][] = [
   ["book a car for tomorrow 3pm", "prepare_ride_booking"], ["client meeting e jete hobe car dorkar", "prepare_ride_booking"], ["গাড়ি বুক করে দাও", "prepare_ride_booking"],
   ["gotokal check in dite bhule gechi", "prepare_attendance_correction"], ["amar timesheet edit kore dao", "prepare_attendance_correction"], ["হাজিরা ঠিক করে দাও", "prepare_attendance_correction"],
   ["out time bosano hoyni", "prepare_attendance_correction"], ["i forgot to check out yesterday", "prepare_attendance_correction"], ["punch dite pari nai attendance correction lagbe", "prepare_attendance_correction"],
+  ["rahim er sob tottho dao", "employee_360"], ["karim er details dekhao", "employee_360"], ["রহিমের সব তথ্য দাও", "employee_360"], ["give me everything about rahim", "employee_360"],
+  ["gotomaser sathe ei maser hajira tulona koro", "compare_periods", { metric: "attendance" }], ["গত মাসের সাথে এই মাসের হাজিরার তুলনা", "compare_periods", { metric: "attendance" }],
+  ["gotobochorer sathe ei bochorer chuti tulona", "compare_periods", { metric: "leave_taken" }], ["compare bill claims with last month", "compare_periods", { metric: "bill_claims" }],
+  ["ei mase koto jon notun join korse gotomaser tulonay", "compare_periods", { metric: "joiners" }],
   ["amar koydin chuti ache", "my_leave_balance"], ["ar koto din leave nite parbo", "my_leave_balance"], ["আমি আর কয়দিন ছুটি নিতে পারব", "my_leave_balance"],
   ["casual leave koyta ache", "my_leave_balance"], ["sick leave baki ache koto", "my_leave_balance"], ["how many days off do i have", "my_leave_balance"],
   ["amar dorkhaster ki obostha", "my_leave_applications"], ["chutir abedon approve hoyeche ki", "my_leave_applications"], ["আমার ছুটি মঞ্জুর হয়েছে কি", "my_leave_applications"],
@@ -3908,6 +4195,103 @@ function fixSpelling(message: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// Saving Gemini quota (free keys run out fast)
+//   - Tool groups: Gemini gets only the tools of the topics the question (and
+//     the last two questions before it) is about, not all of them — far fewer
+//     tokens per call. A question that matches no topic gets every tool, and
+//     when Gemini finds no tool in the smaller set it is asked once more with
+//     every tool.
+//   - Local first: a greeting / thanks, or a question (nearly) the same as a
+//     built-in or learned one whose answer needs no names or dates, is
+//     answered here without asking Gemini at all.
+//   - A short cache (in the chat route): the same question from the same
+//     account within 5 minutes gets the same answer again.
+// ---------------------------------------------------------------------------
+const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
+  { // leave
+    re: /leave|chuti|chhuti|ছুটি|balance|ব্যালেন্স|casual|sick|lwp|without pay|reliever|dorkhast|দরখাস্ত|abedon|আবেদন/i,
+    tools: ["my_leave_balance", "my_leave_applications", "prepare_leave_application", "employee_leave_balance", "on_leave", "upcoming_leaves", "leave_pending_layers", "stuck_applications", "company_report", "hr_dashboard", "upcoming_holidays", "compare_periods", "employee_custom_report", "employee_360"]
+  },
+  { // attendance
+    re: /attendance|hajira|hajra|হাজিরা|present|absent|late|deri|দেরি|লেট|check ?in|check ?out|চেক ?ইন|চেক ?আউট|in ?time|out ?time|ghonta|ঘণ্টা|overtime|ওভারটাইম|roster|shift|শিফট|break|ব্রেক|tracking|ট্র্যাকিং|location|উপস্থিত|অনুপস্থিত|timesheet|asche|aschi|এসেছ|ber ho|বের|office e|অফিসে|punch|movement|মুভমেন্ট/i,
+    tools: ["my_attendance_summary", "my_late_days", "attendance_custom_report", "attendance_department_summary", "attendance_on_date", "late_on_date", "employee_attendance", "my_team_attendance", "prepare_attendance_correction", "prepare_movement_claim", "duty_roster_overview", "break_report", "tracking_overview", "tracking_stay_report", "daily_hr_report", "company_report", "hr_dashboard", "compare_periods", "employee_custom_report", "employee_360"]
+  },
+  { // payroll / loans
+    re: /salary|beton|বেতন|payroll|পেরোল|payslip|loan|লোন|ঋণ|advance|অগ্রিম|kisti|কিস্তি|bonus|বোনাস|increment|ইনক্রিমেন্ট|gross|basic|net ?pay|taka|টাকা/i,
+    tools: ["payroll_salary_sheet", "payroll_month_comparison", "payroll_status", "my_loans", "employee_records_report", "employee_custom_report", "employee_360", "activity_log", "compare_periods"]
+  },
+  { // claims / bills / SIM
+    re: /claim|ক্লেইম|bill|বিল|conveyance|কনভেয়েন্স|disburs|movement|মুভমেন্ট|mobile|মোবাইল|sim\b|সিম|taka|টাকা/i,
+    tools: ["my_claims", "company_report", "prepare_movement_claim", "mobile_bill_report", "sim_list", "my_mobile_sim", "compare_periods", "employee_custom_report"]
+  },
+  { // people / HR records
+    re: /employee|kormi|কর্মী|কর্মচারী|staff|headcount|লোকবল|joining|join|যোগদান|service|chakri|চাকরি|bochor|বছর|years?\b|department|ডিপার্টমেন্ট|বিভাগ|designation|পদবি|blood|রক্ত|religion|ধর্ম|gender|male|female|নারী|পুরুষ|birthday|জন্মদিন|probation|প্রবেশন|contract|resign|ইস্তফা|exit|recruit|candidate|job|নিয়োগ|document|ডকুমেন্ট|কাগজ|nominee|নমিনি|education|শিক্ষা|degree|training|ট্রেনিং|performance|rating|grievance|অভিযোগ|disciplin|শাস্তি|profile|প্রোফাইল|number|phone|nombor|নম্বর|supervisor|boss|বস|manager|onboard|age|বয়স|list|তালিকা|kara|কারা|ke ke|কে কে|সবার|sobar|details|বিস্তারিত|info|তথ্য/i,
+    tools: ["find_colleague", "headcount", "employee_breakdown", "service_length", "employee_records_report", "employee_custom_report", "employee_360", "hr_dashboard", "onboarding_overview", "exits_overview", "recruitment_overview", "my_profile", "document_vault_overview", "performance_overview", "grievance_overview", "my_resignation", "my_cases", "compare_periods"]
+  },
+  { // assets / vehicles
+    re: /asset|অ্যাসেট|সম্পদ|laptop|ল্যাপটপ|jinish|জিনিস|gari|গাড়ি|car\b|ride|রাইড|vehicle|driver|ড্রাইভার/i,
+    tools: ["my_assets", "asset_lookup", "my_rides", "prepare_ride_booking", "vehicle_overview", "company_report"]
+  },
+  { // tasks / targets / projects / management
+    re: /task|টাস্ক|kaj|কাজ|target|টার্গেট|pepm|mpr|budget|বাজেট|project|প্রজেক্ট|sales|সেলস|dashboard|ড্যাশবোর্ড|management|ম্যানেজমেন্ট/i,
+    tools: ["my_tasks", "task_overview", "my_targets_progress", "target_progress", "pepm_report", "management_dashboard_overview", "admin_pending_work"]
+  },
+  { // approvals / notices / letters / support
+    re: /approv|অনুমোদন|manjur|মঞ্জুর|pending|পেন্ডিং|baki|বাকি|notice|নোটিশ|letter|চিঠি|chithi|holiday|সরকারি ছুটি|eid|ঈদ|log|কে বদল|changed|edit/i,
+    tools: ["my_pending_approvals", "admin_pending_work", "stuck_applications", "active_notices", "my_letters", "upcoming_holidays", "activity_log", "leave_pending_layers"]
+  },
+  { // reports / comparisons
+    re: /report|রিপোর্ট|summary|সারাংশ|সারসংক্ষেপ|compare|tulona|তুলনা|parthokko|পার্থক্য|ager mas|agher mas|goto ?mas|gotomas|last month|গত মাস|আগের মাস|trend|excel|pdf|daily|দৈনিক|aj ?ker|আজকের/i,
+    tools: ["company_report", "employee_records_report", "employee_custom_report", "daily_hr_report", "hr_dashboard", "compare_periods", "attendance_department_summary"]
+  }
+];
+// Always sent: how-to help, a real person, and finding a colleague.
+const BASE_TOOLS = ["app_help", "request_human_support", "find_colleague"];
+
+// The tools for this question, or null for every tool.
+function pickTools(message: string, history: { role: string; text: string }[]): Set<string> | null {
+  const recent = history.filter((m) => m.role !== "assistant").slice(-2).map((m) => String(m.text || "")).join(" ");
+  const text = `${message} ${recent}`;
+  const picked = new Set<string>(BASE_TOOLS);
+  let hit = false;
+  for (const g of TOOL_GROUPS) {
+    if (!g.re.test(text)) continue;
+    hit = true;
+    for (const t of g.tools) picked.add(t);
+  }
+  return hit ? picked : null;
+}
+
+// Answers that need no name, date or other words from the question — safe to
+// give straight from a (nearly) identical built-in or learned question.
+const LOCAL_FIRST_TOOLS = new Set([
+  "my_leave_balance", "my_leave_applications", "my_late_days", "my_claims", "my_loans", "my_tasks", "upcoming_holidays",
+  "my_profile", "my_assets", "my_rides", "my_letters", "my_targets_progress", "my_mobile_sim", "my_resignation", "my_cases",
+  "my_pending_approvals", "active_notices", "headcount", "admin_pending_work", "hr_dashboard", "my_team_attendance", "stuck_applications"
+]);
+
+// A question answered here before Gemini is asked, or null.
+async function quickLocal(c: Ctx, message: string, history: { role: string; text: string }[]): Promise<Answer | null> {
+  const t = norm(message);
+  const words = t.trim().split(" ").filter(Boolean);
+  // Whole words only ("everything" is not "hi").
+  const said = (keys: string[]) => keys.some((k) => ` ${t.trim()} `.includes(` ${k} `));
+  if (words.length <= 4 && said(THANKS)) return { reply: "আপনাকেও ধন্যবাদ! আর কিছু লাগলে জিজ্ঞেস করুন। 🙂", actions: [] };
+  if (words.length <= 3 && said(GREET)) {
+    return { reply: `আসসালামু আলাইকুম, ${c.name.split(" ")[0]}! আমি CredenceHR AI Assistant। আপনার ছুটি, হাজিরা, claim, loan বা app-এর কোন কাজ কোথায় — জিজ্ঞেস করুন।`, actions: [] };
+  }
+  // A short follow-up ("ar gotomaser?") needs the conversation — Gemini's job.
+  if (words.length <= 3 && history.some((m) => m.role !== "assistant")) return null;
+  // Any period / date / number in it changes the answer — Gemini's job.
+  if (/\d|[০-৯]|goto|gato|last|previous|ager|agher|আগের|গত|kal|কাল|porshu|পরশু|week|সপ্তাহ|month|mash|mas\b|মাস|year|bochor|বছর|january|february|march|april|may|june|july|august|september|october|november|december|জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর/i.test(message)) return null;
+  const hit = closestLearned(message, 0.85);
+  if (!hit || !learnedUsable(c, hit)) return null;
+  if (hit.tool && (!LOCAL_FIRST_TOOLS.has(hit.tool) || (hit.args && Object.keys(hit.args).length))) return null;
+  const r = await answerLearned(c, message, hit);
+  return r.reply ? r : null;
+}
+
+// ---------------------------------------------------------------------------
 // Gemini engine (optional)
 // ---------------------------------------------------------------------------
 // GEMINI_MODEL may list several models, comma-separated: each call tries them
@@ -3925,14 +4309,16 @@ let preferredModel = 0;
 // takes over at once, inside the same question. Only when every key is used
 // up does the local engine answer on its own (no 20 s wait per question).
 // One good answer resets a key.
-interface GeminiKey { label: string; ai: GoogleGenAI; pausedUntil: number; pauseMs: number }
+// calls / quotaHits: today's (Dhaka date in `day`) successful calls and
+// used-up-quota answers, for Assistant Insights. Counted in memory only.
+interface GeminiKey { label: string; ai: GoogleGenAI; pausedUntil: number; pauseMs: number; day: string; calls: number; quotaHits: number; lastQuotaAt: number }
 let geminiKeys: GeminiKey[] | null = null;
 let currentKey = 0;
 const keyPool = (): GeminiKey[] => {
   if (!geminiKeys) {
     const raw = [process.env.GEMINI_API_KEYS, process.env.GEMINI_API_KEY, process.env.GOOGLE_API_KEY].filter(Boolean).join(",");
     const keys = [...new Set(raw.split(/[,\s]+/).map((k) => k.trim()).filter(Boolean))];
-    geminiKeys = keys.map((key, i) => ({ label: `key ${i + 1} (…${key.slice(-4)})`, ai: new GoogleGenAI({ apiKey: key }), pausedUntil: 0, pauseMs: 0 }));
+    geminiKeys = keys.map((key, i) => ({ label: `key ${i + 1} (…${key.slice(-4)})`, ai: new GoogleGenAI({ apiKey: key }), pausedUntil: 0, pauseMs: 0, day: "", calls: 0, quotaHits: 0, lastQuotaAt: 0 }));
     if (keys.length > 1) console.log(`AI Assistant: ${keys.length} Gemini API keys — the next one takes over when one's quota is used up`);
   }
   return geminiKeys;
@@ -3958,9 +4344,36 @@ const QUOTA = /\b429\b|RESOURCE_EXHAUSTED|quota|rate limit/i;
 const geminiPaused = () => keyPool().length > 0 && keyPool().every((k) => Date.now() < k.pausedUntil);
 // This key's quota is used up: it rests, the next one takes over. Returns
 // true when another key is still available.
+// Today's counters of a key, started again when the Dhaka date changes.
+const dhakaDay = () => new Date(Date.now() + 6 * 3600_000).toISOString().slice(0, 10);
+function keyDay(k: GeminiKey) {
+  const d = dhakaDay();
+  if (k.day !== d) {
+    k.day = d;
+    k.calls = 0;
+    k.quotaHits = 0;
+  }
+  return k;
+}
+// For Assistant Insights: each key by number only (never any part of the key).
+export function geminiKeyStatus() {
+  return keyPool().map((k, i) => {
+    keyDay(k);
+    return {
+      key: `Key ${i + 1}`,
+      in_use: i === currentKey && Date.now() >= k.pausedUntil,
+      resting_until: Date.now() < k.pausedUntil ? new Date(k.pausedUntil).toISOString() : null,
+      calls_today: k.calls,
+      quota_hits_today: k.quotaHits,
+      last_quota_at: k.lastQuotaAt ? new Date(k.lastQuotaAt).toISOString() : null
+    };
+  });
+}
 function pauseGemini(ai?: GoogleGenAI | null): boolean {
   const k = keyOf(ai);
   if (!k) return false;
+  keyDay(k).quotaHits++;
+  k.lastQuotaAt = Date.now();
   k.pauseMs = Math.min(6 * 60 * 60_000, k.pauseMs ? k.pauseMs * 2 : 15 * 60_000);
   k.pausedUntil = Date.now() + k.pauseMs;
   const more = !geminiPaused();
@@ -3984,6 +4397,8 @@ async function generateWithFallback(_ai: GoogleGenAI, req: { contents: Content[]
     try {
       const resp = await generateWithModels(ai, req);
       geminiWorked(ai);
+      const k = keyOf(ai);
+      if (k) keyDay(k).calls++;
       return resp;
     } catch (err: any) {
       if (err?.quotaExhausted) {
@@ -4106,15 +4521,20 @@ export async function geminiTranscribe(audio: Buffer, mimetype: string): Promise
   return out.slice(0, 4000);
 }
 
-async function geminiAnswer(c: Ctx, history: { role: string; text: string }[], message: string): Promise<Answer> {
+async function geminiAnswer(c: Ctx, history: { role: string; text: string }[], message: string, only: Set<string> | null = null): Promise<Answer> {
   const ai = geminiClient();
   if (!ai) throw new Error("no key");
-  const tools = TOOLS.filter((t) => toolAvailable(t, c));
-  const declarations: FunctionDeclaration[] = tools.map((t) => ({
+  const allTools = TOOLS.filter((t) => toolAvailable(t, c));
+  const declare = (list: Tool[]): FunctionDeclaration[] => list.map((t) => ({
     name: t.name,
     description: t.description,
     parametersJsonSchema: { type: "object", properties: t.params || {} }
   }));
+  // Only the question's topics' tools first (see pickTools); every tool when
+  // that finds nothing.
+  let tools = only ? allTools.filter((t) => only.has(t.name)) : allTools;
+  let partial = tools.length < allTools.length;
+  let declarations = declare(tools);
   const system =
     `You are "CredenceHR AI Assistant", the helper inside CredenceHR, an HR app used by Credence Housing Limited in Bangladesh.\n` +
     `Today is ${c.today}. You are talking to ${c.name} (role: ${c.role}).\n` +
@@ -4126,6 +4546,7 @@ async function geminiAnswer(c: Ctx, history: { role: string; text: string }[], m
     `- If a tool returns error "no_access", say politely that their account doesn't have permission and they can ask HR / Superadmin.\n` +
     `- You can only read and guide, with these exceptions that fill a form card in the chat (never submit anything): apply for leave -> prepare_leave_application ("জমা দিন"); book an office car / ride -> prepare_ride_booking ("Book করুন"); correct a day's In / Out time on the Timesheet (forgot to check in / out, wrong time) -> prepare_attendance_correction ("Submit করুন"); start / end a Check In/Out (heading out for office work, reached / finished) -> prepare_movement_claim ("Check In" / "Check Out" — the card takes the phone's location then). The employee reviews the card and presses its button. Never say it was applied, booked or submitted — say the draft is ready below to check and submit. Ask for nothing extra first: missing fields can be filled in the card.\n` +
     `- You cannot approve, edit, cancel or delete anything — tell them which page to open (the app shows a button for it).\n` +
+    `- Lists or counts of employees with any conditions (department, service years, blood group, gender, documents, probation, salary…) -> employee_custom_report with the columns / filters / group_by that answer it; one person's full picture -> employee_360; "compared with last month / last year" -> compare_periods. Prefer these over saying a report doesn't exist.\n` +
     `- If they want a real person, or you can't help, call request_human_support (it shows a button; never claim someone is connected).\n` +
     `- For any "how do I… / where is…" question ALWAYS call app_help first and give only the steps it returns — never describe menus or buttons from your own knowledge. If it returns no_access, say that page isn't turned on for their account and HR / Superadmin can enable it. If it returns no_guide, say you don't have the exact steps for that and offer request_human_support — never claim the page is turned off or that they lack access unless a tool returned no_access. When app_help returns several entries, answer with the one that fits the question best and keep its steps, order and button names as written (you may translate into the user's language) — don't merge entries into a process of your own or add steps that aren't there.\n` +
     (isSuper(c) ? `- This user is a Superadmin: every page and module is open to them. Never tell them something isn't enabled for their account.\n` : "") +
@@ -4160,11 +4581,21 @@ async function geminiAnswer(c: Ctx, history: { role: string; text: string }[], m
     return { tool: names[0], ...(Object.keys(args).length ? { args } : {}) };
   };
   for (let round = 0; round < 4; round++) {
+    if (c.trace) c.trace.geminiCalls++;
     const resp = await generateWithFallback(ai, {
       contents,
       config: { systemInstruction: system, tools: [{ functionDeclarations: declarations }], temperature: 0.2 }
     });
     const calls = resp.functionCalls || [];
+    // Nothing fitting in the smaller set: ask once more with every tool.
+    if (!calls.length && round === 0 && partial) {
+      tools = allTools;
+      declarations = declare(tools);
+      partial = false;
+      if (c.trace) c.trace.widened = true;
+      round--;
+      continue;
+    }
     if (!calls.length) {
       const text = (resp.text || "").trim();
       if (helpOnly && helpSteps.length) return { reply: helpSteps.slice(0, 3).map((h) => `**${h.title}:** ${h.steps}`).join("\n\n"), actions, draft, report: rep, learn: learnOf() };
@@ -4196,6 +4627,17 @@ async function geminiAnswer(c: Ctx, history: { role: string; text: string }[], m
 // ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
+// ASSISTANT_LOG_DAYS: how long the question log is kept (default 90, 7–365).
+function envLimitDays() {
+  const n = Number(process.env.ASSISTANT_LOG_DAYS);
+  return Number.isFinite(n) && n >= 7 ? Math.min(365, Math.floor(n)) : 90;
+}
+
+// Answers kept for 5 minutes (see the chat route), per account, company,
+// question and previous question. In memory only.
+const CACHE_MS = 5 * 60_000;
+const answerCache = new Map<string, { at: number; out: Answer; tools: string[] }>();
+
 export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
   const { authenticateToken, queryDB, getAdminModules, todayInDhaka } = deps;
   layerCheck = deps.hasModuleLayer;
@@ -4213,6 +4655,35 @@ export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
     )`)
     .then(() => loadLearned(true))
     .catch((err: any) => console.warn("⚠️ assistant_learned: " + (err?.message || err)));
+
+  // ---- Question log (Admin Panel -> MIS -> Assistant Insights) ----
+  // One row per question: who asked, the question as typed, which engine
+  // answered (and why Gemini didn't, when it didn't), which tools ran, how it
+  // went, how long it took, and the asker's 👍 / 👎. The answer itself is
+  // never stored. Rows older than ASSISTANT_LOG_DAYS (90) are deleted.
+  const LOG_DAYS = envLimitDays();
+  void queryDB(`/*unscoped*/ CREATE TABLE IF NOT EXISTS assistant_question_log (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NULL,
+      user_id INT NOT NULL,
+      question VARCHAR(1000) NOT NULL,
+      engine VARCHAR(10) NOT NULL,
+      fallback VARCHAR(20) NULL,
+      tools VARCHAR(400) NULL,
+      outcome VARCHAR(12) NOT NULL,
+      gemini_calls TINYINT NOT NULL DEFAULT 0,
+      ms INT NOT NULL DEFAULT 0,
+      feedback TINYINT NULL,
+      feedback_note VARCHAR(300) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      KEY idx_aql_created (created_at),
+      KEY idx_aql_company (company_id, created_at),
+      KEY idx_aql_user (user_id, created_at)
+    )`).catch((err: any) => console.warn("⚠️ assistant_question_log: " + (err?.message || err)));
+  const pruneLog = () =>
+    queryDB("/*unscoped*/ DELETE FROM assistant_question_log WHERE created_at < NOW() - INTERVAL ? DAY", [LOG_DAYS]).catch(() => undefined);
+  setTimeout(pruneLog, 60_000).unref?.();
+  setInterval(pruneLog, 24 * 3600_000).unref?.();
 
   // Per-account switch (Module Access -> "AI Assistant"), ON by default.
   const loadCtx = async (req: any): Promise<Ctx | null> => {
@@ -4540,24 +5011,51 @@ export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
     const wait = limited(c.userId, "chat");
     if (wait) return tooMany(res, wait);
     const history = Array.isArray(req.body?.history) ? req.body.history.filter((m: any) => m && typeof m.text === "string") : [];
-    let engine: "gemini" | "local" = "local";
+    let engine: "gemini" | "local" | "cache" = "local";
     let out: Answer;
+    // Why Gemini didn't answer (for the question log): no key, every key
+    // resting, its quota ran out now, timeout or another error.
+    let fallback: string | null = null;
+    const t0 = Date.now();
+    c.trace = { tools: [], ok: 0, noAccess: false, failed: false, geminiCalls: 0 };
     void loadLearned();
+    // The same question (after the same previous question) from this account
+    // in this company within 5 minutes: the same answer, no Gemini call.
+    const prevQ = norm(String([...history].reverse().find((m: any) => m.role !== "assistant")?.text || "")).trim();
+    const cacheKey = `${c.userId}|${activeCompanyId()}|${norm(message).trim()}|${prevQ}`;
+    const cached = answerCache.get(cacheKey);
     try {
-      if (geminiClient() && !geminiPaused()) {
-        out = await Promise.race([
-          geminiAnswer(c, history, message),
-          new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 45000))
-        ]);
-        engine = "gemini";
-        geminiWorked();
-        if (out.learn) void remember(message, out.learn);
+      if (cached && Date.now() - cached.at < CACHE_MS) {
+        out = cached.out;
+        engine = "cache";
+        c.trace.tools = [...cached.tools];
+        c.trace.ok = cached.tools.length;
       } else {
-        out = await localAnswer(c, message, history);
+        const quick = await quickLocal(c, message, history);
+        if (quick) {
+          out = quick;
+          fallback = "local_first";
+        } else if (!geminiClient() || geminiPaused()) {
+          fallback = geminiClient() ? "keys_resting" : "no_key";
+          out = await localAnswer(c, message, history);
+        } else {
+          out = await Promise.race([
+            geminiAnswer(c, history, message, pickTools(message, history)),
+            new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 45000))
+          ]);
+          engine = "gemini";
+          geminiWorked();
+          if (out.learn) void remember(message, out.learn);
+        }
       }
     } catch (err: any) {
-      if (err?.quotaExhausted) { if (!err.alreadyPaused) pauseGemini(); }
-      else console.warn("AI Assistant: Gemini failed, using local answer:", err?.message || err);
+      if (err?.quotaExhausted) { if (!err.alreadyPaused) pauseGemini(); fallback = "quota"; }
+      else {
+        console.warn("AI Assistant: Gemini failed, using local answer:", err?.message || err);
+        fallback = String(err?.message || "") === "timeout" ? "timeout" : "error";
+      }
+      // The local engine starts a fresh trace (Gemini's tools didn't answer).
+      c.trace = { tools: [], ok: 0, noAccess: false, failed: false, geminiCalls: c.trace?.geminiCalls || 0 };
       out = await localAnswer(c, message, history);
     }
     const seen = new Set<string>();
@@ -4565,7 +5063,97 @@ export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
     // The full table goes only to accounts allowed to download it, and only
     // when there's something in it.
     const rep = c.canExport && out.report && out.report.rows.length ? { ...out.report, rows: out.report.rows.slice(0, 5000) } : null;
-    res.json({ reply: cleanReply(out.reply), actions, engine, draft: out.draft || null, report: rep });
+    const tr = c.trace!;
+    // no_access / failed only when nothing else answered (a daily report
+    // with one part refused still answered).
+    const outcome = out.noMatch ? "no_match"
+      : out.reply === NO_ACCESS.text || (tr.noAccess && !tr.ok) ? "no_access"
+      : out.reply === FAILED.text || (tr.failed && !tr.ok) ? "failed"
+      : engine === "gemini" && !tr.tools.length && !out.draft ? "no_tool"
+      : "answered";
+    // Kept for 5 minutes: a plain answer (not a form card, not "didn't understand" / refused / failed).
+    if (engine !== "cache" && outcome === "answered" && !out.draft) {
+      answerCache.set(cacheKey, { at: Date.now(), out, tools: [...new Set(tr.tools)] });
+      if (answerCache.size > 500) answerCache.delete(answerCache.keys().next().value as string);
+    }
+    let logId: number | null = null;
+    try {
+      const r: any = await queryDB(
+        "/*unscoped*/ INSERT INTO assistant_question_log (company_id, user_id, question, engine, fallback, tools, outcome, gemini_calls, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [activeCompanyId(), c.userId, message, engine, engine === "local" ? fallback : tr.widened ? "widened" : null, [...new Set(tr.tools)].join(",").slice(0, 400) || null, outcome, Math.min(127, tr.geminiCalls), Date.now() - t0]
+      );
+      logId = Number(r?.insertId) || null;
+    } catch (err: any) {
+      console.warn("AI Assistant: question log:", err?.message || err);
+    }
+    res.json({ reply: cleanReply(out.reply), actions, engine, draft: out.draft || null, report: rep, log_id: logId });
+  });
+
+  // 👍 / 👎 on an answer — only on the asker's own question; value 0 takes it back.
+  app.post("/api/assistant/feedback", authenticateToken, async (req: any, res: any) => {
+    const id = Number(req.body?.id);
+    const v = Number(req.body?.value);
+    if (!Number.isInteger(id) || id <= 0 || ![1, -1, 0].includes(v)) return res.status(400).json({ error: "Bad feedback." });
+    const note = String(req.body?.note || "").trim().slice(0, 300) || null;
+    try {
+      const r: any = await queryDB("/*unscoped*/ UPDATE assistant_question_log SET feedback = ?, feedback_note = ? WHERE id = ? AND user_id = ?", [v || null, v === -1 ? note : null, id, req.user.id]);
+      if (!r?.affectedRows) return res.status(404).json({ error: "Not found." });
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Admin Panel -> MIS -> Assistant Insights (module "assistant_insights";
+  // Superadmin always): how the Assistant is doing — questions per day, which
+  // engine answered, why Gemini didn't, what it couldn't answer, 👎, and the
+  // Gemini keys' state today. Only the active company's questions.
+  app.get("/api/assistant/insights", authenticateToken, deps.requireModule("assistant_insights"), async (req: any, res: any) => {
+    const days = Math.min(90, Math.max(1, Number(req.query.days) || 7));
+    const cid = activeCompanyId();
+    const where = "l.company_id = ? AND l.created_at >= NOW() - INTERVAL ? DAY";
+    const p = [cid, days];
+    try {
+      const q = async (sql: string, params: any[] = p) => ((await queryDB(sql, params)) || []) as any[];
+      const [tot] = await q(`/*unscoped*/ SELECT COUNT(*) AS total, COUNT(DISTINCT l.user_id) AS people,
+          SUM(l.engine = 'gemini') AS gemini, SUM(l.engine = 'local') AS local_n, SUM(l.engine = 'cache') AS cache_n,
+          SUM(l.outcome = 'answered') AS answered, SUM(l.outcome = 'no_match') AS no_match, SUM(l.outcome = 'no_tool') AS no_tool,
+          SUM(l.outcome = 'no_access') AS no_access, SUM(l.outcome = 'failed') AS failed,
+          SUM(l.feedback = 1) AS up, SUM(l.feedback = -1) AS down, SUM(l.gemini_calls) AS gemini_calls, ROUND(AVG(l.ms)) AS avg_ms
+        FROM assistant_question_log l WHERE ${where}`);
+      const byDay = await q(`/*unscoped*/ SELECT DATE(l.created_at) AS day, COUNT(*) AS total, SUM(l.engine = 'gemini') AS gemini, SUM(l.engine = 'local') AS local_n,
+          SUM(l.engine = 'cache') AS cache_n, SUM(l.outcome IN ('no_match', 'no_tool')) AS not_answered
+        FROM assistant_question_log l WHERE ${where} GROUP BY DATE(l.created_at) ORDER BY day`);
+      const fallbacks = await q(`/*unscoped*/ SELECT l.fallback AS reason, COUNT(*) AS n FROM assistant_question_log l WHERE ${where} AND l.fallback IS NOT NULL GROUP BY l.fallback ORDER BY n DESC`);
+      const toolRows = await q(`/*unscoped*/ SELECT l.tools FROM assistant_question_log l WHERE ${where} AND l.tools IS NOT NULL`);
+      const toolCount = new Map<string, number>();
+      for (const r of toolRows) for (const t of String(r.tools).split(",")) if (t) toolCount.set(t, (toolCount.get(t) || 0) + 1);
+      const tools = [...toolCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([tool, n]) => ({ tool, n }));
+      const listCols = `l.id, l.question, l.engine, l.fallback, l.tools, l.outcome, l.feedback, l.feedback_note, l.created_at, u.name AS user_name`;
+      const unanswered = await q(`/*unscoped*/ SELECT ${listCols} FROM assistant_question_log l LEFT JOIN users u ON u.id = l.user_id
+        WHERE ${where} AND l.outcome IN ('no_match', 'no_tool', 'failed') ORDER BY l.id DESC LIMIT 200`);
+      const disliked = await q(`/*unscoped*/ SELECT ${listCols} FROM assistant_question_log l LEFT JOIN users u ON u.id = l.user_id
+        WHERE ${where} AND l.feedback = -1 ORDER BY l.id DESC LIMIT 200`);
+      const n = (v: any) => Number(v || 0);
+      res.json({
+        days,
+        log_days: LOG_DAYS,
+        engine_now: geminiClient() && !geminiPaused() ? "gemini" : "local",
+        totals: {
+          total: n(tot?.total), people: n(tot?.people), gemini: n(tot?.gemini), local: n(tot?.local_n), cache: n(tot?.cache_n),
+          answered: n(tot?.answered), no_match: n(tot?.no_match), no_tool: n(tot?.no_tool), no_access: n(tot?.no_access), failed: n(tot?.failed),
+          up: n(tot?.up), down: n(tot?.down), gemini_calls: n(tot?.gemini_calls), avg_ms: n(tot?.avg_ms)
+        },
+        by_day: byDay.map((r) => ({ day: ymd(r.day) || String(r.day).slice(0, 10), total: n(r.total), gemini: n(r.gemini), local: n(r.local_n), cache: n(r.cache_n), not_answered: n(r.not_answered) })),
+        fallbacks: fallbacks.map((r) => ({ reason: String(r.reason), n: n(r.n) })),
+        tools,
+        unanswered,
+        disliked,
+        keys: geminiKeyStatus()
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
   });
 }
 

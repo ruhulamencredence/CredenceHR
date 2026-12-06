@@ -16,6 +16,15 @@ erDiagram
     varchar args
     int hits
   }
+  assistant_question_log {
+    int id PK
+    int user_id FK
+    int company_id
+    varchar question
+    varchar engine
+    varchar fallback
+    varchar tools
+  }
   assistant_support_messages {
     int id PK
     int session_id
@@ -402,6 +411,7 @@ erDiagram
     int id PK
   }
   users ||--o{ app_feedback : "user_id"
+  users ||..o{ assistant_question_log : "user_id"
   users ||..o{ assistant_support_sessions : "user_id"
   chat_rooms ||..o{ chat_audit : "room_id"
   chat_rooms ||--o{ chat_join_requests : "room_id"

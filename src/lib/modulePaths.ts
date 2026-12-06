@@ -66,6 +66,7 @@ export const ADMIN_TAB_PATH: Record<string, string[]> = {
   devices: ['Admin Panel', 'Device Access'],
   user_feedback: ['Admin Panel', 'MIS', 'User Feedback'],
   chat_reports: ['Admin Panel', 'MIS', 'Chat Reports'],
+  assistant_insights: ['Admin Panel', 'MIS', 'Assistant Insights'],
   active_users: ['Admin Panel', 'Active Users'],
   chat_data: ['Admin Panel', 'Chat Data'],
   servers: ['Admin Panel', 'Servers']
