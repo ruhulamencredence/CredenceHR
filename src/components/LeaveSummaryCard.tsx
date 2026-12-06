@@ -112,8 +112,11 @@ useLiveRefresh(() => load());
   // (rejections already refund their day_count server-side). Only this year's
   // leave counts (the period shown on the card). Leave Without Pay is not a
   // balance to spend, so it is left out; it is in the bottom line's tooltip.
-  const year = new Date().getFullYear();
-  const thisYear = applications.filter((a) => a.status !== 'rejected' && String(a.start_date || '').slice(0, 4) === String(year));
+  // The Leave Year (Year Settings, e.g. 26 Dec – 25 Dec); cancelled leave isn't taken.
+  const ly = balance?.leave_year || { start: `${new Date().getFullYear()}-01-01`, end: `${new Date().getFullYear()}-12-31`, label: new Date().getFullYear() };
+  const inLy = (d: unknown) => String(d || '').slice(0, 10) >= ly.start && String(d || '').slice(0, 10) <= ly.end;
+  const thisYear = applications.filter((a) => (a.status === 'pending' || a.status === 'approved') && inLy(a.start_date));
+  const periodText = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const takenOf = (type: string) => thisYear.filter((a) => a.leave_type === type).reduce((sum, a) => sum + a.day_count, 0);
   const casualLeft = balance ? balance.casual_leave : 0;
   const sickLeft = balance ? balance.sick_leave : 0;
@@ -173,7 +176,7 @@ useLiveRefresh(() => load());
             <h3 className="text-base font-bold flex items-center gap-2">
               <CalendarDays className="w-4 h-4" /> Leave Summary
             </h3>
-            <p className="text-xs text-white/70 mt-0.5">Period 1 Jan {year} – 31 Dec {year}</p>
+            <p className="text-xs text-white/70 mt-0.5">Period {periodText(ly.start)} – {periodText(ly.end)}</p>
           </div>
           <div className="shrink-0 w-20 h-20 -mt-2 -mr-1 pointer-events-none">
             {beachAnimation && <Lottie src={beachAnimation} autoplay loop className="w-full h-full" />}

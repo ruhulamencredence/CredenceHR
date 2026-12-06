@@ -1930,7 +1930,9 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     // 'returned': a Bill Claim sent back to the employee to fix
     // (it leaves every queue until they resubmit; the chain then restarts at
     // Layer 1). Only bill_claim requests use it.
-    await dbPool.query(`ALTER TABLE approval_requests MODIFY COLUMN status ENUM('pending','approved','rejected','returned') NOT NULL DEFAULT 'pending'`);
+    // 'cancelled': a Leave Application taken back by the applicant, or
+    // cancelled by HR (LeaveRoutes.ts) — it leaves every queue.
+    await dbPool.query(`ALTER TABLE approval_requests MODIFY COLUMN status ENUM('pending','approved','rejected','returned','cancelled') NOT NULL DEFAULT 'pending'`);
     // GET /api/my-approvals (PendingApprovalsCard — hit on every Dashboard
     // open, by every account) starts with `WHERE status = 'pending'`, which
     // was an unindexed full table scan of every approval request ever
@@ -2448,6 +2450,15 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   // the application immediately, exactly like a normal Template-step Reject
   // (refunds the day_count) — it never reaches the Approval Engine at all.
   // All ADD COLUMNs, safe no-ops on a DB that already has them.
+  // Cancelled: taken back by the applicant while waiting, or cancelled by HR
+  // (Leave Manage layer "cancel_leave") — the days go back to the balance.
+  // Widening the ENUM keeps every existing row as it is.
+  await dbPool
+    .query(`ALTER TABLE leave_applications MODIFY COLUMN status ENUM('pending', 'approved', 'rejected', 'cancelled') NOT NULL DEFAULT 'pending'`)
+    .catch(() => {});
+  for (const col of ["cancelled_by INT NULL", "cancelled_at DATETIME NULL", "cancel_reason TEXT NULL"]) {
+    await dbPool.query(`ALTER TABLE leave_applications ADD COLUMN ${col}`).catch(() => {});
+  }
   try {
     await dbPool.query(`ALTER TABLE leave_applications ADD COLUMN reliever_id INT NULL`);
   } catch (err: any) {

@@ -304,4 +304,5 @@
 | প্রশ্ন | উত্তর | অবস্থা |
 |---|---|---|
 | Bill Claim-এর Claim Report (সব কর্মীর claim, টাকা সহ) কে দেখতে বা নামাতে পারে? | শুধু যাঁর Bill Disbursement-এ "Claim Report (PDF / Excel)" টিক দেওয়া (ডিফল্টে বন্ধ) আর Superadmin। Bill Claim-এ যাঁর বিভাগ সীমা দেওয়া, তিনি শুধু সেই বিভাগের claim পান। Server ও UI দুই জায়গায় আটকানো। | ✅ |
+| ছুটির আবেদন কে বাতিল করতে পারে? | কর্মী নিজে, শুধু নিজের, আর শুধু যতক্ষণ অপেক্ষায় আছে। Approved ছুটি বা অন্যের ছুটি বাতিল করতে পারেন শুধু HR যাঁর Leave Manage-এ "Cancel Leave" টিক দেওয়া (শুরুতে কারও নেই) আর Superadmin — কারণ লিখে; কর্মী কারণসহ alert পান। দিন ব্যালেন্সে ফেরত যায়। Server ও UI দুই জায়গায় আটকানো। | ✅ |
 | Timesheet-এর সংশোধন (Timesheet Corrections) কে দেখতে ও approve করতে পারে? | যাঁর Module Access-এ "Timesheet Corrections" টিক দেওয়া (ডিফল্টে বন্ধ) বা Remote Attendance আছে, আর Superadmin। Project-এর বাইরে থেকে দেওয়া In / Out-এর তালিকা দেখায় Remote Attendance পাতায়, শুধু Remote Attendance module যাঁর আছে। Approval chain থাকলে শুধু সেই ধাপের approver। নিজের সংশোধন নিজে approve / reject করা যায় না। Server ও UI দুই জায়গায় আটকানো। | ✅ |
