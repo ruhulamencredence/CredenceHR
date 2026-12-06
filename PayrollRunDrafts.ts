@@ -57,6 +57,9 @@ const monthName = (ym: string) => {
   return new Date(y, m - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" });
 };
 const whole = (v: any) => Math.max(0, Math.round(Number(v) || 0));
+// Day counts that can be a half day (half-day leave): to the nearest 0.5.
+const HALF_FIELDS = new Set(["present_days", "absent_days", "leave_days", "lwp_days", "cl_days", "sl_days", "other_leave_days"]);
+const days = (f: string, v: any) => (HALF_FIELDS.has(f) ? Math.max(0, Math.round((Number(v) || 0) * 2) / 2) : whole(v));
 
 export async function ensurePayrollRunDraftsSchema(queryDB: QueryDB) {
   await queryDB(`
@@ -120,7 +123,7 @@ export function applyAttendanceRule<T extends Record<string, any>>(row: T, rule:
   if (rule.fixed_salary) {
     out.absent_days = 0;
     out.lwp_days = 0;
-    out.present_days = Math.max(0, whole(out.total_working_days) - whole(out.leave_days));
+    out.present_days = Math.max(0, whole(out.total_working_days) - days("leave_days", out.leave_days));
   }
   if (rule.fixed_salary || rule.no_late_cut) {
     out.late_deduction_days = 0;
@@ -190,10 +193,10 @@ export async function applySubmittedDays(
     out.push({
       ...row,
       total_working_days: whole(hr.total_working_days),
-      present_days: whole(hr.present_days),
-      absent_days: whole(hr.absent_days),
-      leave_days: whole(hr.leave_days),
-      lwp_days: whole(hr.lwp_days),
+      present_days: days("present_days", hr.present_days),
+      absent_days: days("absent_days", hr.absent_days),
+      leave_days: days("leave_days", hr.leave_days),
+      lwp_days: days("lwp_days", hr.lwp_days),
       // Delay + Extreme Delay together, as the calculation takes them.
       late_count: whole(hr.late_count) + whole(hr.extreme_late_count),
       late_deduction_days: whole(hr.late_deduction_days) + whole(hr.extreme_late_deduction_days)
@@ -319,7 +322,7 @@ export function registerPayrollRunDraftRoutes(app: Express, deps: Deps) {
         if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
         seen.add(id);
         const row: any = { employee_id: id };
-        for (const f of DAY_FIELDS) row[f] = whole(r?.[f]);
+        for (const f of DAY_FIELDS) row[f] = days(f, r?.[f]);
         const remarks = String(r?.remarks ?? "").trim().slice(0, 300);
         if (remarks) row.remarks = remarks;
         if (row.total_working_days < 1) return res.status(400).json({ error: "Every included employee needs at least 1 working day." });

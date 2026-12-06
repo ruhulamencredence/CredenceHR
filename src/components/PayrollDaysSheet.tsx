@@ -225,8 +225,13 @@ const EditDays: React.FC<{ auth: Record<string, string>; run: Run; onClose: () =
               <input
                 type="number"
                 min={0}
+                step={k === 'total_working_days' ? 1 : 0.5}
                 value={v[k]}
-                onChange={(e) => setV((p) => ({ ...p, [k]: Math.max(0, Math.round(Number(e.target.value) || 0)) }))}
+                onChange={(e) => {
+                  // Half-day leave: present / absent / leave / LWP move in 0.5 steps.
+                  const x = Number(e.target.value) || 0;
+                  setV((p) => ({ ...p, [k]: Math.max(0, k === 'total_working_days' ? Math.round(x) : Math.round(x * 2) / 2) }));
+                }}
                 className="liquid-glass-inset mt-1 w-full rounded-xl px-2 py-2 text-sm font-normal text-center focus:outline-none focus:ring-2 focus:ring-blue-400"
               />
             </label>

@@ -473,7 +473,8 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
   // kinds add up to Leave; on Project / Security (no Present column) Present
   // is what is left, and LWP stands for every unpaid day.
   const setDays = (r: WizardRow, key: keyof WizardRow, v: number) => {
-    const n: WizardRow = { ...r, [key]: Math.max(0, Math.round(v) || 0) } as WizardRow;
+    const whole = key === 'weekly_holidays' || key === 'govt_holidays';
+    const n: WizardRow = { ...r, [key]: Math.max(0, whole ? Math.round(v || 0) : Math.round((v || 0) * 2) / 2) } as WizardRow; // leave / attendance: half days allowed
     if (key === 'lwp_days' && sheetOf(r) !== 'head_office') n.absent_days = 0;
     n.total_working_days = Math.max(1, daysInMonth - n.weekly_holidays - n.govt_holidays);
     n.leave_days = n.cl_days + n.sl_days + n.other_leave_days;
@@ -484,6 +485,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
     <input
       type="number"
       min={0}
+      step={key === 'weekly_holidays' || key === 'govt_holidays' ? 1 : 0.5}
       value={r[key] as number}
       disabled={!r.included || !!r.fixed_salary}
       onChange={(e) => setDays(r, key, Number(e.target.value))}
