@@ -203,8 +203,7 @@ const typeBadge = (label: string) => {
 
 // One application on a phone: type badge, type + purpose, status chip; a
 // From / To / Days row; and who it waits on or who decided it.
-// onCancel: shown while it is waiting — the applicant takes it back.
-export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string; style: { soft: string; fg: string }; onCancel?: () => void }> = ({ app: a, typeLabel, style, onCancel }) => {
+export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string; style: { soft: string; fg: string } }> = ({ app: a, typeLabel, style }) => {
   const start = String(a.start_date).slice(0, 10);
   const end = String(a.end_date).slice(0, 10);
   const st = STATUS[a.status];
@@ -245,11 +244,6 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
         <Icon className="w-3.5 h-3.5 shrink-0 mt-px" style={a.status === 'approved' ? { color: '#16a34a' } : undefined} />
         <span className="min-w-0 break-words">{note}</span>
       </div>
-      {a.status === 'pending' && onCancel && (
-        <button type="button" onClick={onCancel} className="self-start text-[12px] font-semibold text-rose-700 underline underline-offset-2">
-          Cancel this leave
-        </button>
-      )}
     </SelfCard>
   );
 };
