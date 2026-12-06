@@ -1775,6 +1775,10 @@ html[data-lglass][data-lglass] .solid-pop.solid-pop.solid-pop.solid-pop {
   background: rgba(255, 255, 255, 0.97) !important;
   -webkit-backdrop-filter: blur(calc(24px * var(--glass-k, 1))) saturate(160%); backdrop-filter: blur(calc(24px * var(--glass-k, 1))) saturate(160%);
 }
+/* Chat: the Communities section lies over the chat list (ChatPanel.tsx) —
+   fully solid, or the names of the chats underneath show through it. */
+html[data-lglass][data-lglass] .chat-cover.chat-cover.chat-cover.chat-cover { background: #fbfcfe !important; }
+html[data-dark][data-dark][data-glass][data-glass] .chat-cover.chat-cover.chat-cover.chat-cover { background: #1c1e23 !important; }
 html[data-lglass] .chat-popup {
   background: rgba(255, 255, 255, 0.95) !important;
   -webkit-backdrop-filter: blur(calc(24px * var(--glass-k, 1))) saturate(160%); backdrop-filter: blur(calc(24px * var(--glass-k, 1))) saturate(160%);

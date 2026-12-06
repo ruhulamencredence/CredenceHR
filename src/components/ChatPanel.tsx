@@ -22,7 +22,7 @@ import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell } from 'lucide-react';
+import { ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { clearChatNotification } from '../lib/chatNotify';
@@ -148,6 +148,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [chip, setChip] = useState<ChatChip>('all');
   const chatLists = useChatLists(token);
   const [rowMenu, setRowMenu] = useState<{ room: ChatRoom; anchor: DOMRect | null } | null>(null);
+  // The open chat's ⋮ menu in its header (anchored to the button).
+  const [headMenu, setHeadMenu] = useState<DOMRect | null>(null);
+  // A row of the info panel to bring into view when it opens (⋮ -> Disappearing messages / Chat wallpaper).
+  const [infoFocus, setInfoFocus] = useState<'disappear' | 'wallpaper' | null>(null);
   const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean; x: number; y: number }>({ timer: null, fired: false, x: 0, y: 0 });
   useBackButtonClose(showArchived && !rowMenu, () => setShowArchived(false));
   const [newMenuOpen, setNewMenuOpen] = useState(false);
@@ -565,6 +569,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
 
   useBackButtonClose(!!showNewChatModal, () => setShowNewChatModal(null));
   useBackButtonClose(showInfoPanel, () => setShowInfoPanel(false));
+  useEffect(() => {
+    if (!showInfoPanel || !infoFocus) return;
+    const t = setTimeout(() => {
+      const el = document.querySelector(`[data-info-row="${infoFocus}"]`) as HTMLElement | null;
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el?.classList.add('ring-2', 'ring-violet-300', 'rounded-xl');
+      setTimeout(() => el?.classList.remove('ring-2', 'ring-violet-300', 'rounded-xl'), 1600);
+      setInfoFocus(null);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [showInfoPanel, infoFocus]);
+  useEffect(() => setHeadMenu(null), [activeRoomId]);
   useBackButtonClose(!!menuMsg, () => setMenuMsg(null));
 
   const activeRoom = useMemo(() => rooms.find((r) => r.id === activeRoomId) || null, [rooms, activeRoomId]);
@@ -1968,7 +1984,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         {/* The Communities section covers the chat list (the phone's bottom bar stays on top of it). */}
         {canCommunities && listTab === 'communities' && (
           <ChatCommunities
-            className="absolute inset-0 bg-white"
+            className="absolute inset-0 z-10 bg-white solid-pop chat-cover"
             token={token}
             meId={user.id}
             rooms={rooms}
@@ -1980,6 +1996,56 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             onJoined={async (id) => {
               await fetchRooms();
               void openRoom(id);
+            }}
+          />
+        )}
+        {headMenu && activeRoom && (
+          <ChatRoomMenu
+            token={token}
+            room={activeRoom}
+            roomName={roomDisplayName(activeRoom, user.id)}
+            anchor={headMenu}
+            pinnedCount={pinnedCount}
+            lists={chatLists.lists}
+            onCreateList={chatLists.create}
+            onClose={() => setHeadMenu(null)}
+            onChanged={fetchRooms}
+            onGone={(id) => {
+              if (activeRoomId === id) {
+                setActiveRoomId(null);
+                setMessages([]);
+              }
+            }}
+            onCleared={(id) => {
+              if (activeRoomId === id) setMessages((prev) => prev.filter((m) => m.starred));
+            }}
+            userId={user.id}
+            header={{
+              onInfo: () => {
+                setShowInfoPanel(true);
+                setProfileTick((t) => t + 1);
+                if (activeRoom.type !== 'direct') fetchMembers(activeRoom.id);
+              },
+              onSearch: () => {
+                setMsgSearchOpen(true);
+                setMsgSearch('');
+                setMsgResults(null);
+              },
+              onSelect: () => setSelectIds([]),
+              onDisappearing: () => {
+                setShowInfoPanel(true);
+                setProfileTick((t) => t + 1);
+                setInfoFocus('disappear');
+              },
+              onWallpaper: () => {
+                setShowInfoPanel(true);
+                setProfileTick((t) => t + 1);
+                setInfoFocus('wallpaper');
+              },
+              onCloseChat: () => {
+                setShowInfoPanel(false);
+                setActiveRoomId(null);
+              }
             }}
           />
         )}
@@ -2012,7 +2078,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             into a labelled pill — and a round "+" beside it for a new chat,
             group or community. */}
         {variant === 'fullscreen' && (
-          <div className="md:hidden absolute left-0 right-0 bottom-0 px-4 pb-[calc(1rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] pt-2 flex items-center gap-3 pointer-events-none">
+          <div className="md:hidden absolute z-20 left-0 right-0 bottom-0 px-4 pb-[calc(1rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] pt-2 flex items-center gap-3 pointer-events-none">
             <div className="pointer-events-auto flex-1 flex items-center justify-between gap-1 p-1.5 rounded-full bg-white/75 backdrop-blur-xl border border-white shadow-[0_10px_30px_-10px_rgba(15,23,42,0.35),inset_0_1px_0_rgba(255,255,255,0.9)]">
               {([
                 ['chats', 'Chats', MessageSquare],
@@ -2214,6 +2280,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   ))}
                 </div>
               )}
+              <button
+                type="button"
+                onClick={(e) => setHeadMenu(headMenu ? null : e.currentTarget.getBoundingClientRect())}
+                className={`p-2 rounded-full text-slate-500 hover:bg-slate-100 shrink-0 ${headMenu ? 'bg-slate-100' : ''}`}
+                aria-label="Menu"
+                aria-haspopup="menu"
+                aria-expanded={!!headMenu}
+                title="Menu"
+                data-testid="chat-head-menu"
+              >
+                <MoreVertical className="w-5 h-5" />
+              </button>
             </div>
 
             {groupCall?.callId && activeRoom.type !== 'direct' && canCall && (
@@ -3117,6 +3195,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <MuteRow token={token} room={activeRoom} onChanged={fetchRooms} />
               <MentionsOnlyRow token={token} room={activeRoom} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} onChanged={fetchRooms} />
               <ChatSoundRow room={activeRoom} title={activeRoom.type === 'direct' ? String(activeRoom.other_participant?.name || activeRoom.title || '') : String(activeRoom.title || '')} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} />
+              <div data-info-row="disappear">
               <DisappearRow
                 token={token}
                 roomId={activeRoom.id}
@@ -3128,6 +3207,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   setProfileTick((t) => t + 1);
                 }}
               />
+              </div>
               {activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin') && (
                 <InviteLinkRow
                   token={token}
@@ -3196,7 +3276,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 }}
               />
             )}
-            <WallpaperPicker token={token} roomId={activeRoom.id} current={activeRoom.wallpaper} onChanged={fetchRooms} />
+            <div data-info-row="wallpaper">
+              <WallpaperPicker token={token} roomId={activeRoom.id} current={activeRoom.wallpaper} onChanged={fetchRooms} />
+            </div>
             {activeRoom.type !== 'direct' && (
               <div>
                 <div className="px-4 py-2 flex items-center justify-between">

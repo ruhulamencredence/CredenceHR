@@ -11,3 +11,14 @@ Result: 45 checks, ALL PASS. Also checked by hand on a phone with Calls on (four
 Regression on the same build: chat-join-controls (41), chat-unread-divider (17), chat-summary (with the AI stub, `up-gemini.sh`), chat-notices (18), chat-mobile-smoke (34), chat-albums (16), chat-threads (23), chat-multiselect (31) — ALL PASS.
 
 Not tested: a real phone (Android app) — the new tab and pill are web UI only, no native change.
+
+## Chat header ⋮ menu + Communities covering the list (same day, later)
+
+`scripts/chat-header-menu.cjs` (dev server :3200, Chromium) — two fresh accounts:
+
+1. direct chat: the ⋮ in the header lists, in order, Contact info, Search, Select messages, Mute notifications, Disappearing messages, Chat wallpaper, Add to Favorites, Add to list, Close chat, Clear chat, Delete chat — no Archive / Pin / Mark unread. Each works: info panel, search box, select bar, Mute 8 hours saved (479 min left) then Unmute clears it, Favorites saved (menu then says Remove), Disappearing messages / Chat wallpaper open the info panel with that row in view, Close chat closes it
+2. group: Group info first, Exit group instead of Delete chat; the row's ⌄ menu unchanged (Archive, Pin, Mark as unread …, no Contact info / Close chat)
+3. Communities section over the chat list: solid (alpha 1) and on top of the list in Default, Light glass and Dark glass — before the fix Light glass let the list show through (the user's screenshot)
+4. phone (375 px): the ⋮ is there, its menu stays on screen, no sideways scroll, no page errors
+
+Result: 27 checks, ALL PASS. Regression on the same build: chat-days-groups-communities (45), chat-multiselect, chat-unread-divider, chat-mobile-smoke — ALL PASS.
