@@ -1,0 +1,91 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+// The page's side of the Android app's own chat notifications
+// (android/.../ChatNotify.java, ChatNotifyPlugin.java): Reply / Mark read
+// buttons, one notification per chat, and a sound of its own per chat.
+//
+// Everything here is a no-op on the web and on an older APK without the
+// plugin — those keep the plain notification Android shows by itself.
+// Whether an account gets the rich notifications is decided by the server per
+// push (Module Access -> Chat: notification options, off by default).
+
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
+interface ChatNotifyNative {
+  setSession(o: { token: string; baseUrl: string }): Promise<void>;
+  clearSession(): Promise<void>;
+  clearRoom(o: { roomId: number }): Promise<void>;
+  takePendingRoom(): Promise<{ roomId?: number }>;
+  soundInfo(o: { roomId: number }): Promise<{ supported: boolean; custom: boolean }>;
+  openSoundSettings(o: { roomId: number; title: string }): Promise<{ opened: boolean }>;
+  resetSound(o: { roomId: number }): Promise<void>;
+  addListener(event: 'chatOpen', fn: (d: { roomId: number }) => void): Promise<{ remove: () => Promise<void> }>;
+}
+
+const ChatNotify = registerPlugin<ChatNotifyNative>('ChatNotify');
+
+// This APK can draw chat notifications itself.
+export const hasNativeChatNotify = (): boolean =>
+  Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('ChatNotify');
+
+// Sign-in for the notification buttons, and a tapped chat notification opens its chat.
+let tapListener: { remove: () => Promise<void> } | null = null;
+export async function startChatNotify(token: string, onOpen: (roomId: number) => void): Promise<void> {
+  if (!hasNativeChatNotify()) return;
+  try {
+    await ChatNotify.setSession({ token, baseUrl: window.location.origin });
+    if (tapListener) await tapListener.remove().catch(() => {});
+    tapListener = await ChatNotify.addListener('chatOpen', (d) => {
+      const id = Number(d?.roomId);
+      if (Number.isFinite(id)) onOpen(id);
+    });
+    // Opened by tapping one while the app was closed.
+    const pending = await ChatNotify.takePendingRoom();
+    if (Number.isFinite(Number(pending?.roomId))) onOpen(Number(pending.roomId));
+  } catch {
+    // An older APK: the plain notifications keep working.
+  }
+}
+
+export async function stopChatNotify(): Promise<void> {
+  if (!hasNativeChatNotify()) return;
+  try {
+    if (tapListener) await tapListener.remove().catch(() => {});
+    tapListener = null;
+    await ChatNotify.clearSession();
+  } catch {
+    // nothing to clear
+  }
+}
+
+// The chat is open on screen: its notification goes.
+export function clearChatNotification(roomId: number): void {
+  if (!hasNativeChatNotify() || !Number.isFinite(roomId)) return;
+  void ChatNotify.clearRoom({ roomId }).catch(() => {});
+}
+
+export async function chatSoundInfo(roomId: number): Promise<{ supported: boolean; custom: boolean }> {
+  if (!hasNativeChatNotify()) return { supported: false, custom: false };
+  try {
+    return await ChatNotify.soundInfo({ roomId });
+  } catch {
+    return { supported: false, custom: false };
+  }
+}
+
+export async function openChatSoundSettings(roomId: number, title: string): Promise<boolean> {
+  if (!hasNativeChatNotify()) return false;
+  try {
+    return (await ChatNotify.openSoundSettings({ roomId, title })).opened;
+  } catch {
+    return false;
+  }
+}
+
+export async function resetChatSound(roomId: number): Promise<void> {
+  if (!hasNativeChatNotify()) return;
+  await ChatNotify.resetSound({ roomId }).catch(() => {});
+}

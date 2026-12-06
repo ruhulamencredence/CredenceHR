@@ -160,7 +160,16 @@ export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], messag
         roomId: String(message.room_id),
         messageId: String(message.id)
       },
-      mentioned
+      mentioned,
+      // For phones that draw the notification themselves (ChatNotify.java): the chat's name, who wrote, and the line
+      // without the "Sender: " prefix — the app lays a group chat out as a conversation.
+      {
+        roomTitle: String(title || ""),
+        isGroup: isGroup ? "1" : "0",
+        sender: String(message.sender_name || ""),
+        senderId: String(message.sender_id || ""),
+        text: String(bodyText || "")
+      }
     );
   } catch {
     // Best-effort — see sendPushToRoomMembers; a push failure never affects
@@ -409,6 +418,8 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE users ADD COLUMN chat_last_seen DATETIME NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN chat_hide_last_seen TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN chat_receipts_off TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      // A phone whose app draws chat notifications itself (Reply / Mark read, one per chat) — PushNotificationService.ts.
+      ["ALTER TABLE chat_push_tokens ADD COLUMN native_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // A location / contact card keeps its details here as JSON (content holds the readable label).
       ["ALTER TABLE chat_messages ADD COLUMN payload MEDIUMTEXT NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_messages ADD COLUMN client_id VARCHAR(40) NULL", "ER_DUP_FIELDNAME"],
@@ -3421,10 +3432,13 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     try {
       const { token, platform } = req.body || {};
       if (!token || typeof token !== "string") return res.status(400).json({ error: "token is required." });
+      // native: the app can draw chat notifications itself (Reply / Mark read). An older app never says so and keeps
+      // getting the plain notification. Whether this account gets the rich ones is still its switch, checked per push.
+      const native = req.body?.native === true ? 1 : 0;
       await queryDB(
-        `INSERT INTO chat_push_tokens (user_id, token, platform) VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), platform = VALUES(platform)`,
-        [req.user.id, token, platform || "android"]
+        `INSERT INTO chat_push_tokens (user_id, token, platform, native_chat) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), platform = VALUES(platform), native_chat = VALUES(native_chat)`,
+        [req.user.id, token, platform || "android", native]
       );
       res.json({ success: true });
     } catch (err: any) {

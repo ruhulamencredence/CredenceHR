@@ -25,7 +25,8 @@ import { VoiceRecorder } from 'capacitor-voice-recorder';
 import { ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
-import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
+import { clearChatNotification } from '../lib/chatNotify';
+import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, ChatSoundRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
 import { apiUrl } from '../lib/api';
@@ -113,6 +114,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Select mode ends when you open another chat, and with Esc.
   useEffect(() => setSelectIds(null), [activeRoomId]);
   useEffect(() => setThreadRootId(null), [activeRoomId]);
+  // The chat is open: its Android notification (Reply / Mark read) goes.
+  useEffect(() => {
+    if (activeRoomId) clearChatNotification(activeRoomId);
+  }, [activeRoomId]);
   // Replies per message: what the server counted when the page loaded, or what is on screen now if that is more (a reply that just arrived).
   const replyCountOf = useMemo(() => {
     const local = new Map<number, number>();
@@ -2994,6 +2999,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             <div className="divide-y divide-slate-100">
               <MuteRow token={token} room={activeRoom} onChanged={fetchRooms} />
               <MentionsOnlyRow token={token} room={activeRoom} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} onChanged={fetchRooms} />
+              <ChatSoundRow room={activeRoom} title={activeRoom.type === 'direct' ? String(activeRoom.other_participant?.name || activeRoom.title || '') : String(activeRoom.title || '')} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} />
               <DisappearRow
                 token={token}
                 roomId={activeRoom.id}

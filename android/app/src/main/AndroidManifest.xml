@@ -102,6 +102,10 @@
         <receiver
             android:name=".IncomingCall$DeclineReceiver"
             android:exported="false" />
+        <!-- Chat notification buttons: Reply / Mark read (ChatActionReceiver.java). -->
+        <receiver
+            android:name=".ChatActionReceiver"
+            android:exported="false" />
         <!-- Employee Tracking's repeating wake-up (works in Doze). -->
         <receiver
             android:name=".DutyAlarmReceiver"

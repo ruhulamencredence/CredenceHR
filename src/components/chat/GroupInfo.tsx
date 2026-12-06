@@ -9,11 +9,12 @@
 // Every change is checked again by the server (ChatRoutes.ts roomRules).
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, BellOff, Camera, Check, Copy, Link as LinkIcon, Loader2, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
+import { Bell, BellOff, Music, Camera, Check, Copy, Link as LinkIcon, Loader2, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
 import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn, Toggle } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { SearchSelect } from '../Combobox';
 import { formatDate } from '../../lib/formatDate';
+import { chatSoundInfo, hasNativeChatNotify, openChatSoundSettings, resetChatSound } from '../../lib/chatNotify';
 import type { ChatMessage, ChatRoom } from '../../types';
 
 // ---- Group photo ------------------------------------------------------------
@@ -311,6 +312,47 @@ export const MentionsOnlyRow: React.FC<{ token: string; room: ChatRoom; allowed:
       </button>
       {error && <div className="mx-4 mb-2 text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
     </>
+  );
+};
+
+// "Notification sound" for one chat (Android app only, Module Access -> Chat: notification options): opens the
+// phone's own settings for this chat's notification channel, where the person picks a tone / vibration. "Use default"
+// removes it again. Nothing is stored on the server.
+export const ChatSoundRow: React.FC<{ room: ChatRoom; title: string; allowed: boolean }> = ({ room, title, allowed }) => {
+  const [info, setInfo] = useState<{ supported: boolean; custom: boolean } | null>(null);
+  const native = hasNativeChatNotify();
+  useEffect(() => {
+    if (!native || !allowed) return;
+    let gone = false;
+    const load = () => void chatSoundInfo(room.id).then((i) => !gone && setInfo(i));
+    load();
+    // Back from the phone's settings page.
+    const onVis = () => document.visibilityState === 'visible' && load();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      gone = true;
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [room.id, native, allowed]);
+  if (!native || !allowed || !info?.supported) return null;
+  return (
+    <div className="w-full px-4 py-3 flex items-center gap-3 text-sm text-slate-800">
+      <Music className="w-4 h-4 text-slate-500" />
+      <button type="button" data-testid="chat-sound" onClick={() => void openChatSoundSettings(room.id, title)} className="flex-1 text-left">
+        Notification sound
+        <span className="block text-[11px] text-slate-400">{info.custom ? 'Its own sound — tap to change it in the phone\'s settings' : 'Default chat sound — tap to choose one for this chat'}</span>
+      </button>
+      {info.custom && (
+        <button
+          type="button"
+          data-testid="chat-sound-reset"
+          onClick={() => void resetChatSound(room.id).then(() => chatSoundInfo(room.id)).then(setInfo)}
+          className="text-[11px] font-semibold px-2 py-1 rounded-full bg-slate-100 text-slate-600"
+        >
+          Use default
+        </button>
+      )}
+    </div>
   );
 };
 

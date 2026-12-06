@@ -247,6 +247,9 @@
 **প্রশ্ন: কে আমার মেসেজে reaction দিল সেটা কি সবাই push-এ জানতে পারে? Chat-কে "শুধু mention" করা যায় কি?**
 উত্তর: Reaction push শুধু মেসেজের লেখক পান, আর তা-ও কেবল যদি Superadmin তাঁকে Module Access-এ "Chat: notification options" দেন (শুরুতে কারোরই নেই) — তখনও mute/Mentions-only chat-এ আসে না, আর একই জন একই মেসেজে ১০ মিনিটে একবারের বেশি নয়। "Mentions only" একই switch-এর আওতায়, শুধু group/community-তে, শুধু নিজের notification-এ প্রভাব ফেলে — বাকিরা কিছু দেখে না। Switch তুলে নিলেও কেউ Mentions-only-তে আটকে থাকেন না।
 
+প্রশ্ন: Notification থেকে Reply করলে কি কেউ এমন chat-এ লিখতে পারে যেখানে তার লেখার অনুমতি নেই?
+উত্তর: না। Notification-এর Reply app-এর সাধারণ মেসেজ-পাঠানোর API-তেই যায়, তাই সদস্য না হলে, "শুধু admin পাঠাতে পারবে" group-এ, বা Chat বন্ধ থাকলে সার্ভার ৪০৩ দেয় — app-এ টাইপ করে পাঠানোর মতোই। Sign-out করা phone থেকে Reply যায় না (৪০১)। Rich notification কে পাবে সেটাও সার্ভার ঠিক করে: phone বললেই হয় না, Module Access-এ "Chat: notification options" থাকতে হয়।
+
 **প্রশ্ন: "Report to HR" ব্যবহার করে কেউ কাউকে মিথ্যে অভিযোগে ফাঁসাতে বা chat-এর ভেতর দেখতে পারে? কে রিপোর্ট দেখে?**
 উত্তর: শুধু তাঁরাই report দেন যাঁদের Superadmin "Chat: report a message" দিয়েছেন (শুরুতে কারোরই নেই), ঘণ্টায় ১০টার বেশি নয়। Report দেখতে পান শুধু যাঁদের Admin Panel-এ "Chat Reports" মডিউল দেওয়া (আর Superadmin) — গ্রুপ-অ্যাডমিনরা নয়। তাঁরা দেখেন শুধু report-করা মেসেজ আর তার আগে-পরের ৫টা করে — পুরো chat নয়। প্রতিবার খোলা audit log-এ লেখা হয়। কারো মেসেজ পরে মুছে ফেললেও report-এ যা ছিল তা থাকে (প্রমাণ নষ্ট করা যায় না)। Resolve/Dismiss-এর জন্য আলাদা অনুমতি ও নোট লাগে, আর handled report ১ বছর পর মুছে যায়।
 
