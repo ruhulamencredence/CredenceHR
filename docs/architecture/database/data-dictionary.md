@@ -4415,10 +4415,10 @@ Unique: `uq_payroll_run_draft`(company_id,month_year)
 | `employee_id` | int(11) | না |  | FK → `all_employees.id` |
 | `month_year` | varchar(7) | না |  | |
 | `total_working_days` | int(11) | না |  | |
-| `present_days` | int(11) | না | default 0 | |
-| `absent_days` | int(11) | না | default 0 | |
-| `leave_days` | int(11) | না | default 0 | |
-| `lwp_days` | int(11) | না | default 0 | |
+| `present_days` | decimal(5,1) | না | default 0.0 | |
+| `absent_days` | decimal(5,1) | না | default 0.0 | |
+| `leave_days` | decimal(5,1) | না | default 0.0 | |
+| `lwp_days` | decimal(5,1) | না | default 0.0 | |
 | `overtime_hours` | decimal(5,2) | হ্যাঁ | default 0.00 | |
 | `basic_amount` | decimal(10,2) | না | default 0.00 | |
 | `allowances_total` | decimal(10,2) | হ্যাঁ | default 0.00 | |
