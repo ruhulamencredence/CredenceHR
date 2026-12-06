@@ -24,7 +24,7 @@ export const inPlaces = (d: ChatDirectoryUser, places: ChatPlace[]) => !places.l
 export const PlaceChips: React.FC<{ people: ChatDirectoryUser[]; selected: ChatPlace[]; onChange: (v: ChatPlace[]) => void }> = ({ people, selected, onChange }) => {
   if (!people.some((d) => d.place)) return null;
   return (
-    <div className="mt-2">
+    <div className="mt-2 first:mt-0">
       <p className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase mb-1">Head Office / Project</p>
       <div className="flex flex-wrap gap-1.5">
         {(['head_office', 'project'] as const).map((k) => {
