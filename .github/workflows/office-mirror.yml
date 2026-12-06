@@ -12,6 +12,9 @@
 # A plain push, never a force push: if the office branch has commits the live
 # code does not have, this run fails (red) and nothing there is overwritten.
 # Run by hand: Actions -> "Office mirror" -> Run workflow.
+# The one exception, only by hand: replace_from = the commit the office branch
+# is on now. That run compares first; only with replace_confirm = yes, and only
+# if the office branch is still at that commit, does it replace the branch.
 
 name: Office mirror
 
@@ -19,6 +22,19 @@ on:
   push:
     branches: [deployed-live]
   workflow_dispatch:
+    inputs:
+      replace_from:
+        # One-time replace (e.g. the office branch has an old, separate history): the commit the office branch is
+        # on now (short or full). The office branch is replaced by the live code ONLY if it is still exactly that
+        # commit — anything pushed there since stops the run. Leave empty for the normal (never-force) push.
+        description: "Replace the office branch only if it is now at this commit (leave empty for a normal push)"
+        required: false
+        default: ""
+      replace_confirm:
+        # Without "yes" a replace run only compares (read-only on the office repo) and prints the report.
+        description: "Type yes to really replace (otherwise the run only compares and changes nothing)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -42,11 +58,37 @@ jobs:
         env:
           OFFICE_REPO_TOKEN: ${{ secrets.OFFICE_REPO_TOKEN }}
           OFFICE_BRANCH: ${{ vars.OFFICE_BRANCH || 'main' }}
+          REPLACE_FROM: ${{ github.event.inputs.replace_from || '' }}
+          REPLACE_CONFIRM: ${{ github.event.inputs.replace_confirm || '' }}
         run: |
           if [ -z "$OFFICE_REPO_TOKEN" ]; then
             echo "::error::OFFICE_REPO_TOKEN is not set (Settings -> Secrets and variables -> Actions)."
             exit 1
           fi
-          git push "https://x-access-token:${OFFICE_REPO_TOKEN}@github.com/CredenceMIS/CredenceHR.git" \
-            "HEAD:refs/heads/${OFFICE_BRANCH}"
+          OFFICE_URL="https://x-access-token:${OFFICE_REPO_TOKEN}@github.com/CredenceMIS/CredenceHR.git"
+          if [ -n "$REPLACE_FROM" ]; then
+            git fetch --no-tags "$OFFICE_URL" "refs/heads/${OFFICE_BRANCH}:refs/office/current"
+            NOW=$(git rev-parse refs/office/current)
+            case "$NOW" in
+              "$REPLACE_FROM"*) ;;
+              *) echo "::error::Office ${OFFICE_BRANCH} is at ${NOW}, not ${REPLACE_FROM} — something new was pushed there; nothing replaced."; exit 1 ;;
+            esac
+            echo "== Office ${OFFICE_BRANCH} ${NOW} vs live $(git rev-parse HEAD) =="
+            echo "Files only in the office copy (would be removed):"
+            git diff --name-status HEAD refs/office/current | awk '$1=="A"{print "  " $2}' | head -200
+            echo "Files changed between them (office -> live):"
+            git diff --shortstat refs/office/current HEAD
+            if [ "$REPLACE_CONFIRM" != "yes" ]; then
+              echo "Compare only (replace_confirm is not 'yes'): nothing was changed."
+              exit 0
+            fi
+            # Keep the old office branch as a backup branch there, so the replace can be undone.
+            BACKUP="backup/${OFFICE_BRANCH}-before-live-$(date -u +%Y%m%d-%H%M%S)"
+            git push "$OFFICE_URL" "${NOW}:refs/heads/${BACKUP}"
+            echo "Old office ${OFFICE_BRANCH} kept as branch ${BACKUP}."
+            git push --force-with-lease="refs/heads/${OFFICE_BRANCH}:${NOW}" "$OFFICE_URL" "HEAD:refs/heads/${OFFICE_BRANCH}"
+            echo "Office ${OFFICE_BRANCH} replaced: ${NOW} -> $(git rev-parse HEAD)."
+          else
+            git push "$OFFICE_URL" "HEAD:refs/heads/${OFFICE_BRANCH}"
+          fi
           echo "Office ${OFFICE_BRANCH} is now at $(git rev-parse --short HEAD)."

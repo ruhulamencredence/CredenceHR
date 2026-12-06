@@ -401,6 +401,9 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE users ADD COLUMN can_transcribe_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_use_chat_threads TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_view_chat_notices TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      // The "Groups" chip above the chat list, and the Communities section (Module Access, off by default).
+      ["ALTER TABLE users ADD COLUMN can_use_chat_groups_filter TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      ["ALTER TABLE users ADD COLUMN can_view_chat_communities TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // The chat list, each account's own (like WhatsApp): Archive, Pin (at
       // most 3, on top), Mark as unread, Favorites, and "Delete chat" — the
       // chat leaves this account's list until a message newer than
@@ -1338,6 +1341,84 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       await queryDB("UPDATE chat_rooms SET parent_room_id = ? WHERE id = ?", [communityId, groupRoomId]);
       res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The Communities section (Module Access -> Chat: Communities, off by default): a community's groups, for a member
+  // of that community. Groups they are not in show by name and member count only (never messages or members), with
+  // Join — or Ask to join when the group needs an admin's approval (same rules as joining by invite link).
+  const hasCommunities = async (user: any): Promise<boolean> => {
+    if (user?.role === "superadmin") return true;
+    const me: any[] = (await queryDB("SELECT can_view_chat_communities AS ok FROM users WHERE id = ?", [user.id])) || [];
+    return Number(me[0]?.ok) === 1;
+  };
+  const COMMUNITIES_DENIED = { error: "Communities are not turned on for your account.", code: "COMMUNITIES_NOT_ALLOWED" };
+  // The community (when this person may see its groups) or an error to send.
+  const communityFor = async (req: any): Promise<{ id: number; title: string } | { status: number; body: any }> => {
+    if (!(await hasCommunities(req.user))) return { status: 403, body: COMMUNITIES_DENIED };
+    const communityId = Number(req.params.id);
+    const rows: any[] = (await queryDB("SELECT id, type, title FROM chat_rooms WHERE id = ?", [communityId])) || [];
+    if (!rows.length || rows[0].type !== "community") return { status: 404, body: { error: "Community not found." } };
+    if (!(await isMember(queryDB, communityId, req.user.id))) return { status: 403, body: { error: "Not a member of this community." } };
+    return { id: communityId, title: String(rows[0].title || "Community") };
+  };
+  app.get("/api/chat/communities/:id/groups", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const c = await communityFor(req);
+      if ("status" in c) return res.status(c.status).json(c.body);
+      const rows: any[] =
+        (await queryDB(
+          `SELECT r.id, r.title, r.join_approval,
+                  (SELECT COUNT(*) FROM chat_room_members m WHERE m.room_id = r.id) AS member_count,
+                  EXISTS(SELECT 1 FROM chat_room_members m WHERE m.room_id = r.id AND m.user_id = ?) AS is_member,
+                  (SELECT q.status FROM chat_join_requests q WHERE q.room_id = r.id AND q.user_id = ?) AS my_request
+           FROM chat_rooms r WHERE r.parent_room_id = ? AND r.type = 'group' ORDER BY r.title`,
+          [req.user.id, req.user.id, c.id]
+        )) || [];
+      res.json(
+        rows.map((r) => ({
+          id: Number(r.id),
+          title: r.title || "Group",
+          member_count: Number(r.member_count || 0),
+          is_member: !!Number(r.is_member),
+          needs_approval: !!Number(r.join_approval),
+          pending: r.my_request === "pending"
+        }))
+      );
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat/communities/:id/groups/:groupId/join", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const c = await communityFor(req);
+      if ("status" in c) return res.status(c.status).json(c.body);
+      const groupId = Number(req.params.groupId);
+      const g: any = ((await queryDB("SELECT id, title, join_approval FROM chat_rooms WHERE id = ? AND parent_room_id = ? AND type = 'group'", [groupId, c.id])) || [])[0];
+      if (!g) return res.status(404).json({ error: "This group is not in the community." });
+      if (await isMember(queryDB, groupId, req.user.id)) return res.json({ id: groupId });
+      if (Number(g.join_approval)) {
+        const mine = ((await queryDB("SELECT id, status, decided_at FROM chat_join_requests WHERE room_id = ? AND user_id = ?", [groupId, req.user.id])) || [])[0];
+        if (mine?.status === "pending") return res.json({ id: groupId, pending: true });
+        if (mine?.status === "denied" && Date.now() - new Date(mine.decided_at).getTime() < 24 * 3600_000) return res.status(403).json({ error: "A group admin declined your request. You can ask again tomorrow.", code: "JOIN_DECLINED" });
+        await queryDB(
+          "INSERT INTO chat_join_requests (room_id, user_id, status) VALUES (?, ?, 'pending') ON DUPLICATE KEY UPDATE status = 'pending', decided_by = NULL, decided_at = NULL, created_at = NOW()",
+          [groupId, req.user.id]
+        );
+        const admins: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ? AND role = 'admin'", [groupId])) || [];
+        for (const a of admins) io.in(`user:${a.user_id}`).emit("join_requests_changed", { roomId: groupId });
+        void sendPushToUserIds(queryDB, admins.map((a) => Number(a.user_id)), g.title || "Group", `${await nameOf(req.user.id)} asked to join`, { roomId: String(groupId) }, req.user.id);
+        return res.json({ id: groupId, pending: true });
+      }
+      const r = await queryDB("INSERT IGNORE INTO chat_room_members (room_id, user_id, role) VALUES (?, ?, 'member')", [groupId, req.user.id]);
+      if (r?.affectedRows) {
+        io.in(`user:${req.user.id}`).socketsJoin(`room:${groupId}`);
+        await postSystem(groupId, req.user.id, `${await nameOf(req.user.id)} joined from the community "${c.title}"`);
+        io.to(`room:${groupId}`).emit("members_changed", { roomId: groupId });
+      }
+      res.json({ id: groupId });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -3071,7 +3152,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     const r = await queryDB("INSERT IGNORE INTO chat_room_members (room_id, user_id, role) VALUES (?, ?, 'member')", [roomId, reqRow.user_id]);
     if (r?.affectedRows) {
       io.in(`user:${reqRow.user_id}`).socketsJoin(`room:${roomId}`);
-      await postSystem(roomId, reqRow.user_id, `${await nameOf(reqRow.user_id)} joined using this group's invite link (approved by ${await nameOf(deciderId)})`);
+      await postSystem(roomId, reqRow.user_id, `${await nameOf(reqRow.user_id)} joined (approved by ${await nameOf(deciderId)})`);
       io.to(`room:${roomId}`).emit("members_changed", { roomId });
     }
   };
