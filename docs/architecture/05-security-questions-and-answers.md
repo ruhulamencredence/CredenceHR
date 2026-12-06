@@ -397,3 +397,9 @@
 
 **প্রশ্ন: Insights পাতায় কি Gemini API key দেখা যায়?**
 উত্তর: না। শুধু "Key 1", "Key 2" — আজ কতবার ব্যবহার, কতবার quota শেষ, কতক্ষণ বিশ্রামে। Key-এর কোনো অক্ষর পাতা বা API-তে আসে না।
+
+**প্রশ্ন: Assistant-কে "আমার payslip" বা "Rahim-এর payslip" জিজ্ঞেস করলে কী হয়?**
+উত্তর: শুধু নিজের payslip — আর তাও শুধু যাঁর account-এ My Payslip চালু। Assistant একই পাতার API ডাকে, যেটা login থেকেই মানুষ ঠিক করে, তাই অন্যের নাম দিলেও নিজেরটাই আসে। প্রকাশ না হওয়া বা hold-এ থাকা মাস আসে না।
+
+**প্রশ্ন: Assistant দিয়ে কে online বা কার কোন access আছে জানা যায়?**
+উত্তর: কার কোন module আছে — শুধু যাঁর Users module আছে, আর তিনি Superadmin-এর account দেখেন না। কে online আর সিস্টেমের অবস্থা — শুধু Superadmin। online তালিকায় নাম, app না website আর device আসে; IP address বা login Google-এ পাঠানো হয় না।

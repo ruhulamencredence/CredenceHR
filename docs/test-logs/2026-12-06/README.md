@@ -51,3 +51,19 @@ Result: 54 checks, ALL PASS (run on a freshly started server: the quota part lea
 Regression of the local engine, old code (HEAD before this change) vs new, 217 questions × 2 accounts (Superadmin, plain employee): 20 of 434 answers changed, all on purpose — the profile / comparison questions that used to get "didn't understand" or a greeting ("everything about rahim" matched "hi") now get the profile / comparison (or the Directory entry, or "no access", for an employee). Nothing else changed.
 
 Not tested: a real Gemini call (stub only) — how well the real model picks the new tools needs a check on live after deploy.
+
+## AI Assistant phase 2: new questions for employees, HR / Admin and the Superadmin (7 December)
+
+`scripts/assistant-phase2.cjs` (dev server :3200 with the Gemini stub, `up-gemini2.sh`, rate limits raised; run on a freshly started server — see the script header). The stub calls whichever tool the question names, so the test sees which tools each account is offered:
+
+1. self service — with the switches off Gemini is not offered `my_payslip`, `my_overtime`, `my_shift`, `my_documents_to_sign`, `my_breaks`; on: the latest processed payslip (৳40,500 net; an unpaid month is not sent), tomorrow's shift from the roster, today's break with one running, My OT, nothing to sign; asking for someone else's payslip still gives the asker's own
+2. admin — without the module none of `timesheet_corrections_pending`, `hr_reminders`, `disbursement_queue`, `device_status`, `user_feedback_overview`, `access_review` is offered; with them: the waiting correction, probation ending in 10 days, the disbursement queue, the device online (its IP not sent to Gemini), the feedback comment
+3. access — who has `hr_operations` (with its layer), one account's access, the summary; the Superadmin's account never reaches an Admin; `online_users` / `system_status` not offered to an Admin with Users, and refused in words too
+4. superadmin — online now (no IP or login in the call), system status (Key 1 / Key 2, no part of a key in the call, the devices)
+5. local engine with every key used up — "kal amar kon shift" (tomorrow), "amar ei maser payslip", "ajke amar break koto baki", "kar probation shesh hocche", "kar kache hr operations er access ache", "ekhon ke ke online" (refused for an Admin, answered for the Superadmin); a switch that is off is named ("**My Payslip** … চালু নেই"); "…shift" is no longer read as a greeting
+
+Result: 48 checks, ALL PASS. Phase 1 (`assistant-phase1.cjs`) on the same build: 54, ALL PASS. Local-engine regression (the 217 questions × 2 accounts) against phase 1: 10 of 434 answers changed — 9 are the new "payslip kothay" help text (My Payslip page), 1 is a count that grew because the phase 1 test added employees. No other question moved to a new tool.
+
+Bugs found and fixed on the way: a trained question's date words ("kal", "aj") were missed at the start of a sentence (the learned path read the raw text, the keyword path the padded one); "hi" inside "shift" / "this" answered with a greeting; "hr operations er access" took "operations" for a person's name.
+
+Not tested: a real Gemini call (stub only); OT with real overtime rows and a document actually waiting for signature (the empty answers were checked).

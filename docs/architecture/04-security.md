@@ -420,3 +420,9 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - **Cache:** ৫ মিনিট, চাবি = account + কোম্পানি + প্রশ্ন, তাই একজনের উত্তর অন্য কেউ বা অন্য কোম্পানিতে পায় না; খসড়া কার্ড cache হয় না; সর্বোচ্চ ৫০০টা, memory-তে (restart-এ মুছে যায়)।
 - **নতুন টুল** (`employee_custom_report`, `employee_360`, `compare_periods`) প্রশ্নকারীর token দিয়ে Report Builder / Reports & Insights-এর নিজের API ডাকে — module, layer, Department সীমা, কোম্পানি সেখানেই যাচাই; Payroll অনুমতি না থাকলে বেতনের কলাম সার্ভারই বাদ দেয়। কম টুল Gemini-কে পাঠানো শুধু খরচ কমায় — কোন টুল চলবে তার অনুমতি আগের মতোই।
 - পরীক্ষা: `docs/test-logs/2026-12-06/scripts/assistant-phase1.cjs` (৫৪টা, Gemini-র জায়গায় local stub)।
+
+## AI Assistant পর্ব ২: নতুন টুলের অনুমতি (৭ ডিসেম্বর)
+- প্রতিটা টুল সেই পাতার API ডাকে প্রশ্নকারীর token দিয়ে — অনুমতি যাচাই API-তেই (My Payslip `can_view_payslip`, My OT `can_view_my_ot`, My Duty Roster `can_view_roster`, Documents to Sign `can_sign_documents`, Break Time `can_take_break`; module `timesheet_corrections`, `hr_operations` + layer `reminders_receive`, `disbursement`, `office_attendance`, `user_feedback`, `users`; `online_users` / `system_status` শুধু Superadmin)। নিজের payslip / OT / shift / break API login থেকে মানুষ বোঝে, কোনো argument থেকে নয় — তাই অন্যের চাওয়া যায় না।
+- অনুমতি না থাকলে টুলটা Gemini-কে দেওয়াই হয় না; নতুন সুইচগুলো আলাদা query-তে পড়া হয়, তাই কোনো database-এ column না থাকলেও Assistant বন্ধ হয় না (তখন API-ই 403 দেয়)।
+- Gemini-তে যা যায় না: device-এর IP, online মানুষের IP ও login, Gemini key-এর কোনো অংশ, Superadmin-এর account (Admin-এর প্রশ্নে)। Payslip-এ শুধু প্রকাশিত মাস (processed / paid, hold নয়)।
+- পরীক্ষা: `docs/test-logs/2026-12-06/scripts/assistant-phase2.cjs` (৪৮টা, Gemini-র জায়গায় local stub)।
