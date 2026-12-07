@@ -310,8 +310,12 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
           const raw = qs("q").slice(0, 80);
           const like = `%${raw.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
           const cb = /^cb-?(\d+)$/i.exec(raw);
-          where.push(`(u.name LIKE ? OR ${EMP("employee_id")} LIKE ? OR b.voucher_no LIKE ?${cb ? " OR b.id = ?" : ""})`);
-          params.push(like, like, like, ...(cb ? [Number(cb[1])] : []));
+          // BC-1042: the Bill that holds that employee's Bill Claim.
+          const bc = /^bc-?(\d+)$/i.exec(raw);
+          where.push(
+            `(u.name LIKE ? OR ${EMP("employee_id")} LIKE ? OR b.voucher_no LIKE ?${cb ? " OR b.id = ?" : ""}${bc ? " OR EXISTS (SELECT 1 FROM conveyance_bill_items ci WHERE ci.bill_id = b.id AND ci.bill_claim_id = ?)" : ""})`
+          );
+          params.push(like, like, like, ...(cb ? [Number(cb[1])] : []), ...(bc ? [Number(bc[1])] : []));
         }
         if (qs("source") === "bill_claim") where.push("EXISTS (SELECT 1 FROM conveyance_bill_items i WHERE i.bill_id = b.id AND i.source = 'bill_claim')");
         else if (qs("source") === "checkin") where.push("EXISTS (SELECT 1 FROM conveyance_bill_items i WHERE i.bill_id = b.id AND i.source = 'movement_claim')");
@@ -351,6 +355,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
                 ${EMP("employee_id")} AS employee_code, ${EMP("designation")} AS designation,
                 ${EMP("department")} AS department, ${BRANCH} AS branch,
                 (SELECT COUNT(*) FROM conveyance_bill_items i WHERE i.bill_id = b.id) AS item_count,
+                (SELECT GROUP_CONCAT(DISTINCT i.bill_claim_id ORDER BY i.bill_claim_id) FROM conveyance_bill_items i WHERE i.bill_id = b.id AND i.bill_claim_id IS NOT NULL) AS claim_ids,
                 ${TOTAL} AS total_amount, ${APPROVED} AS approved_at
              ${FROM}
              LEFT JOIN users du ON du.id = b.disbursed_by
@@ -373,7 +378,14 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
             disbursed: n - Number(sm.pending_n || 0),
             disbursed_total: Number(sm.disbursed_total || 0)
           },
-          rows: pageRows.map((r: any) => ({ ...r, is_disbursed: !!Number(r.is_disbursed), item_count: Number(r.item_count), total_amount: Number(r.total_amount) }))
+          rows: pageRows.map((r: any) => ({
+            ...r,
+            is_disbursed: !!Number(r.is_disbursed),
+            item_count: Number(r.item_count),
+            total_amount: Number(r.total_amount),
+            // The employees' Bill Claims (BC-…) this Bill pays.
+            claim_ids: String(r.claim_ids || "").split(",").filter(Boolean).map(Number)
+          }))
         });
       }
       const rows = await queryDB(
@@ -523,7 +535,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
         const raw = qs("q").slice(0, 80);
         const like = `%${raw.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
         const cb = /^cb-?(\d+)$/i.exec(raw);
-        const num = /^#?(\d+)$/.exec(raw);
+        const num = /^(?:#|bc-?)?(\d+)$/i.exec(raw);
         billWhere.push(`(u.name LIKE ? OR ${EMP("b.user_id", "employee_id")} LIKE ? OR b.voucher_no LIKE ?
           OR EXISTS (SELECT 1 FROM conveyance_bill_items i WHERE i.bill_id = b.id AND i.particulars LIKE ?)${cb ? " OR b.id = ?" : ""})`);
         billParams.push(like, like, like, like, ...(cb ? [Number(cb[1])] : []));
