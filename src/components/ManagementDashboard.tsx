@@ -757,7 +757,11 @@ export const ManagementDashboard: React.FC<{ token: string; pageLink?: (page: Da
               ))}
             </div>
             <div className="flex-1 overflow-y-auto px-6">
-              <div className="grid gap-2 text-[11px] font-bold text-[#6b6585] py-2 border-b border-[#ece9f5] sticky top-0 bg-white" style={{ gridTemplateColumns: 'minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr)' }}>
+              {/* Solid (not the theme's see-through white) and above the rows: the first rows used to show through it. */}
+              <div
+                className="grid gap-2 text-[11px] font-bold text-[#6b6585] py-2 border-b border-[#ece9f5] sticky top-0 z-10 solid-pop"
+                style={{ gridTemplateColumns: 'minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr)', background: '#fff' }}
+              >
                 <span>{drawer.head[0]}</span>
                 <span className="text-right">{drawer.head[1]}</span>
                 <span className="text-right">{drawer.head[2]}</span>
