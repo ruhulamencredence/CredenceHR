@@ -33,7 +33,7 @@
 | Vehicle Maintainer (Ride Bypass) | `vehicle_maintainer` | শুধু মডিউলের অনুমতি (layer নেই) |
 | Job Recycle | `recycle` | শুধু মডিউলের অনুমতি (layer নেই) |
 | MPR Edit Log | `editlog` | `read` Edit history & Job Edit approvals<br>🔒`mpr_followup` Needs update & People |
-| Exit / Offboarding | `exit_offboarding` | `read` Exit / Offboarding<br>🔒`exit_dues` Exit — Dues from other modules<br>🔒`exit_pdf` Exit — Clearance & Settlement PDF<br>🔒`exit_clearance_setup` Exit — Clearance Departments setup |
+| Exit / Offboarding | `exit_offboarding` | `read` Exit / Offboarding<br>🔒`exit_dues` Exit — Dues from other modules<br>🔒`exit_pdf` Exit — Clearance & Settlement PDF<br>🔒`exit_clearance_setup` Exit — Clearance Departments setup<br>`exit_report` Exit — Exit Report (settled / all exits) |
 | Performance Management | `performance_management` | শুধু মডিউলের অনুমতি (layer নেই) |
 | Recruitment (ATS) | `recruitment` | `read` Recruitment (postings, candidates, interviews)<br>🔒`email_candidates` Email candidates<br>🔒`edit_candidates` Edit candidate details |
 | Grievance & Disciplinary | `grievance_disciplinary` | শুধু মডিউলের অনুমতি (layer নেই) |

@@ -22,7 +22,8 @@ export type DashPage =
   | 'reports'
   | 'recruitment'
   | 'vehicle_management'
-  | 'asset_management';
+  | 'asset_management'
+  | 'exit_offboarding';
 // null: this account can't open that page. href: its address (opened in a
 // new tab); go: open it in place (the phone app, which has no addresses).
 export type DashPageLink = { href: string | null; go: () => void } | null;
@@ -40,7 +41,8 @@ const PAGE_LABEL: Record<DashPage, string> = {
   reports: 'PEPM Reports',
   recruitment: 'Recruitment',
   vehicle_management: 'Vehicle Management',
-  asset_management: 'Asset Management'
+  asset_management: 'Asset Management',
+  exit_offboarding: 'Exit Report'
 };
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -641,13 +643,36 @@ export const ManagementDashboard: React.FC<{ token: string; pageLink?: (page: Da
                     ? `${Math.round((data.workforce.male / (data.workforce.male + data.workforce.female)) * 100)}% / ${Math.round((data.workforce.female / (data.workforce.male + data.workforce.female)) * 100)}%`
                     : '—'
                 ]
-              ].map(([l, v]) => (
-                <div key={String(l)} className="flex justify-between text-[13px] py-1 border-b border-[#f1eff8]">
-                  <span className="text-[#5b5570]">{l}</span>
-                  <span className="font-bold">{v}</span>
-                </div>
-              ))}
-              {pageButtons(['employees'])}
+              ].map(([l, v]) => {
+                // "Left this month" opens the Exit Report on this month (who left, settled or not).
+                const exitLink = l === 'Left this month' ? pageLink?.('exit_offboarding') ?? null : null;
+                const openExits = () => {
+                  try {
+                    localStorage.setItem('exit_report_month', JSON.stringify({ m: data.month, t: Date.now() }));
+                  } catch {
+                    // storage unavailable — the report opens on this month anyway
+                  }
+                };
+                return (
+                  <div key={String(l)} className="flex justify-between text-[13px] py-1 border-b border-[#f1eff8]">
+                    <span className="text-[#5b5570]">{l}</span>
+                    {exitLink ? (
+                      exitLink.href ? (
+                        <a href={exitLink.href} target="_blank" rel="noopener noreferrer" onClick={openExits} className="font-bold text-[color:var(--g-cta-text,#6d28d9)] underline underline-offset-2" title="Open the Exit Report for this month">
+                          {v}
+                        </a>
+                      ) : (
+                        <button type="button" onClick={() => { openExits(); exitLink.go(); }} className="font-bold text-[color:var(--g-cta-text,#6d28d9)] underline underline-offset-2" title="Open the Exit Report for this month">
+                          {v}
+                        </button>
+                      )
+                    ) : (
+                      <span className="font-bold">{v}</span>
+                    )}
+                  </div>
+                );
+              })}
+              {pageButtons(['employees', 'exit_offboarding'])}
             </section>
             )}
 

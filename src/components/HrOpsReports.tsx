@@ -422,6 +422,19 @@ const PRESETS: { key: string; title: string; desc: string; icon: React.Component
     config: cfg({ columns: ['name', 'designation', 'department', 'joining_date', 'service_years', 'exit_status'], filters: [{ key: 'exit_status', op: 'not_empty', value: null }] })
   },
   {
+    // Who left and was settled (Full & Final paid) in the last 30 days — change "in the last … days" for another
+    // period. No money here (the amounts are in Exit / Offboarding -> Exit Report).
+    key: 'left_settled',
+    title: 'Left / settled in a period',
+    desc: 'Exits whose Full & Final was paid in the last 30 days.',
+    icon: DoorOpen,
+    config: cfg({
+      include_inactive: true,
+      columns: ['name', 'employee_code', 'designation', 'department', 'joining_date', 'service_years', 'exit_status', 'exit_last_day', 'exit_settled_on'],
+      filters: [{ key: 'exit_settled_on', op: 'past_days', value: 30 }]
+    })
+  },
+  {
     key: 'low_attendance',
     title: 'Low attendance (below 80%)',
     desc: "This month's attendance under 80%.",

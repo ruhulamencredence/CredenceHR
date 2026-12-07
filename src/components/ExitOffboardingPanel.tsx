@@ -6,6 +6,7 @@ import { Spinner } from './Spinner';
 import { confirmDialog } from '../lib/confirmDialog';
 import { ExitDuesCard, DuesBlockedModal, type ExitDue } from './ExitDuesCard';
 import { ExitPendingList } from './ExitPendingList';
+import { ExitReport } from './ExitReport';
 import { ClearanceDepartments } from './ClearanceDepartments';
 import { saveClearanceCertificatePdf, saveSettlementSheetPdf, clearanceCertificatePdfBytes, settlementSheetPdfBytes, type ExitDocuments } from '../lib/exitDocuments';
 import { SendForSigningButton, useSignSources } from './SendForSigningButton';
@@ -126,6 +127,22 @@ export const ExitOffboardingPanel: React.FC<ExitOffboardingPanelProps> = ({ toke
     setTimeout(() => document.getElementById(`exit-request-${exitId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   };
   const [duesBlocked, setDuesBlocked] = useState<{ message: string; items: ExitDue[] } | null>(null);
+  // Exit Report (layer "exit_report"): every exit in a period, settled or not. A dashboard opens it straight on a
+  // month through localStorage "exit_report_month" (Management / Admin Dashboard, kept a minute).
+  const [canReport, setCanReport] = useState(false);
+  const [reportMonth] = useState<string | null>(() => {
+    try {
+      // Set by a dashboard just before it opens this page (a new tab shares localStorage, not sessionStorage).
+      const raw = localStorage.getItem('exit_report_month');
+      if (!raw) return null;
+      localStorage.removeItem('exit_report_month');
+      const v = JSON.parse(raw);
+      return v && /^\d{4}-\d{2}$/.test(v.m) && Date.now() - Number(v.t) < 60000 ? v.m : null;
+    } catch {
+      return null;
+    }
+  });
+  const [panelView, setPanelView] = useState<'exits' | 'report'>(reportMonth !== null ? 'report' : 'exits');
   useEffect(() => {
     fetch(apiUrl('/api/exit-dues/access'), { headers: authHeaders })
       .then((r) => (r.ok ? r.json() : null))
@@ -133,6 +150,7 @@ export const ExitOffboardingPanel: React.FC<ExitOffboardingPanelProps> = ({ toke
         setCanSeeDues(!!a?.exit_dues);
         setCanPdf(!!a?.exit_pdf);
         setCanSetupClearance(!!a?.exit_clearance_setup);
+        setCanReport(!!a?.exit_report);
       })
       .catch(() => {
         setCanSeeDues(false);
@@ -377,6 +395,38 @@ export const ExitOffboardingPanel: React.FC<ExitOffboardingPanelProps> = ({ toke
 
       {showApprovers && <ClearanceDepartments token={token} users={users} canSetup={canSetupClearance} />}
 
+      {canReport && (
+        <div className="px-6 pt-3 flex gap-1" role="tablist">
+          {(
+            [
+              ['exits', 'Exits'],
+              ['report', 'Exit Report']
+            ] as const
+          ).map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={panelView === k}
+              onClick={() => setPanelView(k)}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-full border ${panelView === k ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+      )}
+      {canReport && panelView === 'report' ? (
+        <ExitReport
+          token={token}
+          initialMonth={reportMonth}
+          onOpen={(id) => {
+            setPanelView('exits');
+            setTimeout(() => openFromPending(id), 50);
+          }}
+        />
+      ) : (
+      <>
       {showNew && (
         <div className="px-6 py-5 border-b border-slate-200 bg-slate-50/60">
           <div className="flex flex-wrap items-end gap-3">
@@ -671,6 +721,8 @@ export const ExitOffboardingPanel: React.FC<ExitOffboardingPanelProps> = ({ toke
         </div>
       )}
       {duesBlocked && <DuesBlockedModal message={duesBlocked.message} items={duesBlocked.items} onClose={() => setDuesBlocked(null)} />}
+      </>
+      )}
     </div>
   );
 };

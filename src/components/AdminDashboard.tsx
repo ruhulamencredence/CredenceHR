@@ -78,7 +78,7 @@ interface Extras {
   attendance_corrections: (Person & { id: number; date: string | null; approve?: Approve })[];
   documents: (Person & { id: string; kind: string; detail: string; date: string | null })[];
   status_effective: (Person & { id: number; action: string; date: string | null; status: string })[];
-  tasks: { key: string; label: string; count: number; tab: string | null }[];
+  tasks: { key: string; label: string; count: number; tab: string | null; info?: boolean }[];
   alerts: (Person & { kind: string; label: string; date: string | null; days: number })[];
 }
 
@@ -1427,7 +1427,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
                   <ClipboardList className="w-4 h-4 text-blue-600" /> Task Status Overview
                 </h3>
                 {extras && (
-                  <span className="text-[11px] font-semibold text-slate-500">{extras.tasks.reduce((n, t) => n + t.count, 0)} waiting</span>
+                  <span className="text-[11px] font-semibold text-slate-500">{extras.tasks.reduce((n, t) => n + (t.info ? 0 : t.count), 0)} waiting</span>
                 )}
               </div>
               {!extras && <p className="text-xs text-slate-400 py-10 text-center">No data available.</p>}
@@ -1440,7 +1440,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
                         key={t.key}
                         type="button"
                         disabled={!clickable}
-                        onClick={() => clickable && onNavigate!(t.tab!)}
+                        onClick={() => {
+                          if (!clickable) return;
+                          // "Exits settled this month" opens the Exit Report on this month.
+                          if (t.key === 'exits_settled') {
+                            try {
+                              localStorage.setItem('exit_report_month', JSON.stringify({ m: extras.today.slice(0, 7), t: Date.now() }));
+                            } catch {
+                              // storage unavailable — the Exit list opens instead
+                            }
+                          }
+                          onNavigate!(t.tab!);
+                        }}
                         className={`w-full flex items-center justify-between gap-2 text-xs px-2.5 py-2 rounded-lg border ${t.count > 0 ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100'} ${clickable ? 'hover:border-blue-300 hover:bg-blue-50/40' : 'cursor-default'}`}
                       >
                         <span className={t.count > 0 ? 'text-slate-700 font-medium' : 'text-slate-400'}>{t.label}</span>

@@ -3587,6 +3587,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     const saved = user.module_permission_layers?.hr_operations;
     return saved && saved.length > 0 ? saved.includes(key) : !EXPLICIT_ONLY_LAYERS.includes(key);
   };
+  // Exit / Offboarding -> Exit Report (the dashboards' links to it).
+  const exitReportLayer = () => {
+    if (user.role === 'superadmin') return true;
+    const saved = user.module_permission_layers?.exit_offboarding;
+    return saved && saved.length > 0 ? saved.includes('exit_report') : !EXPLICIT_ONLY_LAYERS.includes('exit_report');
+  };
   // Attendance Reports layers (Module Access -> Monthly Attendance Report).
   const attendanceReportsLayer = (key: PermissionLayerKey) => {
     if (user.role === 'superadmin') return true;
@@ -5597,6 +5603,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
               if (!(isSuperAdmin || canSee('payroll')) || !adminUrlEnabled()) return null;
               return { href: selfViewToPath('payroll'), go: () => undefined };
             }
+            // Exit Report: also needs its layer (Exit / Offboarding -> "exit_report"; in the default when none saved).
+            if (page === 'exit_offboarding' && !exitReportLayer()) return null;
             if (!ADMIN_TAB_KEYS.has(page) || !isTabVisible(page)) return null;
             return { href: adminUrlEnabled() ? adminTabToPath(page) : null, go: () => setActiveTab(page as any) };
           }}
