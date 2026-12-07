@@ -41,6 +41,10 @@ erDiagram
     varchar status
     varchar topic
   }
+  chat_attachment_thumbs {
+    varchar attachment_path PK
+    varchar thumb_path
+  }
   chat_audit {
     int id PK
     int room_id FK
@@ -163,6 +167,10 @@ erDiagram
     int user_id PK,FK
     int room_id PK,FK
     datetime muted_until
+    tinyint archived
+    datetime pinned_at
+    tinyint marked_unread
+    tinyint favorite
   }
   chat_rooms {
     int id PK

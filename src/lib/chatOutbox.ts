@@ -249,6 +249,17 @@ function uploadFile(it: OutboxItem, url: string): Promise<ChatMessage> {
   });
 }
 
+async function sendThumb(messageId: number, photo: Blob) {
+  try {
+    const { makeChatThumb } = await import('./imageCompress');
+    const t = await makeChatThumb(photo);
+    if (!t) return;
+    await fetch(apiUrl(`/api/chat/messages/${messageId}/thumb`), { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` }, body: t });
+  } catch {
+    // no small copy — the bubble shows the full photo
+  }
+}
+
 async function viaRest(it: OutboxItem): Promise<ChatMessage> {
   let res: Response;
   if (it.kind !== 'text' && it.kind !== 'rich') {
@@ -314,6 +325,8 @@ async function transmit(it: OutboxItem) {
     void unpersist(it.clientId);
     changed();
     sentWatchers.forEach((w) => w(message));
+    // A photo: send its small copy for the bubbles (best effort — without it the full photo is shown).
+    if (it.kind === 'file' && it.messageType === 'image' && it.blob && message?.id) void sendThumb(message.id, it.blob);
   } catch (e: any) {
     if (e instanceof Cancelled) return; // the person stopped it; it is already gone
     it.state = 'failed';

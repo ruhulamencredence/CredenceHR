@@ -6,7 +6,7 @@
 // Chat — small pure helpers and the pieces a message bubble is made of (text with links and @mentions, link card, video,
 // photo, photo albums). Moved out of ChatPanel.tsx unchanged (R2-A6); behaviour is exactly as before.
 
-import { ChatImageViewer, useChatImageUrl } from './ChatImageViewer';
+import { ChatImageViewer, useChatThumbUrl } from './ChatImageViewer';
 import React, { useState, useEffect, useRef } from 'react';
 import { Video, Play } from 'lucide-react';
 import { ChatRoom, ChatMessage, ChatRoomMember } from '../../types';
@@ -249,10 +249,22 @@ export const VideoAttachment: React.FC<{ token: string; messageId: number; filen
 
 // A photo in a bubble (or the Photos grid); tapping it opens the in-app
 // viewer with every photo of the conversation (chat/ChatImageViewer.tsx).
+// Shown from its small copy, and only once the bubble comes near the screen (7 Dec 2026): opening a chat no
+// longer downloads every full photo in it.
 export const AttachmentImage: React.FC<{ token: string; messageId: number; onOpen?: () => void; tile?: boolean }> = ({ token, messageId, onOpen, tile }) => {
-  const url = useChatImageUrl(token, messageId);
+  const holder = useRef<HTMLDivElement | null>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const el = holder.current;
+    if (!el || near) return;
+    if (typeof IntersectionObserver !== 'function') return setNear(true);
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setNear(true), { rootMargin: '400px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near]);
+  const url = useChatThumbUrl(token, messageId, near);
   // tile: one square of a photo album (the grid sets the size).
-  if (!url) return <div className={tile ? 'w-full h-full bg-slate-200 animate-pulse' : 'w-48 h-32 bg-slate-200 rounded-lg animate-pulse'} />;
+  if (!url) return <div ref={holder} className={tile ? 'w-full h-full bg-slate-200 animate-pulse' : 'w-48 h-32 bg-slate-200 rounded-lg animate-pulse'} />;
   return (
     <img
       src={url}

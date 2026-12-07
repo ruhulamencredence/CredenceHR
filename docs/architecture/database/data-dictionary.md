@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৪টি টেবিল, ৩১৯১টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৫টি টেবিল, ৩২০৩টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -91,6 +91,14 @@ Unique: `uq_assistant_learned_q`(question)
 | `closed_at` | datetime | হ্যাঁ |  | |
 | `closed_by` | int(11) | হ্যাঁ |  | |
 | `last_message_at` | datetime | হ্যাঁ | default current_timestamp() | |
+
+### `chat_attachment_thumbs`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `attachment_path` | varchar(255) | না | PK  | |
+| `thumb_path` | varchar(255) | না |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
 ### `chat_audit`
 
@@ -203,8 +211,8 @@ Unique: `uniq_chat_join_request`(room_id,user_id)
 | `is_forwarded` | tinyint(1) | না | default 0 | |
 | `attachment_path` | varchar(500) | হ্যাঁ |  | |
 | `expires_at` | timestamp | হ্যাঁ |  | |
-| `payload` | mediumtext | হ্যাঁ |  | |
 | `client_id` | varchar(40) | হ্যাঁ |  | |
+| `payload` | mediumtext | হ্যাঁ |  | |
 
 Unique: `uniq_chat_client`(sender_id,client_id)
 
@@ -318,6 +326,12 @@ Unique: `uniq_chat_room_member`(room_id,user_id)
 | `user_id` | int(11) | না | PK  | FK → `users.id` |
 | `room_id` | int(11) | না | PK  | FK → `chat_rooms.id` |
 | `muted_until` | datetime | হ্যাঁ |  | |
+| `archived` | tinyint(1) | না | default 0 | |
+| `pinned_at` | datetime | হ্যাঁ |  | |
+| `marked_unread` | tinyint(1) | না | default 0 | |
+| `favorite` | tinyint(1) | না | default 0 | |
+| `hidden_after_id` | int(11) | হ্যাঁ |  | |
+| `notify_mode` | varchar(10) | না | default 'all' | |
 
 ### `chat_rooms`
 
@@ -337,11 +351,11 @@ Unique: `uniq_chat_room_member`(room_id,user_id)
 | `send_admins_only` | tinyint(1) | না | default 0 | |
 | `disappear_seconds` | int(11) | না | default 0 | |
 | `invite_code` | varchar(40) | হ্যাঁ | UNI  | |
+| `group_id` | int(11) | না | default 1 | |
 | `invite_expires_at` | datetime | হ্যাঁ |  | |
 | `join_approval` | tinyint(1) | না | default 0 | |
 | `link_type` | varchar(12) | হ্যাঁ |  | |
 | `link_id` | int(11) | হ্যাঁ |  | |
-| `group_id` | int(11) | না | default 1 | |
 
 Unique: `uniq_chat_rooms_invite`(invite_code)
 
@@ -1196,13 +1210,13 @@ Unique: `uq_onb_doc`(application_id,doc_type)
 | `check_in_remarks` | text | হ্যাঁ |  | |
 | `check_out_remarks` | text | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
-| `check_in_accuracy_m` | int(11) | হ্যাঁ |  | |
-| `check_out_accuracy_m` | int(11) | হ্যাঁ |  | |
 | `check_out_first_at` | timestamp | হ্যাঁ |  | |
 | `check_out_update_count` | int(11) | না | default 0 | |
 | `check_out_project_id` | int(11) | হ্যাঁ |  | |
 | `check_in_place` | varchar(255) | হ্যাঁ |  | |
 | `check_out_place` | varchar(255) | হ্যাঁ |  | |
+| `check_in_accuracy_m` | int(11) | হ্যাঁ |  | |
+| `check_out_accuracy_m` | int(11) | হ্যাঁ |  | |
 
 Unique: `unique_user_project_date`(user_id,project_id,attendance_date)
 
@@ -1243,8 +1257,6 @@ Unique: `unique_user_project_date`(user_id,project_id,attendance_date)
 | `reviewed_at` | timestamp | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
-| `in_accuracy_m` | int(11) | হ্যাঁ |  | |
-| `out_accuracy_m` | int(11) | হ্যাঁ |  | |
 | `offsite_in` | tinyint(1) | না | default 0 | |
 | `offsite_out` | tinyint(1) | না | default 0 | |
 | `in_lat` | decimal(10,7) | হ্যাঁ |  | |
@@ -1258,6 +1270,8 @@ Unique: `unique_user_project_date`(user_id,project_id,attendance_date)
 | `prev_recorded` | tinyint(1) | না | default 0 | |
 | `prev_check_in_at` | datetime | হ্যাঁ |  | |
 | `prev_check_out_at` | datetime | হ্যাঁ |  | |
+| `in_accuracy_m` | int(11) | হ্যাঁ |  | |
+| `out_accuracy_m` | int(11) | হ্যাঁ |  | |
 
 ### `attendance_edit_settings`
 
@@ -2279,17 +2293,6 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_bill_claims` | tinyint(1) | না | default 0 | |
 | `can_save_ride_places` | tinyint(1) | না | default 0 | |
 | `chat_about` | varchar(140) | হ্যাঁ |  | |
-| `can_use_chat_join_controls` | tinyint(1) | না | default 0 | |
-| `can_use_chat_linked_groups` | tinyint(1) | না | default 0 | |
-| `can_summarize_chat` | tinyint(1) | না | default 0 | |
-| `can_transcribe_chat` | tinyint(1) | না | default 0 | |
-| `can_use_chat_threads` | tinyint(1) | না | default 0 | |
-| `can_view_chat_notices` | tinyint(1) | না | default 0 | |
-| `can_use_chat_groups_filter` | tinyint(1) | না | default 0 | |
-| `can_view_chat_communities` | tinyint(1) | না | default 0 | |
-| `chat_last_seen` | datetime | হ্যাঁ |  | |
-| `chat_hide_last_seen` | tinyint(1) | না | default 0 | |
-| `chat_receipts_off` | tinyint(1) | না | default 0 | |
 | `group_id` | int(11) | না | default 1 | |
 | `is_platform_admin` | tinyint(1) | না | default 0 | |
 | `can_view_group_directory` | tinyint(1) | না | default 0 | |
@@ -2311,20 +2314,6 @@ Unique: `uniq_session_key`(session_key)
 | `must_change_password` | tinyint(1) | না | default 0 | |
 | `onboarding_expires_at` | datetime | হ্যাঁ |  | |
 | `can_use_disappearing` | tinyint(1) | না | default 0 | |
-| `can_send_chat_video` | tinyint(1) | না | default 0 | |
-| `can_use_link_preview` | tinyint(1) | না | default 0 | |
-| `can_send_chat_poll` | tinyint(1) | না | default 0 | |
-| `can_send_chat_location` | tinyint(1) | না | default 0 | |
-| `can_send_chat_contact` | tinyint(1) | না | default 0 | |
-| `can_use_chat_approvals` | tinyint(1) | না | default 0 | |
-| `can_schedule_chat_message` | tinyint(1) | না | default 0 | |
-| `can_use_chat_privacy` | tinyint(1) | না | default 0 | |
-| `can_share_screen` | tinyint(1) | না | default 0 | |
-| `can_use_chat_notify_options` | tinyint(1) | না | default 0 | |
-| `can_view_chat_albums` | tinyint(1) | না | default 0 | |
-| `can_select_chat_messages` | tinyint(1) | না | default 0 | |
-| `can_mention_all_chat` | tinyint(1) | না | default 0 | |
-| `can_translate_chat` | tinyint(1) | না | default 0 | |
 | `can_use_calls` | tinyint(1) | না | default 0 | |
 | `can_use_chat` | tinyint(1) | না | default 1 | |
 | `can_use_ai_assistant` | tinyint(1) | না | default 1 | |
@@ -2345,10 +2334,8 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_roster` | tinyint(1) | না | default 0 | |
 | `can_view_my_ot` | tinyint(1) | না | default 0 | |
 | `can_approve_team_ot` | tinyint(1) | না | default 0 | |
-| `can_view_team_checkinout` | tinyint(1) | না | default 0 | |
 | `can_take_break` | tinyint(1) | না | default 0 | |
 | `can_give_feedback` | tinyint(1) | না | default 0 | |
-| `can_report_chat_messages` | tinyint(1) | না | default 0 | |
 | `can_use_fingerprint` | tinyint(1) | না | default 0 | |
 | `welcome_seen_at` | datetime | হ্যাঁ |  | |
 | `tutorials_done` | text | হ্যাঁ |  | |
@@ -2361,6 +2348,33 @@ Unique: `uniq_session_key`(session_key)
 | `attendance_projects_by_branch` | tinyint(1) | না | default 0 | |
 | `can_request_items` | tinyint(1) | না | default 0 | |
 | `non_employee_reason` | varchar(255) | হ্যাঁ |  | |
+| `can_view_team_checkinout` | tinyint(1) | না | default 0 | |
+| `can_send_chat_video` | tinyint(1) | না | default 0 | |
+| `can_use_link_preview` | tinyint(1) | না | default 0 | |
+| `can_send_chat_poll` | tinyint(1) | না | default 0 | |
+| `can_send_chat_location` | tinyint(1) | না | default 0 | |
+| `can_send_chat_contact` | tinyint(1) | না | default 0 | |
+| `can_use_chat_approvals` | tinyint(1) | না | default 0 | |
+| `can_use_chat_join_controls` | tinyint(1) | না | default 0 | |
+| `can_use_chat_linked_groups` | tinyint(1) | না | default 0 | |
+| `can_summarize_chat` | tinyint(1) | না | default 0 | |
+| `can_transcribe_chat` | tinyint(1) | না | default 0 | |
+| `can_use_chat_threads` | tinyint(1) | না | default 0 | |
+| `can_view_chat_notices` | tinyint(1) | না | default 0 | |
+| `can_use_chat_groups_filter` | tinyint(1) | না | default 0 | |
+| `can_view_chat_communities` | tinyint(1) | না | default 0 | |
+| `chat_last_seen` | datetime | হ্যাঁ |  | |
+| `chat_hide_last_seen` | tinyint(1) | না | default 0 | |
+| `chat_receipts_off` | tinyint(1) | না | default 0 | |
+| `can_schedule_chat_message` | tinyint(1) | না | default 0 | |
+| `can_use_chat_privacy` | tinyint(1) | না | default 0 | |
+| `can_share_screen` | tinyint(1) | না | default 0 | |
+| `can_use_chat_notify_options` | tinyint(1) | না | default 0 | |
+| `can_view_chat_albums` | tinyint(1) | না | default 0 | |
+| `can_select_chat_messages` | tinyint(1) | না | default 0 | |
+| `can_mention_all_chat` | tinyint(1) | না | default 0 | |
+| `can_translate_chat` | tinyint(1) | না | default 0 | |
+| `can_report_chat_messages` | tinyint(1) | না | default 0 | |
 
 Unique: `email`(email), `username`(username)
 
@@ -2688,9 +2702,9 @@ Unique: `unique_user_budget_job_no`(created_by,budget_id,job_no)
 | `received_time` | time | হ্যাঁ |  | |
 | `received_supplier` | varchar(255) | হ্যাঁ |  | |
 | `truck_no` | varchar(40) | হ্যাঁ |  | |
-| `vehicle_type` | varchar(10) | হ্যাঁ |  | |
 | `po_status` | varchar(40) | হ্যাঁ |  | |
 | `received_by_text` | varchar(255) | হ্যাঁ |  | |
+| `vehicle_type` | varchar(10) | হ্যাঁ |  | |
 
 ### `mpr_fulfil_log`
 
@@ -3305,6 +3319,8 @@ Unique: `uniq_team_member`(employee_id)
 | `everyone_else` | tinyint(1) | না | default 0 | |
 | `is_active` | tinyint(1) | না | default 1 | |
 | `created_at` | datetime | হ্যাঁ | default current_timestamp() | |
+| `skip_head` | tinyint(1) | না | default 0 | |
+| `supervisor_skip_head` | tinyint(1) | না | default 0 | |
 
 ### `departments`
 
@@ -3737,15 +3753,15 @@ Unique: `unique_user_department`(user_id,department)
 | `decided_by` | int(11) | হ্যাঁ |  | |
 | `decided_at` | timestamp | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
-| `replaces_id` | int(11) | হ্যাঁ |  | |
-| `cancelled_by` | int(11) | হ্যাঁ |  | |
-| `cancelled_at` | datetime | হ্যাঁ |  | |
-| `cancel_reason` | text | হ্যাঁ |  | |
 | `reliever_id` | int(11) | হ্যাঁ |  | |
 | `reliever_status` | enum('pending','approved','rejected') | হ্যাঁ |  | |
 | `reliever_remarks` | text | হ্যাঁ |  | |
 | `reliever_decided_by` | int(11) | হ্যাঁ |  | |
 | `reliever_decided_at` | timestamp | হ্যাঁ |  | |
+| `cancelled_by` | int(11) | হ্যাঁ |  | |
+| `cancelled_at` | datetime | হ্যাঁ |  | |
+| `cancel_reason` | text | হ্যাঁ |  | |
+| `replaces_id` | int(11) | হ্যাঁ |  | |
 
 ### `leave_balance_workflow_items`
 
@@ -4155,6 +4171,7 @@ Unique: `uniq_signature_document`(document_id)
 | `ip` | varchar(64) | হ্যাঁ |  | |
 | `user_agent` | varchar(255) | হ্যাঁ |  | |
 | `decline_reason` | varchar(500) | হ্যাঁ |  | |
+| `on_line` | tinyint(1) | না | default 0 | |
 
 Unique: `uniq_doc_step`(document_id,step_order)
 
