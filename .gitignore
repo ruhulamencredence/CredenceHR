@@ -42,3 +42,6 @@ docs/architecture/database/diagrams/full-application-er.pdf
 
 # Output of tests/qa/run-all.sh (screenshots, JSON, server log)
 qa-results/
+
+# Test logs, QA scripts and their screenshots stay out of the live / office code (owner, 7 Dec 2026).
+docs/test-logs/
