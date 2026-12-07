@@ -457,3 +457,10 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
   - শুধু Claim Report: disburse / undo / awaiting / bills 403, report 200।
   - শুধু Bill Claim: সব edit / delete route 403, তালিকা 200।
   - Delete টিক দিলে claim মোছা 200।
+
+৭ ডিসেম্বর — **Chat ছবি ঘোরানো / দাগ:**
+- পুরোটাই browser-এ হয়। নতুন কোনো API বা অনুমতি নেই।
+- আসল ছবি বা তার ফাইল বদলায় না। Rotate শুধু CSS, দাগ শুধু canvas-এ।
+- পাঠানো কপি সাধারণ ছবির পথেই যায় (`POST /api/chat/rooms/:id/messages`), তাই সদস্যপদ, admin-only group আর আকারের সীমা আগের মতো server-এ যাচাই হয়।
+- Download-ও আগের Download-এর মতো।
+- পরীক্ষা: ছবি ঘুরিয়ে দাগ দিয়ে Send করলে নতুন `image` message `reply_to_id` = আসল ছবি; আসল message অপরিবর্তিত।

@@ -3789,7 +3789,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           }}
         />
       )}
-      {photoViewer && <ChatImageViewer token={token} images={photoViewer.images} startId={photoViewer.startId} onClose={() => setPhotoViewer(null)} />}
+      {photoViewer && (
+        <ChatImageViewer
+          token={token}
+          images={photoViewer.images}
+          startId={photoViewer.startId}
+          onClose={() => setPhotoViewer(null)}
+          // ✎ Mark -> the marked copy goes into this chat as a reply to the photo (only where this account may send).
+          onSendMarked={
+            cannotSend
+              ? undefined
+              : (blob, filename, replyToId) =>
+                  void uploadAttachmentMessage({ blob, messageType: 'image', filename, mimetype: 'image/jpeg', replyToId })
+          }
+        />
+      )}
     </div>
   );
 };
