@@ -69,6 +69,7 @@ const TASK_MODULE: Record<string, string> = {
   documents: "hr_operations",
   hr_actions: "hr_operations",
   exits: "exit_offboarding",
+  exits_settled: "exit_offboarding",
   grievances: "grievance_disciplinary"
 };
 
@@ -122,7 +123,7 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
           rows("SELECT id, status FROM advance_requests"),
           rows("SELECT id, status FROM asset_requisitions"),
           rows("SELECT id, status FROM vehicle_requisitions"),
-          rows("SELECT id, status FROM exit_requests"),
+          rows("SELECT er.id, er.status, fs.status AS fs_status, fs.paid_at FROM exit_requests er LEFT JOIN final_settlements fs ON fs.exit_id = er.id"),
           rows("SELECT id, status FROM grievances")
         ]);
 
@@ -259,6 +260,15 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
         { key: "documents", label: "Document requests", count: documents.length, tab: "hr_operations" },
         { key: "hr_actions", label: "Personnel actions", count: count(actions, (r) => r.status === "pending"), tab: "hr_operations" },
         { key: "exits", label: "Exits in progress", count: count(exits, (r) => r.status === "pending" || r.status === "clearance"), tab: "exit_offboarding" },
+        // Not a waiting task (info: left out of "N waiting"): exits whose Full & Final was paid this month — opens
+        // Exit / Offboarding -> Exit Report on this month.
+        {
+          key: "exits_settled",
+          label: "Exits settled this month",
+          count: count(exits, (r) => r.status === "settled" && r.fs_status === "paid" && String(r.paid_at || "").replace("T", " ").slice(0, 7) === today.slice(0, 7)),
+          tab: "exit_offboarding",
+          info: true
+        },
         { key: "grievances", label: "Open grievances", count: count(grievances, (r) => r.status === "open" || r.status === "investigating"), tab: "grievance_disciplinary" }
       ];
 

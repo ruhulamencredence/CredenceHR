@@ -45,7 +45,7 @@ interface ExitOffboardingRouteDeps {
   authenticateToken: any;
   requireAdmin: any;
   requireModule: (moduleKey: "exit_offboarding") => any;
-  requireModuleLayer: (moduleKey: "exit_offboarding", layer: "exit_dues" | "exit_pdf" | "exit_clearance_setup") => any;
+  requireModuleLayer: (moduleKey: "exit_offboarding", layer: "exit_dues" | "exit_pdf" | "exit_clearance_setup" | "exit_report") => any;
   hasModuleLayer: (user: any, moduleKey: "exit_offboarding", layer: string) => Promise<boolean>;
   queryDB: (sql: string, params?: any[]) => Promise<any>;
   getAdminModules: (userId: number) => Promise<string[]>;
@@ -928,13 +928,107 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       res.json({
         exit_dues: await hasModuleLayer(req.user, "exit_offboarding", "exit_dues"),
         exit_pdf: await hasModuleLayer(req.user, "exit_offboarding", "exit_pdf"),
-        exit_clearance_setup: await hasModuleLayer(req.user, "exit_offboarding", "exit_clearance_setup")
+        exit_clearance_setup: await hasModuleLayer(req.user, "exit_offboarding", "exit_clearance_setup"),
+        exit_report: await hasModuleLayer(req.user, "exit_offboarding", "exit_report")
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });
 
+
+  // ---------- Exit Report (layer "exit_report", 7 Dec 2026) ----------
+  // Every exit in a period with how far it got: settled (Full & Final paid) or not, the net paid, when and by whom,
+  // the clearance count, service length. Filters: date (last working day / settled on / requested on), status, type,
+  // department, branch, employee. Only the active company's employees (company scope on all_employees); a login
+  // with no Employee record anywhere still shows, one whose record is in another company does not.
+  const reportGate = [authenticateToken, requireAdmin, requireModule("exit_offboarding"), requireModuleLayer("exit_offboarding", "exit_report")];
+  app.get("/api/exit-requests/report", ...reportGate, async (req: any, res: any) => {
+    try {
+      const q = req.query || {};
+      const isDate = (v: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+      const from = isDate(q.from) ? String(q.from) : null;
+      const to = isDate(q.to) ? String(q.to) : null;
+      if (!from || !to || from > to) return res.status(400).json({ error: "Pick a date range (From – To)." });
+      const col = q.date_by === "settled" ? "DATE(fs.paid_at)" : q.date_by === "requested" ? "DATE(er.created_at)" : "er.last_working_day";
+      const where = [`${col} BETWEEN ? AND ?`];
+      const params: any[] = [from, to];
+      const statuses = String(q.status || "").split(",").filter((x) => ["pending", "clearance", "settled", "cancelled"].includes(x));
+      if (statuses.length) {
+        where.push(`er.status IN (${statuses.map(() => "?").join(",")})`);
+        params.push(...statuses);
+      }
+      if (q.type === "resignation" || q.type === "termination") {
+        where.push("er.exit_type = ?");
+        params.push(q.type);
+      }
+      if (Number(q.user_id) > 0) {
+        where.push("er.user_id = ?");
+        params.push(Number(q.user_id));
+      }
+      const rows: any[] =
+        (await queryDB(
+          `SELECT er.id, er.user_id, er.exit_type, er.reason, er.notice_date, er.last_working_day, er.status, er.created_at,
+                  u.name AS user_name, rq.name AS requested_by_name,
+                  e.id AS emp_id, e.name AS emp_name, e.employee_id AS employee_code, e.designation, e.department, e.joining_date,
+                  COALESCE(NULLIF(TRIM(e.branch), ''), (SELECT b.branch_name FROM branches b WHERE b.id = e.branch_id)) AS branch,
+                  fs.net_payable, fs.status AS settlement_status, fs.paid_at, ap.name AS settled_by_name,
+                  (SELECT COUNT(*) FROM exit_clearance_items ci WHERE ci.exit_id = er.id) AS clearance_total,
+                  (SELECT COUNT(*) FROM exit_clearance_items ci WHERE ci.exit_id = er.id AND ci.is_cleared = 1) AS clearance_done,
+                  (SELECT GROUP_CONCAT(DISTINCT ci.department ORDER BY ci.department SEPARATOR ', ') FROM exit_clearance_items ci WHERE ci.exit_id = er.id AND ci.is_cleared = 0) AS clearance_open
+             FROM exit_requests er
+             LEFT JOIN users u ON u.id = er.user_id
+             LEFT JOIN users rq ON rq.id = er.requested_by
+             LEFT JOIN all_employees e ON e.user_id = er.user_id
+             LEFT JOIN final_settlements fs ON fs.exit_id = er.id
+             LEFT JOIN users ap ON ap.id = fs.approved_by
+            WHERE ${where.join(" AND ")}
+            ORDER BY COALESCE(er.last_working_day, DATE(er.created_at)) DESC, er.id DESC
+            LIMIT 5000`,
+          params
+        )) || [];
+      const noEmp = [...new Set(rows.filter((r) => !r.emp_id).map((r) => Number(r.user_id)))];
+      const elsewhere = new Set<number>();
+      if (noEmp.length) {
+        const x: any[] = (await queryDB(`/*unscoped*/ SELECT DISTINCT user_id FROM all_employees WHERE user_id IN (${noEmp.map(() => "?").join(",")})`, noEmp)) || [];
+        for (const r of x) elsewhere.add(Number(r.user_id));
+      }
+      const dept = String(q.department || "").trim();
+      const branch = String(q.branch || "").trim();
+      const ymd = (v: any) => (v ? String(v).replace("T", " ").slice(0, 10) : null);
+      const seen = new Set<number>();
+      const list = rows
+        .filter((r) => (r.emp_id || !elsewhere.has(Number(r.user_id))) && !seen.has(Number(r.id)) && seen.add(Number(r.id)))
+        .filter((r) => (!dept || String(r.department || "") === dept) && (!branch || String(r.branch || "") === branch))
+        .map((r) => ({
+          id: Number(r.id),
+          user_id: Number(r.user_id),
+          name: r.emp_name || r.user_name || "—",
+          employee_code: r.employee_code || "",
+          designation: r.designation || "",
+          department: r.department || "",
+          branch: r.branch || "",
+          joining_date: ymd(r.joining_date),
+          exit_type: r.exit_type,
+          reason: r.reason || "",
+          notice_date: ymd(r.notice_date),
+          last_working_day: ymd(r.last_working_day),
+          requested_on: ymd(r.created_at),
+          requested_by_name: r.requested_by_name || null,
+          status: r.status,
+          clearance_total: Number(r.clearance_total || 0),
+          clearance_done: Number(r.clearance_done || 0),
+          clearance_open: r.clearance_open || "",
+          net_payable: r.net_payable != null ? Number(r.net_payable) : null,
+          settlement_status: r.settlement_status || null,
+          settled_on: r.settlement_status === "paid" ? ymd(r.paid_at) : null,
+          settled_by_name: r.settlement_status === "paid" ? r.settled_by_name || null : null
+        }));
+      res.json({ rows: list });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
   // ---------- Clearance Certificate / Settlement Sheet PDFs (layer "exit_pdf") ----------
 

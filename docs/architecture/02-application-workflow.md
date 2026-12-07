@@ -1661,3 +1661,14 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 - **Department-এর নাম চেনা:** কোম্পানির active কর্মীদের department / পদবি / branch-এর নাম এখন ১ মিনিট মনে রাখে (আগে ১০ মিনিট) — নতুন department প্রায় সাথে সাথে চেনে।
 - **অনুমতি:** Date Wise-এর মতোই — `attendance_reports` module আর Department সীমা; না থাকলে "অনুমতি নেই"।
 - পরীক্ষা: phase-3 script-এ Treasury department (login-সহ ২ জন, ৪ দিন উপস্থিত) — "Treasury department er <মাস> to today er attendance report dao" ও "treasury dept er <মাস> theke aj porjonto hajira" × ৩ account।
+
+## Exit Report — Settle হওয়া Exit কোথায় পাবেন (৭ ডিসেম্বর)
+
+আগে Settle হওয়া (Full & Final paid) Exit শুধু Exit / Offboarding-এর লম্বা তালিকায় ছিল — ফিল্টার, তারিখ বা Excel ছাড়া; Pending তালিকা, Admin Dashboard, Management Dashboard বা Ready Reports-এ এর হিসাব ছিল না।
+
+- **Exit / Offboarding → Exit Report** (`ExitReport.tsx`, `GET /api/exit-requests/report`): উপরে "Exits / Exit Report" tab। From–To, তারিখ ধরা হবে শেষ কর্মদিবস / Settle (paid) হওয়ার দিন / আবেদনের দিন; Status (Settled, Clearance, Pending, Cancelled — কিছু না বাছলে সব), ধরন, বিভাগ, Branch / Project, কর্মী (type করে খোঁজা)। উপরে Exits, Settled (কতগুলো এখনো খোলা), মোট Net paid, শেষ দিন থেকে টাকা পেতে গড়ে কত দিন। টেবিল: কর্মী (ID · পদ · বিভাগ), ধরন, যোগদান → শেষ দিন, চাকরির সময়, clearance (কতটা, কোন বিভাগ বাকি), Net payable, Status, Settle হওয়ার দিন ও কে (Settlement approve / paid করেছেন যিনি)। "By department" / "By month" — মোট, Resignation / Termination, Settled, খোলা, Net paid। Excel (তালিকা, আর গ্রুপ দেখালে তার sheet), PDF (standard report)। সারি চাপলে Exits tab-এ সেই Exit খোলে। শুধু active company-র কর্মী (company scope); Employee record ছাড়া login-এর Exit আসে, অন্য company-র কর্মীর আসে না।
+- **Management Dashboard → Workforce:** "Left this month"-এর সংখ্যা এখন link — Exit Report সেই মাসে (শেষ কর্মদিবস ধরে, Settled + Clearance বাছা) খোলে; নিচে "Open Exit Report" বোতাম। দুটোই শুধু যাঁর Exit Report আছে।
+- **Admin Dashboard → কাজের তালিকা:** নতুন সারি "Exits settled this month" (এ মাসে F&F paid) — "N waiting"-এ গোনা হয় না; চাপলে Exit Report এ মাসে।
+- **HR Operations → Ready Reports:** নতুন preset "Left / settled in a period" (গত ৩০ দিনে Settle হওয়া; চলে যাওয়া কর্মীসহ); Report Builder-এ নতুন দুই কলাম "Exit — Last Working Day" আর "Exit — Settled On"। এখানে টাকা নেই।
+- **অনুমতি:** Exit / Offboarding module-এর নতুন layer **"Exit — Exit Report"** (`exit_report`) — শুধু দেখা, তাই layer save না থাকা account-এ আছে; layer save করা থাকলে টিক দিতে হয়। API `requireModuleLayer("exit_offboarding", "exit_report")`, পাতায় tab আর dashboard-এর link-ও একই layer দেখে।
+

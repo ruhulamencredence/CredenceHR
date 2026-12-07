@@ -297,6 +297,9 @@ export const REPORT_COLUMNS: ColumnDef[] = [
   C("disciplinary_count", "Disciplinary Actions", "Assets & Records", "number", "discipline"),
   C("last_disciplinary", "Last Disciplinary Action", "Assets & Records", "text", "discipline"),
   C("exit_status", "Exit Status", "Assets & Records", "text", "discipline"),
+  // The latest exit's last working day and, once its Full & Final is paid, the day it was settled (7 Dec 2026).
+  C("exit_last_day", "Exit — Last Working Day", "Assets & Records", "date", "discipline"),
+  C("exit_settled_on", "Exit — Settled On", "Assets & Records", "date", "discipline"),
   C("last_rating", "Last Performance Rating", "Assets & Records", "number", "performance"),
   C("last_review_cycle", "Last Review Cycle", "Assets & Records", "text", "performance")
 ];
@@ -640,7 +643,10 @@ export async function buildFacts(queryDB: QueryDB, today: string, stages: Set<St
     }
   }
   if (stages.has("discipline")) {
-    const [acts, exits] = await Promise.all([queryDB("SELECT * FROM disciplinary_actions").catch(() => []), queryDB("SELECT * FROM exit_requests").catch(() => [])]);
+    const [acts, exits] = await Promise.all([
+      queryDB("SELECT * FROM disciplinary_actions").catch(() => []),
+      queryDB("SELECT er.*, fs.status AS fs_status, fs.paid_at FROM exit_requests er LEFT JOIN final_settlements fs ON fs.exit_id = er.id").catch(() => [])
+    ]);
     const dBy = groupRows<number>(acts, (r) => Number(r.user_id));
     const xBy = groupRows<number>(exits.filter((x: any) => x.status !== "cancelled"), (r) => Number(r.user_id));
     for (const f of facts.values()) {
@@ -649,6 +655,8 @@ export async function buildFacts(queryDB: QueryDB, today: string, stages: Set<St
       f.last_disciplinary = ds[0] ? `${DISCIPLINE_LABEL[ds[0].action_type] || ds[0].action_type} (${toDate(ds[0].issued_at)})` : null;
       const x = (f.user_id ? xBy.get(f.user_id) || [] : []).sort((a: any, b: any) => Number(b.id) - Number(a.id))[0];
       f.exit_status = x ? `${x.exit_type === "termination" ? "Termination" : "Resignation"} — ${x.status}` : null;
+      f.exit_last_day = x ? toDate(x.last_working_day) : null;
+      f.exit_settled_on = x && x.status === "settled" && x.fs_status === "paid" ? toDate(x.paid_at) : null;
     }
   }
   if (stages.has("performance")) {

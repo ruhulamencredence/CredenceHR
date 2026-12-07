@@ -418,3 +418,5 @@
 
 **প্রশ্ন: Assistant দিয়ে কে online বা কার কোন access আছে জানা যায়?**
 উত্তর: কার কোন module আছে — শুধু যাঁর Users module আছে, আর তিনি Superadmin-এর account দেখেন না। কে online আর সিস্টেমের অবস্থা — শুধু Superadmin। online তালিকায় নাম, app না website আর device আসে; IP address বা login Google-এ পাঠানো হয় না।
+
+**প্রশ্ন: Settle হওয়া Exit-এর হিসাব (কত টাকা, কবে) কারা দেখতে পারেন?** Exit / Offboarding module যাঁর আছে এবং যাঁর "Exit Report" layer আছে (layer save না থাকলে নিজে থেকেই থাকে; save করা থাকলে টিক দিতে হয়) — server-এ module আর layer দুটোই দেখা হয়। শুধু নিজের company-র কর্মী। HR Operations-এর Ready Reports-এর "Left / settled" preset-এ শুধু তারিখ ও পদ, টাকা নেই। Admin Dashboard-এর "Exits settled this month" শুধু একটা সংখ্যা, Exit / Offboarding module থাকলেই দেখা যায়।
