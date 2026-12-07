@@ -151,15 +151,7 @@ export async function downloadClaimPdf(token: string, rows: ClaimRow[], spec: Re
   } else if (spec.mode === 'department') {
     const d = departmentTables(rows, spec);
     autoTable(doc, { ...standardTable(y), head: [d.deptHead], body: [...d.deptBody, d.deptTotal.map((c) => ({ content: c, styles: bold }))], columnStyles: right([2, 3, 4, 5, 6, 7]) } as any);
-    y = ((doc as any).lastAutoTable?.finalY || y) + 6;
-    const body: any[] = [];
-    for (const b of d.blocks) {
-      body.push([{ content: `${b.group}   —   ${b.summary}`, colSpan: d.head.length, styles: { fillColor: [255, 243, 230], textColor: [154, 52, 18], fontStyle: 'bold' } }]);
-      body.push(...b.rows);
-      body.push(b.total.map((c) => ({ content: c, styles: bold })));
-    }
-    body.push(d.grand.map((c) => ({ content: c, styles: bold })));
-    autoTable(doc, { ...standardTable(y), head: [d.head], body, columnStyles: right([7, 8, 9, 10]) } as any);
+    // Department wise = the department totals only (each claim: Summary / Details).
   } else {
     for (const r of rows) {
       const body: any[] = [
@@ -199,10 +191,6 @@ export function downloadClaimExcel(rows: ClaimRow[], spec: ReportSpec, companyNa
   if (spec.mode === 'department') {
     const d = departmentTables(rows, spec, asNumber);
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([...top, d.deptHead, ...d.deptBody, d.deptTotal]), 'Department totals');
-    const aoa: any[][] = [...top, d.head];
-    for (const b of d.blocks) aoa.push([`${b.group} — ${b.summary}`], ...b.rows, b.total);
-    aoa.push(d.grand);
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Claims by department');
   } else {
     // Details in Excel: one row a claim line, with its claim's columns.
     if (spec.mode === 'details') {
