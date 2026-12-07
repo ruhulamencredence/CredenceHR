@@ -2698,7 +2698,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   };
 
   // Monthly Attendance Report -> Date Wise: every person's day (one date or a
-  // range up to 31 days) in one list — In / Out, hours, Delay, status, place,
+  // range up to 92 days) in one list — In / Out, hours, Delay, status, place,
   // remarks — the same rows as the Report Builder (so the numbers agree), with
   // the Month Wise filters. Grouped by Department on the page and in the PDF /
   // Excel. Same access as the old Date Wise (the attendance_reports module and
@@ -2712,7 +2712,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       if (from > to) [from, to] = [to, from];
       if (to > today) to = today;
       if (from > to) from = to;
-      if ((Date.parse(to) - Date.parse(from)) / 864e5 + 1 > 31) return res.status(400).json({ error: "Pick at most 31 days." });
+      // Up to 92 days, as the Report Builder ("a department from October to
+      // today" was refused at 31).
+      if ((Date.parse(to) - Date.parse(from)) / 864e5 + 1 > 92) return res.status(400).json({ error: "Pick at most 92 days (about 3 months)." });
       const pick = (k: string) => (req.query[k] !== undefined && req.query[k] !== "" ? String(req.query[k]) : undefined);
       const filters: Record<string, any> = {};
       for (const k of ["departments", "department", "branch_ids", "project_ids", "branch_type", "user_id", "status"]) if (pick(k) !== undefined) filters[k] = pick(k);

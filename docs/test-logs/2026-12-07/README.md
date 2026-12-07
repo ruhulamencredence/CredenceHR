@@ -66,3 +66,16 @@ The HR head's questions — "Active employee der modde emon kono employee ache j
 Test (added to `assistant-phase3.cjs`): an Inventory department, a Head Office branch, 6 Cluster Heads (4 in Inventory), store staff, one with a supervisor of his own. Six questions × 3 accounts: HR and the Superadmin get `employee_custom_report` with counts equal to the database's (`Inventory · Cluster Head — N জন`, `Inventory · Head Office — N জন`, `Cluster Head — N জন`, `Store Keeper — N জন`), the "no supervisor" list counts every Inventory person but the one with a supervisor; the employee gets `no_access` and no names.
 
 Result: local 768 checks ALL PASS, Gemini stub 768 ALL PASS; the 181 tuned questions route as before (only the order of tools in a multi-tool answer differs); held-out 104/207 local, 207/207 Gemini. Regression: assistant-phase1 ALL PASS; assistant-phase2 one known data problem on the dev database (9 probations ending in 10 days from earlier runs, the answer lists 8, so this run's person is cut off) — the same before this change.
+
+## A department's attendance from a month to today (same day, later)
+
+"Accounts department er Oct to today 2026 er attendance report dao" — neither the page nor the Assistant could give it: Date Wise took at most 31 days (the Report Builder takes 92 but needs its own `custom_report` layer), and no Assistant tool covered a department over months.
+
+- **Page:** Date Wise now takes up to 92 days (`PayrollRoutes.ts`), same module and Department scope as before.
+- **Assistant:** new tool `attendance_period_report` — Date Wise's API a month at a time, up to a year, each month counted and dropped; per-person Present / Absent / Leave / Holiday-Weekend / Delay / Extreme / hours in the PDF / Excel. The local engine reads "<department> department er <month> to today / theke aj porjonto / oct-nov / january to december 2025 … attendance / hajira", also before Gemini.
+- **Found while testing:** the first draft collected every day row and added them with `rows.push(...rows)`; HR & Admin on the dev database (1,587 people × 129 days) overflowed the stack and the server stopped. Now nothing is collected; the same question answers in about 5 s.
+- **Found by the test:** department / designation / branch names were cached 10 minutes, so a department created in the meantime was not recognised. Now one minute.
+
+Test (added to `assistant-phase3.cjs`): a Treasury department with two people with a login and four present days about five weeks ago; "Treasury department er <month> to today er attendance report dao" and "treasury dept er <mon> theke aj porjonto hajira" × 3 accounts — HR and the Superadmin get `attendance_period_report` with the right people count and 4 present days, the employee `no_access` and no names.
+
+Result: local 774 checks ALL PASS, Gemini stub 774 ALL PASS (held-out 104/207 and 207/207, unchanged). Regression: assistant-phase1 ALL PASS; assistant-phase2 only the known dev-database probation item (now 10 probations ending soon, the list shows them, this run's is cut off).

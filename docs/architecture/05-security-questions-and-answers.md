@@ -404,6 +404,9 @@
 **প্রশ্ন: "Inventory-র cluster head কতজন" বা "কার supervisor নেই" — Assistant কি যে কাউকে এই তালিকা দেবে?**
 উত্তর: না। তালিকাটা HR Operations-এর Report Builder থেকে আসে প্রশ্নকারীর নিজের login দিয়ে — HR Operations module না থাকলে "অনুমতি নেই", Department সীমা থাকলে শুধু সেই department-এর কর্মী। প্রশ্ন বোঝার জন্য server শুধু পদবি, department আর branch-এর নামগুলো পড়ে (কোনো ব্যক্তিগত তথ্য নয়), আর এগুলো Gemini-তে পাঠায় না — এই প্রশ্ন Gemini ছাড়াই উত্তর হয়।
 
+**প্রশ্ন: "Accounts department-এর অক্টোবর থেকে আজকের হাজিরা" — Assistant কি যে কাউকে দেবে? আর বড় department-এ এক বছর চাইলে server কি আটকে যাবে?**
+উত্তর: না, আর না। হিসাবটা Monthly Attendance Report → Date Wise-এর API থেকে আসে প্রশ্নকারীর নিজের login দিয়ে — Attendance Reports module না থাকলে "অনুমতি নেই", Department সীমা থাকলে শুধু সেই department। এক প্রশ্নে সর্বোচ্চ এক বছর; server মাসে মাসে নিয়ে গুনে ফেলে, পুরো দৈনিক তালিকা memory-তে রাখে না — dev database-এ ১৫৮৭ জন × ১২৯ দিন ৫ সেকেন্ডে আসে। হাতে Date Wise এখন ৯২ দিন পর্যন্ত নেয়।
+
 **প্রশ্ন: Assistant অনুমতি না থাকায় ফিরিয়ে দিলে সেটা কি কোথাও দেখা যায়?**
 উত্তর: হ্যাঁ। Local engine-এর "অনুমতি নেই" উত্তরও এখন প্রশ্নের হিসাবে `no_access` লেখা হয় (আগে "answered" লেখা হতো), তাই Assistant Insights-এ কে কী চেয়ে পাননি দেখা যায়।
 

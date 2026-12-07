@@ -1584,6 +1584,76 @@ const TOOLS: Tool[] = [
     }
   },
   {
+    name: "attendance_period_report",
+    description:
+      "Monthly Attendance Report -> Date Wise over a period: one department's (or everyone's) attendance from a date to a date, up to a year — per person Present / Absent / Leave / Delay days and work hours, totals for the department. " +
+      "Use for 'Accounts department er October theke aj porjonto attendance report', 'HR er oct-nov er hajira', 'Sales department er last month er attendance'. from / to YYYY-MM-DD (to defaults to today); department = its name as people say it.",
+    params: {
+      from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD (default today)" },
+      department: { type: "string", description: "Department name (optional; empty = everyone this account may see)" }
+    },
+    available: (c) => hasMod(c, "attendance_reports"),
+    run: async (c, args) => {
+      const isDate = (v: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+      let from = isDate(args?.from) ? String(args.from) : `${c.today.slice(0, 7)}-01`;
+      let to = isDate(args?.to) ? String(args.to) : c.today;
+      if (to > c.today) to = c.today;
+      if (from > to) [from, to] = [to, from];
+      const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1;
+      // Date Wise takes 92 days at a time: a longer period (up to a year) is fetched in pieces.
+      if (days > 366) return { ok: false, text: `একসাথে সর্বোচ্চ এক বছর দেখা যায় — ${bnDate(from)} থেকে ${bnDate(to)} ${bn(days)} দিন। ছোট সময় দিয়ে চান।`, data: { error: "range_too_long", days } };
+      // The department as this company writes it ("accounts" -> "Accounts & Finance").
+      const said = String(args?.department || "").trim();
+      let dept = "";
+      if (said) {
+        const v = await orgVocab();
+        dept = departmentNamed(said, v.departments);
+        if (!dept) return { ok: true, text: `"${said}" নামে কোনো department পাওয়া যায়নি। যেমন: ${v.departments.slice(0, 8).join(", ")}।`, data: { error: "no_department", departments: v.departments.slice(0, 30) } };
+      }
+      // A month at a time, each piece counted and dropped before the next: a big
+      // department over a long period is hundreds of thousands of person-days.
+      const per = new Map<number, any>();
+      for (let a = from; a <= to; a = addDays(a, 31)) {
+        const b = addDays(a, 30) < to ? addDays(a, 30) : to;
+        const q = new URLSearchParams({ from: a, to: b });
+        if (dept) q.set("department", dept);
+        const r = await callApi(c.req, `/api/attendance/report/date-wise?${q.toString()}`);
+        if (!r.ok) return r.status === 400 ? { ok: false, text: String(r.body?.error || "রিপোর্টটা বানানো গেল না।"), data: { error: "bad_request" } } : fail(r.status);
+        for (const x of (r.body?.rows || []) as any[]) {
+          const p = per.get(x.user_id) || { name: x.employee_name, code: x.employee_code || "", designation: x.designation || "", department: x.department || "", present: 0, absent: 0, leave: 0, off: 0, delay: 0, extreme: 0, hours: 0 };
+          if (x.status === "present") p.present++;
+          else if (x.status === "absent") p.absent++;
+          else if (x.status === "leave") p.leave++;
+          else p.off++;
+          if (x.late === "delay") p.delay++;
+          if (x.late === "extreme") p.extreme++;
+          p.hours += Number(x.work_hours) || 0;
+          per.set(x.user_id, p);
+        }
+      }
+      const people = [...per.values()].sort((a, b) => a.department.localeCompare(b.department) || a.name.localeCompare(b.name));
+      const sum = (k: string) => people.reduce((s, p) => s + p[k], 0);
+      const where = dept || "সব department";
+      const period = `${bnDate(from)} – ${bnDate(to)}`;
+      if (!people.length) return { ok: true, text: `**${where} — হাজিরা, ${period}:** কারো হাজিরা পাওয়া যায়নি — এই department-এর কারো login account নেই, অথবা department-টা আপনার দেখার সীমার বাইরে।`, data: { from, to, department: dept, people: 0 } };
+      const text = `**${where} — হাজিরা, ${period}** (${bn(people.length)} জন, ${bn(days)} দিন)\n` +
+        `মোট (person-days): উপস্থিত ${bn(sum("present"))}, অনুপস্থিত ${bn(sum("absent"))}, ছুটি ${bn(sum("leave"))}, দেরি ${bn(sum("delay"))}, অনেক দেরি ${bn(sum("extreme"))}\n` +
+        people.slice(0, 15).map((p) => `• **${p.name}**${p.code ? ` (${p.code})` : ""}: উপস্থিত ${bn(p.present)}, অনুপস্থিত ${bn(p.absent)}, ছুটি ${bn(p.leave)}, দেরি ${bn(p.delay + p.extreme)}`).join("\n") +
+        (people.length > 15 ? `\n…আরও ${bn(people.length - 15)} জন (পুরোটা PDF / Excel-এ)` : "") +
+        "\nপ্রতিদিনের In / Out: Monthly Attendance Report → Date Wise।";
+      return {
+        ok: true, text,
+        data: { from, to, department: dept || "all", people: people.length, totals: { present: sum("present"), absent: sum("absent"), leave: sum("leave"), delay: sum("delay"), extreme: sum("extreme") }, rows: people.slice(0, 40) },
+        actions: [{ label: "Date Wise রিপোর্ট খুলুন", nav: "admin:attendance_reports#date" }],
+        report: report(`Attendance — ${dept || "All departments"}`, `Attendance-${dept || "all"}-${from}-to-${to}`,
+          ["Emp. ID", "Employee", "Designation", "Department", "Present", "Absent", "Leave", "Holiday / Weekend", "Delay", "Extreme Delay", "Work hours"],
+          [...people.map((p) => [p.code, p.name, p.designation, p.department, p.present, p.absent, p.leave, p.off, p.delay, p.extreme, Math.round(p.hours * 10) / 10]),
+            ["", "Total", "", "", sum("present"), sum("absent"), sum("leave"), sum("off"), sum("delay"), sum("extreme"), Math.round(sum("hours") * 10) / 10]],
+          [["Period", `${enDate(from)} – ${enDate(to)}`], ["Department", dept || "All"]])
+      };
+    }
+  },
+  {
     name: "payroll_salary_sheet",
     description: "Payroll -> Approval -> Salary sheet: every employee's salary for a month — gross, deductions, net, absent / late cuts, held, change from last month. month_year YYYY-MM (default this month). Optional name / department to narrow.",
     params: { month_year: { type: "string", description: "YYYY-MM" }, name: { type: "string", description: "Employee name / ID or department (optional)" } },
@@ -4235,8 +4305,8 @@ const wantsLeaveLeft = (t: string) =>
 // ---------------------------------------------------------------------------
 // "Inventory department er cluster head koto jon", "head office e kara ache",
 // "kader supervisor nai": the designations, departments and branches written
-// on this company's active Employee records are read (names only, cached 10
-// minutes per company), so such a question becomes Report Builder filters
+// on this company's active Employee records are read (names only, cached one
+// minute per company, so a new department is known almost at once), so such a question becomes Report Builder filters
 // without Gemini. The report itself runs with the asker's login (HR
 // Operations, Department scope), like every tool.
 interface OrgVocab { at: number; designations: string[]; departments: string[]; branches: string[] }
@@ -4244,7 +4314,7 @@ const orgVocabCache = new Map<number, OrgVocab>();
 async function orgVocab(): Promise<OrgVocab> {
   const cid = activeCompanyId();
   const hit = orgVocabCache.get(cid);
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit;
+  if (hit && Date.now() - hit.at < 60_000) return hit;
   const names = async (col: string) => {
     if (!learnedQuery) return [] as string[];
     const rows: any[] = (await learnedQuery(`/*unscoped*/ SELECT DISTINCT ${col} AS n FROM all_employees WHERE company_id = ? AND is_active = 1 AND ${col} IS NOT NULL AND ${col} <> ''`, [cid]).catch(() => [])) || [];
@@ -4254,6 +4324,17 @@ async function orgVocab(): Promise<OrgVocab> {
   if (orgVocabCache.size > 50) orgVocabCache.clear();
   orgVocabCache.set(cid, v);
   return v;
+}
+// "accounts" / "Accounts department" / "A&F" / "finance" -> "Accounts & Finance": the name as stored, or "".
+function departmentNamed(said: string, departments: string[]): string {
+  const want = norm(said).trim().replace(/\s+(department|dept|ডিপার্টমেন্ট|বিভাগ)$/, "").trim();
+  if (want.length < 2) return "";
+  const initials = (d: string) => norm(d.replace(/\([^)]*\)/g, "")).trim().split(" ").filter((w) => w && !["and", "of", "the", "&"].includes(w)).map((w) => w[0]).join("");
+  return departments.find((d) => norm(d).trim() === want) ||
+    departments.find((d) => norm(/\(([^)]+)\)/.exec(d)?.[1] || "").trim() === want || norm(d.replace(/\([^)]*\)/g, "")).trim() === want) ||
+    departments.find((d) => initials(d) === want) ||
+    departments.find((d) => norm(d).trim().split(" ").includes(want)) ||
+    (want.length >= 4 ? departments.find((d) => norm(d).includes(want)) : undefined) || "";
 }
 const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Words that are never read as a designation / branch on their own.
@@ -4340,6 +4421,57 @@ async function employeeFilterAnswer(c: Ctx, message: string): Promise<Answer | n
       out.flatMap((x) => (x.r.report?.rows || []).map((row: any[]) => [x.label, ...row.slice(1)])), out.map((x) => [x.label, String(x.r.data?.total ?? 0)] as [string, string]));
   }
   return { reply, actions: allowedActions(c, out[0].r.actions || []), report: rep };
+}
+
+// "Accounts department er Oct to today er attendance report", "HR er
+// october-november er hajira", "Sales department er last month er attendance":
+// a department's attendance over a period (Date Wise, 92 days a call, up to a year).
+const TILL_NOW = [" today", "aj porjonto", "aj porjnto", "ajke porjonto", "ajk porjonto", "আজ পর্যন্ত", "আজকে পর্যন্ত", "এখন পর্যন্ত", "ekhon porjonto", "till date", "to date", "till now", "until now", "up to now", "upto now", "aj obdhi", "আজ অবধি"];
+const ATT_WORDS = ["attendance", "hajira", "hajra", "হাজিরা", "এটেন্ডেন্স", "অ্যাটেনডেন্স", "উপস্থিতি"];
+// A condition ("kara late", "9 tar pore") is the Report Builder's question (wantsAttendanceQuery).
+const ATT_CONDITIONS = ["late", "deri", "দেরি", "লেট", "absent", "অনুপস্থিত", " kara ", "কারা", " ke ke ", "কে কে", "in time", "out time", " pore ", " age ", "overtime", "ghonta", "ঘণ্টা",
+  "missing", "beshi", "বেশি", " kom ", " কম ", " bar ", " বার ", "summary by department", "department wise", "department onujayi", "বিভাগ অনুযায়ী", "ডিপার্টমেন্ট অনুযায়ী"];
+function periodOfText(t: string, c: Ctx): { from: string; to: string } {
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  const [ty, tm] = c.today.split("-").map(Number);
+  const yearSaid = Number(/(?:^|\D)(20\d\d)(?:\D|$)/.exec(toAsciiDigits(t))?.[1] || 0);
+  const endOf = (y: number, m: number) => `${y}-${p2(m)}-${p2(new Date(Date.UTC(y, m, 0)).getUTCDate())}`;
+  const months = t.split(/[\s\-–—/]+/).map((w) => monthOf(w)).filter((m): m is number => !!m);
+  let from: string, to: string;
+  if (months.length) {
+    const yOf = (m: number) => yearSaid || (m > tm ? ty - 1 : ty);
+    const y1 = yOf(months[0]);
+    from = `${y1}-${p2(months[0])}-01`;
+    if (months.length > 1) {
+      const last = months[months.length - 1];
+      const y2 = last < months[0] ? y1 + 1 : y1;
+      to = endOf(y2, last);
+    } else to = hasAny(t, TILL_NOW) || /\s(theke|থেকে|from)\s/.test(t) ? c.today : endOf(y1, months[0]);
+  } else if (hasAny(t, LAST_MONTH)) {
+    const ym = monthShift(c.today.slice(0, 7), -1);
+    from = `${ym}-01`;
+    to = endOf(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)));
+  } else {
+    from = `${c.today.slice(0, 7)}-01`;
+    to = c.today;
+  }
+  return { from, to: to > c.today ? c.today : to };
+}
+async function departmentAttendanceAnswer(c: Ctx, message: string): Promise<Answer | null> {
+  const t = norm(message);
+  if (!hasAny(t, ATT_WORDS) || hasAny(t, ATT_CONDITIONS) || hasAny(t, HOW) || aboutSelf(t)) return null;
+  const v = await orgVocab();
+  // "<name> department", or a department's full name anywhere in the question.
+  const before = /\s([^\s]+(?:\s[^\s]+){0,2}?)\s+(?:department|dept|ডিপার্টমেন্ট\S*|বিভাগ\S*)(?=\s)/.exec(t)?.[1] || "";
+  const tries = before ? before.split(" ").map((_, i, a) => a.slice(i).join(" ")) : [];
+  let dept = "";
+  for (const x of tries) if ((dept = departmentNamed(x, v.departments))) break;
+  if (!dept) dept = namesSaid(t, v.departments, /department|dept|ডিপার্টমেন্ট|বিভাগ/).said[0] || "";
+  if (!dept) return null;
+  const tool = TOOLS.find((x) => x.name === "attendance_period_report")!;
+  if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [], noAccess: true };
+  const r = await tool.run(c, { ...periodOfText(t, c), department: dept });
+  return { reply: r.text, actions: allowedActions(c, r.actions || []), report: r.report };
 }
 
 async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
@@ -4551,6 +4683,8 @@ async function localAnswer(c: Ctx, message: string, history: { role: string; tex
   // "Inventory er cluster head koto jon", "kader supervisor nai": read with
   // this company's own names before anything learned (whose wording may be
   // close but about something else).
+  const deptAtt = await departmentAttendanceAnswer(c, message);
+  if (deptAtt) return deptAtt;
   const listed = await employeeFilterAnswer(c, message);
   if (listed) return listed;
   // A question that is (nearly) one Gemini answered, or a built-in example,
@@ -4858,7 +4992,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   },
   { // attendance
     re: /attendance|hajira|hajra|হাজিরা|present|absent|aise|asche|worked|team|টিম|late|deri|দেরি|লেট|check ?in|check ?out|চেক ?ইন|চেক ?আউট|in ?time|out ?time|ghonta|ঘণ্টা|overtime|ওভারটাইম|roster|shift|শিফট|break|বিরতি|birti|ব্রেক|tracking|ট্র্যাকিং|location|উপস্থিত|অনুপস্থিত|timesheet|asche|aschi|এসেছ|ber ho|বের|office e|অফিসে|punch|movement|মুভমেন্ট/i,
-    tools: ["my_attendance_summary", "my_late_days", "attendance_custom_report", "attendance_department_summary", "attendance_on_date", "late_on_date", "employee_attendance", "my_team_attendance", "prepare_attendance_correction", "prepare_movement_claim", "duty_roster_overview", "break_report", "tracking_overview", "tracking_stay_report", "daily_hr_report", "company_report", "hr_dashboard", "compare_periods", "employee_custom_report", "employee_360", "my_overtime", "overtime_approvals", "my_shift", "my_breaks", "timesheet_corrections_pending", "device_status"]
+    tools: ["my_attendance_summary", "my_late_days", "attendance_custom_report", "attendance_department_summary", "attendance_period_report", "attendance_on_date", "late_on_date", "employee_attendance", "my_team_attendance", "prepare_attendance_correction", "prepare_movement_claim", "duty_roster_overview", "break_report", "tracking_overview", "tracking_stay_report", "daily_hr_report", "company_report", "hr_dashboard", "compare_periods", "employee_custom_report", "employee_360", "my_overtime", "overtime_approvals", "my_shift", "my_breaks", "timesheet_corrections_pending", "device_status"]
   },
   { // payroll / loans
     re: /salary|beton|বেতন|payroll|পেরোল|payslip|loan|লোন|ঋণ|advance|অগ্রিম|kisti|কিস্তি|bonus|বোনাস|increment|ইনক্রিমেন্ট|gross|basic|net ?pay|taka|টাকা/i,
@@ -4933,7 +5067,7 @@ async function quickLocal(c: Ctx, message: string, history: { role: string; text
   if (words.length <= 3 && history.some((m) => m.role !== "assistant")) return null;
   // An employee list by designation / department / branch / no supervisor is
   // read exactly without Gemini (it gives up on anything it can't read).
-  const listed = await employeeFilterAnswer(c, message);
+  const listed = (await departmentAttendanceAnswer(c, message)) || (await employeeFilterAnswer(c, message));
   if (listed) return listed;
   // Any period / date / number in it changes the answer — Gemini's job.
   if (/\d|[০-৯]|goto|gato|last|previous|ager|agher|আগের|গত|kal|কাল|porshu|পরশু|week|সপ্তাহ|month|mash|mas\b|মাস|year|bochor|বছর|january|february|march|april|may|june|july|august|september|october|november|december|জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর/i.test(message)) return null;

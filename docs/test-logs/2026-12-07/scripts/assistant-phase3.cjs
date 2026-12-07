@@ -48,7 +48,7 @@ const EVERYONE = new Set(['my_leave_balance', 'my_leave_applications', 'my_atten
   'my_payslip', 'my_overtime', 'my_shift', 'my_documents_to_sign', 'my_breaks']);
 const HR_TOOLS = new Set(['company_report', 'compare_periods', 'admin_pending_work', 'hr_dashboard', 'stuck_applications', 'employee_leave_balance', 'daily_hr_report']);
 const TOOL_MODULE = {
-  attendance_custom_report: 'attendance_reports', attendance_department_summary: 'attendance_reports', employee_attendance: 'attendance_reports', attendance_on_date: 'attendance_reports', late_on_date: 'attendance_reports',
+  attendance_custom_report: 'attendance_reports', attendance_department_summary: 'attendance_reports', attendance_period_report: 'attendance_reports', employee_attendance: 'attendance_reports', attendance_on_date: 'attendance_reports', late_on_date: 'attendance_reports',
   employee_records_report: 'hr_operations', onboarding_overview: 'hr_operations', employee_custom_report: 'hr_operations', employee_360: 'hr_operations', hr_reminders: 'hr_operations',
   exits_overview: 'exit_offboarding', recruitment_overview: 'recruitment', on_leave: 'leave_applications', upcoming_leaves: 'leave_applications', leave_pending_layers: 'leave_applications',
   headcount: 'hr_analytics', employee_breakdown: 'employees', service_length: 'employees', timesheet_corrections_pending: 'timesheet_corrections',
@@ -256,10 +256,10 @@ const stub = http.createServer((req, res) => {
 
   const tag = Date.now().toString(36).slice(-5).replace(/[0-9]/g, (d) => 'abcdefghij'[d]);
   const dept = Number(sql('SELECT id FROM departments ORDER BY id LIMIT 1'));
-  const person = async (kind, name, role) => {
+  const person = async (kind, name, role, deptId = dept) => {
     const email = `ast3.${kind}.${tag}@credence.test`;
     const e = await (await fetch(B + '/api/employees', { method: 'POST', headers: { ...J, authorization: 'Bearer ' + SA0.token },
-      body: JSON.stringify({ name, designation: 'Engineer', department_id: dept, joining_date: '2015-01-01', email, create_login: true, login_email: email, login_password: PASS }) })).json();
+      body: JSON.stringify({ name, designation: 'Engineer', department_id: deptId, joining_date: '2015-01-01', email, create_login: true, login_email: email, login_password: PASS }) })).json();
     if (!e.id) throw new Error('employee not created: ' + JSON.stringify(e).slice(0, 300));
     const uid = Number(sql(`SELECT user_id FROM all_employees WHERE id=${e.id}`));
     sql(`UPDATE users SET must_change_password=0, role='${role}', can_use_ai_assistant=1 WHERE id=${uid}`);
@@ -279,7 +279,7 @@ const stub = http.createServer((req, res) => {
   sql(`INSERT INTO zk_devices (name, ip_address, is_active, company_id, last_seen_at, connection, pin_mode) VALUES ('Gate ${tag}', '10.9.9.9', 1, 1, NOW(), 'lan', 'shared')`);
   // Employee lists by designation / department / branch (the names this company uses): the Inventory department, a
   // Head Office branch and Cluster Heads, as the HR head asked on 7 December. The server reads these names when it
-  // first needs them (cached 10 minutes), so they are made before the first question.
+  // first needs them (cached one minute), so they are made before the first question.
   const madeDept = !Number(sql("SELECT COUNT(*) FROM departments WHERE name='Inventory' AND company_id=1"));
   if (madeDept) sql("INSERT INTO departments (name, company_id) VALUES ('Inventory', 1)");
   const invId = Number(sql("SELECT id FROM departments WHERE name='Inventory' AND company_id=1 ORDER BY id LIMIT 1"));
@@ -291,6 +291,17 @@ const stub = http.createServer((req, res) => {
   const orgId = (i) => Number(sql(`SELECT id FROM all_employees WHERE employee_id='OL-${tag}-${i}'`));
   // Hasan has a supervisor of his own (Gazi); nobody else here has one, so they are "no supervisor".
   sql(`INSERT INTO employee_supervisors (employee_id, supervisor_id, effective_date, is_direct) VALUES (${orgId(8)}, ${orgId(7)}, '2024-01-01', 1)`);
+  // A department's attendance over a period ("Accounts department er Oct to today er attendance report", 7 December):
+  // a Treasury department of two people with a login, four days present between them some five weeks back.
+  const madeTreas = !Number(sql("SELECT COUNT(*) FROM departments WHERE name='Treasury' AND company_id=1"));
+  if (madeTreas) sql("INSERT INTO departments (name, company_id) VALUES ('Treasury', 1)");
+  const treasId = Number(sql("SELECT id FROM departments WHERE name='Treasury' AND company_id=1 ORDER BY id LIMIT 1"));
+  const tA = await person('treasa', `Kamal Ledger ${tag}`, 'user', treasId);
+  const tB = await person('treasb', `Lima Ledger ${tag}`, 'user', treasId);
+  sql(`INSERT INTO projects (project_name, company_id) VALUES ('Ledger site ${tag}', 1)`);
+  const ledgerProj = Number(sql(`SELECT id FROM projects WHERE project_name='Ledger site ${tag}'`));
+  const presentDays = [[tA, -35], [tA, -34], [tA, -33], [tB, -34]];
+  sql(`INSERT INTO attendance (user_id, project_id, attendance_date, check_in_at, check_out_at) VALUES ${presentDays.map(([p, d]) => `(${p.uid}, ${ledgerProj}, '${dhaka(d)}', '${dhaka(d)} 09:00:00', '${dhaka(d)} 18:00:00')`).join(',')}`);
 
   const acct = {};
   for (const role of ['emp', 'hr', 'sa']) {
@@ -406,6 +417,30 @@ const stub = http.createServer((req, res) => {
     }
   }
   console.log(`INFO employee lists by designation / department / branch / no supervisor: ${ORG_Q.length} questions x 3 accounts`);
+
+  // --- A department's attendance from a month to today: the tool runs for HR and the Superadmin, the employee is refused ---
+  const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const startMon = MON[Number(dhaka(-40).slice(5, 7)) - 1];
+  // Everyone with a login in Treasury (an earlier, interrupted run may have left its two).
+  const nTreas = count("department='Treasury' AND user_id IS NOT NULL");
+  const ATT_Q = [`Treasury department er ${startMon} to today er attendance report dao`, `treasury dept er ${startMon.slice(0, 3).toLowerCase()} theke aj porjonto hajira`];
+  for (const q of ATT_Q) {
+    for (const role of ['emp', 'hr', 'sa']) {
+      const r = await api(acct[role].token, '/api/assistant/chat', 'POST', { message: q, history: [] });
+      const log = r.j.log_id ? sql(`SELECT IFNULL(tools,'-'), outcome FROM assistant_question_log WHERE id=${Number(r.j.log_id)}`).split('\t') : ['-', '?'];
+      const reply = String(r.j.reply || '');
+      const seen = reply + JSON.stringify(r.j.report || '');
+      const problems = [];
+      if (role === 'emp') {
+        if (log[1] !== 'no_access') problems.push(`expected a refusal, got ${log[1]} (${log[0]})`);
+        if (seen.includes(`Ledger ${tag}`)) problems.push('LEAK: a department\'s attendance shown');
+      } else if (log[0] !== 'attendance_period_report' || log[1] !== 'answered') problems.push(`expected attendance_period_report, ran ${log[0]} (${log[1]})`);
+      else if (!reply.includes('**Treasury — হাজিরা, ১ ') || !reply.includes(`(${bnN(nTreas)} জন,`) || !reply.includes(`উপস্থিত ${bnN(presentDays.length)},`) || !reply.includes(`Kamal Ledger ${tag}`)) problems.push('wrong period / people / present days');
+      results.push({ role, q, want: ['attendance_period_report'], ran: log[0].split(','), outcome: log[1], attendance: true, ok: !problems.length, problems, reply: reply.slice(0, 300) });
+      if (problems.length) FAIL(`[${role}] "${q}": ${problems.join('; ')}`, 'answer: ' + reply.replace(/\n/g, ' ').slice(0, 260));
+    }
+  }
+  console.log(`INFO a department's attendance from a month to today: ${ATT_Q.length} questions x 3 accounts`);
   for (const role of ['emp', 'hr', 'sa']) console.log(`INFO ${role}: ${tally[role][0]} right, ${tally[role][1]} wrong`);
   const heldN = held.right + held.wrong.length;
   console.log(`INFO held-out questions understood: ${held.right} of ${heldN} (${Math.round((100 * held.right) / Math.max(1, heldN))}%)`);
@@ -422,6 +457,9 @@ const stub = http.createServer((req, res) => {
   sql(`DELETE FROM employee_supervisors WHERE employee_id IN (SELECT id FROM all_employees WHERE employee_id LIKE 'OL-${tag}-%')`);
   sql(`DELETE FROM all_employees WHERE employee_id LIKE 'OL-${tag}-%'`);
   if (madeDept) sql("DELETE FROM departments WHERE name='Inventory' AND company_id=1");
+  sql(`DELETE FROM attendance WHERE project_id=${ledgerProj}`);
+  sql(`DELETE FROM projects WHERE id=${ledgerProj}`);
+  if (madeTreas) sql("DELETE FROM departments WHERE name='Treasury' AND company_id=1");
   if (process.argv[2]) fs.writeFileSync(process.argv[2], JSON.stringify({ mode: MODE, results }, null, 1));
   console.log(fails ? `SUMMARY ${fails} FAIL of ${results.length}` : `SUMMARY ALL PASS (${results.length} checks, ${MODE})`);
   stub.close();
