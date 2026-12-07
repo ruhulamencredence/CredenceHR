@@ -1389,4 +1389,10 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <li><strong>না-পড়া message:</strong> আগে না-পড়ার সংখ্যা, তারপর একটাই request যতটা লাগে (সর্বোচ্চ ৩০০; server-এর সীমা ১০০ থেকে ৩০০) — ১০টা পরপর request নয়।</li>
 <li><strong>সবার তালিকা (directory):</strong> chat list আগে, তালিকা ১.২ সেকেন্ড পরে; server-এ employee-দের একবার পড়ে বিভাগ / পদ / Employee ID বসানো হয় (sub-query নয়)।</li>
 <li>মাপা হয়েছে (local): ১২টা ২ MB ছবির chat খুললে আগে ~২৪ MB নামত, এখন পর্দার ৪টার ছোট কপি — ৩১৬ KB।</li>
+</ul>
+<h2 id="bill-claim-bill-disbursement-audit">Bill Claim / Bill Disbursement — শুধু দেখার অনুমতি (audit) (৭ ডিসেম্বর)</h2>
+<ul>
+<li><strong>Bill Disbursement:</strong> Module Access-এ আগের "Bill Disbursement" (<code>read</code>) টিকের নাম এখন <strong>"Disbursement — pay / undo"</strong>। এটা না দিয়ে শুধু "Claim Report (PDF / Excel)" দিলে পাতায় শুধু Claim Report খোলে। Disbursement tab, Disburse / Undo, বাকি বিলের তালিকা, sidebar-এর সংখ্যা আর Admin Dashboard-এর "Bills to disburse" কিছুই দেখায় না।</li>
+<li><strong>Bill Claim:</strong> দুটো নতুন টিক, <strong>"Edit bills / items / claims"</strong> (<code>bill_edit</code>) আর <strong>"Delete bills / items / claims"</strong> (<code>bill_delete</code>)। দুটোই explicit-only। শুধু "Bill Claim" থাকলে সব দেখা ও PDF নেওয়া যায়, কিন্তু বিল / item / claim বদলানো বা মোছার বোতাম দেখায় না।</li>
+<li><strong>আগের account:</strong> release-এর পর প্রথম চালুতে যাঁদের Bill Claim আছে তাঁরা একবার নিজে থেকেই Edit + Delete পান। Marker <code>bill_claim_edit_delete_grant</code>, company ধরে। যাঁর কোনো টিক save করা ছিল না, তিনি default টিকগুলোও পান। তাই কারও কাজ বন্ধ হয় না। Audit-এর লোকের জন্য টিক তুলে দিতে হয়।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
