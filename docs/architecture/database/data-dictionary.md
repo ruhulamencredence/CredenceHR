@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৭১টি টেবিল, ২৯৪৪টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৪টি টেবিল, ৩১৯১টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -46,6 +46,24 @@ Notice, Chat (রুম, মেসেজ, reaction, pin), Credence Mail (মে�
 
 Unique: `uq_assistant_learned_q`(question)
 
+### `assistant_question_log`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `company_id` | int(11) | হ্যাঁ |  | কোম্পানি-মালিকানা (code-level scope) |
+| `user_id` | int(11) | না |  | logical → `users` |
+| `question` | varchar(1000) | না |  | |
+| `engine` | varchar(10) | না |  | |
+| `fallback` | varchar(20) | হ্যাঁ |  | |
+| `tools` | varchar(400) | হ্যাঁ |  | |
+| `outcome` | varchar(12) | না |  | |
+| `gemini_calls` | tinyint(4) | না | default 0 | |
+| `ms` | int(11) | না | default 0 | |
+| `feedback` | tinyint(4) | হ্যাঁ |  | |
+| `feedback_note` | varchar(300) | হ্যাঁ |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
 ### `assistant_support_messages`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -73,6 +91,63 @@ Unique: `uq_assistant_learned_q`(question)
 | `closed_at` | datetime | হ্যাঁ |  | |
 | `closed_by` | int(11) | হ্যাঁ |  | |
 | `last_message_at` | datetime | হ্যাঁ | default current_timestamp() | |
+
+### `chat_audit`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `actor_id` | int(11) | হ্যাঁ |  | |
+| `action` | varchar(40) | না |  | |
+| `room_id` | int(11) | হ্যাঁ |  | logical → `chat_rooms` |
+| `detail` | text | হ্যাঁ |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `chat_join_requests`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `room_id` | int(11) | না |  | FK → `chat_rooms.id` |
+| `user_id` | int(11) | না |  | FK → `users.id` |
+| `status` | varchar(10) | না | default 'pending' | |
+| `decided_by` | int(11) | হ্যাঁ |  | |
+| `decided_at` | datetime | হ্যাঁ |  | |
+| `created_at` | datetime | না | default current_timestamp() | |
+
+Unique: `uniq_chat_join_request`(room_id,user_id)
+
+### `chat_legal_holds`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `room_id` | int(11) | না | PK  | FK → `chat_rooms.id` |
+| `reason` | varchar(500) | না |  | |
+| `placed_by` | int(11) | হ্যাঁ |  | |
+| `placed_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `released_at` | datetime | হ্যাঁ |  | |
+| `released_by` | int(11) | হ্যাঁ |  | |
+
+### `chat_link_optout`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `room_id` | int(11) | না | PK  | FK → `chat_rooms.id` |
+| `user_id` | int(11) | না | PK  | FK → `users.id` |
+| `created_at` | datetime | না | default current_timestamp() | |
+
+### `chat_link_previews`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `url_hash` | char(40) | না | PK  | |
+| `url` | varchar(2048) | না |  | |
+| `found` | tinyint(1) | না | default 0 | |
+| `title` | varchar(300) | হ্যাঁ |  | |
+| `description` | varchar(600) | হ্যাঁ |  | |
+| `site_name` | varchar(150) | হ্যাঁ |  | |
+| `image_data` | mediumtext | হ্যাঁ |  | |
+| `fetched_at` | datetime | না | default current_timestamp() | |
 
 ### `chat_list_rooms`
 
@@ -114,7 +189,7 @@ Unique: `uq_assistant_learned_q`(question)
 | `id` | int(11) | না | PK auto_increment | |
 | `room_id` | int(11) | না |  | FK → `chat_rooms.id` |
 | `sender_id` | int(11) | না |  | FK → `users.id` |
-| `message_type` | enum('text','image','file','audio','system') | না | default 'text' | |
+| `message_type` | enum('text','image','file','audio','video','poll','location','contact','system') | না | default 'text' | |
 | `content` | text | হ্যাঁ |  | |
 | `attachment_filename` | varchar(255) | হ্যাঁ |  | |
 | `attachment_mimetype` | varchar(150) | হ্যাঁ |  | |
@@ -128,6 +203,10 @@ Unique: `uq_assistant_learned_q`(question)
 | `is_forwarded` | tinyint(1) | না | default 0 | |
 | `attachment_path` | varchar(500) | হ্যাঁ |  | |
 | `expires_at` | timestamp | হ্যাঁ |  | |
+| `payload` | mediumtext | হ্যাঁ |  | |
+| `client_id` | varchar(40) | হ্যাঁ |  | |
+
+Unique: `uniq_chat_client`(sender_id,client_id)
 
 ### `chat_pinned_messages`
 
@@ -139,6 +218,42 @@ Unique: `uq_assistant_learned_q`(question)
 | `pinned_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `expires_at` | timestamp | হ্যাঁ |  | |
 
+### `chat_policy`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | tinyint(4) | না | PK  | |
+| `retention_days` | int(11) | হ্যাঁ |  | |
+| `updated_by` | int(11) | হ্যাঁ |  | |
+| `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+
+### `chat_poll_options`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `message_id` | int(11) | না |  | FK → `chat_messages.id` |
+| `position` | int(11) | না | default 0 | |
+| `text` | varchar(200) | না |  | |
+
+### `chat_poll_votes`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `option_id` | int(11) | না | PK  | FK → `chat_poll_options.id` |
+| `user_id` | int(11) | না | PK  | logical → `users` |
+| `message_id` | int(11) | না |  | FK → `chat_messages.id` |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `chat_polls`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `message_id` | int(11) | না | PK  | FK → `chat_messages.id` |
+| `multi` | tinyint(1) | না | default 0 | |
+| `closed_at` | datetime | হ্যাঁ |  | |
+| `closed_by` | int(11) | হ্যাঁ |  | |
+
 ### `chat_push_tokens`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -148,8 +263,30 @@ Unique: `uq_assistant_learned_q`(question)
 | `token` | varchar(255) | না | UNI  | |
 | `platform` | varchar(20) | না | default 'android' | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `native_chat` | tinyint(1) | না | default 0 | |
 
 Unique: `token`(token)
+
+### `chat_reports`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `message_id` | int(11) | হ্যাঁ |  | |
+| `room_id` | int(11) | হ্যাঁ |  | logical → `chat_rooms` |
+| `reporter_id` | int(11) | হ্যাঁ |  | |
+| `reported_user_id` | int(11) | হ্যাঁ |  | |
+| `category` | varchar(20) | না |  | |
+| `note` | varchar(1000) | হ্যাঁ |  | |
+| `snap_type` | varchar(20) | হ্যাঁ |  | |
+| `snap_content` | text | হ্যাঁ |  | |
+| `snap_filename` | varchar(255) | হ্যাঁ |  | |
+| `snap_sent_at` | datetime | হ্যাঁ |  | |
+| `status` | varchar(12) | না | default 'open' | |
+| `handled_by` | int(11) | হ্যাঁ |  | |
+| `handled_at` | datetime | হ্যাঁ |  | |
+| `handle_note` | varchar(1000) | হ্যাঁ |  | |
+| `created_at` | datetime | না | default current_timestamp() | |
 
 ### `chat_room_members`
 
@@ -160,6 +297,7 @@ Unique: `token`(token)
 | `user_id` | int(11) | না |  | FK → `users.id` |
 | `role` | enum('admin','member') | না | default 'member' | |
 | `joined_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `auto_linked` | tinyint(1) | না | default 0 | |
 
 Unique: `uniq_chat_room_member`(room_id,user_id)
 
@@ -171,6 +309,7 @@ Unique: `uniq_chat_room_member`(room_id,user_id)
 | `user_id` | int(11) | না | PK  | FK → `users.id` |
 | `last_read_message_id` | int(11) | হ্যাঁ |  | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+| `delivered_up_to` | int(11) | হ্যাঁ |  | |
 
 ### `chat_room_settings`
 
@@ -198,9 +337,28 @@ Unique: `uniq_chat_room_member`(room_id,user_id)
 | `send_admins_only` | tinyint(1) | না | default 0 | |
 | `disappear_seconds` | int(11) | না | default 0 | |
 | `invite_code` | varchar(40) | হ্যাঁ | UNI  | |
+| `invite_expires_at` | datetime | হ্যাঁ |  | |
+| `join_approval` | tinyint(1) | না | default 0 | |
+| `link_type` | varchar(12) | হ্যাঁ |  | |
+| `link_id` | int(11) | হ্যাঁ |  | |
 | `group_id` | int(11) | না | default 1 | |
 
 Unique: `uniq_chat_rooms_invite`(invite_code)
+
+### `chat_scheduled`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `room_id` | int(11) | না |  | FK → `chat_rooms.id` |
+| `sender_id` | int(11) | না |  | FK → `users.id` |
+| `content` | text | না |  | |
+| `send_at` | datetime | না |  | |
+| `status` | enum('pending','sending','sent','failed','cancelled') | না | default 'pending' | |
+| `error` | varchar(255) | হ্যাঁ |  | |
+| `message_id` | int(11) | হ্যাঁ |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
 
 ### `chat_starred_messages`
 
@@ -418,6 +576,7 @@ Unique: `uq_mail_group_email`(email)
 | `scheduled_at` | datetime | হ্যাঁ |  | |
 | `send_error` | varchar(500) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `via_server` | tinyint(1) | না | default 0 | |
 | `via_internal` | tinyint(1) | না | default 0 | |
 | `flags_changed_at` | datetime | হ্যাঁ |  | |
 
@@ -447,6 +606,7 @@ Unique: `uq_mail_uid`(account_id,folder_role,uid)
 | `timezone` | varchar(80) | হ্যাঁ |  | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
 | `picture_senders_json` | text | হ্যাঁ |  | |
+| `send_via_server` | tinyint(1) | না | default 1 | |
 
 ### `mail_signature_images`
 
@@ -469,6 +629,9 @@ Unique: `uq_mail_uid`(account_id,folder_role,uid)
 | `updated_by` | int(11) | হ্যাঁ |  | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
 | `unconnected_route` | varchar(10) | না | default 'server' | |
+| `sig_website` | varchar(300) | হ্যাঁ |  | |
+| `sig_facebook` | varchar(300) | হ্যাঁ |  | |
+| `sig_linkedin` | varchar(300) | হ্যাঁ |  | |
 
 ### `mail_tasks`
 
@@ -591,6 +754,7 @@ Unique: `unique_notice_user`(notice_id,user_id)
 | `cover_file_id` | int(11) | হ্যাঁ |  | |
 | `announced_at` | datetime | হ্যাঁ |  | |
 | `reminded_at` | datetime | হ্যাঁ |  | |
+| `link_previews` | text | হ্যাঁ |  | |
 
 ### `report_email_log`
 
@@ -819,7 +983,7 @@ HR action (পদোন্নতি, বদলি, increment…), চিঠি �
 |---|---|---|---|---|
 | `id` | int(11) | না | PK auto_increment | |
 | `ref_no` | varchar(100) | না |  | |
-| `employee_id` | int(11) | না |  | FK → `all_employees.id` |
+| `employee_id` | int(11) | হ্যাঁ |  | FK → `all_employees.id` |
 | `letter_type` | varchar(40) | না |  | |
 | `template_id` | int(11) | হ্যাঁ |  | |
 | `subject` | varchar(255) | না |  | |
@@ -836,6 +1000,7 @@ HR action (পদোন্নতি, বদলি, increment…), চিঠি �
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `emailed_to` | varchar(255) | হ্যাঁ |  | |
 | `emailed_at` | timestamp | হ্যাঁ |  | |
+| `onboarding_id` | int(11) | হ্যাঁ |  | |
 
 ### `hr_onboarding_items`
 
@@ -1031,6 +1196,8 @@ Unique: `uq_onb_doc`(application_id,doc_type)
 | `check_in_remarks` | text | হ্যাঁ |  | |
 | `check_out_remarks` | text | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `check_in_accuracy_m` | int(11) | হ্যাঁ |  | |
+| `check_out_accuracy_m` | int(11) | হ্যাঁ |  | |
 | `check_out_first_at` | timestamp | হ্যাঁ |  | |
 | `check_out_update_count` | int(11) | না | default 0 | |
 | `check_out_project_id` | int(11) | হ্যাঁ |  | |
@@ -1076,6 +1243,8 @@ Unique: `unique_user_project_date`(user_id,project_id,attendance_date)
 | `reviewed_at` | timestamp | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+| `in_accuracy_m` | int(11) | হ্যাঁ |  | |
+| `out_accuracy_m` | int(11) | হ্যাঁ |  | |
 | `offsite_in` | tinyint(1) | না | default 0 | |
 | `offsite_out` | tinyint(1) | না | default 0 | |
 | `in_lat` | decimal(10,7) | হ্যাঁ |  | |
@@ -1089,6 +1258,15 @@ Unique: `unique_user_project_date`(user_id,project_id,attendance_date)
 | `prev_recorded` | tinyint(1) | না | default 0 | |
 | `prev_check_in_at` | datetime | হ্যাঁ |  | |
 | `prev_check_out_at` | datetime | হ্যাঁ |  | |
+
+### `attendance_edit_settings`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `notify_employee` | tinyint(1) | না | default 0 | |
+| `changed_by` | int(11) | হ্যাঁ |  | |
+| `changed_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
 ### `attendance_mock_attempts`
 
@@ -1564,6 +1742,8 @@ Unique: `uq_user_attendance_project`(user_id,project_id)
 | `reminder_minutes` | int(11) | না | default 60 | |
 | `updated_by` | int(11) | হ্যাঁ |  | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+| `ride_gap_minutes` | int(11) | না | default 30 | |
+| `start_early_minutes` | int(11) | না | default 30 | |
 
 ### `zk_attendance_logs`
 
@@ -1713,6 +1893,37 @@ Unique: `app_id`(app_id)
 | `new_accounts_app` | tinyint(1) | না | default 1 | |
 | `updated_by` | int(11) | হ্যাঁ |  | |
 | `updated_at` | datetime | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+
+### `data_cleanup_batches`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `company_id` | int(11) | হ্যাঁ |  | কোম্পানি-মালিকানা (code-level scope) |
+| `kind` | varchar(20) | না |  | |
+| `mode` | varchar(20) | হ্যাঁ |  | |
+| `count` | int(11) | না | default 0 | |
+| `reason` | text | না |  | |
+| `filters_json` | text | হ্যাঁ |  | |
+| `actor_id` | int(11) | না |  | |
+| `actor_name` | varchar(255) | হ্যাঁ |  | |
+| `created_at` | timestamp | না | default current_timestamp() | |
+| `restored_at` | datetime | হ্যাঁ |  | |
+| `restored_by` | int(11) | হ্যাঁ |  | |
+| `restored_count` | int(11) | হ্যাঁ |  | |
+
+### `data_cleanup_trash`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `batch_id` | int(11) | না |  | |
+| `kind` | varchar(20) | না |  | |
+| `record_id` | varchar(40) | না |  | |
+| `label` | varchar(500) | হ্যাঁ |  | |
+| `rows_json` | longtext | না |  | |
+| `restored` | tinyint(1) | না | default 0 | |
+| `created_at` | timestamp | না | default current_timestamp() | |
 
 ### `employee_template_assignments`
 
@@ -1911,9 +2122,9 @@ Unique: `token_hash`(token_hash)
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
 |---|---|---|---|---|
 | `id` | int(11) | না | PK auto_increment | |
-| `user_id` | int(11) | না | MUL | logical → `users` |
-| `employee_id` | int(11) | হ্যাঁ | MUL | logical → `all_employees` |
-| `actor_id` | int(11) | হ্যাঁ |  | logical → `users` |
+| `user_id` | int(11) | না |  | logical → `users` |
+| `employee_id` | int(11) | হ্যাঁ |  | logical → `all_employees` |
+| `actor_id` | int(11) | হ্যাঁ |  | |
 | `actor_name` | varchar(150) | হ্যাঁ |  | |
 | `source` | varchar(40) | না | default 'users' | |
 | `action` | varchar(120) | না |  | |
@@ -2068,6 +2279,17 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_bill_claims` | tinyint(1) | না | default 0 | |
 | `can_save_ride_places` | tinyint(1) | না | default 0 | |
 | `chat_about` | varchar(140) | হ্যাঁ |  | |
+| `can_use_chat_join_controls` | tinyint(1) | না | default 0 | |
+| `can_use_chat_linked_groups` | tinyint(1) | না | default 0 | |
+| `can_summarize_chat` | tinyint(1) | না | default 0 | |
+| `can_transcribe_chat` | tinyint(1) | না | default 0 | |
+| `can_use_chat_threads` | tinyint(1) | না | default 0 | |
+| `can_view_chat_notices` | tinyint(1) | না | default 0 | |
+| `can_use_chat_groups_filter` | tinyint(1) | না | default 0 | |
+| `can_view_chat_communities` | tinyint(1) | না | default 0 | |
+| `chat_last_seen` | datetime | হ্যাঁ |  | |
+| `chat_hide_last_seen` | tinyint(1) | না | default 0 | |
+| `chat_receipts_off` | tinyint(1) | না | default 0 | |
 | `group_id` | int(11) | না | default 1 | |
 | `is_platform_admin` | tinyint(1) | না | default 0 | |
 | `can_view_group_directory` | tinyint(1) | না | default 0 | |
@@ -2089,6 +2311,20 @@ Unique: `uniq_session_key`(session_key)
 | `must_change_password` | tinyint(1) | না | default 0 | |
 | `onboarding_expires_at` | datetime | হ্যাঁ |  | |
 | `can_use_disappearing` | tinyint(1) | না | default 0 | |
+| `can_send_chat_video` | tinyint(1) | না | default 0 | |
+| `can_use_link_preview` | tinyint(1) | না | default 0 | |
+| `can_send_chat_poll` | tinyint(1) | না | default 0 | |
+| `can_send_chat_location` | tinyint(1) | না | default 0 | |
+| `can_send_chat_contact` | tinyint(1) | না | default 0 | |
+| `can_use_chat_approvals` | tinyint(1) | না | default 0 | |
+| `can_schedule_chat_message` | tinyint(1) | না | default 0 | |
+| `can_use_chat_privacy` | tinyint(1) | না | default 0 | |
+| `can_share_screen` | tinyint(1) | না | default 0 | |
+| `can_use_chat_notify_options` | tinyint(1) | না | default 0 | |
+| `can_view_chat_albums` | tinyint(1) | না | default 0 | |
+| `can_select_chat_messages` | tinyint(1) | না | default 0 | |
+| `can_mention_all_chat` | tinyint(1) | না | default 0 | |
+| `can_translate_chat` | tinyint(1) | না | default 0 | |
 | `can_use_calls` | tinyint(1) | না | default 0 | |
 | `can_use_chat` | tinyint(1) | না | default 1 | |
 | `can_use_ai_assistant` | tinyint(1) | না | default 1 | |
@@ -2109,8 +2345,10 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_roster` | tinyint(1) | না | default 0 | |
 | `can_view_my_ot` | tinyint(1) | না | default 0 | |
 | `can_approve_team_ot` | tinyint(1) | না | default 0 | |
+| `can_view_team_checkinout` | tinyint(1) | না | default 0 | |
 | `can_take_break` | tinyint(1) | না | default 0 | |
 | `can_give_feedback` | tinyint(1) | না | default 0 | |
+| `can_report_chat_messages` | tinyint(1) | না | default 0 | |
 | `can_use_fingerprint` | tinyint(1) | না | default 0 | |
 | `welcome_seen_at` | datetime | হ্যাঁ |  | |
 | `tutorials_done` | text | হ্যাঁ |  | |
@@ -2122,6 +2360,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_update_check_out` | tinyint(1) | না | default 0 | |
 | `attendance_projects_by_branch` | tinyint(1) | না | default 0 | |
 | `can_request_items` | tinyint(1) | না | default 0 | |
+| `non_employee_reason` | varchar(255) | হ্যাঁ |  | |
 
 Unique: `email`(email), `username`(username)
 
@@ -2197,8 +2436,9 @@ Unique: `uniq_web_push_endpoint`(endpoint)
 | `project_id` | int(11) | না |  | logical → `projects` |
 | `user_id` | int(11) | না |  | logical → `users` |
 | `submitted_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `share_key` | varchar(40) | না | default '' | |
 
-Unique: `unique_budget_project`(budget_id,project_id)
+Unique: `unique_budget_project_share`(budget_id,project_id,share_key)
 
 ### `budget_submissions`
 
@@ -2317,6 +2557,7 @@ Unique: `uniq_dmci_material`(group_id,material_key)
 | `md_queued_by` | int(11) | হ্যাঁ |  | |
 | `md_confirmed_at` | timestamp | হ্যাঁ |  | |
 | `md_confirmed_by` | int(11) | হ্যাঁ |  | |
+| `for_project_id` | int(11) | হ্যাঁ |  | |
 
 ### `entry_edit_attempts`
 
@@ -2447,6 +2688,7 @@ Unique: `unique_user_budget_job_no`(created_by,budget_id,job_no)
 | `received_time` | time | হ্যাঁ |  | |
 | `received_supplier` | varchar(255) | হ্যাঁ |  | |
 | `truck_no` | varchar(40) | হ্যাঁ |  | |
+| `vehicle_type` | varchar(10) | হ্যাঁ |  | |
 | `po_status` | varchar(40) | হ্যাঁ |  | |
 | `received_by_text` | varchar(255) | হ্যাঁ |  | |
 
@@ -2511,6 +2753,13 @@ Unique: `mpr_no`(mpr_no)
 | `created_by` | int(11) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+| `order_ref` | varchar(100) | হ্যাঁ |  | |
+| `received_amount` | decimal(16,2) | হ্যাঁ |  | |
+| `bill_qty` | decimal(14,2) | হ্যাঁ |  | |
+| `bill_amount` | decimal(16,2) | হ্যাঁ |  | |
+| `order_process` | varchar(100) | হ্যাঁ |  | |
+| `order_approved` | varchar(100) | হ্যাঁ |  | |
+| `order_print` | varchar(100) | হ্যাঁ |  | |
 
 Unique: `uq_mpr_po_line`(entry_id,po_no)
 
@@ -2588,6 +2837,19 @@ Unique: `unique_user_department`(user_id,department)
 | `snapshot_json` | mediumtext | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
+### `bill_claim_item_files`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `bill_claim_id` | int(11) | না |  | FK → `bill_claims.id` |
+| `item_id` | int(11) | হ্যাঁ |  | |
+| `file_name` | varchar(255) | না |  | |
+| `file_mimetype` | varchar(100) | না |  | |
+| `file_size` | int(11) | না | default 0 | |
+| `file_data` | longblob | না |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
 ### `bill_claim_items`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -2598,7 +2860,7 @@ Unique: `unique_user_department`(user_id,department)
 | `category_name` | varchar(100) | না |  | |
 | `bill_date` | date | না |  | |
 | `amount` | decimal(12,2) | না |  | |
-| `description` | varchar(500) | হ্যাঁ |  | |
+| `description` | text | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
 ### `bill_claim_policy_history`
@@ -2647,6 +2909,30 @@ Unique: `uniq_bcp_company_key`(company_id,policy_key)
 
 Unique: `claim_id`(claim_id)
 
+### `bill_claim_rule_reads`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | bigint(20) | না | PK auto_increment | |
+| `company_ref` | int(11) | না |  | |
+| `user_id` | int(11) | না |  | logical → `users` |
+| `version_id` | int(11) | না |  | |
+| `action` | varchar(16) | না |  | |
+| `device` | varchar(60) | হ্যাঁ |  | |
+| `ip` | varchar(64) | হ্যাঁ |  | |
+| `created_at` | datetime | না |  | |
+
+### `bill_claim_rule_versions`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `company_ref` | int(11) | না |  | |
+| `rules_hash` | char(64) | না |  | |
+| `changed_by` | varchar(150) | হ্যাঁ |  | |
+| `summary` | varchar(255) | হ্যাঁ |  | |
+| `created_at` | datetime | না |  | |
+
 ### `bill_claims`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -2689,6 +2975,17 @@ Unique: `claim_id`(claim_id)
 
 Unique: `uniq_claim_sig`(approval_request_id,step_order,approver_user_id)
 
+### `claim_department_access`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `user_id` | int(11) | না |  | FK → `users.id` |
+| `department` | varchar(150) | না |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+Unique: `unique_user_department`(user_id,department)
+
 ### `claims`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -2707,6 +3004,8 @@ Unique: `uniq_claim_sig`(approval_request_id,step_order,approver_user_id)
 | `check_out_remarks` | text | হ্যাঁ |  | |
 | `distance_km` | decimal(10,2) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `check_in_accuracy_m` | int(11) | হ্যাঁ |  | |
+| `check_out_accuracy_m` | int(11) | হ্যাঁ |  | |
 
 ### `conveyance_bill_items`
 
@@ -2925,6 +3224,7 @@ Unique: `zk_device_pin`(zk_device_pin)
 | `project_id` | int(11) | হ্যাঁ | UNI  | FK → `projects.id` |
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
 | `branch_type` | enum('head_office','project_site') | না | default 'project_site' | |
+| `is_archived` | tinyint(1) | না | default 0 | |
 
 Unique: `unique_branch_project`(project_id), `unique_company_branch_name`(company_id,branch_name)
 
@@ -3342,6 +3642,19 @@ Unique: `employee_id`(employee_id)
 | `created_by` | int(11) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
+### `project_merge_log`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `from_project_id` | int(11) | না |  | |
+| `from_name` | varchar(255) | হ্যাঁ |  | |
+| `into_project_id` | int(11) | না |  | |
+| `into_name` | varchar(255) | হ্যাঁ |  | |
+| `moved_json` | mediumtext | হ্যাঁ |  | |
+| `merged_by` | int(11) | হ্যাঁ |  | |
+| `merged_at` | datetime | হ্যাঁ | default current_timestamp() | |
+
 ### `projects`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -3355,6 +3668,8 @@ Unique: `employee_id`(employee_id)
 | `location_label` | varchar(255) | হ্যাঁ |  | |
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
 | `location_radius` | int(11) | হ্যাঁ |  | |
+| `is_archived` | tinyint(1) | না | default 0 | |
+| `entry_scope` | varchar(10) | না | default 'team' | |
 
 Unique: `unique_company_project_name`(company_id,project_name)
 
@@ -3416,12 +3731,16 @@ Unique: `unique_user_department`(user_id,department)
 | `is_foreign_leave` | tinyint(1) | না | default 0 | |
 | `purpose` | text | না |  | |
 | `approver_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
-| `status` | enum('pending','approved','rejected') | না | default 'pending' | |
+| `status` | enum('pending','approved','rejected','cancelled','withdrawn') | না | default 'pending' | |
 | `apply_date` | date | না |  | |
 | `remarks` | text | হ্যাঁ |  | |
 | `decided_by` | int(11) | হ্যাঁ |  | |
 | `decided_at` | timestamp | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `replaces_id` | int(11) | হ্যাঁ |  | |
+| `cancelled_by` | int(11) | হ্যাঁ |  | |
+| `cancelled_at` | datetime | হ্যাঁ |  | |
+| `cancel_reason` | text | হ্যাঁ |  | |
 | `reliever_id` | int(11) | হ্যাঁ |  | |
 | `reliever_status` | enum('pending','approved','rejected') | হ্যাঁ |  | |
 | `reliever_remarks` | text | হ্যাঁ |  | |
@@ -3511,6 +3830,8 @@ Unique: `unique_user_category`(user_id,category_id)
 | `carry_forward_max` | decimal(5,1) | হ্যাঁ |  | |
 | `accrual_from` | char(7) | হ্যাঁ |  | |
 | `count_off_days` | tinyint(1) | না | default 1 | |
+| `probation_mode` | varchar(10) | না | default 'full' | |
+| `joiner_prorata` | tinyint(1) | না | default 0 | |
 
 Unique: `ucompany_uniq_leave_category_policy`(company_id,category_key)
 
@@ -3764,6 +4085,7 @@ Unique: `unique_driver_employee`(employee_id)
 | `pickup_cancelled_at` | datetime | হ্যাঁ |  | |
 | `pickup_reminded_at` | datetime | হ্যাঁ |  | |
 | `pickup_start_reminded_at` | datetime | হ্যাঁ |  | |
+| `early_start_reason` | varchar(255) | হ্যাঁ |  | |
 | `destination_lat` | decimal(10,7) | হ্যাঁ |  | |
 | `destination_lng` | decimal(10,7) | হ্যাঁ |  | |
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
@@ -3955,6 +4277,21 @@ Unique: `unique_grade_component`(pay_grade_id,component_id)
 
 Unique: `ucompany_unique_grade_name`(company_id,grade_name)
 
+### `payroll_attendance_rules`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
+| `employee_id` | int(11) | না |  | logical → `all_employees` |
+| `fixed_salary` | tinyint(1) | না | default 0 | |
+| `no_late_cut` | tinyint(1) | না | default 0 | |
+| `reason` | varchar(500) | হ্যাঁ |  | |
+| `updated_by` | int(11) | হ্যাঁ |  | |
+| `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+
+Unique: `uq_payroll_attendance_rule`(company_id,employee_id)
+
 ### `payroll_batch_events`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -3974,7 +4311,7 @@ Unique: `ucompany_unique_grade_name`(company_id,grade_name)
 | `id` | int(11) | না | PK auto_increment | |
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
 | `month_year` | varchar(7) | না |  | |
-| `status` | enum('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid') | না | default 'draft' | |
+| `status` | enum('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid','accounts_check') | না | default 'draft' | |
 | `submitted_by` | int(11) | হ্যাঁ |  | |
 | `submitted_at` | timestamp | হ্যাঁ |  | |
 | `audited_by` | int(11) | হ্যাঁ |  | |
@@ -4077,6 +4414,27 @@ Unique: `uq_payroll_batch`(company_id,month_year)
 | `uploaded_by` | int(11) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
+### `payroll_run_drafts`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
+| `month_year` | varchar(7) | না |  | |
+| `status` | enum('submitted','returned','done') | না | default 'submitted' | |
+| `rows_json` | mediumtext | না |  | |
+| `employee_count` | int(11) | না | default 0 | |
+| `submitted_by` | int(11) | হ্যাঁ |  | |
+| `submitted_at` | timestamp | হ্যাঁ |  | |
+| `returned_by` | int(11) | হ্যাঁ |  | |
+| `returned_at` | timestamp | হ্যাঁ |  | |
+| `return_note` | varchar(1000) | হ্যাঁ |  | |
+| `done_by` | int(11) | হ্যাঁ |  | |
+| `done_at` | timestamp | হ্যাঁ |  | |
+| `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+
+Unique: `uq_payroll_run_draft`(company_id,month_year)
+
 ### `payrolls`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -4085,10 +4443,10 @@ Unique: `uq_payroll_batch`(company_id,month_year)
 | `employee_id` | int(11) | না |  | FK → `all_employees.id` |
 | `month_year` | varchar(7) | না |  | |
 | `total_working_days` | int(11) | না |  | |
-| `present_days` | int(11) | না | default 0 | |
-| `absent_days` | int(11) | না | default 0 | |
-| `leave_days` | int(11) | না | default 0 | |
-| `lwp_days` | int(11) | না | default 0 | |
+| `present_days` | decimal(5,1) | না | default 0.0 | |
+| `absent_days` | decimal(5,1) | না | default 0.0 | |
+| `leave_days` | decimal(5,1) | না | default 0.0 | |
+| `lwp_days` | decimal(5,1) | না | default 0.0 | |
 | `overtime_hours` | decimal(5,2) | হ্যাঁ | default 0.00 | |
 | `basic_amount` | decimal(10,2) | না | default 0.00 | |
 | `allowances_total` | decimal(10,2) | হ্যাঁ | default 0.00 | |
@@ -4516,7 +4874,7 @@ Unique: `unique_step_order`(step_order)
 | `event_type` | enum('check_in','check_out','submit') | না |  | |
 | `source_id` | int(11) | না |  | |
 | `requested_by` | int(11) | না |  | FK → `users.id` |
-| `status` | enum('pending','approved','rejected','returned') | না | default 'pending' | |
+| `status` | enum('pending','approved','rejected','returned','cancelled') | না | default 'pending' | |
 | `current_step` | int(11) | না | default 1 | |
 | `total_steps` | int(11) | না |  | |
 | `actions_json` | mediumtext | না |  | |

@@ -36,7 +36,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>Projects</td>
 <td><code>projects</code></td>
-<td><code>read</code> Read Only<br><code>edit_add</code> Edit/Add<br><code>entry_upload</code> Entry/Upload<br><code>delete_trash</code> Delete/Trash<br>🔒<code>permanent_delete</code> Permanent Delete</td>
+<td><code>read</code> Read Only<br><code>edit_add</code> Edit/Add<br><code>entry_upload</code> Entry/Upload<br><code>delete_trash</code> Delete/Trash<br>🔒<code>permanent_delete</code> Permanent Delete<br>🔒<code>merge_projects</code> Merge projects</td>
 </tr>
 <tr>
 <td>Branches</td>
@@ -79,9 +79,14 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>শুধু মডিউলের অনুমতি (layer নেই)</td>
 </tr>
 <tr>
+<td>Timesheet Corrections</td>
+<td><code>timesheet_corrections</code></td>
+<td>শুধু মডিউলের অনুমতি (layer নেই)</td>
+</tr>
+<tr>
 <td>Monthly Attendance Report</td>
 <td><code>attendance_reports</code></td>
-<td><code>read</code> Attendance Reports<br>🔒<code>late_list</code> Late list (who came late)<br><code>dept_summary</code> Department Summary (present / absent / leave / delay by department)<br><code>custom_report</code> Custom Report (Attendance Report Builder)<br>🔒<code>attendance_edit</code> Edit attendance (give In / Out, with remarks)</td>
+<td><code>read</code> Attendance Reports<br>🔒<code>late_list</code> Late list (who came late)<br><code>dept_summary</code> Department Summary (present / absent / leave / delay by department)<br><code>custom_report</code> Custom Report (Attendance Report Builder)<br>🔒<code>attendance_edit</code> Edit attendance (give In / Out, with remarks)<br>🔒<code>attendance_edit_log</code> Edit Log (see who changed attendance)</td>
 </tr>
 <tr>
 <td>Monthly Leave Application</td>
@@ -106,12 +111,12 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>Bill Claim</td>
 <td><code>bill_claim</code></td>
-<td><code>read</code> Bill Claim<br>🔒<code>on_behalf</code> Claim on Behalf</td>
+<td><code>read</code> Bill Claim<br>🔒<code>on_behalf</code> Claim on Behalf<br><code>rules_readers</code> Who has read the rules</td>
 </tr>
 <tr>
 <td>Bill Disbursement</td>
 <td><code>disbursement</code></td>
-<td>শুধু মডিউলের অনুমতি (layer নেই)</td>
+<td><code>read</code> Bill Disbursement<br>🔒<code>claim_report</code> Claim Report (PDF / Excel)</td>
 </tr>
 <tr>
 <td>Approvals</td>
@@ -121,7 +126,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>Notices</td>
 <td><code>notices</code></td>
-<td><code>read</code> Write &amp; publish notices<br>🔒<code>notice_read_report</code> Who has read it (report &amp; send again)<br>🔒<code>notice_email</code> Send notices by email<br>🔒<code>notice_animations</code> Animation library (add / remove)</td>
+<td><code>read</code> View notices<br>🔒<code>notice_create</code> New notice &amp; Duplicate<br>🔒<code>notice_edit</code> Edit<br>🔒<code>notice_publish</code> Publish / Pause / Take down / Pin<br>🔒<code>notice_delete</code> Delete<br>🔒<code>notice_read_report</code> Who has read it (report &amp; send again)<br>🔒<code>notice_email</code> Send notices by email<br>🔒<code>notice_animations</code> Animation library (add / remove)</td>
 </tr>
 <tr>
 <td>Holidays (Global Calendar)</td>
@@ -131,7 +136,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>Payroll</td>
 <td><code>payroll</code></td>
-<td><code>read</code> Payroll<br><code>payroll_view</code> View only (Audit / Accounts)<br>🔒<code>salary_amounts</code> See salary amounts<br>🔒<code>ot_rules</code> OT Rules (overtime pay)<br><code>approval_sheet</code> Approval — Salary sheet (view)<br><code>month_compare</code> Approval — Month comparison (view)<br><code>top_sheet</code> Approval — Top Sheet (view)<br>🔒<code>salary_month</code> Salary Month Setting<br>🔒<code>salary_hold</code> Salary Hold / Release<br>🔒<code>hrd_review</code> HR Director review<br>🔒<code>audit_approve</code> Audit (after payment)<br>🔒<code>accounts_pay</code> Accounts Pay<br>🔒<code>access_log</code> Activity Log<br>🔒<code>salary_bulk_upload</code> Salary Bulk Upload</td>
+<td><code>read</code> Payroll<br><code>payroll_view</code> View only (Audit / Accounts)<br>🔒<code>salary_amounts</code> See salary amounts<br>🔒<code>ot_rules</code> OT Rules (overtime pay)<br><code>approval_sheet</code> Approval — Salary sheet (view)<br><code>month_compare</code> Approval — Month comparison (view)<br><code>top_sheet</code> Approval — Top Sheet (view)<br>🔒<code>salary_month</code> Salary Month Setting<br>🔒<code>salary_hold</code> Salary Hold / Release<br>🔒<code>hrd_review</code> HR Director review<br>🔒<code>audit_approve</code> Audit (after payment)<br>🔒<code>accounts_pay</code> Accounts Pay<br>🔒<code>salary_adjust</code> Salary Adjustment — add / change<br>🔒<code>loans_manage</code> Loans &amp; Advances — add / change<br>🔒<code>bonus_manage</code> Bonus — add / change<br>🔒<code>payroll_calculate</code> Run Payroll — Adjustments, Calculate &amp; Submit<br>🔒<code>salary_setup</code> Salary Setup — add / change<br>🔒<code>access_log</code> Activity Log<br>🔒<code>salary_bulk_upload</code> Salary Bulk Upload</td>
 </tr>
 <tr>
 <td>Asset Management</td>
@@ -201,7 +206,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>HR Operations</td>
 <td><code>hr_operations</code></td>
-<td><code>read</code> HR Operations<br>🔒<code>onboarding_create</code> Onboarding — Create login<br>🔒<code>onboarding_review</code> Onboarding — Review / Reject<br>🔒<code>onboarding_approve</code> Onboarding — Approve<br>🔒<code>reminders_receive</code> Reminders — receive &amp; view<br>🔒<code>requisitions</code> SIM &amp; ID card requisitions — issue / reject<br><code>quick_reports</code> Quick reports (probation, joiners, transfers, resignations, attendance, leave, headcount…)<br><code>quick_ot</code> Quick report: Overtime (OT) — who, how many hours, which days<br><code>hr_headcount</code> Office / Project &amp; Branch headcount<br>🔒<code>hr_emp_export</code> Export employees (Excel)</td>
+<td><code>read</code> HR Operations<br>🔒<code>onboarding_create</code> Onboarding — Create login<br>🔒<code>onboarding_review</code> Onboarding — Review / Reject<br>🔒<code>onboarding_approve</code> Onboarding — Approve<br>🔒<code>reminders_receive</code> Reminders — receive &amp; view<br>🔒<code>requisitions</code> SIM &amp; ID card requisitions — issue / reject<br><code>quick_reports</code> Quick reports (probation, joiners, transfers, resignations, attendance, leave, headcount…)<br><code>quick_ot</code> Quick report: Overtime (OT) — who, how many hours, which days<br><code>hr_headcount</code> Office / Project &amp; Branch headcount<br>🔒<code>hr_emp_export</code> Export employees (Excel)<br>🔒<code>p360_access</code> Service Book — Login &amp; Access log</td>
 </tr>
 <tr>
 <td>Task Management</td>
@@ -221,7 +226,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>Mail Administration</td>
 <td><code>mail_admin</code></td>
-<td><code>read</code> Mailbox list<br>🔒<code>mail_open</code> Open mailboxes (read only)<br>🔒<code>mail_password</code> See mailbox passwords<br>🔒<code>mail_settings</code> Internal delivery settings<br>🔒<code>mail_groups</code> Set up mail groups</td>
+<td><code>read</code> Mailbox list<br>🔒<code>mail_open</code> Open mailboxes (read only)<br>🔒<code>mail_password</code> See mailbox passwords<br>🔒<code>mail_settings</code> Internal delivery settings<br>🔒<code>mail_groups</code> Set up mail groups<br>🔒<code>mail_signature</code> Signature links (Website / Facebook / LinkedIn)</td>
 </tr>
 <tr>
 <td>Duty Roster</td>
@@ -237,6 +242,16 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>User Feedback</td>
 <td><code>user_feedback</code></td>
 <td><code>read</code> See feedback<br>🔒<code>feedback_resolve</code> Mark feedback Done / Pending</td>
+</tr>
+<tr>
+<td>Chat Reports</td>
+<td><code>chat_reports</code></td>
+<td><code>read</code> See reported messages<br>🔒<code>report_resolve</code> Resolve / dismiss / reopen reports</td>
+</tr>
+<tr>
+<td>Assistant Insights</td>
+<td><code>assistant_insights</code></td>
+<td>শুধু মডিউলের অনুমতি (layer নেই)</td>
 </tr>
 </tbody>
 </table></main><script src="../assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

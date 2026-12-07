@@ -234,6 +234,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Check In/Out বা Remote Attendance-এ GPS ভুল জায়গা দিলে কীভাবে বোঝা যায়, আর ঠেকানো যায় কি?</td>
+<td>প্রতিটা punch-এর সাথে ফোনের জানানো নিখুঁততা (±মিটার) সংরক্ষণ হয় ও approval-এর বিস্তারিতে দেখায় (<code>attendance</code>/<code>claims</code>/<code>attendance_corrections</code>-এর <code>…_accuracy_m</code>)। Android app-এ ১০০ m-এর বেশি ভুল fix (Wi-Fi/টাওয়ারের অনুমান) থাকলে Submit চালু হয় না, GPS ভালো হলে নিজে খোলে। এটা ব্যবহারকারীকে ভুল punch থেকে বাঁচানোর ব্যবস্থা, ঠগবাজি আটকানোর নয় — সেটার জন্য server project-বৃত্তের দূরত্ব, Fake GPS প্রত্যাখ্যান আর approval chain দেখে (<code>AttendanceRoutes.ts</code>, <code>MovementClaimRoutes.ts</code>)।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>কেউ Fake GPS app দিয়ে Employee Tracking-এ ভুয়া জায়গা দেখাতে পারে?</td>
 <td>নতুন APK-এ এমন প্রতিটা point ধরা পড়ে (Android-এর mock-location চিহ্ন) — map-এ লাল "!", live board-এ লাল ring, route ও Stay Report-এ গোনা হয় না। Root করা ফোনে চিহ্নটাও লুকানো সম্ভব, তাই এটা সতর্কসংকেত, প্রমাণ নয়। Remote Attendance-এর Check In / Out-এও নতুন APK fake GPS ধরলে punch হয় না (সার্ভারও ফেরায়, চেষ্টা <code>attendance_mock_attempts</code>-এ থাকে); web browser ও পুরনো APK থেকে এই যাচাই হয় না।</td>
 <td>⚠️ আংশিক</td>
@@ -283,6 +288,16 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>Notice-এর Animation library-তে কেউ ক্ষতিকর animation রাখতে পারে?</td>
 <td>যোগ / মোছা শুধু 🔒 <code>notice_animations</code> layer যাঁর (শুরুতে কারও নেই; API-তেও 403)। শুধু Lottie JSON নেওয়া হয় (৩ MB পর্যন্ত), আর ভেতরের expression — যেখানে JavaScript থাকতে পারে — server-এ বাদ দেওয়া হয়; app-এর light player expression চালায়ও না (<code>NoticeSafety.ts</code>)।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>কর্মীর ব্যক্তিগত মোবাইল নম্বর কে দেখতে পারে?</td>
+<td>শুধু Admin Panel → Employees (<code>employees</code> module) যাঁর আছে। My Team, HR 360, HR Reports, Employee Directory, Vehicle, Asset, SIM — সব জায়গায় শুধু office Contact No.; office নম্বর না থাকলে কিছুই দেখায় না। Server-এ বাদ দেওয়া, তাই API থেকেও পাওয়া যায় না; আগে ride / asset handover-এ সেভ হওয়া কপিও office নম্বরে বদলানো হয়েছে (<code>MyTeamRoutes.ts</code>, <code>HrOps360Routes.ts</code>, <code>HrOpsReportsRoutes.ts</code>, <code>VehicleManagementRoutes.ts</code>, <code>AssetManagementRoutes.ts</code>)।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Bill Claim-এর রসিদ (প্রতিটা bill-এর ছবি / PDF) কে খুলতে পারে?</td>
+<td>claim যাঁর, Bill Claim module যাঁর আছে, আর সেই claim-এর approval chain-এর লোক — বাকিরা 403। রসিদ থাকে ডাটাবেসে (<code>bill_claim_item_files</code>), claim মুছলে সাথে মুছে যায়; শুধু ছবি বা PDF, ৫ MB পর্যন্ত, এক bill-এ ৩টা — server-এ যাচাই। যে category-তে রসিদ লাগে, রসিদ ছাড়া server claim নেয় না। ফোনে খসড়া থাকলেও রসিদের ফাইল ফোনে রাখা হয় না (<code>BillClaimRoutes.ts</code>, <code>ApprovalDetailsRoutes.ts</code>)।</td>
 <td>✅</td>
 </tr>
 <tr>
@@ -403,6 +418,21 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>কারো login-এ কে কবে কী অনুমতি দিল বা সরাল, দেখা যায়?</td>
+<td>হ্যাঁ। HR Operations → Service Book → <strong>Login &amp; Access</strong>: প্রতিটি বদল আগে → পরে, কে করল, কখন (<code>user_access_log</code>); তার আগের বদল Users → Activity-র পুরনো রেকর্ড থেকে। দেখতে আলাদা layer <code>p360_access</code> লাগে (শুরুতে কারও নেই); password-এর মান বা hash কখনো লেখা হয় না। ব্যর্থ অনুরোধ লেখা হয় না।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Head বা Supervisor কি নিজের অধীনের কর্মীদের তথ্য দেখতে পান, আর অন্যদের?</td>
+<td>Dashboard-এর <strong>My Team</strong>-এ শুধু নিজের অধীনের সক্রিয় কর্মী: আজকের In / Out, Leave, এ মাসের উপস্থিতির সংখ্যা, ফোন ও email (বেতন বা ব্যক্তিগত তথ্য নয়), শুধু পড়া। কোনো সুইচ নেই (মালিকের সিদ্ধান্ত), কিন্তু প্রতিটি অনুরোধে সার্ভার database থেকে যাচাই করে কে কার অধীনে; অন্য কাউকে খুললে 403। পদ সরালে সাথে সাথে বন্ধ। <code>04-security.md</code>।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Supervisor কি নিজের টিমের Check In/Out (কোথায় গেছে) দেখতে পান?</td>
+<td>শুধু যাঁর অ্যাকাউন্টে Module Access-এ "My Team — Check In/Out" সুইচ চালু (শুরুতে বন্ধ), আর শুধু যাঁরা এই মুহূর্তে তাঁর অধীনে (Head / team Supervisor / Direct Supervisor)। সুইচ ছাড়া API 403, ট্যাবও দেখায় না; অন্য কারও সারি আসে না; শুধু দেখা। <code>MyTeamRoutes.ts</code>, <code>04-security.md</code>।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>সব ডাটা-পড়ার লগ আছে?</td>
 <td>না। সব পেজ খোলার লগ নেই (শুধু Payroll-এ কে কোন পেজ খুলল আছে)।</td>
 <td>⚠️</td>
@@ -462,6 +492,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Notice-এ link দিলে server কি যেকোনো ঠিকানায় যেতে পারে (SSRF)?</td>
+<td>না। Link-এর preview আনতে server শুধু public website-এ যায় — অফিসের ভেতরের network, localhost, cloud metadata (169.254.x) ইত্যাদি সব আটকানো, যাচাই DNS lookup-এর ভেতরেই (rebinding নেই), redirect ৩টা, ৬ সেকেন্ড, ৫১২ KB; শুধু notice লেখার অনুমতি যাঁর আছে তিনিই preview চাইতে পারেন (<code>NoticeLinkPreview.ts</code>, 04-security.md)। Card-এর ছবি কর্মীর ফোন সরাসরি সেই সাইট থেকে আনে, তাই সেই সাইট কর্মীর IP দেখতে পায়।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>থার্ড-পার্টি লাইব্রেরির তালিকা ও লাইসেন্স?</td>
 <td><code>dependency-sbom.csv</code> (৭২৬ প্যাকেজ, লাইসেন্সসহ) ও <code>03-technology-and-libraries.md</code>। অব্যবহৃত GPL-3.0 লাইব্রেরিটি (<code>@mlightcad/libredwg-web</code>) ২৫ অক্টোবর ২০২৬-এ বাদ দেওয়া হয়েছে।</td>
 <td>✅</td>
@@ -514,6 +549,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>Approver চলে গেলে বা Supervisor বদলালে অপেক্ষায় থাকা আবেদনের কী হয়?</td>
 <td>এখনকার active Supervisor / Layer-এর active লোকের কাছে নিজে থেকে চলে যায়, তিনি ও কর্মী alert পান। কেউ না থাকলে Superadmin alert পান ও সিদ্ধান্ত দেন। block / inactive account কোনো আবেদন approve করতে পারে না, নতুন আবেদনও তাঁর কাছে যায় না (<code>server.ts</code> reconcilePendingApprovals)।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Team-এ "Skip the Head" পরে চালু করলে Head-এর কাছে অপেক্ষায় থাকা আবেদনের কী হয়?</td>
+<td>Head-এর ধাপ বাদ দিয়ে নিজে থেকে Approval Template-এর পরের Layer-এ যায়; সেই approver আর আবেদনকারী Alert পান। সুইচ বদলাতে Departments মডিউল + <code>edit_add</code> লাগে, Template-এর Layer কখনো বাদ যায় না (<code>server.ts</code> reconcileOneApproval)।</td>
 <td>✅</td>
 </tr>
 <tr>
@@ -606,6 +646,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>❌</td>
 </tr>
 <tr>
+<td>ভুল রেকর্ড মুছতে কি server-এ ঢুকতে হয়? কে মুছতে পারে?</td>
+<td>না। System → Data cleanup — শুধু system owner (<code>is_platform_admin</code>)। কারণ ও <code>DELETE n</code> টাইপ বাধ্যতামূলক, প্রতিটা মোছা log-এ থাকে, ৩০ দিন Put back করা যায়; বেতন হয়ে যাওয়া মাস ও Disbursed Bill-এর রেকর্ড মোছা যায় না। <code>04-security.md</code> §১২।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>সম্মতি (compliance) সার্টিফিকেট (ISO 27001, SOC 2)?</td>
 <td>নেই।</td>
 <td>❌</td>
@@ -643,12 +688,66 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 উত্তর: না। HR Action বা HR-এর খোলা Exit যাঁর সম্পর্কে, তিনি সেটা খুললে 403 পান (id বদলে চেষ্টা করলেও)। নিজের resignation আর নিজের অন্য আবেদন আগের মতোই দেখেন।</p>
 <p><strong>প্রশ্ন: PEPM-এ একজন কি অন্যের তোলা MPR entry দেখতে বা বদলাতে পারে?</strong>
 উত্তর: একই প্রজেক্টের team-এর হলে হ্যাঁ — যাদের একটা প্রজেক্টের permission দেওয়া, তারা সেই প্রজেক্টের সব entry দেখে ও আগের নিয়মে বদলায় (আগে এক প্রজেক্ট account ভাগ করে যেমন হতো), প্রতিটা সারিতে কে দিয়েছে লেখা থাকে। অন্য প্রজেক্টের entry Self Service-এ দেখা বা বদলানো যায় না; সেটা শুধু Admin Panel → PEPM Reports-এ, Reports module-এর Read / Edit / Delete layer থাকলে (Superadmin সবসময়)। শুধু Admin role যথেষ্ট নয়। প্রজেক্ট তুলে নিলে ঐ প্রজেক্টের entry-র অধিকারও যায়। সব যাচাই server-এ (<code>EntriesRoutes.ts</code>, <code>PepmTeam.ts</code>)।</p>
+<p><strong>প্রশ্ন: কোনো user বা employee মুছে দিলে কি তার হাজিরা, claim, বেতনের রেকর্ড মুছে যায়?</strong>
+উত্তর: না। Employee-র বেতন ও চাকরির রেকর্ড (payroll, salary, advance, HR action, letter, transfer) থাকলে Employee মোছা যায় না (<code>EmployeeRecordsGuard.ts</code>)। Login-এর কাজের রেকর্ড (attendance, claim, leave, exit / final settlement, task, target, ডকুমেন্ট, chat ইত্যাদি) থাকলে login মোছা যায় না (<code>UserRecordsGuard.ts</code>) — দুটোতেই app বলে কী আছে আর Resigned / Block login করতে বলে, আর database নিজেও আটকায়। শুধু ভুল করে বানানো রেকর্ড-ছাড়া account মোছা যায়। টেস্ট: <code>docs/test-logs/2026-11-19/scripts/user-delete-guard-api.mjs</code> (৭টা)।</p>
+<p><strong>প্রশ্ন: বদলির পর কর্মী কি পুরনো প্রজেক্টের PEPM এন্ট্রি দেখতে বা সেখানে Check In করতে পারে?</strong>
+উত্তর: Transfer-এ "Also changes"-এর টিক থাকলে effective date-এ পুরনো branch-এর প্রজেক্ট তাঁর PEPM অনুমতি থেকে সরে যায়, আর সেখানে Check In আগের দিনেই শেষ হয় — তাই পারেন না (নিজের দেওয়া এন্ট্রি আর By home project-এ For-এর নিয়ম আলাদা)। টিক তুলে দিলে বা branch কোনো প্রজেক্টের সাথে জোড়া না থাকলে HR-কে হাতে বদলাতে হয়। টেস্ট: <code>docs/test-logs/2026-11-19/scripts/transfer-access-api.mjs</code> (১৮টা)।</p>
+<p><strong>প্রশ্ন: কর্মী রেকর্ড ছাড়া কি কেউ login বানাতে পারে?</strong>
+উত্তর: Users → Add New User থেকে login হয় একজন কর্মীর (Employees-এ আছেন, login নেই; Login ID = Employee ID), নয়তো non-employee কারণ লিখে (auditor, vendor ইত্যাদি) — কারণ account-এ লেখা থাকে। নতুন joiner-এর login আসে Onboarding থেকে, কর্মী রেকর্ডের সাথে। কারণ ছাড়া কর্মীহীন login server ফিরিয়ে দেয়। টেস্ট: <code>docs/test-logs/2026-11-19/scripts/add-user-rule-api.mjs</code> (১০টা)।</p>
+<p><strong>প্রশ্ন: নতুন joiner-এর Appointment Letter (বেতনসহ) কে দেখতে পারে?</strong>
+উত্তর: যে joiner-এর চিঠি তিনি নিজে (My Onboarding), আর HR Operations-এর onboarding অনুমতি থাকা HR — শুধু নিজের company-র joiner-দের। issue বা cancel করতে <code>onboarding_create</code> লাগে। অন্য joiner বা সাধারণ কর্মী পান না (403)। টেস্ট: <code>docs/test-logs/2026-11-19/scripts/joiner-letter-api.mjs</code> (২৪টা)।</p>
+<p><strong>প্রশ্ন: সবাইকে দেওয়া একটা প্রজেক্টে (যেমন Central Inventory) কি সবাই সবার entry দেখে?</strong>
+উত্তর: প্রজেক্টের Entry sharing-এর ওপর নির্ভর করে (Admin Panel → Projects → Edit)। "Team" হলে হ্যাঁ (আগের মতো)। "Own entries only" হলে প্রত্যেকে শুধু নিজেরটা। "By home project" হলে প্রতিটা entry-তে লেখা থাকে কোন প্রজেক্টের জন্য (For), আর শুধু সেই প্রজেক্টের team ও যে দিয়েছে সে দেখে ও বদলায় — অন্য team তালিকায় পায় না, id দিয়ে খুললেও server 403 দেয়। For শুধু নিজের প্রজেক্টের একটা হতে পারে, server যাচাই করে। এক team-এর Final Submit শুধু তাদের অংশ আটকায়। Reports-এর অনুমতি থাকলে (আর Superadmin) সব দেখা যায়। টেস্ট: <code>docs/test-logs/2026-11-19/scripts/entry-sharing-api.mjs</code> (৩৮টা), <code>entry-sharing-ui.cjs</code> (২০টা)।</p>
 <p><strong>প্রশ্ন: কারো Budget (PEPM) switch বন্ধ থাকলে সে কি API দিয়ে Budget বা MPR No-র তালিকা পড়তে পারে?</strong>
 উত্তর: না (৭ নভেম্বর ২০২৬ থেকে)। আগে menu লুকাত কিন্তু <code>/api/budgets</code>, budget item, MPR No, Job-এর তালিকা যেকোনো login করা account পেত — পুরো-অ্যাপ টেস্টে ধরা পড়ে। এখন <code>requireBudgetRead</code> শুধু Superadmin, Budget switch চালু, Job Edit, আর PEPM module (Imports, MPR Nos, Reports, Projects) থাকা Admin-কে দেয়; বাকিরা 403। Admin Dashboard-ও এখন শুধু দেওয়া module-এর tile দেখায় ও তার ডাটাই চায়।</p>
 <p><strong>প্রশ্ন: অফিসের সবাই একই internet (একই IP) থেকে আসেন। কয়েকজনের ভুল password-এ কি পুরো অফিস আটকে যাবে? আর কেউ কি আমার ID-তে ইচ্ছে করে ভুল দিয়ে আমাকে আটকে রাখতে পারে?</strong>
 উত্তর: যাঁরা আগে এই ফোন / browser থেকে সফলভাবে login করেছেন, তাঁরা আটকাবেন না। সফল login-এর পর ডিভাইসটা ওই account-এর জন্য একটা সই করা token পায় (চেনা ডিভাইস, <code>LoginGuard.ts</code>)। পরের login-এ সেটা থাকলে network-এর ৩০-বার আর account-এর ৫-বার লক ওই ডিভাইসে খাটে না; শুধু ডিভাইসের নিজের সীমা (১৫ মিনিটে ১০ বার ভুল)। অচেনা ডিভাইস (নতুন ফোন, অন্য কারো কম্পিউটার) আগের নিয়মেই আটকায়, তাই password অনুমান আগের মতোই কঠিন। Token নকল বা বদলানো যায় না (HMAC), অন্য account-এ কাজ করে না, ১৮০ দিন পরে বা password বদলালে বাতিল হয়।</p>
 <p><strong>প্রশ্ন: কেউ chat-এ disappearing messages চালু করে কথোপকথনের প্রমাণ মুছে ফেলতে পারে কি?</strong>
 উত্তর: শুধু তাঁরাই পারেন যাঁদের Superadmin Module Access-এ "Disappearing messages" switch দিয়েছেন — শুরুতে কারোরই নেই। switch ছাড়া অপশনটা দেখায় না, আর server-এ চাইলেও 403 আসে (<code>ChatRoutes.ts</code>)। বন্ধ করা সবসময় যায়। কোনো switch না দিলে কোম্পানির সব chat-এর রেকর্ড থাকে।</p>
+<p><strong>প্রশ্ন: কেউ chat দিয়ে বড় video পাঠিয়ে server-এর disk ভরে দিতে পারে কি?</strong>
+উত্তর: video পাঠাতে Superadmin-এর দেওয়া Module Access → "Chat: send videos" switch লাগে — শুরুতে কারোরই নেই। switch না থাকলে UI-তে অপশন আসে না, আর server-এ চাইলেও 403 (<code>VIDEO_NOT_ALLOWED</code>); ফাইলকে <code>file</code> নাম দিয়ে বা অন্য MIME-এ পাঠালেও ফাইলের MIME ও নাম দেখে আটকায়। একটা ফাইল সর্বোচ্চ ৫০ MB। ছবি, নথি ও voice আগের মতো switch ছাড়াই যায়।</p>
+<p><strong>প্রশ্ন: Chat-এ লিংক পাঠিয়ে কেউ আমাদের সার্ভারকে ভেতরের নেটওয়ার্ক বা cloud-এর গোপন ঠিকানায় পাঠাতে পারে কি (SSRF)?</strong>
+উত্তর: লিংকের কার্ড বানাতে সার্ভার ঠিকানাটা খোলে বলে এটাই মূল ঝুঁকি, তাই কয়েক স্তরে আটকানো: (১) সুইচ (Module Access → "Chat: link previews") ছাড়া কার্ডই হয় না — শুরুতে কারোরই নেই; (২) শুধু সাধারণ <code>http</code>/<code>https</code> ও পোর্ট ৮০/৪৪৩; (৩) নিজের <code>dns.lookup</code> যা <code>127.x</code>, <code>10.x</code>, <code>172.16–31.x</code>, <code>192.168.x</code>, <code>169.254.x</code> (cloud metadata), <code>::1</code> ইত্যাদি সংযোগের মুহূর্তে ফিরিয়ে দেয় — নাম বদলে ভেতরের ঠিকানায় নিয়ে যাওয়াও (DNS rebinding) আটকায়; (৪) redirect প্রতিবার আবার যাচাই; (৫) ৪ সেকেন্ড ও আকারের সীমা, শুধু HTML ও ছবি। পরীক্ষায় এসব ঠিকানা কখনো খোলা হয়নি প্রমাণিত (<code>tests/link_preview.test.ts</code>)। ফল গুলো ডাটাবেসে জমা থাকে, তাই একই লিংক বারবার খোলে না।</p>
+<p><strong>প্রশ্ন: কেউ chat-এ কারো নামে জাল Contact card বা ভুয়া Location পাঠাতে পারে কি?</strong>
+উত্তর: Contact card-এর নাম, পদ, ফোন ও ইমেল সার্ভার নিজে কর্মী-রেকর্ড থেকে পড়ে — অনুরোধে অন্য নাম/ফোন পাঠালেও কাজে লাগে না, তাই কার্ড সবসময় রেকর্ডের সঙ্গে মেলে। পাঠাতে আলাদা switch লাগে (শুরুতে কারোরই নেই)। Location-এ অ্যাপ নিজের GPS ঠিকানা পাঠায় (attendance-এর মতোই), আর ফোনে নকল GPS-এর সংকেত আলাদা — তবে Chat-এর Location কার্ড প্রমাণ হিসেবে নয়, শুধু সুবিধার; হাজিরার প্রমাণ আগের মতো Attendance/Check In-এ। এই তিনটা forward করা যায় না, তাই অন্যের পাঠানো কার্ড switch ছাড়া ছড়ায় না।</p>
+<p><strong>প্রশ্ন: Chat-এর Approvals বোতাম দিয়ে কেউ এমন কিছু অনুমোদন করতে পারে কি যা সে আগে পারত না?</strong>
+উত্তর: না। বোতামটা আগের approval API-ই ডাকে — <code>GET /api/my-approvals</code> শুধু সেই অনুরোধগুলো দেয় যেগুলোর এখনকার ধাপে আপনি approver, আর সিদ্ধান্ত নেওয়ার endpoint নিজেও একই যাচাই করে (ভুল লোক হলে সার্ভার ফিরিয়ে দেয়)। তাই অন্যের approval chat থেকে করা যায় না। টাকা ঠিক করার মতো বাড়তি ইনপুট লাগে এমন ধরন (Bill claim, Asset, Ride…) chat-এ Approve/Reject বোতামই পায় না; সেগুলো পুরো Approve Application পাতায় যায়। বোতামটা দেখা যাবে শুধু Superadmin-এর দেওয়া "Chat: approvals" switch থাকলে।</p>
+<p><strong>প্রশ্ন: কেউ read receipt বন্ধ করে "আমি দেখিনি" বলে এড়াতে পারে কি? আর last seen দিয়ে কর্মীদের ওপর নজর রাখা হয় কি?</strong>
+উত্তর: Read receipt বন্ধ করা আর last seen লুকানো শুধু তাঁরাই পারেন যাঁদের Superadmin Module Access-এ "Chat: last seen &amp; privacy" switch দিয়েছেন — শুরুতে কারোরই নেই; switch না থাকলে সবকিছু আগের মতো দেখা যায়। বন্ধ করলেও পড়ার রেকর্ড সার্ভারে থাকে (শুধু অন্যদের দেখানো হয় না), তাই প্রয়োজনে রেকর্ড নষ্ট হয় না। উল্টো দিকে, "last seen" দেখানোই হয় না যতক্ষণ না দুজনেরই switch আছে আর কেউ লুকায়নি — প্রতিষ্ঠান চাইলে কাউকেই না দিয়ে এটা বন্ধ রাখতে পারে; Superadmin-সহ কেউ switch-হীন কারো last seen দেখেন না।</p>
+<p><strong>প্রশ্ন: Chat কি end-to-end encrypted? কোম্পানি/Superadmin কি লোকের chat পড়তে পারে? কতদিন রাখা হয়? Unsend করলে কি আসলেই মোছে?</strong>
+উত্তর: end-to-end encrypted <strong>নয়</strong>, ইচ্ছাকৃতভাবে — এটা কোম্পানির সিস্টেম, তাই রেকর্ড দেখাতে পারা দরকার (কারণ ও বিকল্প <code>docs/plans/chat-data-policy.md</code>-এ); তবে সংযোগ সবসময় HTTPS। অ্যাপে কোনো admin-পর্দা নেই যেখানে অন্যের chat পড়া যায় — প্রতিটা API সদস্য কি না যাচাই করে (শুধু ডাটাবেসে সরাসরি ঢোকার অধিকার যাঁর আছেন তিনি পারেন, তাই সেটা সীমিত রাখতে হবে)। <strong>কতদিন:</strong> এখন মেসেজ বয়সের কারণে নিজে মোছে না; Unsend (৪৮ ঘণ্টার মধ্যে) লেখা ও ফাইল আসলেই মুছে দেয় (শুধু "This message was deleted" থাকে); Edit-এ আগের লেখা রাখা হয় না; Disappearing চালু থাকলে সময়ে মুছে যায় (শুধু যাঁর switch আছে চালু করতে পারেন); "Delete for me" শুধু ওই জনের কাছে লুকায়। পুরোনো <strong>backup</strong>-এ আগের মেসেজ থেকে যেতে পারে। কতদিন রাখা হবে, export, আর আইনি কারণে সংরক্ষণ-আটকানো (legal hold) — এগুলো এখনও প্রতিষ্ঠানের সিদ্ধান্তের অপেক্ষায়; খসড়া ও সুপারিশ <code>docs/plans/chat-data-policy.md</code>-এ।</p>
+<p><strong>প্রশ্ন: কলে স্ক্রিন শেয়ার কে করতে পারে? সার্ভার কি স্ক্রিনের ছবি দেখে বা রাখে?</strong>
+উত্তর: শুধু তাঁরাই যাঁদের Superadmin Module Access-এ "Chat: screen sharing" switch দিয়েছেন (শুরুতে কারোরই নেই), আর শুধু কম্পিউটারের ব্রাউজারে। ছবি কলের অন্যদের কাছে <strong>সরাসরি</strong> যায় — সার্ভার দেখে না, রাখেও না (কোনো রেকর্ডিং নেই)। সীমাবদ্ধতা: সার্ভার ছবির bytes আটকাতে পারে না, শুধু switch-হীনের "শেয়ার করছি" সংকেত ফেলে দেয়; নিষিদ্ধ হলে আরও শক্ত করতে SFU লাগবে (<code>docs/plans/chat-big-group-calls.md</code>)। শেয়ার শুরুর আগে ব্রাউজার নিজে জিজ্ঞেস করে কোন পর্দা/জানালা যাবে, আর ওপরে স্পষ্ট "You're sharing your screen" লেখা থাকে।</p>
+<p><strong>প্রশ্ন: Group-এ যে-কেউ @all লিখে সবাইকে ডাকতে পারে? mute করা থাকলেও ফোন বাজে?</strong>
+উত্তর: না, শুধু তাঁরাই যাঁদের Superadmin Module Access-এ "Chat: @all in groups" দিয়েছেন (শুরুতে কারোরই নেই)। তাঁদের লেখা @all সবার কাছে notification পাঠায়, <strong>mute করা থাকলেও</strong> — তাই ঘণ্টায় সর্বোচ্চ ১০টা, শুধু group-এ, আর forward করা মেসেজে নয়। অনুমতি সার্ভার মেসেজ রাখার সময় ঠিক করে; switch ছাড়া কেউ হাতে-বানানো ক্লায়েন্ট দিয়ে "@all" লিখলেও সেটা সাধারণ লেখা, কারো ফোন বাজে না।</p>
+<p><strong>প্রশ্ন: একসাথে অনেক মেসেজ বেছে forward করে কেউ অন্যের chat-এর মেসেজ বের করে নিতে পারে?</strong>
+উত্তর: না। "Select" শুধু তাঁদের, যাঁদের Superadmin Module Access-এ "Chat: select several messages" দিয়েছেন (শুরুতে কারোরই নেই) — আর সার্ভার নিজেও না-থাকলে ৪০৩ দেয়। প্রতিটি মেসেজের chat-এর সদস্য না হলে forward হয় না, আর যেখানে পাঠাচ্ছেন সেখানে লেখার অধিকার থাকতে হবে; একবারে ২০ মেসেজ × ৫ chat-এর বেশি নয়। Poll / location / contact / মুছে-ফেলা মেসেজ বাদ যায়।</p>
+<p><strong>প্রশ্ন: কে আমার মেসেজে reaction দিল সেটা কি সবাই push-এ জানতে পারে? Chat-কে "শুধু mention" করা যায় কি?</strong>
+উত্তর: Reaction push শুধু মেসেজের লেখক পান, আর তা-ও কেবল যদি Superadmin তাঁকে Module Access-এ "Chat: notification options" দেন (শুরুতে কারোরই নেই) — তখনও mute/Mentions-only chat-এ আসে না, আর একই জন একই মেসেজে ১০ মিনিটে একবারের বেশি নয়। "Mentions only" একই switch-এর আওতায়, শুধু group/community-তে, শুধু নিজের notification-এ প্রভাব ফেলে — বাকিরা কিছু দেখে না। Switch তুলে নিলেও কেউ Mentions-only-তে আটকে থাকেন না।</p>
+<p>প্রশ্ন: Notification থেকে Reply করলে কি কেউ এমন chat-এ লিখতে পারে যেখানে তার লেখার অনুমতি নেই?
+উত্তর: না। Notification-এর Reply app-এর সাধারণ মেসেজ-পাঠানোর API-তেই যায়, তাই সদস্য না হলে, "শুধু admin পাঠাতে পারবে" group-এ, বা Chat বন্ধ থাকলে সার্ভার ৪০৩ দেয় — app-এ টাইপ করে পাঠানোর মতোই। Sign-out করা phone থেকে Reply যায় না (৪০১)। Rich notification কে পাবে সেটাও সার্ভার ঠিক করে: phone বললেই হয় না, Module Access-এ "Chat: notification options" থাকতে হয়।</p>
+<p><strong>প্রশ্ন: "Report to HR" ব্যবহার করে কেউ কাউকে মিথ্যে অভিযোগে ফাঁসাতে বা chat-এর ভেতর দেখতে পারে? কে রিপোর্ট দেখে?</strong>
+উত্তর: শুধু তাঁরাই report দেন যাঁদের Superadmin "Chat: report a message" দিয়েছেন (শুরুতে কারোরই নেই), ঘণ্টায় ১০টার বেশি নয়। Report দেখতে পান শুধু যাঁদের Admin Panel-এ "Chat Reports" মডিউল দেওয়া (আর Superadmin) — গ্রুপ-অ্যাডমিনরা নয়। তাঁরা দেখেন শুধু report-করা মেসেজ আর তার আগে-পরের ৫টা করে — পুরো chat নয়। প্রতিবার খোলা audit log-এ লেখা হয়। কারো মেসেজ পরে মুছে ফেললেও report-এ যা ছিল তা থাকে (প্রমাণ নষ্ট করা যায় না)। Resolve/Dismiss-এর জন্য আলাদা অনুমতি ও নোট লাগে, আর handled report ১ বছর পর মুছে যায়।</p>
+<p><strong>প্রশ্ন: Group-এর invite link ফাঁস হলে যে-কেউ ঢুকে পড়তে পারে — আটকানোর উপায়?</strong>
+উত্তর: Group admin (যাঁকে Superadmin Module Access-এ "Chat: group join controls" দিয়েছেন) link-এর মেয়াদ (১/৭/৩০ দিন) ঠিক করতে পারেন — মেয়াদ গেলে link সবার জন্য অচল; Reset করলে পুরোনোটা আগেই অচল। আর "Approve new members" চালু থাকলে link দিয়ে কেউ সরাসরি ঢোকে না — admin-এর Approve না করা পর্যন্ত অপেক্ষায় থাকে, chat দেখতে পায় না। Decline করা মানুষ ২৪ ঘণ্টা আবার চাইতে পারে না। (পুরোনো group-এর link আগের মতোই কখনো মেয়াদ ছাড়া — admin চাইলে বদলাতে হবে।)</p>
+<p>উত্তর: Group admin (যাঁকে Superadmin Module Access-এ "Chat: department / project groups" দিয়েছেন) একটি group-কে বিভাগ বা প্রকল্পের সঙ্গে বাঁধতে পারেন; তখন সেই বিভাগের/প্রকল্পের মানুষ (যাঁদের Chat আছে) আপনা থেকে group-এ আসেন-যান। এতে আগে-থেকে হাতে যোগ করা সদস্য কাটা পড়ে না, আর যিনি নিজে group ছেড়েছেন তাঁকে জোর করে ফেরানো হয় না। কারা group-এ আছেন তা group info-তেই দেখা যায়।</p>
+<p>উত্তর: যাঁকে Superadmin Module Access-এ "Chat: AI summary of unread messages" দিয়েছেন, শুধু তিনি unread বার্তার সারাংশ চাইতে পারেন। তখন তাঁর নিজের দেখতে-পাওয়া বার্তাগুলোর শুধু লেখা (সর্বোচ্চ সর্বশেষ ২০০টি) Google Gemini-তে ওই মুহূর্তের জন্য যায় — কারও নাম ছাড়া (P1, P2…), কিছু জমা থাকে না, উত্তর শুধু তিনিই দেখেন। Legal hold-এর chat ও disappearing chat কখনো পাঠানো হয় না। (সেবা বন্ধ/কোটা শেষ থাকলে সারাংশ আসে না, chat আগের মতোই চলে।)</p>
+<p>প্রশ্ন: Voice message লেখায় রূপান্তরে কী বাইরে যায়?</p>
+<p>উত্তর: যাঁকে Superadmin Module Access-এ "Chat: transcribe voice messages" দিয়েছেন, শুধু তিনি কোনো voice message-এ Transcribe চাপলে সেই <strong>একটি অডিও ফাইল</strong> (বক্তার কণ্ঠ সহ, সর্বোচ্চ ৪ MB) Google Gemini-তে ওই মুহূর্তের জন্য যায় — কারও নাম/ID ছাড়া, কিছু জমা থাকে না, লেখা শুধু অনুরোধকারী দেখেন। Legal hold ও disappearing chat-এর অডিও কখনো যায় না। যে voice message-এ কণ্ঠ আছে, তাই এটা summary-র চেয়ে সংবেদনশীল — switch শুধু যাঁর দরকার তাঁকে দেওয়া উচিত।</p>
+<p>প্রশ্ন: Reply thread চালু থাকলে কেউ এমন message দেখতে পায় কি যা chat-এ দেখতে পেত না?</p>
+<p>উত্তর: না। Thread আলাদা কোনো তথ্য জমায় না — আগের reply-গুলোই সাজিয়ে দেখায়, আর সার্ভার একই নিয়ম মানে: সদস্য না হলে ৪০৪; "Delete for me", unsent বা মেয়াদ-শেষ message বাদ। Switch না থাকলে thread খোলাও যায় না (৪০৩), "N replies"-ও আসে না।</p>
+<p>প্রশ্ন: Chat-এর "Notices" বোতাম কি কাউকে এমন notice দেখায় যা তাঁর জন্য নয়?</p>
+<p>উত্তর: না। বোতামটা Notice Board-এর নিজের তালিকাই দেখায় (নতুন কোনো API নেই), যেখানে সার্ভার আগে থেকেই শুধু ওই ব্যক্তির জন্য (প্রাপক বা প্রেরক) notice দেয়। Chat-এ notice-এর কপি, ঘর বা দ্বিতীয় push হয় না; পড়া ও "I have read this"-এর গোনা Notices module-এই থাকে।</p>
+<p>প্রশ্ন: Chat-এর Communities অংশ দিয়ে কেউ কি এমন group-এর কথা পড়তে বা তাতে ঢুকতে পারে যেখানে তাঁকে নেওয়া হয়নি?</p>
+<p>উত্তর: না। Communities অংশ আলাদা switch (Chat: Communities, শুরুতে বন্ধ) ছাড়া দেখা যায় না আর সার্ভারও ৪০৩ দেয়। Switch থাকলেও শুধু যে community-র তিনি সদস্য, তার group-এর <strong>নাম আর সদস্য-সংখ্যা</strong> দেখেন — কোনো message, সদস্যের নাম বা ছবি নয়। "Join" শুধু সেই community-র নিচের group-এ কাজ করে; group-এ "Approve new members" চালু থাকলে Join নয়, অনুরোধ যায় আর group admin মঞ্জুর না করলে ঢোকা যায় না। যে group community-তে link করা নেই, তাতে এই পথে ঢোকার উপায় নেই। Group admin চাইলে "Approve new members" চালু রেখে community-র যে কাউকে আটকাতে পারেন।</p>
+<p><strong>প্রশ্ন: কেউ chat-এ বড় ফাইল বা অসংখ্য মেসেজ পাঠিয়ে সার্ভার অচল করতে পারে?</strong>
+উত্তর: বেশ কিছুটা আটকানো আছে, পুরোটা নয়। ফাইল সার্ভারের মেমোরিতে জমে না (ডিস্কে stream হয়; ৩টা ৪৫ MB একসাথে পাঠালে মেমোরি বাড়ল ২৯ MB), ৫০ MB-র সীমা পড়ার সময়ই খাটে, আর সদস্য না হলে বা সীমা পেরোলে ফাইল পড়াই হয় না। একজন ১০ সেকেন্ডে ৪০টার বেশি মেসেজ বা ১ মিনিটে ১৫টার বেশি ফাইল পাঠাতে পারে না, আর একটা মেসেজ ৪০০০ অক্ষরের বেশি হয় না। সীমা: গোনা প্রতি server process-এর, তাই এটা ভুল বা আটকে-যাওয়া loop ঠেকায়, ইচ্ছাকৃত বড় আক্রমণ নয় — সেটার জন্য nginx/firewall স্তরের সীমা আলাদা লাগে।</p>
+<p><strong>প্রশ্ন: বড় group কলে (৮-এর বেশি) ছবি-শব্দ কোথা দিয়ে যায়, আর স্ক্রিন শেয়ার কে করতে পারে?</strong>
+উত্তর: এটা <code>.env</code>-এ LiveKit সেট করলেই চালু হয়, না করলে কল আগের মতো (সর্বোচ্চ ৮, peer-to-peer)। চালু থাকলে প্রত্যেকে নিজের ছবি-শব্দ <strong>একবার আমাদের নিজেদের LiveKit সার্ভারে</strong> পাঠায়, সার্ভার অন্যদের কাছে পৌঁছে দেয় — তৃতীয় কোনো কোম্পানির সার্ভারে নয় (যদি না আমরা hosted সেবা বেছে নিই; সেটা আলাদা সিদ্ধান্ত)। কলে কে ঢুকবে তা আগের মতোই আমাদের সার্ভার ঠিক করে; মিডিয়া সার্ভারের টোকেন শুধু ওই একটা কলের ঘরের, ৪ ঘণ্টার। স্ক্রিন শেয়ারের অনুমতি এখানে টোকেনেই থাকে, তাই switch ছাড়া কেউ হাতে-বানানো ক্লায়েন্ট দিয়েও স্ক্রিন পাঠাতে পারে না। কল রেকর্ড হয় না।</p>
+<p><strong>প্রশ্ন: Translate দিলে আমাদের মেসেজ কি Google-এ চলে যায়? কী কী যায়? জমা থাকে কি?</strong>
+উত্তর: হ্যাঁ, চাপা <strong>একটা</strong> মেসেজের লেখা অনুবাদের জন্য Gemini-তে (Google) যায় — আর কিছু না: প্রেরকের নাম, chat, আশপাশের মেসেজ যায় না। কোথাও জমা থাকে না (আমাদের ডাটাবেসে অনুবাদ রাখা হয় না, তাই Unsend-এর পরে কিছু বাকি থাকে না)। অনুবাদ শুধু যিনি চেপেছেন তিনি দেখেন। Translate শুধু তাঁরাই পান যাঁদের Superadmin "Chat: translate messages" switch দিয়েছেন — শুরুতে কারোরই নেই। সংবেদনশীল বিষয়ের কথা হয় এমন chat-এ কাদের এটা দেবেন সেটা প্রতিষ্ঠানের সিদ্ধান্ত।</p>
+<p><strong>প্রশ্ন: Superadmin কি "Chat Data" দিয়ে সবার chat পড়তে বা চুপচাপ মুছতে পারেন? কেউ কি অজান্তে সব পুরোনো মেসেজ মুছে দিতে পারে?</strong>
+উত্তর: পাতাটা শুধু Superadmin-এর, আর সেখানে মেসেজের লেখা <strong>দেখা যায় না</strong> — শুধু chat-এর নাম ও সদস্য। যা করা যায় তা চারটা, প্রতিটার সঙ্গে লিখিত কারণ লাগে আর সব <code>chat_audit</code>-এ লগ হয় (কে, কখন, কেন): (১) কতদিন রাখা হবে ঠিক করা — শুরুতে "for ever", কিছু মোছে না; সময় দিলে আগে দেখায় কতগুলো মেসেজ মুছবে আর সেই সংখ্যা নিজে ফেরত নিশ্চিত করতে হয়; (২) কোনো chat-এ Legal hold বসানো (তখন সেখানে কিছু মোছা-বদলানো যায় না); (৩) একটা chat বা একজনের মেসেজ export (কারণ বাধ্যতামূলক, লগে থাকে); (৪) লগ দেখা। একজন Superadmin একাই এসব করতে পারেন — তাই প্রতিষ্ঠানের নিয়ম হওয়া উচিত যে export/hold কার অনুমোদনে হবে (<code>docs/plans/chat-data-policy.md</code>), আর লগ নিয়মিত দেখা হবে। Admin বা সাধারণ কর্মী এই পাতা বা API পান না।</p>
 <p><strong>প্রশ্ন: কল চলার সময় অ্যাপ থেকে বের হলে কি অ্যাপ গোপনে মাইক বা ক্যামেরা চালু রাখে?</strong>
 উত্তর: শুধু চলমান কলের সময়, আর তখন সবসময় একটা "Call in progress" notification দেখা যায় (<code>CallService.java</code>)। Android-ও নিজের মাইক/ক্যামেরা চিহ্ন দেখায়। কল শেষ হলে বা notification-এর Hang up চাপলে service বন্ধ হয়ে যায়। কল ছাড়া এই service কখনো চলে না।</p>
 <p><strong>প্রশ্ন: 360 ERP থেকে CredenceHR-এ password ছাড়া ঢোকা যায় — কেউ কি এটা দিয়ে অন্যের account-এ ঢুকে পড়তে পারে?</strong>
@@ -669,6 +768,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <p><strong>প্রশ্ন: Tracking Schedule দিলে কর্মীর ব্যক্তিগত সময়ের location কি কোথাও থেকে যায়?</strong> না। সময়ের বাইরে ফোন কিছু পাঠালেও (যেমন পুরনো APK) server <code>location_pings</code>-এ কিছু লেখে না, শুধু জানায় "off schedule" আর পরের শুরু কখন (<code>EmployeeTrackingRoutes.ts</code>)। Live Follow আর "Live all"-ও সেই সময় কাউকে follow করে না (<code>LiveTrackingRoutes.ts</code>)। নিয়ম বসাতে বা বদলাতে আলাদা layer ("Tracking Schedule", explicit-only) লাগে, আর শুধু নিজের tracking scope-এর লোকদের জন্য। Superadmin-এর নিজের account-এও নিয়ম বসে (Superadmin-এরও সময়ের বাইরে location জমা হয় না), তবে সেটা দেখতে ও বদলাতে পারেন শুধু একজন Superadmin — Department-সীমার Tracking manager তালিকায় Superadmin-কে দেখেন না, বদলাতেও পারেন না।</p>
 <p><strong>প্রশ্ন: Employees-এর নতুন Export দিয়ে কি যে কেউ পুরো কর্মী-তালিকা নামাতে পারবেন?</strong> না। Export আলাদা permission (Employees-এ "Export employees (Excel)", HR Operations-এ একই নামে) — দুটোই explicit-only, Superadmin বা যাঁকে টিক দেওয়া হয় শুধু তিনি; API নিজেও যাচাই করে (<code>EmployeeHeadcount.ts</code>)। যাঁর Department সীমা আছে তিনি শুধু সেই Department-এর কর্মী পান। ফাইলে password, login বা ব্যাংক হিসাব থাকে না।</p>
 <p><strong>প্রশ্ন: HR কি Monthly report থেকে যে কারো হাজিরা বদলে দিতে পারেন? চিহ্ন থাকে?</strong> শুধু যাঁর "Edit attendance" layer (explicit-only) আছে, আর নিজের Department সীমার কর্মীদের; কারণ না লিখলে server নেয় না। প্রতিটা বদল <code>attendance_admin_edits</code>-এ আগের সময়, নতুন সময়, কারণ, কে, কখন সহ থাকে, আর রিপোর্টে সেদিনের remarks-এ "HR edit: …" দেখায়। বেতন Processed / Paid মাসে বদলানো যায় না। অফিস মেশিনের punch কেউ মুছতে পারে না।</p>
+<p><strong>প্রশ্ন: HR কে কার হাজিরা কতবার বদলেছেন, সেটা কেউ দেখতে পারেন? কর্মী জানতে পারেন?</strong> Attendance Reports → Edit Log — সব edit তারিখ, কর্মী, বিভাগ, কে edit করেছেন দিয়ে খোঁজা যায়, Excel / PDF-সহ; সারি চাপলে সেই দিনের সব edit আর অফিস মেশিনের আসল punch। দেখতে আলাদা layer "Edit Log" (explicit-only) লাগে — edit করার অনুমতি থাকলেই হয় না, তাই যিনি বদলান তিনি নিজের কাজের তালিকা লুকাতে বা নিয়ন্ত্রণ করতে পারেন না। ওই পাতার switch চালু করলে প্রতিটা বদলে কর্মী নিজে alert পান (নতুন সময়, কে, কারণ), তাই ভুল বা অন্যায় বদল কর্মীই ধরতে পারেন। Log কোনো পাতা থেকে মোছা যায় না (শুধু Data Cleanup-এ পুরো দিন মুছলে, Trash-এ যায়)।</p>
 <p><strong>প্রশ্ন: ZKTeco মেশিন থেকে হাজিরা মুছে গেলে কি ডাটা হারাবে?</strong> না। প্রতি ৫ মিনিটে punch আমাদের ডাটাবেসে (<code>zk_attendance_logs</code>) চলে আসে আর সেখানেই থাকে; মেশিন থেকে মুছলে বা মেশিন নষ্ট হলেও আমাদের কপি থাকে, অ্যাপ নিজে মেশিনের log কখনো মোছে না (<code>zkSync.ts</code>)। অ্যাপ থেকে punch থাকা মেশিন মোছাও আটকানো (<code>OfficeAttendanceRoutes.ts</code>)। শুধু যে punch এখনো sync হয়নি (মেশিন বন্ধ / network নেই) আর তার আগেই মেশিন থেকে মুছে গেছে, সেটা পাওয়া যাবে না — তাই মেশিনের log পরিষ্কার করার আগে Office Attendance-এ "Sync Now" দিয়ে নিন।</p>
 <p><strong>প্রশ্ন: কেউ Excel দিয়ে হাজিরা ঢোকালে পরে কি জানা যাবে কে, কেন?</strong> হ্যাঁ। Attendance import-এ কারণ না লিখলে server import নেয় না; প্রতিটা import <code>data_import_runs</code>-এ ফাইলের নাম, কে, কখন, কারণ আর প্রতিটা সারির ফলসহ থাকে, আর হাজিরার remarks-এ "Imported: &lt;কারণ&gt;" লেখা থাকে। HR Data Import → Import history-তে দেখা যায় (শুধু সেই import-এর অনুমতি যাঁর আছে)।</p>
 <p><strong>প্রশ্ন: অন্য project-এর relief guard কি যেকোনো সময় অন্য site-এ হাজিরা দিতে পারেন?</strong> না। Duty Roster → Guard Posts-এ (Guard Posts layer আছে এমন কেউ) তাঁকে নির্দিষ্ট দিনের নির্দিষ্ট shift-এ relief বসালেই কেবল সেই post-এর Project খোলে, আর শুধু shift শুরুর ৩০ মিনিট আগে থেকে শেষের ৩০ মিনিট পর পর্যন্ত। সময়টা server প্রতিটা check-in-এ নিজে হিসাব করে (ফোনের ঘড়ি নয়); relief সরালে সাথে সাথে বন্ধ। location-এর সীমা (radius) আগের মতোই যাচাই হয় (<code>GuardRoutes.ts</code> activeReliefDuties, <code>AttendanceRoutes.ts</code> getAllowedProjectIds)।</p>
@@ -680,4 +780,91 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <p><strong>প্রশ্ন: Close short করে কেউ কি MPR-এর Qty চুপচাপ মুছে দিতে পারে?</strong> না। Close short শুধু PEPM Reports-এর <code>close_short</code> layer টিক দেওয়া account পারে (Superadmin ছাড়া কেউ নিজে থেকে পায় না), কারণ লিখতেই হয়, আর কে, কবে, কতটা, কেন — সারিতে, Dispatch timeline-এ আর MPR Edit Log-এ থাকে। চাওয়া Qty বা Budget-এর হিসাব বদলায় না, শুধু বাকি অংশ "Set aside"-এ আলাদা থাকে; Budget-এর শেষ তারিখ পর্যন্ত Undo করা যায়।</p>
 <p><strong>প্রশ্ন: সহকর্মী Credence Mail ব্যবহার না করলে তাঁকে পাঠানো mail কোথায় যায় — CredenceHR-এর বাইরে কি চলে যায়?</strong> Default-এ (১৭ নভেম্বর থেকে) mail server (আমাদের নিজের cPanel SMTP) দিয়ে তাঁর নিজের অফিসের mailbox-এ যায় — অন্য কোনো server বা তৃতীয় পক্ষে নয়, আর শুধু Mail Administration-এর "Our domains"-এর ঠিকানায় এই নিয়ম খাটে। যিনি Credence Mail-এ mailbox যুক্ত করে রেখেছেন, Mail চালু ও block নয়, তাঁর কাছে mail আগের মতো শুধু CredenceHR-এর ভেতরে থাকে। Mail Administration-এ ("mail_settings" layer যাঁর আছে) "Keep it inside CredenceHR" বাছলে আগের নিয়মে সবার mail ভেতরে থাকে।</p>
 <p><strong>প্রশ্ন: Employee Tracking-এর "Nearest project" আর "Employees by place" report কে দেখতে পারেন?</strong></p>
-<p>উত্তর: যিনি Employee Tracking খুলতে পারেন (<code>tracking</code> module + Read layer) তিনিই — আলাদা অনুমতি নেই। তিনি শুধু তাঁর Tracking সীমার মানুষদের (বাছা Department / কর্মী) কাছের project আর নিজের branch থেকে দূরত্ব দেখেন; project-এর location-এর তালিকাও (<code>/api/tracking/sites</code>) একই অনুমতিতে বাঁধা।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+<p>উত্তর: যিনি Employee Tracking খুলতে পারেন (<code>tracking</code> module + Read layer) তিনিই — আলাদা অনুমতি নেই। তিনি শুধু তাঁর Tracking সীমার মানুষদের (বাছা Department / কর্মী) কাছের project আর নিজের branch থেকে দূরত্ব দেখেন; project-এর location-এর তালিকাও (<code>/api/tracking/sites</code>) একই অনুমতিতে বাঁধা।</p>
+<p><strong>প্রশ্ন: Remote Attendance-এ "Any project" দিলে একজন User কোন কোন project-এ check in করতে পারেন?</strong></p>
+<p>উত্তর: কোম্পানির যেকোনো project-এ — তবে শুধু সেই project-এর location-এর radius-এর ভেতরে দাঁড়িয়ে (server দূরত্ব মাপে)। নির্দিষ্ট project-এ সীমিত রাখতে Module Access-এ "Only these projects" (From / To তারিখসহ) বা "Their Branch" বাছুন।</p>
+<p><strong>প্রশ্ন: Bill Claim-এর নিয়ম "পড়েছি" না দিলে কেউ কি app এড়িয়ে সরাসরি API দিয়ে claim জমা দিতে পারেন?</strong>
+না। <code>POST /api/bill-claims</code> ও নিজের claim edit-এ server দেখে কর্মী বর্তমান নিয়মের version নিশ্চিত করেছেন কিনা (<code>hasReadCurrentRules</code>); না করলে 403 <code>rules_unread</code>। নিয়ম বদলালে নতুন version হয়, তাই আবার পড়তে হয়। কে পড়েছেন সেই তালিকা ও reminder শুধু Superadmin বা Bill Claim module-ওয়ালারা দেখেন / পাঠান; কর্মী শুধু নিজের অবস্থা দেখেন।</p>
+<p><strong>প্রশ্ন: Bill Claim Policy দেখতে পারেন এমন সবাই কি "Who has read the rules" (কে নিয়ম পড়েছেন) তালিকাও দেখতে পারেন?</strong>
+না, আলাদা অনুমতি লাগে: Bill Claim module-এর layer "Who has read the rules" (<code>rules_readers</code>)। যে account-এ Bill Claim-এর layer আলাদা করে save করা নেই, তাতে এটা চালু থাকে; layer save করা থাকলে টিক না দিলে তালিকা ও reminder দুটোই server-এ 403, বোতামও দেখায় না। Superadmin সবসময় পান।</p>
+<p><strong>প্রশ্ন: তৈরি থাকা "Accounts" বা "Audit" template দিলে কি তাঁরা বেতন বদলাতে পারবেন?</strong>
+না। দুটোতেই Payroll-এর শুধু "View only" (<code>payroll_view</code>) — সব পাতা দেখা যায়, কিছু বদলানো যায় না (<code>requirePayroll</code>: বদলাতে <code>read</code> লাগে, যেটা এ দুই template-এ নেই)। Accounts পান "Accounts Pay" (টাকা দেওয়া), Audit পান "Audit (after payment)" ও Activity Log। HR template-এ উল্টো — বানানো ও চালানো আছে, কিন্তু HR Director review / Accounts Pay / Audit নেই। মনে রাখবেন: Module Access-এ Payroll হাতে চালু করলে "Payroll" আর "View only" দুটোই নিজে থেকে টিক হয় — Accounts / Audit-কে হাতে দিলে "Payroll" তুলে দিতে হয়; template ব্যবহার করলে এটা ঠিক থাকে।</p>
+<p><strong>প্রশ্ন: প্রজেক্টের Branch Type বদলানোর অনুমতি কার?</strong>
+উত্তর: যাঁর Projects (Edit/Add) ও Branches দুটো সেকশনই আছে। Branches না থাকলে UI-তে ঘর দেখা যায় না, আর সরাসরি API-তে <code>branch_type</code> / <code>branch_link</code> পাঠালেও 403 আসে। ধরন বদলের আগে কত জন কর্মীর ক্যালেন্ডার বদলাবে তা দেখিয়ে নিশ্চিতকরণ চাওয়া হয়।</p>
+<p><strong>প্রশ্ন: ভুল করে প্রজেক্ট বা Branch মুছে ফেললে ইতিহাস হারায় কি?</strong>
+উত্তর: না। যে প্রজেক্টে PEPM Entry, হাজিরা, সংশোধন, প্রজেক্ট-অনুমতি, Check In-তালিকা, Guard Post, Site Attendance Team বা Budget Lock কিছু একটা আছে সেটা মোছা যায় না (409), আর যে Branch-এ কর্মী, নতুন-যোগদান আবেদন, Team নিয়ম, অফিস মেশিন বা SIM যুক্ত আছে সেটাও না। অচল জিনিস "Archive" করে লুকানো যায় (ফেরানো যায়), আর ডুপ্লিকেট Branch "Merge" করলে কর্মীরা ইতিহাসসহ আসল Branch-এ যায়।</p>
+<p><strong>প্রশ্ন: চাকরি ছেড়ে দেওয়া বা Inactive করা কর্মীর login দিয়ে কি ঢোকা যায়?</strong>
+উত্তর: না। কর্মীর রেকর্ড Inactive হলে বা Job Status Resigned / Terminated / Inactive / Hold / Regain হলে, কোন পথে সেটা করা হয়েছে তা বিচার না করে, তার login সাইন-ইনে 403 পায় ও খোলা সেশন সর্বোচ্চ ৩০ সেকেন্ডে বন্ধ হয়। আবার চালু করলে login ফিরে আসে। Superadmin ও Employee রেকর্ডহীন একাউন্ট এ নিয়মের বাইরে।</p>
+<p><strong>প্রশ্ন: Sidebar-এর লাল সংখ্যা দেখে কি অনুমতি না থাকা module-এর খবর জানা যায়?</strong>
+উত্তর: না। সংখ্যা আসে শুধু সেই menu-র যা এই account খুলতে পারে — Admin queue গোনার আগে module ও layer-এর অনুমতি দেখা হয় (Bill Claim-এ Department-সীমাও), আর নিজের জিনিসগুলো (Mail, Chat, Approve…) সেই পাতার API থেকেই একই sign-in দিয়ে আসে, তাই সেখানে যা দেখার অনুমতি নেই, সংখ্যাতেও তা ধরা পড়ে না। শুধু সংখ্যা যায়, কোনো নাম বা বিবরণ নয়।</p>
+<table>
+<thead>
+<tr>
+<th>প্রশ্ন</th>
+<th>উত্তর</th>
+<th>অবস্থা</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Payroll-এ HR কি নিজে বেতন হিসাব করে জমা দিতে পারে?</td>
+<td>না (১ ডিসেম্বর থেকে)। HR শুধু উপস্থিতি ও ছুটির দিন Accounts-এ পাঠায়; OT / Bonus / Fine, হিসাব আর Submit করে Accounts (<code>payroll_calculate</code>)। Salary Adjustment, Loan / Advance আর Bonus-ও শুধু Accounts-এর নিজের layer দিয়ে। Server ও UI দুই জায়গায় আটকানো।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>"See salary amounts" ছাড়া HR কি কারো বেতন দেখতে বা বদলাতে পারে?</td>
+<td>না। HR শুধু দিন দেখে ও বদলায় (কারণসহ, ইতিহাসে থাকে); টাকার সব ঘর server-এ <code>*****</code>, টাকার কোনো ঘর বদলাতে চাইলে 403। ব্যতিক্রম একটাই: MD-র সইয়ের জন্য print করা কাগজের কপি (মাস MD-র কাছে থাকলে)। ফেরত আসা মাস Accounts আবার হিসাব না মেলালে HR Director-এ যায় না।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>কাউকে "Fixed" (উপস্থিতি-নির্ভর নয়) বা "No late cut" কে করতে পারে?</td>
+<td>শুধু Payroll-এর "Payroll" permission-ওয়ালা (HR) আর Superadmin; কারণ লিখতে হয়, কে কবে করলেন থাকে। Accounts দেখতে পারে, বদলাতে পারে না (403)। নিয়মটা server হিসাবের সময়ই লাগায়।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>কর্মীর বেতন (Salary Structure, Pay Grade) কে বসাতে বা বদলাতে পারে?</td>
+<td>যাঁর Payroll-এ "Salary Setup — add / change" আর "See salary amounts" দুটোই আছে (Accounts), অথবা পুরোনো ব্যবস্থায় "Payroll" + "See salary amounts"। অঙ্ক না দেখা HR পারে না। Server ও UI দুই জায়গায় আটকানো।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Bill Claim-এর Claim Report (সব কর্মীর claim, টাকা সহ) কে দেখতে বা নামাতে পারে?</td>
+<td>শুধু যাঁর Bill Disbursement-এ "Claim Report (PDF / Excel)" টিক দেওয়া (ডিফল্টে বন্ধ) আর Superadmin। Bill Claim-এ যাঁর বিভাগ সীমা দেওয়া, তিনি শুধু সেই বিভাগের claim পান। Server ও UI দুই জায়গায় আটকানো।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>ছুটির আবেদন কে বাতিল করতে পারে?</td>
+<td>HR বা অন্য কেউ না (Cancel ও HR-এর Cancel Leave সরানো, route দুটো 404)। শুধু আবেদনকারী নিজে <strong>Withdraw</strong> করতে পারেন — নিজের আবেদন, শেষ approval-এর আগে, শুরুর তারিখ পার হওয়ার আগে, কারণসহ; মোছা হয় না ("Withdrawn", কে / কখন / কারণ থাকে), দিন ফেরত, approver-এর queue থেকে সরে। Approve হয়ে গেলে কোনো বদল নেই। অপেক্ষায় থাকা আবেদন approver আগের মতো Reject করতে পারেন।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Timesheet-এর সংশোধন (Timesheet Corrections) কে দেখতে ও approve করতে পারে?</td>
+<td>যাঁর Module Access-এ "Timesheet Corrections" টিক দেওয়া (ডিফল্টে বন্ধ) বা Remote Attendance আছে, আর Superadmin। Project-এর বাইরে থেকে দেওয়া In / Out-এর তালিকা দেখায় Remote Attendance পাতায়, শুধু Remote Attendance module যাঁর আছে। Approval chain থাকলে শুধু সেই ধাপের approver। নিজের সংশোধন নিজে approve / reject করা যায় না। Server ও UI দুই জায়গায় আটকানো।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Accounts কি HR-এর দেওয়া উপস্থিতির দিন বদলে বেতন বাড়াতে-কমাতে পারে?</td>
+<td>না। হিসাবের সময় server HR-এর জমা দেওয়া দিন নেয় (<code>applySubmittedDays</code>), তৈরি বেতনে দিন বদলাতে HR-এর layer লাগে। ভুল মনে হলে Accounts কারণ লিখে মাসটা HR-এ ফেরত পাঠায়।</td>
+<td>✅</td>
+</tr>
+</tbody>
+</table>
+<p>প্রশ্ন: Live কোড office repo-তে নিজে নিজে যায় — এতে office repo-র token কি ফাঁস হতে পারে?
+উত্তর: Token থাকে শুধু GitHub-এর encrypted secret-এ (<code>OFFICE_REPO_TOKEN</code>), কোডে বা repo-তে নয়; GitHub run-এর log-এ তা ঢেকে দেয়। Token-টা fine-grained — শুধু office-এর একটা repo-তে কোড লেখার অনুমতি, আর কিছু নয়। Workflow শুধু <code>deployed-live</code>-এ push হলে চলে, আর নিজে থেকে force push করে না, তাই office repo-র আলাদা কাজ মুছে যায় না। একবার office branch পুরোটা live দিয়ে বদলানো যায় শুধু হাতে চালিয়ে — আগে তুলনা দেখায়, তারপর <code>yes</code> লিখলে ও office branch তখনও ঠিক বলা commit-এ থাকলে তবেই। দরকার হলে GitHub-এ token revoke করলেই সব বন্ধ।</p>
+<p><strong>প্রশ্ন: AI Assistant-কে করা প্রশ্ন কি কোথাও জমা থাকে? কে দেখতে পারে?</strong>
+উত্তর: প্রশ্নের লেখা, কে, কখন আর কোন রিপোর্ট চলল — ৯০ দিন, তারপর নিজে থেকে মুছে যায়; Assistant-এর উত্তর জমা হয় না। দেখতে পান শুধু যাঁদের Admin Panel-এ "Assistant Insights" module দেওয়া আর Superadmin, শুধু সক্রিয় কোম্পানির। উদ্দেশ্য: কোন প্রশ্নের উত্তর দিতে পারেনি আর কোন উত্তরে 👎 পড়েছে দেখে Assistant-কে উন্নত করা।</p>
+<p><strong>প্রশ্ন: Assistant দিয়ে কি এমন রিপোর্ট পাওয়া যায় যা পাতায় আমার দেখার অনুমতি নেই?</strong>
+উত্তর: না। নতুন "যেকোনো কলামের রিপোর্ট", "একজনের সব তথ্য" আর "দুই মাসের তুলনা" একই রিপোর্টের নিজের API ডাকে আপনার নিজের login দিয়ে — module / layer / Department সীমা না থাকলে "অনুমতি নেই"; Payroll-এর অনুমতি না থাকলে বেতনের কলাম আসে না। HR Operations না থাকলে কারো "সব তথ্য" চাইলে শুধু Directory-তে যা সবাই দেখে তা আসে।</p>
+<p><strong>প্রশ্ন: Insights পাতায় কি Gemini API key দেখা যায়?</strong>
+উত্তর: না। শুধু "Key 1", "Key 2" — আজ কতবার ব্যবহার, কতবার quota শেষ, কতক্ষণ বিশ্রামে। Key-এর কোনো অক্ষর পাতা বা API-তে আসে না।</p>
+<p><strong>প্রশ্ন: Assistant যে অনুমতির বাইরে কিছু বলে না, সেটা কীভাবে নিশ্চিত — শুধু একবার পরীক্ষা করে?</strong>
+উত্তর: না, প্রতিবার কোড বদলালে। QA tests workflow-এ (<code>assistant-local</code>, <code>assistant-gemini</code>) একজন সাধারণ কর্মী, একজন HR admin আর একজন Superadmin প্রত্যেকে ~২৫০টা প্রশ্ন করেন — local engine-এ আর Gemini-র জায়গায় একটা stub-এ। Suite ব্যর্থ হয় যদি: অনুমতি ছাড়া কোনো উত্তর আসে, কর্মী বা HR অন্যের বেতন দেখেন (সব সংখ্যা-রূপে খোঁজা হয়), কর্মী অন্যের ছুটির কারণ দেখেন, Gemini-কে এমন টুল দেওয়া হয় যা ওই account চালাতে পারে না, বা Google-এ device IP, Gemini key, password hash বা login token যায়। ৭ ডিসেম্বরের ফল: দুই mode-এ ৭৫০টা যাচাই সব ঠিক। আসল Google Gemini দিয়ে এই পরীক্ষা হয় না — শুধু stub দিয়ে।</p>
+<p><strong>প্রশ্ন: "Inventory-র cluster head কতজন" বা "কার supervisor নেই" — Assistant কি যে কাউকে এই তালিকা দেবে?</strong>
+উত্তর: না। তালিকাটা HR Operations-এর Report Builder থেকে আসে প্রশ্নকারীর নিজের login দিয়ে — HR Operations module না থাকলে "অনুমতি নেই", Department সীমা থাকলে শুধু সেই department-এর কর্মী। প্রশ্ন বোঝার জন্য server শুধু পদবি, department আর branch-এর নামগুলো পড়ে (কোনো ব্যক্তিগত তথ্য নয়), আর এগুলো Gemini-তে পাঠায় না — এই প্রশ্ন Gemini ছাড়াই উত্তর হয়।</p>
+<p><strong>প্রশ্ন: "Accounts department-এর অক্টোবর থেকে আজকের হাজিরা" — Assistant কি যে কাউকে দেবে? আর বড় department-এ এক বছর চাইলে server কি আটকে যাবে?</strong>
+উত্তর: না, আর না। হিসাবটা Monthly Attendance Report → Date Wise-এর API থেকে আসে প্রশ্নকারীর নিজের login দিয়ে — Attendance Reports module না থাকলে "অনুমতি নেই", Department সীমা থাকলে শুধু সেই department। এক প্রশ্নে সর্বোচ্চ এক বছর; server মাসে মাসে নিয়ে গুনে ফেলে, পুরো দৈনিক তালিকা memory-তে রাখে না — dev database-এ ১৫৮৭ জন × ১২৯ দিন ৫ সেকেন্ডে আসে। হাতে Date Wise এখন ৯২ দিন পর্যন্ত নেয়।</p>
+<p><strong>প্রশ্ন: Assistant অনুমতি না থাকায় ফিরিয়ে দিলে সেটা কি কোথাও দেখা যায়?</strong>
+উত্তর: হ্যাঁ। Local engine-এর "অনুমতি নেই" উত্তরও এখন প্রশ্নের হিসাবে <code>no_access</code> লেখা হয় (আগে "answered" লেখা হতো), তাই Assistant Insights-এ কে কী চেয়ে পাননি দেখা যায়।</p>
+<p><strong>প্রশ্ন: Assistant-কে "আমার payslip" বা "Rahim-এর payslip" জিজ্ঞেস করলে কী হয়?</strong>
+উত্তর: শুধু নিজের payslip — আর তাও শুধু যাঁর account-এ My Payslip চালু। Assistant একই পাতার API ডাকে, যেটা login থেকেই মানুষ ঠিক করে, তাই অন্যের নাম দিলেও নিজেরটাই আসে। প্রকাশ না হওয়া বা hold-এ থাকা মাস আসে না।</p>
+<p><strong>প্রশ্ন: Assistant দিয়ে কে online বা কার কোন access আছে জানা যায়?</strong>
+উত্তর: কার কোন module আছে — শুধু যাঁর Users module আছে, আর তিনি Superadmin-এর account দেখেন না। কে online আর সিস্টেমের অবস্থা — শুধু Superadmin। online তালিকায় নাম, app না website আর device আসে; IP address বা login Google-এ পাঠানো হয় না।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

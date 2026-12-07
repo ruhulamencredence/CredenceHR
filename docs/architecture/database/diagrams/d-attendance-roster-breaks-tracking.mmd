@@ -26,6 +26,12 @@ erDiagram
     datetime requested_check_out_at
     text remarks
   }
+  attendance_edit_settings {
+    int id PK
+    tinyint notify_employee
+    int changed_by
+    timestamp changed_at
+  }
   attendance_mock_attempts {
     int id PK
     int user_id FK
@@ -264,6 +270,8 @@ erDiagram
     int id PK
     int grace_minutes
     int reminder_minutes
+    int ride_gap_minutes
+    int start_early_minutes
   }
   zk_attendance_logs {
     int id PK

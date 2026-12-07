@@ -16,6 +16,15 @@ erDiagram
     varchar args
     int hits
   }
+  assistant_question_log {
+    int id PK
+    int user_id FK
+    int company_id
+    varchar question
+    varchar engine
+    varchar fallback
+    varchar tools
+  }
   assistant_support_messages {
     int id PK
     int session_id
@@ -31,6 +40,40 @@ erDiagram
     int agent_id
     varchar status
     varchar topic
+  }
+  chat_audit {
+    int id PK
+    int room_id FK
+    int actor_id
+    varchar action
+    text detail
+  }
+  chat_join_requests {
+    int id PK
+    int room_id FK
+    int user_id FK
+    varchar status
+    datetime decided_at
+  }
+  chat_legal_holds {
+    int room_id PK,FK
+    varchar reason
+    int placed_by
+    timestamp placed_at
+    datetime released_at
+  }
+  chat_link_optout {
+    int room_id PK,FK
+    int user_id PK,FK
+  }
+  chat_link_previews {
+    char url_hash PK
+    varchar url
+    tinyint found
+    varchar title
+    varchar description
+    varchar site_name
+    mediumtext image_data
   }
   chat_list_rooms {
     int list_id PK,FK
@@ -66,10 +109,41 @@ erDiagram
     timestamp pinned_at
     timestamp expires_at
   }
+  chat_policy {
+    tinyint id PK
+    int retention_days
+  }
+  chat_poll_options {
+    int id PK
+    int message_id FK
+    int position
+    varchar text
+  }
+  chat_poll_votes {
+    int option_id PK,FK
+    int user_id PK,FK
+    int message_id FK
+  }
+  chat_polls {
+    int message_id PK,FK
+    tinyint multi
+    datetime closed_at
+    int closed_by
+  }
   chat_push_tokens {
     int id PK
     int user_id FK
     varchar platform
+    tinyint native_chat
+  }
+  chat_reports {
+    int id PK
+    int room_id FK
+    int message_id
+    int reporter_id
+    int reported_user_id
+    varchar category
+    varchar note
   }
   chat_room_members {
     int id PK
@@ -77,11 +151,13 @@ erDiagram
     int user_id FK
     enum role
     timestamp joined_at
+    tinyint auto_linked
   }
   chat_room_reads {
     int room_id PK,FK
     int user_id PK,FK
     int last_read_message_id
+    int delivered_up_to
   }
   chat_room_settings {
     int user_id PK,FK
@@ -96,6 +172,15 @@ erDiagram
     varchar avatar_mimetype
     longblob avatar_data
     varchar description
+  }
+  chat_scheduled {
+    int id PK
+    int room_id FK
+    int sender_id FK
+    text content
+    datetime send_at
+    enum status
+    varchar error
   }
   chat_starred_messages {
     int user_id PK,FK
@@ -235,6 +320,9 @@ erDiagram
     tinyint internal_delivery
     varchar internal_domains
     varchar unconnected_route
+    varchar sig_website
+    varchar sig_facebook
+    varchar sig_linkedin
   }
   mail_tasks {
     int id PK
@@ -323,7 +411,14 @@ erDiagram
     int id PK
   }
   users ||--o{ app_feedback : "user_id"
+  users ||..o{ assistant_question_log : "user_id"
   users ||..o{ assistant_support_sessions : "user_id"
+  chat_rooms ||..o{ chat_audit : "room_id"
+  chat_rooms ||--o{ chat_join_requests : "room_id"
+  users ||--o{ chat_join_requests : "user_id"
+  chat_rooms ||--o{ chat_legal_holds : "room_id"
+  chat_rooms ||--o{ chat_link_optout : "room_id"
+  users ||--o{ chat_link_optout : "user_id"
   chat_lists ||--o{ chat_list_rooms : "list_id"
   chat_rooms ||--o{ chat_list_rooms : "room_id"
   users ||--o{ chat_lists : "user_id"
@@ -336,7 +431,13 @@ erDiagram
   users ||--o{ chat_messages : "sender_id"
   chat_messages ||--o{ chat_pinned_messages : "message_id"
   chat_rooms ||--o{ chat_pinned_messages : "room_id"
+  chat_messages ||--o{ chat_poll_options : "message_id"
+  chat_messages ||--o{ chat_poll_votes : "message_id"
+  chat_poll_options ||--o{ chat_poll_votes : "option_id"
+  users ||..o{ chat_poll_votes : "user_id"
+  chat_messages ||--o{ chat_polls : "message_id"
   users ||--o{ chat_push_tokens : "user_id"
+  chat_rooms ||..o{ chat_reports : "room_id"
   chat_rooms ||--o{ chat_room_members : "room_id"
   users ||--o{ chat_room_members : "user_id"
   chat_rooms ||--o{ chat_room_reads : "room_id"
@@ -344,6 +445,8 @@ erDiagram
   chat_rooms ||--o{ chat_room_settings : "room_id"
   users ||--o{ chat_room_settings : "user_id"
   chat_rooms ||--o{ chat_rooms : "parent_room_id"
+  chat_rooms ||--o{ chat_scheduled : "room_id"
+  users ||--o{ chat_scheduled : "sender_id"
   chat_messages ||--o{ chat_starred_messages : "message_id"
   users ||--o{ chat_starred_messages : "user_id"
   users ||--o{ chat_wallpapers : "user_id"

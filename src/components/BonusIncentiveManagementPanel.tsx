@@ -29,7 +29,7 @@
 
 import { maskMoney } from '../lib/payrollAmounts';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Gift, RefreshCw, AlertTriangle, CheckCircle2, Sparkles, Clock3, X } from 'lucide-react';
+import { Gift, RefreshCw, AlertTriangle, CheckCircle2, Sparkles, Clock3, X, Lock } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { Spinner } from './Spinner';
 import { LoadingBlock } from './LoadingBlock';
@@ -37,6 +37,9 @@ import { LoadingBlock } from './LoadingBlock';
 import { SearchSelect } from './Combobox';
 interface BonusIncentiveManagementPanelProps {
   token: string;
+  // Accounts' "Bonus — add / change" layer: stage or apply a bonus. Without
+  // it the page shows the bonuses and calculates, but changes nothing.
+  canManage?: boolean;
 }
 
 interface PayrollRunLite {
@@ -115,7 +118,7 @@ const BONUS_LABELS: Record<BonusType, string> = {
   commission: 'Commission'
 };
 
-export const BonusIncentiveManagementPanel: React.FC<BonusIncentiveManagementPanelProps> = ({ token }) => {
+export const BonusIncentiveManagementPanel: React.FC<BonusIncentiveManagementPanelProps> = ({ token, canManage = true }) => {
   const authHeaders = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
 
   const [monthYear, setMonthYear] = useState(currentMonthYear());
@@ -401,6 +404,16 @@ export const BonusIncentiveManagementPanel: React.FC<BonusIncentiveManagementPan
         </div>
       </div>
 
+      {!canManage && (
+        <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+          <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            <b className="text-slate-800">Bonus is set by Accounts.</b> You can see the bonuses here; staging or applying one needs the "Bonus — add / change" permission. In
+            Run Payroll the bonus comes from what Accounts set.
+          </span>
+        </div>
+      )}
+
       {/* Calculation setup */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
         <h3 className="text-sm font-semibold text-slate-700">Calculation</h3>
@@ -511,14 +524,14 @@ export const BonusIncentiveManagementPanel: React.FC<BonusIncentiveManagementPan
                               <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700">
                                 <Clock3 className="w-2.5 h-2.5" /> {money(b.amount)}
                               </span>
-                              <button
+                              {canManage && <button
                                 onClick={() => removeStagedBonus(b.id)}
                                 disabled={stagingId === b.id}
                                 className="w-5 h-5 flex items-center justify-center text-rose-400 hover:bg-rose-50 rounded"
                                 title="Remove staged bonus"
                               >
                                 <X className="w-3 h-3" />
-                              </button>
+                              </button>}
                             </div>
                           ))}
                         </div>
@@ -526,20 +539,20 @@ export const BonusIncentiveManagementPanel: React.FC<BonusIncentiveManagementPan
                     </td>
                     <td className="px-3 py-2 text-right text-amber-700 font-medium">{money(r.computed_bonus)}</td>
                     <td className="px-3 py-2 text-right">
-                      <button
+                      {canManage && <button
                         onClick={() => stageBonus(r.employee.id, r.computed_bonus)}
                         disabled={stagingId !== null || r.computed_bonus <= 0}
                         className="flex items-center gap-1 px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-800 text-[11px] font-semibold rounded-lg ml-auto disabled:opacity-50"
                       >
                         {stagingId === r.employee.id ? <Spinner size={12} /> : <Clock3 className="w-3 h-3" />} Stage
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <div className="flex justify-end">
+          {canManage && <div className="flex justify-end">
             <button
               onClick={stageAllBonuses}
               disabled={stagingId !== null || stageRows.every((r) => r.computed_bonus <= 0)}
@@ -547,7 +560,7 @@ export const BonusIncentiveManagementPanel: React.FC<BonusIncentiveManagementPan
             >
               {stagingId === 'all' ? <Spinner size={14} /> : <Clock3 className="w-3.5 h-3.5" />} Stage {BONUS_LABELS[bonusType]} for All Above
             </button>
-          </div>
+          </div>}
         </div>
       )}
 
@@ -628,7 +641,7 @@ export const BonusIncentiveManagementPanel: React.FC<BonusIncentiveManagementPan
                 </tfoot>
               </table>
             </div>
-            <div className="p-4 border-t border-slate-100 flex justify-end">
+            {canManage && <div className="p-4 border-t border-slate-100 flex justify-end">
               <button
                 onClick={applyBonus}
                 disabled={applying || includedRows.length === 0}
@@ -636,7 +649,7 @@ export const BonusIncentiveManagementPanel: React.FC<BonusIncentiveManagementPan
               >
                 {applying ? <Spinner size={16} /> : <Sparkles className="w-4 h-4" />} Apply {BONUS_LABELS[bonusType]}
               </button>
-            </div>
+            </div>}
           </>
         )}
       </div>

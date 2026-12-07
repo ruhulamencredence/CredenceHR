@@ -13,16 +13,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { readWorkbook } from '../lib/readWorkbook';
-import { FileSpreadsheet, Upload, RefreshCw, Loader2, CheckCircle2, History, X } from 'lucide-react';
+import { FileSpreadsheet, Upload, RefreshCw, Loader2, CheckCircle2, History, X, Download } from 'lucide-react';
 import { formatDate } from '../lib/formatDate';
-import { readPoSheet, type PoSheetLine } from '../lib/poSheet';
+import { readPoSheet, PO_TEMPLATE_HEAD, PO_TEMPLATE_EXAMPLE, PO_TEMPLATE_NOTES, type PoSheetLine } from '../lib/poSheet';
+import { saveWorkbookCrossPlatform } from '../lib/saveFile';
 import { mdFetch } from './MprDispatchShared';
 
 type Status = 'matched' | 'mpr_not_found' | 'material_not_found' | 'project_differs' | 'spec_differs' | 'no_po';
-interface Result extends Omit<PoSheetLine, 'orderQty' | 'appQty' | 'rate' | 'amount' | 'receivedQty'> {
+interface Result extends Omit<PoSheetLine, 'orderQty' | 'appQty' | 'rate' | 'amount' | 'receivedQty' | 'receivedAmount' | 'billQty' | 'billAmount'> {
   orderQty: number | null;
+  appQty: number | null;
   rate: number | null;
   amount: number | null;
+  receivedQty: number | null;
+  receivedAmount: number | null;
+  billQty: number | null;
+  billAmount: number | null;
   status: Status;
   note: string;
   entries: { id: number; project: string; mprNo: string; item: string; spec: string; qty: number | null; unit: string; already: boolean }[];
@@ -50,6 +56,22 @@ const STATUS: Record<Status, { label: string; cls: string; hint: string }> = {
 const ORDER: Status[] = ['matched', 'spec_differs', 'project_differs', 'material_not_found', 'mpr_not_found', 'no_po'];
 const money = (n: number | null) => (n === null || n === undefined ? '' : n.toLocaleString('en-IN', { maximumFractionDigits: 2 }));
 const PAGE = 150;
+
+// The empty sheet, in the ERP export's own column titles, with a two-item P.O
+// as the example and a "How to fill" sheet. Built here from the page's own
+// reader (lib/poSheet.ts), so it can't drift from what the import reads. It
+// holds no data, so it needs no request: it is on this page, which already
+// needs the Reports layer "po_import".
+function downloadTemplate() {
+  const ws = XLSX.utils.aoa_to_sheet([PO_TEMPLATE_HEAD, ...PO_TEMPLATE_EXAMPLE]);
+  ws['!cols'] = PO_TEMPLATE_HEAD.map((h) => ({ wch: Math.max(12, h.length + 4) }));
+  const notes = XLSX.utils.aoa_to_sheet(PO_TEMPLATE_NOTES.map((n) => [n]));
+  notes['!cols'] = [{ wch: 120 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'P.O');
+  XLSX.utils.book_append_sheet(wb, notes, 'How to fill');
+  void saveWorkbookCrossPlatform(wb, 'PO-Import-Template.xlsx');
+}
 
 // onImported: the MPR Entries report reloads its rows (their P.O numbers).
 export const MprPoImport: React.FC<{ token: string; onImported?: () => void }> = ({ token, onImported }) => {
@@ -153,7 +175,7 @@ export const MprPoImport: React.FC<{ token: string; onImported?: () => void }> =
             </h3>
             <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
               Upload the purchase order export (Excel). Each line is put on the MPR row with the same <b>Project</b>, <b>MPR / MRF No</b>, <b>Material</b> and
-              <b> Specification</b> (the sheet's Brand Name; "NONE" isn't checked). Check the result first, then save. Importing the same P.O again updates it.
+              <b> Specification</b> (the sheet's Brand Name; "NONE" isn't checked). Check the result first, then save. Importing the same P.O again updates it. No export at hand? Download the template and fill it in.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -164,6 +186,13 @@ export const MprPoImport: React.FC<{ token: string; onImported?: () => void }> =
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               {busy === 'read' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />} Upload P.O sheet
+            </button>
+            <button
+              type="button"
+              onClick={downloadTemplate}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="w-4 h-4" /> Download template
             </button>
             <button type="button" onClick={() => void loadHistory()} className="p-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50" aria-label="Refresh" title="Refresh">
               <RefreshCw className="w-4 h-4 text-slate-600" />
@@ -238,7 +267,7 @@ export const MprPoImport: React.FC<{ token: string; onImported?: () => void }> =
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
-                  {['Line', 'P.O No', 'Date', 'Project', 'MPR No', 'Material', 'Specification (Brand)', 'Order Qty', 'Rate', 'Result'].map((h) => (
+                  {['Line', 'Result', 'P.O No', 'Date', 'Project', 'MPR No', 'Material', 'Specification (Brand)', 'Supplier', 'Req. No', 'Order Ref', 'Approved No', 'Order Qty', 'Approve Qty', 'Rate', 'Total Amt', 'Re. Qty', 'Re. Amount', 'Bill. Qty', 'Bill. Amount', 'Order Process', 'Order Approved', 'Order Print'].map((h) => (
                     <th key={h} className="px-2.5 py-2 text-left font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -247,16 +276,6 @@ export const MprPoImport: React.FC<{ token: string; onImported?: () => void }> =
                 {visible.slice(0, shown).map((r) => (
                   <tr key={r.line} className="align-top">
                     <td className="px-2.5 py-2 text-slate-400">{r.line}</td>
-                    <td className="px-2.5 py-2 font-semibold whitespace-nowrap">{r.poNo || '—'}</td>
-                    <td className="px-2.5 py-2 whitespace-nowrap">{r.poDate}</td>
-                    <td className="px-2.5 py-2 max-w-[220px]">{r.project}</td>
-                    <td className="px-2.5 py-2 whitespace-nowrap">{r.mrfNo}</td>
-                    <td className="px-2.5 py-2 max-w-[200px]">{r.material}</td>
-                    <td className="px-2.5 py-2 max-w-[180px]">{r.brand}</td>
-                    <td className="px-2.5 py-2 text-right whitespace-nowrap">
-                      {money(r.orderQty)} {r.unit}
-                    </td>
-                    <td className="px-2.5 py-2 text-right">{money(r.rate)}</td>
                     <td className="px-2.5 py-2 min-w-[200px]">
                       <span className={`inline-block text-[10.5px] font-semibold px-2 py-0.5 rounded-full border ${STATUS[r.status].cls}`}>{STATUS[r.status].label}</span>
                       {r.note && <div className="text-[11px] text-slate-500 mt-1">{r.note}</div>}
@@ -268,11 +287,34 @@ export const MprPoImport: React.FC<{ token: string; onImported?: () => void }> =
                         </div>
                       ))}
                     </td>
+                    <td className="px-2.5 py-2 font-semibold whitespace-nowrap">{r.poNo || '—'}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.poDate}</td>
+                    <td className="px-2.5 py-2 max-w-[220px]">{r.project}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.mrfNo}</td>
+                    <td className="px-2.5 py-2 max-w-[200px]">{r.material}</td>
+                    <td className="px-2.5 py-2 max-w-[180px]">{r.brand}</td>
+                    <td className="px-2.5 py-2 max-w-[200px]">{r.supplier}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.reqNo}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.orderRef}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.appNo}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">
+                      {money(r.orderQty)} {r.unit}
+                    </td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.appQty)}</td>
+                    <td className="px-2.5 py-2 text-right">{money(r.rate)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.amount)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.receivedQty)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.receivedAmount)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.billQty)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap">{money(r.billAmount)}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.orderProcess}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.orderApproved}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">{r.orderPrint}</td>
                   </tr>
                 ))}
                 {!visible.length && (
                   <tr>
-                    <td colSpan={10} className="px-3 py-6 text-center text-slate-500">No lines here.</td>
+                    <td colSpan={23} className="px-3 py-6 text-center text-slate-500">No lines here.</td>
                   </tr>
                 )}
               </tbody>

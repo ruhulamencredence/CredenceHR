@@ -43,7 +43,8 @@ import {
   XCircle,
   Clock,
   RefreshCw,
-  Wallet
+  Wallet,
+  Lock
 } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { Spinner } from './Spinner';
@@ -55,6 +56,9 @@ import { personLabel } from '../lib/personLabel';
 import { PayOutModal, PlanModal, RepayModal, monthName, methodLabel } from './LoanPayoutPlan';
 interface LoanAdvanceManagementPanelProps {
   token: string;
+  // Accounts' "Loans & Advances — add / change" layer: new loan, edit, plan,
+  // settle, delete, approve / reject a request. Without it the page only shows.
+  canManage?: boolean;
 }
 
 interface AdvanceRecord {
@@ -110,7 +114,7 @@ interface EmployeeLite {
 const money = maskMoney((n: number | null | undefined) =>
   `৳${(Number(n) || 0).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 
-export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProps> = ({ token }) => {
+export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProps> = ({ token, canManage = true }) => {
   const authHeaders = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
   const [subTab, setSubTab] = useState<'requests' | 'approvals' | 'topay' | 'tracker'>(() => {
     // A "Loan / Advance request" alert opens Approvals; "Loan Ready to Pay" opens To Pay.
@@ -295,6 +299,7 @@ export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProp
             </p>
           </div>
         </div>
+        {canManage && (
         <button
           onClick={() => {
             setEditing(null);
@@ -304,7 +309,17 @@ export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProp
         >
           <Plus className="w-3.5 h-3.5" /> New Loan / Advance
         </button>
+        )}
       </div>
+      {!canManage && (
+        <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+          <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            <b className="text-slate-800">Loans &amp; Advances are handled by Accounts.</b> You can see every loan and request here; giving, changing or deciding one needs
+            the "Loans &amp; Advances — add / change" permission.
+          </span>
+        </div>
+      )}
 
       <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl p-1 w-fit">
         <button
@@ -466,6 +481,7 @@ export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProp
                       {r.reason ? ` · ${r.reason}` : ''}
                     </p>
                   </div>
+                  {canManage && (
                   <div className="flex items-center gap-1.5 shrink-0" title={r.chain_status === 'in_progress' ? 'Still with its approvers in Approve Applications' : undefined}>
                     <button
                       onClick={() => decideRequest(r, 'approve')}
@@ -482,6 +498,7 @@ export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProp
                       {decidingId === r.id ? <Spinner size={14} /> : <XCircle className="w-3.5 h-3.5" />} Reject
                     </button>
                   </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -562,6 +579,7 @@ export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProp
                     </td>
                     <td className="px-4 py-2.5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        {canManage && (
                         <button
                           onClick={() => {
                             setEditing(a);
@@ -572,6 +590,7 @@ export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProp
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
+                        )}
                         {a.status === 'active' && canPay && a.disbursement_status === 'pending' && (
                           <button
                             onClick={() => setPopup({ kind: 'payout', loan: a })}
@@ -580,7 +599,7 @@ export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProp
                             Pay out
                           </button>
                         )}
-                        {a.status === 'active' && (
+                        {canManage && a.status === 'active' && (
                           <button
                             onClick={() => setPopup({ kind: 'plan', loan: a })}
                             className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg"
@@ -596,7 +615,7 @@ export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProp
                             Repaid
                           </button>
                         )}
-                        {a.status === 'active' && (
+                        {canManage && a.status === 'active' && (
                           <button
                             onClick={() => markCompleted(a)}
                             className="px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg"
@@ -604,7 +623,7 @@ export const LoanAdvanceManagementPanel: React.FC<LoanAdvanceManagementPanelProp
                             Settle
                           </button>
                         )}
-                        {Number(a.paid_amount) === 0 && !a.disbursed_at && (
+                        {canManage && Number(a.paid_amount) === 0 && !a.disbursed_at && (
                           <button
                             onClick={() => remove(a)}
                             className="w-7 h-7 flex items-center justify-center text-rose-500 hover:bg-rose-50 rounded-lg"

@@ -8,22 +8,22 @@
 <!-- AUTO:stats -->
 | বিষয় | সংখ্যা |
 |---|---|
-| টেবিল | **২৭১** |
-| কলাম | **২,৯৪৪** |
-| ঘোষিত Foreign Key | **২৮৪** (ON DELETE: CASCADE ১৭৫, SET NULL ৯৫, RESTRICT ১৪) |
-| `company_id` আছে এমন টেবিল (multi-company) | ৬৪ |
-| ফাইল/ছবি ডাটাবেসেই রাখা হয় (BLOB কলাম) | ৩০টি কলাম (ডকুমেন্ট, ছবি, স্বাক্ষর, মেইল সংযুক্তি, সার্টিফিকেট) |
-| সবচেয়ে বেশি কলামের টেবিল | `users` (৭৬), `vehicle_requisitions` (৬১), `all_employees` (৫১) |
+| টেবিল | **২৯৪** |
+| কলাম | **৩,১৯১** |
+| ঘোষিত Foreign Key | **২৯৭** (ON DELETE: CASCADE ১৫৪, SET NULL ৯৫, RESTRICT ৪৮) |
+| `company_id` আছে এমন টেবিল (multi-company) | ৬৮ |
+| ফাইল/ছবি ডাটাবেসেই রাখা হয় (BLOB কলাম) | ৩১টি কলাম (ডকুমেন্ট, ছবি, স্বাক্ষর, মেইল সংযুক্তি, সার্টিফিকেট) |
+| সবচেয়ে বেশি কলামের টেবিল | `users` (১০৪), `vehicle_requisitions` (৬২), `all_employees` (৫১) |
 <!-- /AUTO:stats -->
 
-## ১ক. পুরো ডাটাবেস এক ছবিতে (সব <!--n:tables-->২৭১<!--/n--> টেবিল)
+## ১ক. পুরো ডাটাবেস এক ছবিতে (সব <!--n:tables-->২৯৪<!--/n--> টেবিল)
 
 **[`full-diagram.html`](full-diagram.html)**: ব্রাউজারে zoom, টেনে সরানো ও টেবিলের নাম খুঁজে হাইলাইট করা যায় (ইন্টারনেট লাগে না)। প্রিন্ট/প্রেজেন্টেশনের জন্য:
 [SVG (ভেক্টর, যত খুশি zoom)](diagrams/full-application-er.svg) · [Graphviz সোর্স](diagrams/full-application-er.dot) · PNG/PDF: GitHub → Actions → সবশেষ **Docs sync** রান → Artifacts → `CredenceHR-documentation` (repo-তে রাখা হয় না, প্রতিবার ৬MB করে বাড়ত)
 
 - ১৩টি রঙিন বাক্স = ১৩ মডিউল। মাঝখানে **`users`** (সব মডিউল এর সাথে জোড়া)।
 - প্রতিটি টেবিলে PK (লাল), FK (নীল), আর কয়েকটি মূল কলাম; বাকি কলাম "… +N কলাম" হিসেবে সংক্ষেপে, পুরোটা `data-dictionary.md`-তে।
-- সরল রেখা = ঘোষিত foreign key (<!--n:fks-->২৮৪<!--/n-->টি), ধূসর ডটেড = যুক্তিগত সম্পর্ক (কোডে মানা হয়, ডাটাবেসে ঘোষিত নয়)। `users`-এ যাওয়া "কে বানিয়েছে/অনুমোদন করেছে" রেখাগুলোও এখানে আঁকা, তাই `users`-এর চারপাশে ঘন।
+- সরল রেখা = ঘোষিত foreign key (<!--n:fks-->২৯৭<!--/n-->টি), ধূসর ডটেড = যুক্তিগত সম্পর্ক (কোডে মানা হয়, ডাটাবেসে ঘোষিত নয়)। `users`-এ যাওয়া "কে বানিয়েছে/অনুমোদন করেছে" রেখাগুলোও এখানে আঁকা, তাই `users`-এর চারপাশে ঘন।
 
 ![পুরো ডাটাবেস](diagrams/full-application-er.svg)
 
@@ -48,7 +48,7 @@
 প্রতিটি diagram-এ: **PK**, **FK** আর কয়েকটি মূল কলাম। ধূসর রেখা = ঘোষিত foreign key, ডটেড = যুক্তিগত সম্পর্ক। অন্য মডিউলের টেবিল শুধু `id` সহ দেখানো। পুরো কলাম তালিকা `data-dictionary.md`-তে।
 
 <!-- AUTO:modules -->
-### K. Communication: Notices, Chat, Mail, Assistant, Feedback (45টি টেবিল)
+### K. Communication: Notices, Chat, Mail, Assistant, Feedback (57টি টেবিল)
 
 নোটিশ, Chat, Credence Mail (সবচেয়ে বেশি টেবিল), Assistant, Feedback।
 
@@ -60,7 +60,7 @@
 
 <details><summary>এই মডিউলের সব টেবিলের নাম</summary>
 
-`app_feedback`, `assistant_learned`, `assistant_support_messages`, `assistant_support_sessions`, `chat_list_rooms`, `chat_lists`, `chat_message_hidden`, `chat_message_reactions`, `chat_messages`, `chat_pinned_messages`, `chat_push_tokens`, `chat_room_members`, `chat_room_reads`, `chat_room_settings`, `chat_rooms`, `chat_starred_messages`, `chat_wallpapers`, `feedback_prompts`, `feedback_settings`, `mail_accounts`, `mail_admin_log`, `mail_blobs`, `mail_contacts`, `mail_events`, `mail_files`, `mail_filters`, `mail_folder_state`, `mail_folders`, `mail_groups`, `mail_messages`, `mail_personal_groups`, `mail_settings`, `mail_signature_images`, `mail_system_settings`, `mail_tasks`, `mail_templates`, `mail_vacation_log`, `notice_animations`, `notice_dismissals`, `notice_files`, `notice_reads`, `notice_targets`, `notices`, `report_email_log`, `ride_saved_places`
+`app_feedback`, `assistant_learned`, `assistant_question_log`, `assistant_support_messages`, `assistant_support_sessions`, `chat_audit`, `chat_join_requests`, `chat_legal_holds`, `chat_link_optout`, `chat_link_previews`, `chat_list_rooms`, `chat_lists`, `chat_message_hidden`, `chat_message_reactions`, `chat_messages`, `chat_pinned_messages`, `chat_policy`, `chat_poll_options`, `chat_poll_votes`, `chat_polls`, `chat_push_tokens`, `chat_reports`, `chat_room_members`, `chat_room_reads`, `chat_room_settings`, `chat_rooms`, `chat_scheduled`, `chat_starred_messages`, `chat_wallpapers`, `feedback_prompts`, `feedback_settings`, `mail_accounts`, `mail_admin_log`, `mail_blobs`, `mail_contacts`, `mail_events`, `mail_files`, `mail_filters`, `mail_folder_state`, `mail_folders`, `mail_groups`, `mail_messages`, `mail_personal_groups`, `mail_settings`, `mail_signature_images`, `mail_system_settings`, `mail_tasks`, `mail_templates`, `mail_vacation_log`, `notice_animations`, `notice_dismissals`, `notice_files`, `notice_reads`, `notice_targets`, `notices`, `report_email_log`, `ride_saved_places`
 
 </details>
 
@@ -80,7 +80,7 @@ HR কাজ (পদোন্নতি, বদলি, increment, চিঠি), 
 
 </details>
 
-### D. Attendance, Roster, Breaks & Tracking (38টি টেবিল)
+### D. Attendance, Roster, Breaks & Tracking (39টি টেবিল)
 
 তিন ধরনের উপস্থিতি (রিমোট GPS, অফিস ZKTeco, সাইট muster roll), রোস্টার, বিরতি, লাইভ লোকেশন।
 
@@ -92,11 +92,11 @@ HR কাজ (পদোন্নতি, বদলি, increment, চিঠি), 
 
 <details><summary>এই মডিউলের সব টেবিলের নাম</summary>
 
-`attendance`, `attendance_admin_edits`, `attendance_corrections`, `attendance_mock_attempts`, `attendance_report_department_access`, `break_settings`, `data_import_runs`, `duty_roster`, `duty_roster_department_access`, `duty_shifts`, `employee_breaks`, `guard_post_needs`, `guard_posts`, `guard_relief`, `late_policy_settings`, `late_waivers`, `location_pings`, `ot_entries`, `ot_payroll_changes`, `ot_rates`, `ot_settings`, `site_attendance_entries`, `site_attendance_members`, `site_attendance_settings`, `site_attendance_sheets`, `site_attendance_teams`, `tracking_department_access`, `tracking_device_state`, `tracking_employee_access`, `tracking_notice_recipients`, `tracking_schedule_settings`, `tracking_schedules`, `user_attendance_projects`, `vehicle_ride_settings`, `zk_attendance_logs`, `zk_device_pins`, `zk_devices`, `zk_punch_rules`
+`attendance`, `attendance_admin_edits`, `attendance_corrections`, `attendance_edit_settings`, `attendance_mock_attempts`, `attendance_report_department_access`, `break_settings`, `data_import_runs`, `duty_roster`, `duty_roster_department_access`, `duty_shifts`, `employee_breaks`, `guard_post_needs`, `guard_posts`, `guard_relief`, `late_policy_settings`, `late_waivers`, `location_pings`, `ot_entries`, `ot_payroll_changes`, `ot_rates`, `ot_settings`, `site_attendance_entries`, `site_attendance_members`, `site_attendance_settings`, `site_attendance_sheets`, `site_attendance_teams`, `tracking_department_access`, `tracking_device_state`, `tracking_employee_access`, `tracking_notice_recipients`, `tracking_schedule_settings`, `tracking_schedules`, `user_attendance_projects`, `vehicle_ride_settings`, `zk_attendance_logs`, `zk_device_pins`, `zk_devices`, `zk_punch_rules`
 
 </details>
 
-### A. Accounts, Access & Security (34টি টেবিল)
+### A. Accounts, Access & Security (37টি টেবিল)
 
 লগইন অ্যাকাউন্ট ও কে কী করতে পারবে। পুরো ডাটাবেসের কেন্দ্র `users` (১৫৮টি foreign key এখানে এসে মেলে)।
 
@@ -108,7 +108,7 @@ HR কাজ (পদোন্নতি, বদলি, increment, চিঠি), 
 
 <details><summary>এই মডিউলের সব টেবিলের নাম</summary>
 
-`access_templates`, `admin_module_permission_layers`, `admin_module_permissions`, `api_access_logs`, `api_clients`, `app_access_settings`, `employee_template_assignments`, `fingerprint_logins`, `login_attempts`, `password_reset_codes`, `password_reset_log`, `password_reset_requests`, `password_reset_settings`, `payroll_access_log`, `platform_visits`, `profile_photo_requests`, `session_policy`, `sso_login_logs`, `sso_login_requests`, `startup_migrations`, `user_access_audit`, `user_app_access`, `user_company_access`, `user_device_requests`, `user_devices`, `user_merge_log`, `user_profile_details`, `user_project_permissions`, `user_sessions`, `user_signatures`, `users`, `web_push_keys`, `web_push_subscriptions`, `welcome_slides_settings`
+`access_templates`, `admin_module_permission_layers`, `admin_module_permissions`, `api_access_logs`, `api_clients`, `app_access_settings`, `data_cleanup_batches`, `data_cleanup_trash`, `employee_template_assignments`, `fingerprint_logins`, `login_attempts`, `password_reset_codes`, `password_reset_log`, `password_reset_requests`, `password_reset_settings`, `payroll_access_log`, `platform_visits`, `profile_photo_requests`, `session_policy`, `sso_login_logs`, `sso_login_requests`, `startup_migrations`, `user_access_audit`, `user_access_log`, `user_app_access`, `user_company_access`, `user_device_requests`, `user_devices`, `user_merge_log`, `user_profile_details`, `user_project_permissions`, `user_sessions`, `user_signatures`, `users`, `web_push_keys`, `web_push_subscriptions`, `welcome_slides_settings`
 
 </details>
 
@@ -128,7 +128,7 @@ HR কাজ (পদোন্নতি, বদলি, increment, চিঠি), 
 
 </details>
 
-### F. Claims, Conveyance & Mobile Bill (18টি টেবিল)
+### F. Claims, Conveyance & Mobile Bill (22টি টেবিল)
 
 Check In/Out (movement claim), Bill Claim (employee claim → approval → bill → disbursement), মোবাইল বিল।
 
@@ -140,11 +140,11 @@ Check In/Out (movement claim), Bill Claim (employee claim → approval → bill 
 
 <details><summary>এই মডিউলের সব টেবিলের নাম</summary>
 
-`bill_claim_categories`, `bill_claim_department_access`, `bill_claim_history`, `bill_claim_items`, `bill_claim_policy_history`, `bill_claim_policy_settings`, `bill_claim_references`, `bill_claims`, `claim_approval_signatures`, `claims`, `conveyance_bill_items`, `conveyance_bills`, `mobile_bills`, `mobile_limit_policies`, `mobile_limit_requests`, `mobile_sim_events`, `mobile_sim_holders`, `mobile_sims`
+`bill_claim_categories`, `bill_claim_department_access`, `bill_claim_history`, `bill_claim_item_files`, `bill_claim_items`, `bill_claim_policy_history`, `bill_claim_policy_settings`, `bill_claim_references`, `bill_claim_rule_reads`, `bill_claim_rule_versions`, `bill_claims`, `claim_approval_signatures`, `claim_department_access`, `claims`, `conveyance_bill_items`, `conveyance_bills`, `mobile_bills`, `mobile_limit_policies`, `mobile_limit_requests`, `mobile_sim_events`, `mobile_sim_holders`, `mobile_sims`
 
 </details>
 
-### B. Company, Organisation & Employees (27টি টেবিল)
+### B. Company, Organisation & Employees (28টি টেবিল)
 
 কোম্পানি-গ্রুপ, সংগঠন কাঠামো আর কর্মীর মূল রেকর্ড। `users` = লগইন, `all_employees` = HR-এর কর্মী-রেকর্ড; `all_employees.user_id` দিয়ে জোড়া।
 
@@ -156,7 +156,7 @@ Check In/Out (movement claim), Bill Claim (employee claim → approval → bill 
 
 <details><summary>এই মডিউলের সব টেবিলের নাম</summary>
 
-`all_employees`, `branches`, `companies`, `company_groups`, `department_team_auto`, `department_team_auto_done`, `department_team_members`, `department_teams`, `departments`, `designations`, `employee_advances`, `employee_change_log`, `employee_company_assignments`, `employee_documents`, `employee_pay_items`, `employee_payment_accounts`, `employee_supervisors`, `employee_transfers`, `holiday_calendar`, `hr_emp_education`, `hr_emp_experience`, `hr_emp_family`, `hr_emp_training`, `hr_employee_service`, `loan_events`, `projects`, `server_profiles`
+`all_employees`, `branches`, `companies`, `company_groups`, `department_team_auto`, `department_team_auto_done`, `department_team_members`, `department_teams`, `departments`, `designations`, `employee_advances`, `employee_change_log`, `employee_company_assignments`, `employee_documents`, `employee_pay_items`, `employee_payment_accounts`, `employee_supervisors`, `employee_transfers`, `holiday_calendar`, `hr_emp_education`, `hr_emp_experience`, `hr_emp_family`, `hr_emp_training`, `hr_employee_service`, `loan_events`, `project_merge_log`, `projects`, `server_profiles`
 
 </details>
 
@@ -208,7 +208,7 @@ Document Vault আর ডিজিটাল স্বাক্ষর।
 
 </details>
 
-### E. Payroll & Salary (16টি টেবিল)
+### E. Payroll & Salary (18টি টেবিল)
 
 বেতন কাঠামো থেকে payslip ও final settlement পর্যন্ত। `payrolls` একজন কর্মী ও একটি মাসে একটি (UNIQUE)।
 
@@ -220,7 +220,7 @@ Document Vault আর ডিজিটাল স্বাক্ষর।
 
 <details><summary>এই মডিউলের সব টেবিলের নাম</summary>
 
-`advance_requests`, `final_settlements`, `pay_grade_components`, `pay_grades`, `payroll_batch_events`, `payroll_batches`, `payroll_corrections`, `payroll_line_items`, `payroll_payment_splits`, `payroll_review_files`, `payrolls`, `pending_bonuses`, `salary_adjustments`, `salary_components`, `salary_month_settings`, `salary_structures`
+`advance_requests`, `final_settlements`, `pay_grade_components`, `pay_grades`, `payroll_attendance_rules`, `payroll_batch_events`, `payroll_batches`, `payroll_corrections`, `payroll_line_items`, `payroll_payment_splits`, `payroll_review_files`, `payroll_run_drafts`, `payrolls`, `pending_bonuses`, `salary_adjustments`, `salary_components`, `salary_month_settings`, `salary_structures`
 
 </details>
 
@@ -261,7 +261,7 @@ Document Vault আর ডিজিটাল স্বাক্ষর।
 
 | ফাইল | কী |
 |---|---|
-| `data-dictionary.md` | <!--n:tables-->২৭১<!--/n--> টেবিলের সব কলাম, ধরন, null, ডিফল্ট, সম্পর্ক |
+| `data-dictionary.md` | <!--n:tables-->২৯৪<!--/n--> টেবিলের সব কলাম, ধরন, null, ডিফল্ট, সম্পর্ক |
 | `diagrams/*.mmd` | Mermaid সোর্স (ডায়াগ্রাম আবার বানাতে) |
 | `diagrams/*.svg`, `*.png` | তৈরি ছবি (প্রেজেন্টেশনে ব্যবহার করুন) |
 | `full-diagram.html`, `diagrams/full-application-er.*` | পুরো ডাটাবেসের এক ছবি (HTML viewer, PDF, SVG, PNG) |
@@ -274,6 +274,6 @@ Document Vault আর ডিজিটাল স্বাক্ষর।
 ## draw.io ফাইল
 
 `credencehr-database.drawio` — draw.io (diagrams.net) এ খোলা ও এডিট করা যায়।
-১৪টি পেজ: পেজ ১ = সম্পূর্ণ ডাটাবেস (<!--n:tables-->২৭১<!--/n--> টেবিল), বাকি ১৩টি = মডিউল অনুযায়ী।
+১৪টি পেজ: পেজ ১ = সম্পূর্ণ ডাটাবেস (<!--n:tables-->২৯৪<!--/n--> টেবিল), বাকি ১৩টি = মডিউল অনুযায়ী।
 টেবিলে শুধু মূল কলাম (PK/FK/মূল ফিল্ড) আছে; পূর্ণ কলাম তালিকা `data-dictionary.md` তে।
 জেনারেটর: `../tools/db/drawio_*` (`npm run docs:db` নিজে চালায়)।

@@ -49,6 +49,8 @@ import { SearchSelect } from './Combobox';
 import { personLabel } from '../lib/personLabel';
 interface SalaryStructureSetupPanelProps {
   token: string;
+  // Late Policy is HR's ("Payroll" layer); Accounts' Salary Setup leaves it out.
+  showLatePolicy?: boolean;
 }
 
 interface SalaryComponent {
@@ -108,7 +110,7 @@ interface SalaryStructureRow {
 const money = maskMoney((n: number | null | undefined) =>
   `৳${(Number(n) || 0).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 
-export const SalaryStructureSetupPanel: React.FC<SalaryStructureSetupPanelProps> = ({ token }) => {
+export const SalaryStructureSetupPanel: React.FC<SalaryStructureSetupPanelProps> = ({ token, showLatePolicy = true }) => {
   const authHeaders = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
   const [subTab, setSubTab] = useState<'components' | 'grades' | 'individual' | 'late_policy' | 'salary_month' | 'bulk'>('components');
   // Bulk Upload: only for accounts with the Payroll layer "salary_bulk_upload"
@@ -148,6 +150,7 @@ export const SalaryStructureSetupPanel: React.FC<SalaryStructureSetupPanelProps>
         >
           <User className="w-3.5 h-3.5" /> Employee Salary
         </button>
+        {showLatePolicy && (
         <button
           onClick={() => setSubTab('late_policy')}
           className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -156,6 +159,7 @@ export const SalaryStructureSetupPanel: React.FC<SalaryStructureSetupPanelProps>
         >
           <Clock className="w-3.5 h-3.5" /> Late Policy
         </button>
+        )}
         <button
           onClick={() => setSubTab('salary_month')}
           className={`flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -186,9 +190,9 @@ export const SalaryStructureSetupPanel: React.FC<SalaryStructureSetupPanelProps>
         <SalaryMonthPanel authHeaders={authHeaders} />
       ) : subTab === 'bulk' && canBulk ? (
         <DataImport token={token} onlyKind="salary" />
-      ) : (
+      ) : showLatePolicy ? (
         <LatePolicyPanel authHeaders={authHeaders} />
-      )}
+      ) : null}
     </div>
   );
 };
@@ -1414,7 +1418,7 @@ interface LatePolicyRow {
   created_at: string;
 }
 
-const LatePolicyPanel: React.FC<{ authHeaders: Record<string, string> }> = ({ authHeaders }) => {
+export const LatePolicyPanel: React.FC<{ authHeaders: Record<string, string> }> = ({ authHeaders }) => {
   const [history, setHistory] = useState<LatePolicyRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');

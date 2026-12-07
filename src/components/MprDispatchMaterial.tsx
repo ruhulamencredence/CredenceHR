@@ -37,20 +37,18 @@ interface Line {
   supplier: string;
   rate: string;
   poNo: string;
-  challanNo: string;
-  vehicleNo: string;
   dispatchDate: string;
   note: string;
 }
 const ddmmyy = (iso: string | null) => (iso ? `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(2, 4)}` : '');
-const SHEET_HEAD = ['SL', 'M-Date', 'Project Name', 'Items', 'Specification', 'Qty', 'Unit', 'MRF', 'Suppliers Name', 'Rate', 'Delivery Date', 'P.O-Number', 'Dispatch Qty', 'Dispatch Date', 'Challan No', 'Vehicle No', 'Row ID'];
+const SHEET_HEAD = ['SL', 'M-Date', 'Project Name', 'Items', 'Specification', 'Qty', 'Unit', 'MRF', 'Suppliers Name', 'Rate', 'Delivery Date', 'P.O-Number', 'Dispatch Qty', 'Dispatch Date', 'Row ID'];
 const norm = (s: any) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 // ---------------------------------------------------------------------------
 // The dispatch form: one line per MPR row (Qty / supplier / rate / P.O.), and
-// what the lines share (date, P.O., challan, vehicle, note) — a line's own
-// value wins over the shared one. Used for both the
-// on-screen dispatch and an uploaded sheet.
+// what the lines share (date, note). Challan No and Vehicle No are not asked
+// here: the project writes them when the material arrives (Material Receive).
+// Used for both the on-screen dispatch and an uploaded sheet.
 // ---------------------------------------------------------------------------
 const DispatchPopup: React.FC<{
   token: string;
@@ -62,7 +60,7 @@ const DispatchPopup: React.FC<{
   onDone: (n: number) => void;
 }> = ({ token, rows, start, fromExcel, skipped = [], onClose, onDone }) => {
   const [lines, setLines] = useState<Line[]>(start);
-  const [shared, setShared] = useState({ dispatchDate: todayDhaka(), poNo: '', challanNo: '', vehicleNo: '', note: '', supplier: '' });
+  const [shared, setShared] = useState({ dispatchDate: todayDhaka(), note: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [lineErrors, setLineErrors] = useState<Record<number, string>>({});
@@ -77,11 +75,9 @@ const DispatchPopup: React.FC<{
       const items = lines.map((l) => ({
         entryId: l.entryId,
         qty: l.qty,
-        supplier: l.supplier || shared.supplier,
+        supplier: l.supplier,
         rate: l.rate,
-        poNo: l.poNo || shared.poNo,
-        challanNo: l.challanNo || shared.challanNo,
-        vehicleNo: l.vehicleNo || shared.vehicleNo,
+        poNo: l.poNo,
         dispatchDate: l.dispatchDate || shared.dispatchDate,
         note: l.note || shared.note
       }));
@@ -112,31 +108,15 @@ const DispatchPopup: React.FC<{
       }
     >
       <div className="space-y-3 text-left">
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <div>
             <label className={labelCls}>Dispatch date</label>
             <input type="date" className={inputCls} value={shared.dispatchDate} max={todayDhaka()} onChange={(e) => setShared({ ...shared, dispatchDate: e.target.value })} />
           </div>
-          <div>
-            <label className={labelCls}>P.O-Number (all lines)</label>
-            <input className={inputCls} value={shared.poNo} onChange={(e) => setShared({ ...shared, poNo: e.target.value })} />
+          <div className="sm:col-span-2">
+            <label className={labelCls}>Note (optional)</label>
+            <input className={inputCls} value={shared.note} onChange={(e) => setShared({ ...shared, note: e.target.value })} />
           </div>
-          <div>
-            <label className={labelCls}>Challan No</label>
-            <input className={inputCls} value={shared.challanNo} onChange={(e) => setShared({ ...shared, challanNo: e.target.value })} />
-          </div>
-          <div>
-            <label className={labelCls}>Vehicle No</label>
-            <input className={inputCls} value={shared.vehicleNo} onChange={(e) => setShared({ ...shared, vehicleNo: e.target.value })} />
-          </div>
-          <div>
-            <label className={labelCls}>Supplier (for lines left blank)</label>
-            <input className={inputCls} value={shared.supplier} onChange={(e) => setShared({ ...shared, supplier: e.target.value })} />
-          </div>
-        </div>
-        <div>
-          <label className={labelCls}>Note (optional)</label>
-          <input className={inputCls} value={shared.note} onChange={(e) => setShared({ ...shared, note: e.target.value })} />
         </div>
         {fromExcel && skipped.length > 0 && (
           <div className="text-xs px-3 py-2 rounded-xl bg-amber-50 text-amber-800">
@@ -172,9 +152,9 @@ const DispatchPopup: React.FC<{
                       <input className={cell} inputMode="decimal" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} aria-label="Qty sent" />
                       {partial && <div className="text-[10px] text-amber-700 mt-0.5">Part — the rest stays to send</div>}
                     </td>
-                    <td className="px-2 py-1.5"><input className={cell} value={l.supplier} placeholder={shared.supplier} onChange={(e) => set(i, { supplier: e.target.value })} aria-label="Supplier" /></td>
+                    <td className="px-2 py-1.5"><input className={cell} value={l.supplier} onChange={(e) => set(i, { supplier: e.target.value })} aria-label="Supplier" /></td>
                     <td className="px-2 py-1.5"><input className={cell} inputMode="decimal" value={l.rate} onChange={(e) => set(i, { rate: e.target.value })} aria-label="Rate" /></td>
-                    <td className="px-2 py-1.5"><input className={cell} value={l.poNo} placeholder={shared.poNo} onChange={(e) => set(i, { poNo: e.target.value })} aria-label="P.O-Number" /></td>
+                    <td className="px-2 py-1.5"><input className={cell} value={l.poNo} onChange={(e) => set(i, { poNo: e.target.value })} aria-label="P.O-Number" /></td>
                   </tr>
                 );
               })}
@@ -183,7 +163,9 @@ const DispatchPopup: React.FC<{
         </div>
         <p className="text-[11px] text-slate-500">
           The project's receivers get an alert. A line can send part of what's left — the rest stays open to send later. Nothing is dispatched unless every line is right.
+          {' '}<span className="font-semibold text-teal-700">Challan No and Vehicle No are filled in by the project when the material arrives (Material Receive).</span>
         </p>
+        <p className="text-[11px] text-slate-500 -mt-2">Qty sent starts from the Order Qty of the imported P.O (less what was already sent on it), never more than what's left on the MPR row.</p>
         {error && <div className="text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
       </div>
     </Popup>
@@ -191,6 +173,29 @@ const DispatchPopup: React.FC<{
 };
 
 // ---------------------------------------------------------------------------
+// Every column the P.O Import saved for a P.O line (hover on its chip).
+const poTip = (p: NonNullable<MdRow['pos']>[number]) =>
+  [
+    `Imported P.O${p.poDate ? ` · ${formatDate(p.poDate)}` : ''}`,
+    p.supplier && `Supplier ${p.supplier}`,
+    p.orderRef && `Order Ref ${p.orderRef}`,
+    p.reqNo && `Req. No ${p.reqNo}`,
+    p.appNo && `Approved No ${p.appNo}`,
+    p.orderQty != null && `Order Qty ${p.orderQty}`,
+    p.appQty != null && `Approve Qty ${p.appQty}`,
+    p.rate != null && `Rate ${p.rate}`,
+    p.amount != null && `Total Amt ${p.amount}`,
+    p.receivedQty != null && `Re. Qty ${p.receivedQty}`,
+    p.receivedAmount != null && `Re. Amount ${p.receivedAmount}`,
+    p.billQty != null && `Bill. Qty ${p.billQty}`,
+    p.billAmount != null && `Bill. Amount ${p.billAmount}`,
+    p.orderProcess && `Order Process ${p.orderProcess}`,
+    p.orderApproved && `Order Approved ${p.orderApproved}`,
+    p.orderPrint && `Order Print ${p.orderPrint}`
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
 export const MprDispatchMaterial: React.FC<{ token: string }> = ({ token }) => {
   const [view, setView] = useState<View>('open');
   const [rows, setRows] = useState<MdRow[] | null>(null);
@@ -268,14 +273,24 @@ export const MprDispatchMaterial: React.FC<{ token: string }> = ({ token }) => {
 
   // The latest imported P.O (Reports -> P.O Import) fills supplier, rate and P.O.
   const lastPo = (r: MdRow) => (r.pos && r.pos.length ? r.pos[r.pos.length - 1] : null);
+  // Qty sent starts from the imported P.O's Order Qty, less what was already
+  // sent on that P.O (not cancelled), and never more than what is left on the
+  // MPR row. No imported P.O (or no Order Qty on it): what is left, as before.
+  // The P.O is the one named (an uploaded sheet gives its own), else the latest.
+  const defaultQty = (r: MdRow, poNo?: string): string => {
+    const p = poNo ? (r.pos || []).find((x) => x.poNo.trim().toLowerCase() === poNo.trim().toLowerCase()) : lastPo(r);
+    if (!p || p.orderQty == null) return r.remaining !== null ? String(r.remaining) : '';
+    const sentOnIt = r.dispatches.filter((d) => d.status !== 'cancelled' && d.poNo.trim().toLowerCase() === p.poNo.trim().toLowerCase()).reduce((sum, d) => sum + d.qty, 0);
+    const left = Math.round((p.orderQty - sentOnIt) * 100) / 100;
+    if (left <= 0) return '';
+    return String(r.remaining !== null ? Math.min(left, r.remaining) : left);
+  };
   const lineFor = (r: MdRow): Line => ({
     entryId: r.id,
-    qty: r.remaining !== null ? String(r.remaining) : '',
+    qty: defaultQty(r),
     supplier: lastPo(r)?.supplier || '',
     rate: lastPo(r)?.rate != null ? String(lastPo(r)!.rate) : '',
     poNo: lastPo(r)?.poNo || '',
-    challanNo: '',
-    vehicleNo: '',
     dispatchDate: '',
     note: ''
   });
@@ -307,8 +322,6 @@ export const MprDispatchMaterial: React.FC<{ token: string }> = ({ token }) => {
         '',
         '',
         '',
-        '',
-        '',
         r.id
       ])
     ];
@@ -317,12 +330,12 @@ export const MprDispatchMaterial: React.FC<{ token: string }> = ({ token }) => {
       { s: { r: 0, c: 0 }, e: { r: 0, c: SHEET_HEAD.length - 1 } },
       { s: { r: 1, c: 0 }, e: { r: 1, c: SHEET_HEAD.length - 1 } }
     ];
-    ws['!cols'] = [5, 10, 18, 24, 22, 9, 7, 12, 26, 9, 12, 20, 12, 12, 12, 12, 8].map((wch) => ({ wch }));
+    ws['!cols'] = [5, 10, 18, 24, 22, 9, 7, 12, 26, 9, 12, 20, 12, 12, 8].map((wch) => ({ wch }));
     const info = XLSX.utils.aoa_to_sheet([
       ['How to fill this sheet'],
       ['Fill Suppliers Name, Rate and P.O-Number for every line you are sending. Leave a line blank to leave it out.'],
-      ['Dispatch Qty: leave blank to send the whole Qty; write a smaller number to send part of it (the rest stays open).'],
-      ['Dispatch Date: leave blank for today (DD-MM-YY). Challan No / Vehicle No are optional.'],
+      ["Dispatch Qty: leave blank to send the P.O's Order Qty (less what was already sent on it), or what is left of the Qty when there is no imported P.O; write a smaller number to send part of it (the rest stays open)."],
+      ['Dispatch Date: leave blank for today (DD-MM-YY). Challan No and Vehicle No are filled in by the project when it receives the material.'],
       ["Don't change Row ID — it is how each line finds its MPR row. Then Dispatch Material -> Upload sheet."]
     ]);
     info['!cols'] = [{ wch: 110 }];
@@ -344,7 +357,7 @@ export const MprDispatchMaterial: React.FC<{ token: string }> = ({ token }) => {
       const headAt = grid.findIndex((row) => row.some((c) => norm(c) === 'rowid'));
       if (headAt < 0) throw new Error('No "Row ID" column — download the sheet from this page, fill it and upload that one.');
       const col = (name: string) => grid[headAt].findIndex((c) => norm(c) === norm(name));
-      const c = { id: col('Row ID'), qty: col('Qty'), sup: col('Suppliers Name'), rate: col('Rate'), po: col('P.O-Number'), dq: col('Dispatch Qty'), dd: col('Dispatch Date'), ch: col('Challan No'), vh: col('Vehicle No') };
+      const c = { id: col('Row ID'), qty: col('Qty'), sup: col('Suppliers Name'), rate: col('Rate'), po: col('P.O-Number'), dq: col('Dispatch Qty'), dd: col('Dispatch Date') };
       const at = (row: any[], i: number) => (i < 0 ? '' : row[i]);
       const text = (v: any) => (v instanceof Date ? '' : String(v ?? '').trim());
       const dateText = (v: any) =>
@@ -365,12 +378,10 @@ export const MprDispatchMaterial: React.FC<{ token: string }> = ({ token }) => {
         }
         lines.push({
           entryId: id,
-          qty: dq || (r.remaining !== null ? String(r.remaining) : text(at(row, c.qty))),
+          qty: dq || defaultQty(r, po) || (r.remaining !== null ? String(r.remaining) : text(at(row, c.qty))),
           supplier: sup,
           rate: text(at(row, c.rate)),
           poNo: po,
-          challanNo: text(at(row, c.ch)),
-          vehicleNo: text(at(row, c.vh)),
           dispatchDate: dateText(at(row, c.dd)),
           note: ''
         });
@@ -563,7 +574,7 @@ export const MprDispatchMaterial: React.FC<{ token: string }> = ({ token }) => {
                         <td className="px-2 py-2 text-slate-600">
                           {lastD ? [lastD.supplier, lastD.poNo].filter(Boolean).join(' · ') || '—' : !r.pos?.length ? '—' : null}
                           {(r.pos || []).map((p) => (
-                            <div key={p.poNo} className="mt-0.5 whitespace-nowrap" title={`Imported P.O${p.poDate ? ` · ${formatDate(p.poDate)}` : ''}${p.orderQty != null ? ` · Qty ${p.orderQty}` : ''}${p.rate != null ? ` · Rate ${p.rate}` : ''}`}>
+                            <div key={p.poNo} className="mt-0.5 whitespace-nowrap" title={poTip(p)}>
                               <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">P.O {p.poNo}</span>
                               {p.supplier && <span className="ml-1 text-[11px] text-slate-500">{p.supplier}</span>}
                             </div>

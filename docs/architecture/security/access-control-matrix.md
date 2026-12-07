@@ -17,7 +17,7 @@
 | Designations | `designations` | `read` Read Only<br>`edit_add` Edit/Add<br>`entry_upload` Entry/Upload<br>`delete_trash` Delete/Trash<br>🔒`permanent_delete` Permanent Delete |
 | Remote Attendance | `attendance` | শুধু মডিউলের অনুমতি (layer নেই) |
 | Timesheet Corrections | `timesheet_corrections` | শুধু মডিউলের অনুমতি (layer নেই) |
-| Monthly Attendance Report | `attendance_reports` | `read` Attendance Reports<br>🔒`late_list` Late list (who came late)<br>`dept_summary` Department Summary (present / absent / leave / delay by department)<br>`custom_report` Custom Report (Attendance Report Builder)<br>🔒`attendance_edit` Edit attendance (give In / Out, with remarks) |
+| Monthly Attendance Report | `attendance_reports` | `read` Attendance Reports<br>🔒`late_list` Late list (who came late)<br>`dept_summary` Department Summary (present / absent / leave / delay by department)<br>`custom_report` Custom Report (Attendance Report Builder)<br>🔒`attendance_edit` Edit attendance (give In / Out, with remarks)<br>🔒`attendance_edit_log` Edit Log (see who changed attendance) |
 | Monthly Leave Application | `leave_applications` | শুধু মডিউলের অনুমতি (layer নেই) |
 | Office Attendance | `office_attendance` | `read` Office Attendance<br>🔒`link_pins` Link Device PINs<br>🔒`punch_rules` Double punch rule |
 | Employee Tracking | `tracking` | `read` Live Map & History<br>`stay_report` Stay Report<br>🔒`live` Live Follow<br>🔒`tracking_schedule` Tracking Schedule |
@@ -27,7 +27,7 @@
 | Approvals | `approvals` | `read` Read Only<br>`edit_add` Edit/Add<br>`entry_upload` Entry/Upload<br>`delete_trash` Delete/Trash<br>🔒`permanent_delete` Permanent Delete |
 | Notices | `notices` | `read` View notices<br>🔒`notice_create` New notice & Duplicate<br>🔒`notice_edit` Edit<br>🔒`notice_publish` Publish / Pause / Take down / Pin<br>🔒`notice_delete` Delete<br>🔒`notice_read_report` Who has read it (report & send again)<br>🔒`notice_email` Send notices by email<br>🔒`notice_animations` Animation library (add / remove) |
 | Holidays (Global Calendar) | `holidays` | শুধু মডিউলের অনুমতি (layer নেই) |
-| Payroll | `payroll` | `read` Payroll<br>`payroll_view` View only (Audit / Accounts)<br>🔒`salary_amounts` See salary amounts<br>🔒`ot_rules` OT Rules (overtime pay)<br>`approval_sheet` Approval — Salary sheet (view)<br>`month_compare` Approval — Month comparison (view)<br>`top_sheet` Approval — Top Sheet (view)<br>🔒`salary_month` Salary Month Setting<br>🔒`salary_hold` Salary Hold / Release<br>🔒`hrd_review` HR Director review<br>🔒`audit_approve` Audit (after payment)<br>🔒`accounts_pay` Accounts Pay<br>🔒`access_log` Activity Log<br>🔒`salary_bulk_upload` Salary Bulk Upload |
+| Payroll | `payroll` | `read` Payroll<br>`payroll_view` View only (Audit / Accounts)<br>🔒`salary_amounts` See salary amounts<br>🔒`ot_rules` OT Rules (overtime pay)<br>`approval_sheet` Approval — Salary sheet (view)<br>`month_compare` Approval — Month comparison (view)<br>`top_sheet` Approval — Top Sheet (view)<br>🔒`salary_month` Salary Month Setting<br>🔒`salary_hold` Salary Hold / Release<br>🔒`hrd_review` HR Director review<br>🔒`audit_approve` Audit (after payment)<br>🔒`accounts_pay` Accounts Pay<br>🔒`salary_adjust` Salary Adjustment — add / change<br>🔒`loans_manage` Loans & Advances — add / change<br>🔒`bonus_manage` Bonus — add / change<br>🔒`payroll_calculate` Run Payroll — Adjustments, Calculate & Submit<br>🔒`salary_setup` Salary Setup — add / change<br>🔒`access_log` Activity Log<br>🔒`salary_bulk_upload` Salary Bulk Upload |
 | Asset Management | `asset_management` | শুধু মডিউলের অনুমতি (layer নেই) |
 | Vehicle Management | `vehicle_management` | `read` Vehicle Management<br>🔒`manage_drivers` Manage drivers<br>🔒`manage_vehicles` Edit / delete vehicles<br>🔒`pickups` Pick-ups (drop & pick up rides)<br>🔒`trip_report` Drop & pick up report |
 | Vehicle Maintainer (Ride Bypass) | `vehicle_maintainer` | শুধু মডিউলের অনুমতি (layer নেই) |
@@ -49,4 +49,5 @@
 | Duty Roster | `duty_roster` | `read` See shifts and roster<br>🔒`roster_manage` Set shifts and roster<br>🔒`ot_approve` OT Approval<br>🔒`guard_posts` Guard posts & relief |
 | Break Time | `break_time` | `read` See break report<br>🔒`break_manage` Break rules, end forgotten breaks |
 | User Feedback | `user_feedback` | `read` See feedback<br>🔒`feedback_resolve` Mark feedback Done / Pending |
+| Chat Reports | `chat_reports` | `read` See reported messages<br>🔒`report_resolve` Resolve / dismiss / reopen reports |
 | Assistant Insights | `assistant_insights` | শুধু মডিউলের অনুমতি (layer নেই) |

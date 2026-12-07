@@ -41,6 +41,7 @@ import { installmentFor, isMonth, logLoanEvent } from "./LoanPlan";
 import { tellAccounts } from "./LoanRequestRoutes";
 import type { Express } from "express";
 import { createAlert } from "./Alerts";
+import { applyAttendanceRule, applySubmittedDays, loadAttendanceRules, markRunDraftDone } from "./PayrollRunDrafts";
 import { finalizeAdvanceRequest, rejectAdvanceRequest } from "./LoanRequestRoutes";
 import { monthLocked, lockedMessage, settlePaidPayroll, batchFor } from "./PayrollApprovalRoutes";
 import { getHolidayMap, getHolidayMapsByGroup, getEmployeeBranchTypeMap, getEmployeeBranchTypeByEmployeeId, HolidayAppliesTo } from "./holidayRoutes";
@@ -61,8 +62,8 @@ interface PayrollRouteDeps {
   requireModule: (moduleKey: "payroll" | "attendance_reports") => any;
   // Payroll's permission layers (server.ts PAYROLL_LAYER_KEYS) — used for
   // the salary month setting, which needs "salary_month" ticked.
-  requireModuleLayer: (moduleKey: "payroll", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log") => any;
-  hasModuleLayer: (user: any, moduleKey: "payroll" | "attendance_reports", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "late_list" | "dept_summary" | "custom_report" | "hrd_review") => Promise<boolean>;
+  requireModuleLayer: (moduleKey: "payroll", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "loans_manage" | "bonus_manage" | "payroll_calculate") => any;
+  hasModuleLayer: (user: any, moduleKey: "payroll" | "attendance_reports", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "late_list" | "dept_summary" | "custom_report" | "hrd_review" | "read" | "payroll_calculate" | "bonus_manage" | "salary_amounts") => Promise<boolean>;
   // The Monthly Attendance Report's per-person month (AttendanceRoutes.ts) —
   // the Department Summary adds it up so both always agree.
   computeMonthlyReport: (user: any, query: any) => Promise<any>;
@@ -379,7 +380,8 @@ export async function ensurePayrollSchema(dbPool: any): Promise<void> {
     } catch (err: any) {
       if (err.code !== "ER_DUP_FIELDNAME") console.warn("⚠️ Could not add payrolls.late_count column: " + err.message);
     }
-    // Half-day leave: the day columns hold .5 (widen only; rows unchanged).
+    // Half-day leave (6 Dec 2026): Present / Absent / Leave / LWP days can be
+    // x.5. Widening INT to DECIMAL keeps every saved value as it is.
     await dbPool
       .query(
         `ALTER TABLE payrolls MODIFY COLUMN present_days DECIMAL(5,1) NOT NULL DEFAULT 0, MODIFY COLUMN absent_days DECIMAL(5,1) NOT NULL DEFAULT 0, MODIFY COLUMN leave_days DECIMAL(5,1) NOT NULL DEFAULT 0, MODIFY COLUMN lwp_days DECIMAL(5,1) NOT NULL DEFAULT 0`
@@ -1347,7 +1349,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
     }
   });
 
-  app.post("/api/payroll/advances", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
+  app.post("/api/payroll/advances", authenticateToken, requireAdmin, requireModuleLayer("payroll", "loans_manage"), async (req: any, res) => {
     try {
       const { employee_id, total_amount, monthly_installment, reason } = req.body || {};
       if (!employee_id) return res.status(400).json({ error: "employee_id is required." });
@@ -1382,7 +1384,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   // Lets an Admin correct the installment/reason, or manually close out an
   // advance (status='completed') without waiting for paid_amount to catch
   // up — e.g. the employee settled the rest in cash outside of Payroll.
-  app.put("/api/payroll/advances/:id", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
+  app.put("/api/payroll/advances/:id", authenticateToken, requireAdmin, requireModuleLayer("payroll", "loans_manage"), async (req: any, res) => {
     try {
       const rows = await queryDB("SELECT * FROM employee_advances WHERE id = ?", [req.params.id]);
       if (rows.length === 0) return res.status(404).json({ error: "Advance not found." });
@@ -1407,7 +1409,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   // Only removable before any money has actually been recovered against it —
   // once a Paid payroll run has deducted something, deleting the advance
   // would leave that payroll's advance_deduction pointing at nothing.
-  app.delete("/api/payroll/advances/:id", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
+  app.delete("/api/payroll/advances/:id", authenticateToken, requireAdmin, requireModuleLayer("payroll", "loans_manage"), async (req: any, res) => {
     try {
       const rows = await queryDB("SELECT * FROM employee_advances WHERE id = ?", [req.params.id]);
       if (rows.length === 0) return res.status(404).json({ error: "Advance not found." });
@@ -1462,7 +1464,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
 
   // A Payroll holder's decision. A request still inside its approval
   // chain (chain_status 'in_progress') is decided there first.
-  app.post("/api/payroll/advance-requests/:id/decision", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
+  app.post("/api/payroll/advance-requests/:id/decision", authenticateToken, requireAdmin, requireModuleLayer("payroll", "loans_manage"), async (req: any, res) => {
     try {
       const rows = await queryDB("SELECT * FROM advance_requests WHERE id = ?", [req.params.id]);
       if (rows.length === 0) return res.status(404).json({ error: "Request not found." });
@@ -1516,7 +1518,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
     }
   });
 
-  app.post("/api/payroll/pending-bonuses", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
+  app.post("/api/payroll/pending-bonuses", authenticateToken, requireAdmin, requireModuleLayer("payroll", "bonus_manage"), async (req: any, res) => {
     try {
       const employeeId = Number(req.body?.employee_id);
       const monthYear = String(req.body?.month_year || "");
@@ -1544,7 +1546,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
     }
   });
 
-  app.delete("/api/payroll/pending-bonuses/:id", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
+  app.delete("/api/payroll/pending-bonuses/:id", authenticateToken, requireAdmin, requireModuleLayer("payroll", "bonus_manage"), async (req: any, res) => {
     try {
       const result = await queryDB("DELETE FROM pending_bonuses WHERE id = ?", [req.params.id]);
       if (result.affectedRows === 0) return res.status(404).json({ error: "Pending bonus not found." });
@@ -2705,7 +2707,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   };
 
   // Monthly Attendance Report -> Date Wise: every person's day (one date or a
-  // range up to 31 days) in one list — In / Out, hours, Delay, status, place,
+  // range up to 92 days) in one list — In / Out, hours, Delay, status, place,
   // remarks — the same rows as the Report Builder (so the numbers agree), with
   // the Month Wise filters. Grouped by Department on the page and in the PDF /
   // Excel. Same access as the old Date Wise (the attendance_reports module and
@@ -2719,7 +2721,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       if (from > to) [from, to] = [to, from];
       if (to > today) to = today;
       if (from > to) from = to;
-      if ((Date.parse(to) - Date.parse(from)) / 864e5 + 1 > 31) return res.status(400).json({ error: "Pick at most 31 days." });
+      // Up to 92 days, as the Report Builder ("a department from October to
+      // today" was refused at 31).
+      if ((Date.parse(to) - Date.parse(from)) / 864e5 + 1 > 92) return res.status(400).json({ error: "Pick at most 92 days (about 3 months)." });
       const pick = (k: string) => (req.query[k] !== undefined && req.query[k] !== "" ? String(req.query[k]) : undefined);
       const filters: Record<string, any> = {};
       for (const k of ["departments", "department", "branch_ids", "project_ids", "branch_type", "user_id", "status"]) if (pick(k) !== undefined) filters[k] = pick(k);
@@ -3364,9 +3368,13 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       // unpaid, so they are counted as LWP (cut from the pay), not as leave.
       const leaveDatesByUser = new Map<number, Set<string>>();
       const lwpDatesByUser = new Map<number, Set<string>>();
+      // Which kind each paid leave day is (casual / sick / other) — the
+      // Attendance Sheet's CL and SL columns.
+      const leaveKindByUserDate = new Map<string, string>();
       // Half-day leave (6 Dec 2026): how much of each "user|date" is paid
       // leave / LWP — 1 for a whole day, 0.5 for the half day (the LAST day of
-      // a half-day application; two halves on one date make 1).
+      // a half-day application; two halves on one date make 1). A date not in
+      // these maps is a whole day.
       const paidUnits = new Map<string, number>();
       const lwpUnits = new Map<string, number>();
       if (userIds.length > 0) {
@@ -3388,6 +3396,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
               set.add(d);
               const k = `${l.user_id}|${d}`;
               units.set(k, Math.min(1, (units.get(k) || 0) + (Number(l.is_half_day) && d === end ? 0.5 : 1)));
+              if (!lwpLeave) leaveKindByUserDate.set(k, String(l.leave_type || ""));
             }
           target.set(Number(l.user_id), set);
         }
@@ -3432,6 +3441,22 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const otByEmployee = await payableOt(queryDB, monthStart, monthEnd, employees.map((e: any) => Number(e.id))).catch(() => new Map());
       let otPendingTotal = 0;
       for (const v of otByEmployee.values()) otPendingTotal += v.pending;
+
+      // Attendance Sheet (Run Payroll step 2): which of the company's sheets
+      // a person is on — Head Office, Project or Security — and the site they
+      // are grouped under, from their branch (Admin Panel -> Branches).
+      const branchRows: any[] = (await queryDB("SELECT id, branch_name, branch_type FROM branches").catch(() => [])) || [];
+      const branchById = new Map<number, any>(branchRows.map((b: any) => [Number(b.id), b]));
+      const empBranchRows: any[] = (await queryDB("SELECT id, branch_id FROM all_employees").catch(() => [])) || [];
+      const branchIdOf = new Map<number, number>(empBranchRows.filter((r: any) => r.branch_id != null).map((r: any) => [Number(r.id), Number(r.branch_id)]));
+      const SECURITY_RE = /\bsecurity\b|\bguard\b|^\s*s\s*\/\s*g\s*$/i;
+      const sheetOf = (e: any) => {
+        const b = branchById.get(branchIdOf.get(Number(e.id)) || 0);
+        const site = b?.branch_name ? String(b.branch_name) : null;
+        if (SECURITY_RE.test(String(e.designation || "")) || /\bsecurity\b/i.test(String(e.department || ""))) return { sheet: "security", site };
+        return { sheet: b?.branch_type === "project_site" ? "project" : "head_office", site };
+      };
+      const attendanceRules = await loadAttendanceRules(queryDB);
 
       const result = employees.map((e: any) => {
         const ot = otByEmployee.get(Number(e.id));
@@ -3484,17 +3509,65 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         const extremeLateCount = extremeLateDatesByEmployee.get(e.id)?.length || 0;
         // Extreme = 0: both kinds counted together (lateDeductionsFor).
         const { late: lateDeductionDays, extreme: extremeLateDeductionDays } = lateDeductionsFor(lateCount, extremeLateCount, latePolicy);
+        // The sheet's day columns: weekly holidays / Govt. holidays in the
+        // period (their own calendar + Duty Roster), and paid leave by kind.
+        let weeklyHolidays = 0;
+        let govtHolidays = 0;
+        for (const d of period.dates) {
+          const h: any = hol.get(d);
+          if (!h) continue;
+          if (h.day_type === "weekend") weeklyHolidays++;
+          else govtHolidays++;
+        }
+        let cl = 0;
+        let sl = 0;
+        if (e.user_id)
+          for (const d of leaveDatesByUser.get(Number(e.user_id)) || []) {
+            const k = `${e.user_id}|${d}`;
+            const share = paidUnits.get(k) || 1;
+            if (hol.has(d) || siteLeaveByEmployee.get(Number(e.id))?.has(d)) continue;
+            // A whole day with attendance is a present day; a half day still counts its half.
+            if (presentDates.has(d) && share + Math.min(lwpUnits.get(k) || 0, 1 - share) >= 1) continue;
+            const kind = leaveKindByUserDate.get(k);
+            if (kind === "casual") cl += share;
+            else if (kind === "sick") sl += share;
+          }
+        cl = Math.min(cl, leave);
+        sl = Math.min(sl, leave - cl);
+        const rule = attendanceRules.get(Number(e.id));
+        const where = sheetOf(e);
+        const ruled = applyAttendanceRule(
+          {
+            total_working_days: workingDays,
+            present_days: present,
+            absent_days: hasAttendanceData ? absent : 0,
+            leave_days: leave,
+            lwp_days: lwp,
+            late_deduction_days: lateDeductionDays,
+            extreme_late_deduction_days: extremeLateDeductionDays
+          },
+          rule
+        );
         return {
           employee_id: e.id,
           employee_code: e.employee_code,
           employee_name: e.name,
           department: e.department,
           designation: e.designation,
-          total_working_days: workingDays,
-          present_days: present,
-          absent_days: hasAttendanceData ? absent : 0,
-          leave_days: leave,
-          lwp_days: lwp,
+          total_working_days: ruled.total_working_days,
+          present_days: ruled.present_days,
+          absent_days: ruled.absent_days,
+          leave_days: ruled.leave_days,
+          lwp_days: ruled.lwp_days,
+          weekly_holidays: weeklyHolidays,
+          govt_holidays: govtHolidays,
+          cl_days: cl,
+          sl_days: sl,
+          other_leave_days: Math.max(0, leave - cl - sl),
+          sheet: where.sheet,
+          site: where.site,
+          fixed_salary: !!rule?.fixed_salary,
+          no_late_cut: !!rule?.no_late_cut,
           overtime_hours: ot ? ot.hours : 0,
           overtime_rate: ot ? ot.rate : 0,
           overtime_amount: ot ? ot.amount : 0,
@@ -3505,9 +3578,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
           ot_normal_rate: ot ? ot.normal_rate : 0,
           ot_off_rate: ot ? ot.off_rate : 0,
           late_count: lateCount,
-          late_deduction_days: lateDeductionDays,
+          late_deduction_days: ruled.late_deduction_days,
           extreme_late_count: extremeLateCount,
-          extreme_late_deduction_days: extremeLateDeductionDays,
+          extreme_late_deduction_days: ruled.extreme_late_deduction_days,
           pending_bonus_amount: pendingBonusByEmployee.get(e.id) || 0,
           has_attendance_data: hasAttendanceData,
           has_salary_structure: hasStructure.has(e.id),
@@ -3541,11 +3614,14 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   // lets the Admin see the final Basic/Allowances/Deductions/Net Salary
   // breakdown (and catch a missing Salary Structure or a duplicate run)
   // before committing in Step 5.
-  app.post("/api/payroll/generate-preview", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
+  app.post("/api/payroll/generate-preview", authenticateToken, requireAdmin, requireModuleLayer("payroll", "payroll_calculate"), async (req: any, res) => {
     try {
       const monthYear = String(req.body?.month_year || "");
       if (!MONTH_YEAR_RE.test(monthYear)) return res.status(400).json({ error: "month_year must be in 'YYYY-MM' format." });
-      const rows: any[] = Array.isArray(req.body?.employees) ? req.body.employees : [];
+      // Accounts calculates with the days HR submitted (PayrollRunDrafts.ts).
+      const days = await applySubmittedDays(queryDB, hasModuleLayer as any, req.user, monthYear, Array.isArray(req.body?.employees) ? req.body.employees : []);
+      if ("error" in days) return res.status(400).json({ error: days.error });
+      const rows: any[] = days.employees;
 
       const existingRows = await queryDB("SELECT employee_id FROM payrolls WHERE month_year = ?", [monthYear]);
       const alreadyGenerated = new Set<number>(existingRows.map((r: any) => Number(r.employee_id)));
@@ -3674,13 +3750,16 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   // employee not found) is reported per-employee in `results` rather than
   // aborting the whole batch, so a batch of 50 with one bad row still
   // processes the other 49.
-  app.post("/api/payroll/generate-bulk", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
+  app.post("/api/payroll/generate-bulk", authenticateToken, requireAdmin, requireModuleLayer("payroll", "payroll_calculate"), async (req: any, res) => {
     try {
       const monthYear = String(req.body?.month_year || "");
       if (!MONTH_YEAR_RE.test(monthYear)) return res.status(400).json({ error: "month_year must be in 'YYYY-MM' format." });
       const lock = await monthLocked(queryDB, monthYear);
       if (lock) return res.status(400).json({ error: lockedMessage(lock) });
-      const rows: any[] = Array.isArray(req.body?.employees) ? req.body.employees : [];
+      // Accounts submits with the days HR submitted (PayrollRunDrafts.ts).
+      const days = await applySubmittedDays(queryDB, hasModuleLayer as any, req.user, monthYear, Array.isArray(req.body?.employees) ? req.body.employees : []);
+      if ("error" in days) return res.status(400).json({ error: days.error });
+      const rows: any[] = days.employees;
       const method = typeof req.body?.payment_method === "string" && req.body.payment_method.trim() ? req.body.payment_method.trim().slice(0, 50) : "Bank Transfer";
 
       // Overtime as approved (OvertimeRoutes.ts) — a row that pays other
@@ -3846,6 +3925,8 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         }
       }
 
+      // Made: the month HR submitted is done (no more changes from HR).
+      if (results.some((r: any) => r.success)) await markRunDraftDone(queryDB, monthYear, Number(req.user.id));
       res.json({ month_year: monthYear, results });
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Failed to process payroll batch." });
@@ -3859,8 +3940,15 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   // employee, then computes every earnings/deduction column server-side —
   // the request body only supplies attendance counts and the few figures
   // that genuinely vary run-to-run (overtime, bonus, ad-hoc deduction).
-  app.post("/api/payroll/generate", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
+  app.post("/api/payroll/generate", authenticateToken, requireAdmin, requireModuleLayer("payroll", "payroll_calculate"), async (req: any, res) => {
     try {
+      // Accounts: the days HR submitted for this employee (PayrollRunDrafts.ts).
+      if (MONTH_YEAR_RE.test(String(req.body?.month_year || ""))) {
+        const days = await applySubmittedDays(queryDB, hasModuleLayer as any, req.user, String(req.body.month_year), [req.body || {}]);
+        if ("error" in days) return res.status(400).json({ error: days.error });
+        if (!days.employees.length) return res.status(400).json({ error: "This employee isn't in the month HR submitted." });
+        req.body = days.employees[0];
+      }
       const {
         employee_id,
         month_year,
@@ -4012,7 +4100,27 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   // run is part of the disbursed record and can no longer be edited here
   // (undo the payment first via a Superadmin-reviewed process outside this
   // route, same caution the app takes with Conveyance disbursement).
-  app.put("/api/payroll/:id", authenticateToken, requireAdmin, requireModule("payroll"), async (req: any, res) => {
+  // Editing a generated run, split like Run Payroll: the days are HR's
+  // ("Payroll"); OT, fine and payment method HR's or Accounts' Run Payroll
+  // layer; the bonus Accounts' ("Bonus", or Run Payroll, which sets it in
+  // step 3). Bonus & Incentive applies a bonus this way.
+  const payrollEditGate = async (req: any, res: any, next: any) => {
+    try {
+      const [prepare, calc, bonusLayer, amounts] = await Promise.all([
+        hasModuleLayer(req.user, "payroll", "read"),
+        hasModuleLayer(req.user, "payroll", "payroll_calculate"),
+        hasModuleLayer(req.user, "payroll", "bonus_manage"),
+        hasModuleLayer(req.user, "payroll", "salary_amounts")
+      ]);
+      if (!prepare && !calc && !bonusLayer) return res.status(403).json({ error: "You don't have access to change payroll runs." });
+      // HR without "See salary amounts" changes days only.
+      req.payrollEdit = { days: prepare, money: (prepare && amounts) || calc, bonus: (bonusLayer || calc) && amounts };
+      next();
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  };
+  app.put("/api/payroll/:id", authenticateToken, requireAdmin, payrollEditGate, async (req: any, res) => {
     try {
       const rows = await queryDB("SELECT * FROM payrolls WHERE id = ?", [req.params.id]);
       if (rows.length === 0) return res.status(404).json({ error: "Payroll record not found." });
@@ -4038,6 +4146,19 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const otherDed = money(num(req.body?.other_deduction, existing.other_deduction));
       const method = typeof req.body?.payment_method === "string" && req.body.payment_method.trim() ? req.body.payment_method.trim().slice(0, 50) : existing.payment_method;
       const note = req.body?.remarks !== undefined ? String(req.body.remarks).trim().slice(0, 1000) : existing.remarks;
+      // Bonus is Accounts' ("Bonus" layer); with only that layer nothing else may change.
+      const same = (a: any, b: any) => Math.abs(Number(a || 0) - Number(b || 0)) < 0.005;
+      if (!same(existing.bonus_amount, bonus) && !req.payrollEdit?.bonus)
+        return res.status(403).json({ error: "Only Accounts (Payroll → Bonus — add / change) can change a bonus." });
+      const daysChanged =
+        workingDays !== Number(existing.total_working_days) ||
+        present !== Number(existing.present_days) ||
+        absent !== Number(existing.absent_days) ||
+        leave !== Number(existing.leave_days) ||
+        lwp !== Number(existing.lwp_days);
+      if (daysChanged && !req.payrollEdit?.days) return res.status(403).json({ error: "The attendance days are HR's (Payroll → Payroll) — ask HR to change them." });
+      const moneyChanged = !same(otHours, existing.overtime_hours) || !same(otAmount, existing.overtime_amount) || !same(otherDed, existing.other_deduction) || method !== existing.payment_method;
+      if (moneyChanged && !req.payrollEdit?.money) return res.status(403).json({ error: "With the Bonus permission only the bonus can be changed." });
 
       const structureRows = await queryDB(
         `SELECT * FROM salary_structures
@@ -4110,6 +4231,14 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       );
       await savePayLines(queryDB, Number(existing.id), Number(existing.employee_id), String(existing.month_year), pay.lines);
       await queryDB("UPDATE payrolls SET loan_deduction = ? WHERE id = ?", [loanDeduction, Number(existing.id)]);
+      // HR's day change from Approval (Edit days): who, what and why, in the month's history.
+      const why = typeof req.body?.change_reason === "string" ? req.body.change_reason.trim().slice(0, 500) : "";
+      if (daysChanged) {
+        const [bt] = ((await queryDB("SELECT id FROM payroll_batches WHERE month_year = ? LIMIT 1", [existing.month_year]).catch(() => [])) || []) as any[];
+        const [emp] = ((await queryDB("SELECT name FROM all_employees WHERE id = ?", [existing.employee_id]).catch(() => [])) || []) as any[];
+        const what = `${emp?.name || "Employee"}: P/A/L/LWP ${existing.present_days}/${existing.absent_days}/${existing.leave_days}/${existing.lwp_days} → ${present}/${absent}/${leave}/${lwp}${why ? ` — ${why}` : ""}`;
+        if (bt) await queryDB("INSERT INTO payroll_batch_events (batch_id, action, user_id, note) VALUES (?, 'days_changed', ?, ?)", [bt.id, req.user.id, what.slice(0, 1000)]).catch(() => {});
+      }
       res.json({ success: true, net_salary: netSalary });
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Failed to update payroll." });
