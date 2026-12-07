@@ -452,10 +452,16 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
                 <tbody className="divide-y divide-slate-100">
                   {byDepartment(rows).map(([g, list], i) => {
                     const d = totalsOf(list);
+                    // Department wise shows the totals only; a click opens
+                    // that department's claims right below its row.
+                    const open = folded.has(g);
                     return (
-                      <tr key={g}>
+                      <React.Fragment key={g}>
+                      <tr className="cursor-pointer hover:bg-orange-50/60" onClick={() => toggle(folded, g, setFolded)} aria-expanded={open} title={open ? 'Hide its claims' : 'Show its claims'}>
                         <td className="px-2 py-1.5">{i + 1}</td>
-                        <td className="px-2 py-1.5">{g}</td>
+                        <td className="px-2 py-1.5 font-medium text-slate-800">
+                          <span className="inline-block w-3 text-orange-600">{open ? '▾' : '▸'}</span> {g}
+                        </td>
                         <td className={num}>{d.employees}</td>
                         <td className={num}>{d.claims}</td>
                         <td className={num}>{amt(d.claim)}</td>
@@ -463,6 +469,14 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
                         <td className={num}>{amt(d.disbursed)}</td>
                         <td className={num}>{amt(d.remaining)}</td>
                       </tr>
+                      {open && (
+                        <tr>
+                          <td colSpan={8} className="bg-slate-50/70 px-3 py-2">
+                            <ClaimTable rows={list} one={false} sign={sign} />
+                          </td>
+                        </tr>
+                      )}
+                      </React.Fragment>
                     );
                   })}
                   <tr className="bg-slate-50 font-bold">
@@ -479,7 +493,7 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
                 </tbody>
               </table>
             </div>
-            <ClaimTable rows={rows} one={false} sign={sign} grouped folded={folded} onFold={(g) => toggle(folded, g, setFolded)} />
+            <p className="text-[11px] text-slate-400">Click a department to see its claims. Every claim on one list: Summary or Details.</p>
           </>
         ) : (
           <ClaimTable rows={rows} one={one} sign={sign && !one} />
