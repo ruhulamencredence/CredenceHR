@@ -1542,7 +1542,61 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     return rows[0] ? { start: day(rows[0].start_date), end: day(rows[0].end_date) } : null;
   };
   const overlapMessage = (c: { start: string; end: string }) =>
-    `You already have a leave application for ${c.start === c.end ? c.start : `${c.start} to ${c.end}`} that is waiting or approved. Choose other dates, or cancel that one first.`;
+    `You already have a leave application for ${c.start === c.end ? c.start : `${c.start} to ${c.end}`} that is waiting or approved. Choose other dates, or withdraw that one first (while it is waiting).`;
+
+  // Withdraw: the applicant takes back their OWN application while it is
+  // still waiting (Reliever or any Approval Layer — not once the last Layer
+  // approved) and before its first day. Nothing is deleted: status
+  // 'withdrawn', who / when / why in cancelled_by / cancelled_at /
+  // cancel_reason. The days go back (not Leave Without Pay — nothing was
+  // taken), the approval request leaves every queue ('cancelled', with a
+  // "withdrawn" step in its trail) and whoever it was waiting on is told.
+  async function withdrawLeaveApplication(id: number, actor: { id: number; name: string }, reason: string) {
+    const a: any = (((await queryDB("SELECT * FROM leave_applications WHERE id = ?", [id])) as any[]) || [])[0];
+    if (!a) return { status: 404, error: "Leave Application not found" };
+    if (Number(a.user_id) !== Number(actor.id)) return { status: 403, error: "Only the person who applied can withdraw it." };
+    if (a.status !== "pending") {
+      return { status: 400, error: a.status === "approved" ? "This leave is already approved — it can't be changed now." : `This leave is already ${a.status}.` };
+    }
+    if (String(a.start_date).slice(0, 10) < dhakaToday()) return { status: 400, error: "The leave's date has passed — it can't be withdrawn now." };
+    const reqs: any[] = (await queryDB("SELECT * FROM approval_requests WHERE source_type = 'leave_application' AND source_id = ? AND status = 'pending'", [id])) || [];
+    const waiting = new Set<number>();
+    for (const r of reqs) for (const p of await getCurrentStepApprovers(r).catch(() => [])) waiting.add(Number(p.user_id));
+    if (a.reliever_status === "pending" && a.reliever_id) waiting.add(Number(a.reliever_id));
+    // One wins: two clicks, or an approver acting at the same moment.
+    const upd: any = await queryDB(
+      "UPDATE leave_applications SET status = 'withdrawn', cancelled_by = ?, cancelled_at = NOW(), cancel_reason = ? WHERE id = ? AND status = 'pending'",
+      [actor.id, reason, id]
+    );
+    if (typeof upd?.affectedRows === "number" && upd.affectedRows === 0) return { status: 409, error: "Someone acted on this leave a moment ago — reload to see what happened." };
+    if (a.leave_type !== "without_pay") await adjustLeaveTypeBalance(Number(a.user_id), a.leave_type, Number(a.day_count));
+    for (const r of reqs) {
+      let trail: any[] = [];
+      try {
+        trail = JSON.parse(r.actions_json || "[]");
+      } catch {
+        trail = [];
+      }
+      trail.push({ step_order: Number(r.current_step), approver_id: actor.id, approver_name: actor.name, action: "withdrawn", remarks: reason, acted_at: new Date().toISOString() });
+      await queryDB("UPDATE approval_requests SET status = 'cancelled', actions_json = ? WHERE id = ? AND status = 'pending'", [JSON.stringify(trail), r.id]);
+    }
+    const label = await getLeaveTypeLabel(a.leave_type);
+    const s1 = String(a.start_date).slice(0, 10);
+    const e1 = String(a.end_date).slice(0, 10);
+    const days = s1 === e1 ? s1 : `${s1} to ${e1}`;
+    for (const uid of waiting) {
+      if (uid === Number(actor.id)) continue;
+      await createAlert(queryDB, {
+        userId: uid,
+        type: "leave_application",
+        title: "Leave Application Withdrawn",
+        message: `${actor.name} withdrew their ${label} Leave (${days}, ${Number(a.day_count)} day${Number(a.day_count) === 1 ? "" : "s"}). Reason: ${reason}. Nothing for you to do.`,
+        relatedType: "leave_application",
+        relatedId: id
+      }).catch(() => {});
+    }
+    return { status: 200, refunded: a.leave_type !== "without_pay" ? Number(a.day_count) : 0 };
+  }
 
   const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1572,6 +1626,13 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         leave_type, start_date, end_date, is_continuous, is_prefix, is_suffix,
         is_half_day, include_extra_work_dates, is_foreign_leave, purpose, reliever_id
       } = req.body || {};
+      // "Apply again" after a Withdraw: the new one points at the old one —
+      // only the applicant's own withdrawn application.
+      let replacesId: number | null = null;
+      if (Number(req.body?.replaces_id) > 0) {
+        const old: any = (((await queryDB("SELECT id FROM leave_applications WHERE id = ? AND user_id = ? AND status = 'withdrawn'", [Number(req.body.replaces_id), req.user.id])) as any[]) || [])[0];
+        replacesId = old ? Number(old.id) : null;
+      }
 
       if (typeof leave_type !== "string" || !(await isValidLeaveType(leave_type))) {
         return res.status(400).json({ error: "Select a valid Leave Type." });
@@ -1690,12 +1751,12 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
 
       const result: any = await queryDB(
         `INSERT INTO leave_applications
-          (user_id, leave_type, start_date, end_date, day_count, is_continuous, is_prefix, is_suffix, is_half_day, include_extra_work_dates, is_foreign_leave, purpose, approver_id, status, apply_date, reliever_id, reliever_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', CURDATE(), ?, ?)`,
+          (user_id, leave_type, start_date, end_date, day_count, is_continuous, is_prefix, is_suffix, is_half_day, include_extra_work_dates, is_foreign_leave, purpose, approver_id, status, apply_date, reliever_id, reliever_status, replaces_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', CURDATE(), ?, ?, ?)`,
         [
           req.user.id, leave_type, start_date, end_date, dayCount,
           !!is_continuous, !!is_prefix, !!is_suffix, !!is_half_day, !!include_extra_work_dates, !!is_foreign_leave,
-          trimmedPurpose, relieverUserId, relieverUserId ? "pending" : null
+          trimmedPurpose, relieverUserId, relieverUserId ? "pending" : null, replacesId
         ]
       );
       // Two applications for the same days sent at the same moment both pass
@@ -1734,6 +1795,19 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       }
 
       res.json({ success: true, id: result.insertId, day_count: dayCount });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The applicant withdraws their own waiting application (reason required).
+  app.post("/api/leave-applications/:id/withdraw", authenticateToken, async (req: any, res) => {
+    try {
+      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 1000) : "";
+      if (reason.length < 3) return res.status(400).json({ error: "Write why you are withdrawing it." });
+      const r = await withdrawLeaveApplication(Number(req.params.id), { id: Number(req.user.id), name: req.user.name }, reason);
+      if (r.status !== 200) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, refunded: r.refunded });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

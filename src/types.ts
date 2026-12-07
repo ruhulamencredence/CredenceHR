@@ -1235,8 +1235,13 @@ export interface LeaveApplication {
   // Department-scoped report); null/absent everywhere else. Same lookup
   // LeaveBalance.department already uses.
   department?: string | null;
-  // 'cancelled': taken back by the applicant while waiting, or cancelled by HR.
-  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  // 'cancelled': taken back earlier (6 Dec 2026, Cancel since removed).
+  // 'withdrawn': the applicant took it back before the last approval and its
+  // first day (POST /api/leave-applications/:id/withdraw) — who / when / why
+  // in cancelled_by_name / cancelled_at / cancel_reason.
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'withdrawn';
+  // "Apply again" after a Withdraw: the withdrawn application it replaces.
+  replaces_id?: number | null;
   cancelled_by_name?: string | null;
   cancelled_at?: string | null;
   cancel_reason?: string | null;

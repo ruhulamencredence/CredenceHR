@@ -10,9 +10,10 @@ import { CalendarDays, CheckCircle2, XCircle, Clock, Inbox, Plus } from 'lucide-
 import { LeaveApplication, LeaveBalance } from '../types';
 import { apiUrl } from '../lib/api';
 import { formatDate } from '../lib/formatDate';
+import { promptDialog } from '../lib/confirmDialog';
 import { NewLeaveApplicationModal } from './NewLeaveApplicationModal';
 import { useIsPhone } from './TimesheetPhone';
-import { LeaveGauge, LeavePhoneCard, LeaveTypeInfo, leaveTypeStyle } from './LeavePhone';
+import { LeaveDetailSheet, LeaveGauge, LeavePhoneCard, LeaveTypeInfo, leaveTypeStyle } from './LeavePhone';
 
 interface LeaveReviewPageProps {
   token: string;
@@ -115,8 +116,51 @@ useLiveRefresh(() => load(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
-  // Cancelled leave is listed with the Rejected ones (it isn't taken either).
-  const inTab = (a: LeaveApplication, t: ReviewTab) => a.status === t || (t === 'rejected' && a.status === 'cancelled');
+  // Withdraw your own leave while it waits (before the last approval and
+  // before its first day): reason required, the days go back, nothing is
+  // deleted. "Apply again" opens the form with the same details.
+  const [withdrawError, setWithdrawError] = useState<string | null>(null);
+  const [reapply, setReapply] = useState<LeaveApplication | null>(null);
+  // The tapped application (card or row): its details + Withdraw / Apply again.
+  const [openApp, setOpenApp] = useState<LeaveApplication | null>(null);
+  const withdraw = async (a: LeaveApplication) => {
+    const dates = String(a.start_date).slice(0, 10) === String(a.end_date).slice(0, 10) ? formatDate(a.start_date) : `${formatDate(a.start_date)} – ${formatDate(a.end_date)}`;
+    const n = Number(a.day_count);
+    const back = a.leave_type === 'without_pay' ? '' : `\n${n} day${n === 1 ? '' : 's'} go back to your ${leaveTypeLabel(a)} balance.`;
+    const reason = await promptDialog(`${leaveTypeLabel(a)} · ${dates} · ${n} day${n === 1 ? '' : 's'}${back}\n\nWhy are you withdrawing it?`, {
+      title: 'Withdraw this leave?',
+      placeholder: 'e.g. Wrong dates',
+      confirmLabel: 'Withdraw',
+      cancelLabel: 'Keep it',
+      minLength: 3,
+      tone: 'danger'
+    });
+    if (!reason) return;
+    setOpenApp(null);
+    setWithdrawError(null);
+    try {
+      const res = await fetch(apiUrl(`/api/leave-applications/${a.id}/withdraw`), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason })
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) setWithdrawError(d.error || 'Could not withdraw this leave.');
+    } catch {
+      setWithdrawError('Could not reach the server — try again.');
+    }
+    load(true);
+    loadBalance(true);
+  };
+  const applyAgain = (a: LeaveApplication) => {
+    setOpenApp(null);
+    setReapply(a);
+    setShowNewModal(true);
+  };
+
+  // Cancelled / withdrawn leave is listed with the Rejected ones (it isn't taken either).
+  const takenBack = (a: LeaveApplication) => a.status === 'cancelled' || a.status === 'withdrawn';
+  const inTab = (a: LeaveApplication, t: ReviewTab) => a.status === t || (t === 'rejected' && takenBack(a));
   const filtered = applications.filter((a) => inTab(a, tab));
 
   // Counts for each tab's badge — same rounded-number-pill treatment the
@@ -196,6 +240,7 @@ useLiveRefresh(() => load(true));
             );
           })}
         </div>
+        {withdrawError && <p className="rounded-2xl bg-rose-50 text-rose-700 text-xs px-3 py-2">{withdrawError}</p>}
         {loading ? (
           <p className="text-xs text-slate-400 text-center py-8">Loading Leave Applications...</p>
         ) : phoneApps.filter((a) => inTab(a, tab)).length === 0 ? (
@@ -206,7 +251,15 @@ useLiveRefresh(() => load(true));
         ) : (
           phoneApps
             .filter((a) => inTab(a, tab))
-            .map((a) => <LeavePhoneCard key={a.id} app={a} typeLabel={leaveTypeLabel(a)} style={leaveTypeStyle(a.leave_type, typeKeys)} />)
+            .map((a) => (
+              <LeavePhoneCard
+                key={a.id}
+                app={a}
+                typeLabel={leaveTypeLabel(a)}
+                style={leaveTypeStyle(a.leave_type, typeKeys)}
+                onOpen={() => setOpenApp(a)}
+              />
+            ))
         )}
       </div>
     ) : (
@@ -315,6 +368,7 @@ useLiveRefresh(() => load(true));
           account's own applications). No tabs — the Status column already
           shows Review/Approved/Rejected per row. */}
       <div className="hidden md:block" data-tour="leave-tabs">
+        {withdrawError && <p className="mx-4 my-2 rounded-xl bg-rose-50 text-rose-700 text-xs px-3 py-2">{withdrawError}</p>}
         {loading ? (
           <p className="text-xs text-slate-400 text-center py-8">Loading Leave Applications...</p>
         ) : applications.length === 0 ? (
@@ -338,7 +392,7 @@ useLiveRefresh(() => load(true));
                 {[...applications]
                   .sort((a, b) => Number(b.id) - Number(a.id))
                   .map((a) => (
-                    <tr key={a.id} className="hover:bg-slate-50">
+                    <tr key={a.id} onClick={() => setOpenApp(a)} className="hover:bg-slate-50 cursor-pointer">
                       <td className="px-4 py-3 font-medium text-slate-900">{formatDate(a.apply_date)}</td>
                       <td className="px-4 py-3 text-slate-600">{leaveTypeLabel(a)}</td>
                       <td className="px-4 py-3 text-slate-600">{formatDate(a.start_date)}</td>
@@ -348,17 +402,17 @@ useLiveRefresh(() => load(true));
                       <td className="px-4 py-3">
                         <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                           a.status === 'approved' ? 'bg-emerald-50 text-emerald-700' :
-                          a.status === 'rejected' ? 'bg-rose-50 text-rose-700' : a.status === 'cancelled' ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-700'
+                          a.status === 'rejected' ? 'bg-rose-50 text-rose-700' : takenBack(a) ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-700'
                         }`}>
                           {a.status}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-slate-600">
-                        {a.status === 'pending' ? (a.no_approver ? 'No approver set yet' : a.stuck ? 'No active approver on this layer — tell HR' : a.approver_name || '—') : a.status === 'cancelled' ? (a.cancelled_by_name || '—') : (a.decided_by_name || '—')}
+                        {a.status === 'pending' ? (a.no_approver ? 'No approver set yet' : a.stuck ? 'No active approver on this layer — tell HR' : a.approver_name || '—') : takenBack(a) ? (a.cancelled_by_name || '—') : (a.decided_by_name || '—')}
                         {a.status === 'rejected' && a.remarks && (
                           <span className="block text-[11px] text-slate-400 mt-0.5">Reason: {a.remarks}</span>
                         )}
-                        {a.status === 'cancelled' && a.cancel_reason && (
+                        {takenBack(a) && a.cancel_reason && (
                           <span className="block text-[11px] text-slate-400 mt-0.5">Reason: {a.cancel_reason}</span>
                         )}
                       </td>
@@ -395,7 +449,7 @@ useLiveRefresh(() => load(true));
               // pages (Employee Directory, Job Entry Details) stutter on
               // Android. A plain, more opaque white keeps the same glass
               // look without that per-item cost.
-              <div key={a.id} className="border border-white/60 rounded-2xl bg-white/80 p-3.5">
+              <div key={a.id} onClick={() => setOpenApp(a)} className="border border-white/60 rounded-2xl bg-white/80 p-3.5 cursor-pointer">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
                   <CalendarDays className="w-3.5 h-3.5" style={{ color: 'var(--g-accent)' }} />
                   {formatDate(a.apply_date)}
@@ -429,14 +483,14 @@ useLiveRefresh(() => load(true));
                 ) : (
                   <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
                     <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${
-                      a.status === 'approved' ? 'text-emerald-700' : a.status === 'cancelled' ? 'text-slate-600' : 'text-rose-600'
+                      a.status === 'approved' ? 'text-emerald-700' : takenBack(a) ? 'text-slate-600' : 'text-rose-600'
                     }`}>
                       {a.status === 'approved' ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
-                      {a.status === 'approved' ? 'Approved' : a.status === 'cancelled' ? 'Cancelled' : 'Rejected'}
-                      {a.status === 'cancelled' ? (a.cancelled_at ? ` at ${formatDate(a.cancelled_at)}` : '') : a.decided_at ? ` at ${formatDate(a.decided_at)}` : ''}
+                      {a.status === 'approved' ? 'Approved' : takenBack(a) ? (a.status === 'withdrawn' ? 'Withdrawn' : 'Cancelled') : 'Rejected'}
+                      {takenBack(a) ? (a.cancelled_at ? ` at ${formatDate(a.cancelled_at)}` : '') : a.decided_at ? ` at ${formatDate(a.decided_at)}` : ''}
                     </span>
-                    {(a.status === 'cancelled' ? a.cancelled_by_name : a.decided_by_name) && (
-                      <span className="text-[11px] text-slate-500 shrink-0">By {a.status === 'cancelled' ? a.cancelled_by_name : a.decided_by_name}</span>
+                    {(takenBack(a) ? a.cancelled_by_name : a.decided_by_name) && (
+                      <span className="text-[11px] text-slate-500 shrink-0">By {takenBack(a) ? a.cancelled_by_name : a.decided_by_name}</span>
                     )}
                   </div>
                 )}
@@ -445,7 +499,7 @@ useLiveRefresh(() => load(true));
                     <span className="font-medium text-slate-600">Reason:</span> {a.remarks}
                   </div>
                 )}
-                {a.status === 'cancelled' && a.cancel_reason && (
+                {takenBack(a) && a.cancel_reason && (
                   <div className="mt-1.5 text-[11px] text-slate-500">
                     <span className="font-medium text-slate-600">Reason:</span> {a.cancel_reason}
                   </div>
@@ -483,12 +537,26 @@ useLiveRefresh(() => load(true));
           </button>,
           document.body
         )}
+      {openApp && (
+        <LeaveDetailSheet
+          app={openApp}
+          typeLabel={leaveTypeLabel(openApp)}
+          onClose={() => setOpenApp(null)}
+          onWithdraw={() => withdraw(openApp)}
+          onApplyAgain={() => applyAgain(openApp)}
+        />
+      )}
       {showNewModal && (
         <NewLeaveApplicationModal
           token={token}
-          onClose={() => setShowNewModal(false)}
+          initial={reapply || undefined}
+          onClose={() => {
+            setShowNewModal(false);
+            setReapply(null);
+          }}
           onSubmitted={() => {
             setShowNewModal(false);
+            setReapply(null);
             load();
             loadBalance();
           }}

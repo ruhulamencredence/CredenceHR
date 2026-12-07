@@ -1643,7 +1643,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   };
 
   const leaveStatusPill = (st: string) =>
-    st === 'approved' ? 'bg-emerald-50 text-emerald-700' : st === 'rejected' ? 'bg-rose-50 text-rose-700' : st === 'cancelled' ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-700';
+    st === 'approved' ? 'bg-emerald-50 text-emerald-700' : st === 'rejected' ? 'bg-rose-50 text-rose-700' : st === 'cancelled' || st === 'withdrawn' ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-700';
 
   const fetchLeaveApplicationsReportDepartments = async () => {
     try {
@@ -5428,7 +5428,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${leaveStatusPill(a.status)}`}>
                               <span className="capitalize">{a.status}</span>
                             </span>
-                            {a.status === 'cancelled' && (
+                            {(a.status === 'cancelled' || a.status === 'withdrawn') && (
                               <span className="block text-[11px] text-slate-400 mt-0.5">
                                 {a.cancelled_by_name ? `By ${a.cancelled_by_name}` : ''}{a.cancel_reason ? ` — ${a.cancel_reason}` : ''}
                               </span>
@@ -5475,8 +5475,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                         </span>
                         <span className="text-slate-400">{a.approver_name || '—'}</span>
                       </div>
-                      {a.status === 'cancelled' && (a.cancelled_by_name || a.cancel_reason) && (
-                        <p className="text-[11px] text-slate-500">Cancelled{a.cancelled_by_name ? ` by ${a.cancelled_by_name}` : ''}{a.cancel_reason ? ` — ${a.cancel_reason}` : ''}</p>
+                      {(a.status === 'cancelled' || a.status === 'withdrawn') && (a.cancelled_by_name || a.cancel_reason) && (
+                        <p className="text-[11px] text-slate-500">{a.status === 'withdrawn' ? 'Withdrawn' : 'Cancelled'}{a.cancelled_by_name ? ` by ${a.cancelled_by_name}` : ''}{a.cancel_reason ? ` — ${a.cancel_reason}` : ''}</p>
                       )}
                     </div>
                   ))}

@@ -306,7 +306,7 @@
 | প্রশ্ন | উত্তর | অবস্থা |
 |---|---|---|
 | Bill Claim-এর Claim Report (সব কর্মীর claim, টাকা সহ) কে দেখতে বা নামাতে পারে? | শুধু যাঁর Bill Disbursement-এ "Claim Report (PDF / Excel)" টিক দেওয়া (ডিফল্টে বন্ধ) আর Superadmin। Bill Claim-এ যাঁর বিভাগ সীমা দেওয়া, তিনি শুধু সেই বিভাগের claim পান। Server ও UI দুই জায়গায় আটকানো। | ✅ |
-| ছুটির আবেদন কে বাতিল করতে পারে? | কেউ না — বাতিলের সুবিধা (কর্মী ও HR দুটোই) সরানো হয়েছে, route দুটো 404। অপেক্ষায় থাকা আবেদন approver Reject করতে পারেন। আগে বাতিল হওয়া ছুটি শুধু দেখায়। | ✅ |
+| ছুটির আবেদন কে বাতিল করতে পারে? | HR বা অন্য কেউ না (Cancel ও HR-এর Cancel Leave সরানো, route দুটো 404)। শুধু আবেদনকারী নিজে **Withdraw** করতে পারেন — নিজের আবেদন, শেষ approval-এর আগে, শুরুর তারিখ পার হওয়ার আগে, কারণসহ; মোছা হয় না ("Withdrawn", কে / কখন / কারণ থাকে), দিন ফেরত, approver-এর queue থেকে সরে। Approve হয়ে গেলে কোনো বদল নেই। অপেক্ষায় থাকা আবেদন approver আগের মতো Reject করতে পারেন। | ✅ |
 | Timesheet-এর সংশোধন (Timesheet Corrections) কে দেখতে ও approve করতে পারে? | যাঁর Module Access-এ "Timesheet Corrections" টিক দেওয়া (ডিফল্টে বন্ধ) বা Remote Attendance আছে, আর Superadmin। Project-এর বাইরে থেকে দেওয়া In / Out-এর তালিকা দেখায় Remote Attendance পাতায়, শুধু Remote Attendance module যাঁর আছে। Approval chain থাকলে শুধু সেই ধাপের approver। নিজের সংশোধন নিজে approve / reject করা যায় না। Server ও UI দুই জায়গায় আটকানো। | ✅ |
 
 **প্রশ্ন: AI Assistant-কে করা প্রশ্ন কি কোথাও জমা থাকে? কে দেখতে পারে?**

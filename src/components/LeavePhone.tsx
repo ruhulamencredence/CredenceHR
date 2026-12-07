@@ -10,6 +10,7 @@
 // switch, and compact application cards. Desktop keeps its table.
 
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { SelfCard } from './SelfCard';
 import { Check, Clock, X } from 'lucide-react';
 import { LeaveApplication } from '../types';
@@ -191,8 +192,13 @@ const STATUS = {
   pending: { label: 'In review', soft: '#fef3c7', fg: '#92400e' },
   approved: { label: 'Approved', soft: '#dcfce7', fg: '#166534' },
   rejected: { label: 'Rejected', soft: '#ffe4e6', fg: '#9f1239' },
-  cancelled: { label: 'Cancelled', soft: '#f1f5f9', fg: '#475569' }
+  cancelled: { label: 'Cancelled', soft: '#f1f5f9', fg: '#475569' },
+  withdrawn: { label: 'Withdrawn', soft: '#f1f5f9', fg: '#475569' }
 };
+
+// Withdraw stops once the leave's first day is in the past (Dhaka date).
+export const withdrawPassed = (a: LeaveApplication) =>
+  String(a.start_date).slice(0, 10) < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
 
 // "Casual" -> "CL", "Sick" -> "SL", "Leave Without Pay" -> "LWP".
 const typeBadge = (label: string) => {
@@ -203,7 +209,14 @@ const typeBadge = (label: string) => {
 
 // One application on a phone: type badge, type + purpose, status chip; a
 // From / To / Days row; and who it waits on or who decided it.
-export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string; style: { soft: string; fg: string } }> = ({ app: a, typeLabel, style }) => {
+// onOpen: a tap opens LeaveDetailSheet (Withdraw / Apply again live there,
+// so the card itself stays as clean as before).
+export const LeavePhoneCard: React.FC<{
+  app: LeaveApplication;
+  typeLabel: string;
+  style: { soft: string; fg: string };
+  onOpen?: () => void;
+}> = ({ app: a, typeLabel, style, onOpen }) => {
   const start = String(a.start_date).slice(0, 10);
   const end = String(a.end_date).slice(0, 10);
   const st = STATUS[a.status];
@@ -217,6 +230,8 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
         : `Waiting on ${a.approver_name || 'approver'}${a.total_steps ? ` (layer ${a.current_step} of ${a.total_steps})` : ''}`
       : a.status === 'approved'
       ? `Approved${a.decided_by_name ? ` by ${a.decided_by_name}` : ''}${decided}`
+      : a.status === 'withdrawn'
+      ? `Withdrawn by ${a.cancelled_by_name || 'you'}${a.cancelled_at ? ` · ${dayMonth(String(a.cancelled_at).slice(0, 10))}` : ''}${a.cancel_reason ? ` — ${a.cancel_reason}` : ''}`
       : a.status === 'cancelled'
       ? `Cancelled${a.cancelled_by_name ? ` by ${a.cancelled_by_name}` : ''}${a.cancel_reason ? ` — ${a.cancel_reason}` : ''}`
       : a.remarks
@@ -227,7 +242,7 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
 
   // The shared Directory-style card (SelfCard): tinted by the state, the
   // leave type's own colour on the tile.
-  const tone = a.status === 'approved' ? 'green' : a.status === 'rejected' ? 'rose' : a.status === 'cancelled' ? 'slate' : 'amber';
+  const tone = a.status === 'approved' ? 'green' : a.status === 'rejected' ? 'rose' : a.status === 'cancelled' || a.status === 'withdrawn' ? 'slate' : 'amber';
   const dates = start === end ? dayMonth(start) : `${dayMonth(start)} – ${dayMonth(end)}`;
   const days = Number(a.day_count);
   return (
@@ -235,6 +250,7 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
       tone={tone}
       lead={typeBadge(typeLabel)}
       leadStyle={{ background: style.soft, color: style.fg }}
+      onClick={onOpen}
       title={title}
       sub={`${dates} ${end.slice(0, 4)} · ${days} day${days === 1 ? '' : 's'}`}
       chips={[{ label: st.label, tone }]}
@@ -245,5 +261,85 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
         <span className="min-w-0 break-words">{note}</span>
       </div>
     </SelfCard>
+  );
+};
+
+// A tapped Leave Application (phone card or web row): every detail, and what
+// the applicant can still do — Withdraw while it waits and its first day
+// hasn't passed; "Apply again with these details" on a withdrawn one.
+export const LeaveDetailSheet: React.FC<{
+  app: LeaveApplication;
+  typeLabel: string;
+  onClose: () => void;
+  onWithdraw: () => void;
+  onApplyAgain: () => void;
+}> = ({ app: a, typeLabel, onClose, onWithdraw, onApplyAgain }) => {
+  const start = String(a.start_date).slice(0, 10);
+  const end = String(a.end_date).slice(0, 10);
+  const st = STATUS[a.status];
+  const days = Number(a.day_count);
+  const fmt = (d: string) => `${dayMonth(d)} ${d.slice(0, 4)}`;
+  const when = (v?: string | null) => (v ? fmt(String(v).slice(0, 10)) : '');
+  const rows: [string, React.ReactNode][] = [
+    ['Dates', start === end ? fmt(start) : `${fmt(start)} – ${fmt(end)}`],
+    ['Days', `${days}${a.is_half_day ? ' (half day)' : ''}`],
+    ['Applied', when(a.apply_date)],
+    ...(a.reliever_name ? ([['Reliever', a.reliever_name]] as [string, React.ReactNode][]) : []),
+    ...(a.purpose ? ([['Purpose', a.purpose]] as [string, React.ReactNode][]) : []),
+    ...(a.status === 'pending'
+      ? ([['Waiting on', a.no_approver ? 'No approver set yet — tell HR' : `${a.approver_name || 'approver'}${a.total_steps ? ` (layer ${a.current_step} of ${a.total_steps})` : ''}`]] as [string, React.ReactNode][])
+      : a.status === 'approved' || a.status === 'rejected'
+      ? ([[a.status === 'approved' ? 'Approved by' : 'Rejected by', `${a.decided_by_name || '—'}${a.decided_at ? ` · ${when(a.decided_at)}` : ''}`]] as [string, React.ReactNode][])
+      : ([[a.status === 'withdrawn' ? 'Withdrawn by' : 'Cancelled by', `${a.cancelled_by_name || '—'}${a.cancelled_at ? ` · ${when(a.cancelled_at)}` : ''}`]] as [string, React.ReactNode][])),
+    ...((a.status === 'rejected' && a.remarks) || a.cancel_reason ? ([['Reason', a.status === 'rejected' ? a.remarks : a.cancel_reason]] as [string, React.ReactNode][]) : []),
+    ...(a.replaces_id ? ([['Replaces', `Application #${a.replaces_id}`]] as [string, React.ReactNode][]) : [])
+  ];
+  const passed = withdrawPassed(a);
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-3 sm:p-4">
+      <div className="liquid-glass-backdrop absolute inset-0" onClick={onClose} />
+      <div className="relative w-full max-w-md">
+        <div className="liquid-glass liquid-glass-in rounded-[32px] p-5 max-h-[85vh] overflow-y-auto">
+          <div className="flex items-start justify-between gap-3 mb-3">
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-slate-900">{/leave/i.test(typeLabel) ? typeLabel : `${typeLabel} leave`}</h3>
+              <span className="inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full" style={{ background: st.soft, color: st.fg }}>
+                {st.label}
+              </span>
+            </div>
+            <button type="button" onClick={onClose} className="liquid-glass-chip w-9 h-9 rounded-full flex items-center justify-center shrink-0" aria-label="Close">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <dl className="liquid-glass-inset rounded-2xl p-3 text-xs space-y-2">
+            {rows.map(([k, v]) => (
+              <div key={k} className="flex gap-3">
+                <dt className="w-24 shrink-0 text-slate-500">{k}</dt>
+                <dd className="min-w-0 text-slate-800 whitespace-pre-wrap break-words">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          {a.status === 'pending' &&
+            (passed ? (
+              <p className="mt-3 text-[11px] text-slate-500 text-center">The date has passed — it can't be withdrawn now.</p>
+            ) : (
+              <button
+                type="button"
+                onClick={onWithdraw}
+                className="liquid-glass-button rounded-full w-full mt-4 py-2.5 text-sm font-semibold"
+                style={{ '--g-accent': '#e11d48' } as React.CSSProperties}
+              >
+                Withdraw
+              </button>
+            ))}
+          {a.status === 'withdrawn' && (
+            <button type="button" onClick={onApplyAgain} className="liquid-glass-button rounded-full w-full mt-4 py-2.5 text-sm font-semibold">
+              Apply again with these details
+            </button>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 };

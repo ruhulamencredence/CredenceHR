@@ -142,6 +142,8 @@ export interface PromptOptions {
   cancelLabel?: string;
   // The confirm button stays off until this many characters are typed.
   minLength?: number;
+  // 'danger' = red confirm button and warning icon, as in confirmDialog.
+  tone?: 'danger' | 'default';
 }
 
 function PromptCard({ message, options, onDone }: { message: string; options: PromptOptions; onDone: (v: string | null) => void }) {
@@ -149,6 +151,7 @@ function PromptCard({ message, options, onDone }: { message: string; options: Pr
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const min = options.minLength ?? 1;
   const ready = text.trim().length >= min;
+  const danger = options.tone === 'danger';
   useEffect(() => {
     boxRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
@@ -162,8 +165,8 @@ function PromptCard({ message, options, onDone }: { message: string; options: Pr
       <div className="w-full max-w-sm" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={options.title}>
         <div className="liquid-glass liquid-glass-in rounded-[32px] p-5">
           <div className="flex items-start gap-3.5">
-            <div className="liquid-glass-inset w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 text-violet-600">
-              <HelpCircle className="w-5 h-5" />
+            <div className={`liquid-glass-inset w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${danger ? 'text-rose-600' : 'text-violet-600'}`}>
+              {danger ? <AlertTriangle className="w-5 h-5" /> : <HelpCircle className="w-5 h-5" />}
             </div>
             <div className="min-w-0 pt-0.5">
               <h3 className="text-base font-bold text-slate-900">{options.title}</h3>
@@ -189,6 +192,7 @@ function PromptCard({ message, options, onDone }: { message: string; options: Pr
               disabled={!ready}
               onClick={() => onDone(text.trim())}
               className="liquid-glass-button flex-1 rounded-full py-2.5 text-sm font-semibold disabled:opacity-50"
+              style={danger ? ({ '--g-accent': '#e11d48' } as React.CSSProperties) : undefined}
             >
               {options.confirmLabel || 'Continue'}
             </button>
