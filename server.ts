@@ -548,7 +548,9 @@ const TARGET_LAYER_KEYS = ["read", "target_export", "target_cancel"] as const;
 // a day or a month): plain reading, so the no-saved-layers default is
 // "read" + "dept_summary". "custom_report" = Monthly Attendance Report ->
 // Custom Report (the Attendance Report Builder) — reading too, also default.
-const ATTENDANCE_REPORT_LAYER_KEYS = ["read", "late_list", "dept_summary", "custom_report", "attendance_edit"] as const;
+// "attendance_edit_log" = Attendance Reports -> Edit Log (every HR edit of
+// someone's In / Out, and the switch that alerts the employee). Explicit-only.
+const ATTENDANCE_REPORT_LAYER_KEYS = ["read", "late_list", "dept_summary", "custom_report", "attendance_edit", "attendance_edit_log"] as const;
 // Mail Administration (MailRoutes.ts): "read" = the list of everyone's
 // connected Credence Mail mailboxes; "mail_open" = open someone's mailbox
 // (read only); "mail_password" = see a mailbox's saved password. Both
@@ -3275,7 +3277,7 @@ async function startServer() {
   // on for a module is never a silent regression; a Superadmin only actually
   // restricts anything once they explicitly save a narrower set in the
   // Module Access modal.
-  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report") =>
+  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log") =>
     async (req: any, res: any, next: any) => {
       if (!req.user) return res.status(401).json({ error: "Access token required" });
       if (req.user.onb) return res.status(403).json({ error: "Admin access required" });
@@ -3808,7 +3810,7 @@ async function startServer() {
   registerTrackingStayReportRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB });
   registerMobileBillRoutes(app, { authenticateToken, queryDB, getAdminModules, createAlert, createTemplateApprovalRequest, getCurrentStepApprovers, hasModuleLayer });
   registerSimInventoryRoutes(app, { authenticateToken, queryDB, hasModuleLayer });
-  registerAttendanceAdminEditRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB, todayInDhaka });
+  registerAttendanceAdminEditRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB, todayInDhaka, getAttendanceReportDeptScope, createAlert });
   // Self Service loan / salary advance requests — ride the Dynamic Approval
   // Engine (request_type 'loan'); Payroll creates the loan.
   registerLoanRequestRoutes(app, { authenticateToken, queryDB, getAdminModules, createAlert, createTemplateApprovalRequest, getCurrentStepApprovers });

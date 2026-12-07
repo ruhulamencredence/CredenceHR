@@ -84,6 +84,7 @@
   "attendance",
   "attendance_admin_edits",
   "attendance_corrections",
+  "attendance_edit_settings",
   "attendance_mock_attempts",
   "attendance_report_department_access",
   "break_settings",
