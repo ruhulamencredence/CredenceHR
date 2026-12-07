@@ -18,7 +18,7 @@
 // speaker button (lib/assistantVoice.ts).
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, CalendarCheck, Car, CheckCircle2, Clock, MapPin, FileSpreadsheet, FileText, Headphones, Loader2, Mic, RotateCcw, Send, Sparkles, Square, Volume2, X } from 'lucide-react';
+import { ArrowRight, CalendarCheck, Car, CheckCircle2, Clock, MapPin, FileSpreadsheet, FileText, Headphones, Loader2, Mic, RotateCcw, Send, Sparkles, Square, ThumbsDown, ThumbsUp, Volume2, X } from 'lucide-react';
 import { GEMINI_VOICES, MAX_RECORD_SECONDS, deviceBanglaVoices, getVoicePref, prepareVoices, previewVoice, setVoicePref, speak, startRecording, stopRecording, stopSpeaking, toWavBase64, unlockAudio } from '../lib/assistantVoice';
 import { useKeyboardInset } from '../lib/useKeyboardInset';
 import { apiUrl } from '../lib/api';
@@ -83,7 +83,51 @@ interface MovementDraft {
 type AnyDraft = LeaveDraft | RideDraft | CorrectionDraft | MovementDraft;
 // What the card says once it's done (and the page it points to).
 type DraftDone = (result: 'submitted' | 'cancelled', done?: { text: string; action?: Action }) => void;
-interface Msg { role: 'user' | 'assistant'; text: string; actions?: Action[]; draft?: AnyDraft; draftDone?: 'submitted' | 'cancelled'; report?: AssistantReport }
+// logId: the question's row in the Assistant's question log (for 👍 / 👎); fb: what was given.
+interface Msg { role: 'user' | 'assistant'; text: string; actions?: Action[]; draft?: AnyDraft; draftDone?: 'submitted' | 'cancelled'; report?: AssistantReport; logId?: number; fb?: 1 | -1 }
+
+// 👍 / 👎 under an answer (saved on the asker's own question-log row; HR
+// sees them in Admin Panel -> MIS -> Assistant Insights). A 👎 can carry a
+// short note on what was wrong. Pressing the same one again takes it back.
+const AnswerFeedback: React.FC<{ token: string; logId: number; value?: 1 | -1; onChange: (v: 1 | -1 | undefined) => void }> = ({ token, logId, value, onChange }) => {
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [sent, setSent] = useState(false);
+  const send = async (v: 1 | -1 | 0, n = '') => {
+    const prev = value;
+    onChange(v === 0 ? undefined : v);
+    try {
+      const r = await fetch(apiUrl('/api/assistant/feedback'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: logId, value: v, note: n })
+      });
+      if (!r.ok) throw new Error();
+    } catch {
+      onChange(prev);
+    }
+  };
+  const btn = (on: boolean) => `inline-flex items-center rounded-full p-1 ${on ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-violet-700 hover:bg-violet-50'}`;
+  return (
+    <div className="mt-1.5" data-testid="assistant-feedback">
+      <div className="flex items-center gap-1">
+        <button type="button" aria-label="Helpful" title="ঠিক আছে" aria-pressed={value === 1} className={btn(value === 1)} onClick={() => { setNoteOpen(false); void send(value === 1 ? 0 : 1); }}>
+          <ThumbsUp className="w-3.5 h-3.5" />
+        </button>
+        <button type="button" aria-label="Not helpful" title="ঠিক হয়নি" aria-pressed={value === -1} className={btn(value === -1)} onClick={() => { const off = value === -1; setNoteOpen(!off); setSent(false); void send(off ? 0 : -1); }}>
+          <ThumbsDown className="w-3.5 h-3.5" />
+        </button>
+        {sent && <span className="text-[11px] text-slate-500">ধন্যবাদ, জানানো হয়েছে।</span>}
+      </div>
+      {noteOpen && value === -1 && !sent && (
+        <form className="mt-1.5 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); void send(-1, note); setSent(true); setNoteOpen(false); }}>
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="কী ভুল ছিল? (ঐচ্ছিক)" aria-label="What was wrong" className="flex-1 min-w-0 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs" />
+          <button type="submit" className="liquid-glass-button rounded-full px-3 py-1 text-[11px] font-semibold">পাঠান</button>
+        </form>
+      )}
+    </div>
+  );
+};
 
 // PDF / Excel of the full list behind an answer. The server only sends a
 // report to accounts with "Assistant — report PDF / Excel download" ticked.
@@ -723,7 +767,7 @@ export const AiAssistant: React.FC<Props> = ({ token, user, onNavigate, hidden }
       });
       const d = await r.json().catch(() => null);
       const reply = r.ok && d?.reply ? d.reply : d?.error || 'দুঃখিত, এখন উত্তর দিতে পারছি না। একটু পরে আবার চেষ্টা করুন।';
-      setMsgs((m) => [...m, { role: 'assistant', text: reply, actions: r.ok ? d?.actions || [] : [], draft: r.ok && d?.draft ? d.draft : undefined, report: r.ok && d?.report ? d.report : undefined }]);
+      setMsgs((m) => [...m, { role: 'assistant', text: reply, actions: r.ok ? d?.actions || [] : [], draft: r.ok && d?.draft ? d.draft : undefined, report: r.ok && d?.report ? d.report : undefined, logId: r.ok && Number(d?.log_id) ? Number(d.log_id) : undefined }]);
       // A spoken question gets its answer read aloud (it lands after the
       // question just added: index msgs.length + 1).
       if (spoken && r.ok) void readAloud(msgs.length + 1, reply);
@@ -1032,6 +1076,7 @@ export const AiAssistant: React.FC<Props> = ({ token, user, onNavigate, hidden }
                         <p className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700"><CheckCircle2 className="w-3.5 h-3.5" /> জমা দেওয়া হয়েছে</p>
                       )}
                       {m.report && <ReportButtons token={token} report={m.report} preparedBy={user?.name || ''} />}
+                      {m.logId && <AnswerFeedback token={token} logId={m.logId} value={m.fb} onChange={(v) => setMsgs((all) => all.map((x, j) => (j === i ? { ...x, fb: v } : x)))} />}
                       {m.actions && m.actions.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 mt-2.5">
                           {m.actions.map((a) => (

@@ -3,7 +3,7 @@ export type UserRole = 'superadmin' | 'admin' | 'user';
 // Every Admin Panel tab. A Superadmin implicitly has all of these; a plain Admin
 // only sees/uses the ones the Superadmin has explicitly granted via
 // PUT /api/users/:id/module-permissions. Mirrors ADMIN_MODULE_KEYS in server.ts.
-export type AdminModuleKey = 'projects' | 'branches' | 'mprs' | 'imports' | 'reports' | 'users' | 'recycle' | 'editlog' | 'attendance' | 'timesheet_corrections' | 'attendance_reports' | 'leave_applications' | 'notices' | 'claims' | 'approvals' | 'bill_claim' | 'disbursement' | 'employees' | 'departments' | 'designations' | 'tracking' | 'office_attendance' | 'holidays' | 'payroll' | 'asset_management' | 'vehicle_management' | 'vehicle_maintainer' | 'exit_offboarding' | 'performance_management' | 'recruitment' | 'grievance_disciplinary' | 'hr_analytics' | 'management_dashboard' | 'data_import' | 'document_vault' | 'hr_operations' | 'admin_dashboard' | 'task_management' | 'mobile_bill' | 'target_reports' | 'mail_admin' | 'duty_roster' | 'break_time' | 'user_feedback' | 'chat_reports';
+export type AdminModuleKey = 'projects' | 'branches' | 'mprs' | 'imports' | 'reports' | 'users' | 'recycle' | 'editlog' | 'attendance' | 'timesheet_corrections' | 'attendance_reports' | 'leave_applications' | 'notices' | 'claims' | 'approvals' | 'bill_claim' | 'disbursement' | 'employees' | 'departments' | 'designations' | 'tracking' | 'office_attendance' | 'holidays' | 'payroll' | 'asset_management' | 'vehicle_management' | 'vehicle_maintainer' | 'exit_offboarding' | 'performance_management' | 'recruitment' | 'grievance_disciplinary' | 'hr_analytics' | 'management_dashboard' | 'data_import' | 'document_vault' | 'hr_operations' | 'admin_dashboard' | 'task_management' | 'mobile_bill' | 'target_reports' | 'mail_admin' | 'duty_roster' | 'break_time' | 'user_feedback' | 'chat_reports' | 'assistant_insights';
 
 // Admin Panel -> Reports & Insights is not its own module grant: it shows for
 // anyone holding at least one of the modules its reports come from (each
@@ -92,7 +92,10 @@ export const ADMIN_MODULES: { key: AdminModuleKey; label: string }[] = [
   { key: 'duty_roster', label: 'Duty Roster' },
   { key: 'break_time', label: 'Break Time' },
   { key: 'user_feedback', label: 'User Feedback' },
-  { key: 'chat_reports', label: 'Chat Reports' }
+  { key: 'chat_reports', label: 'Chat Reports' },
+  // Assistant Insights (AssistantInsightsAdmin.tsx): what the AI Assistant
+  // was asked, what it couldn't answer, 👎, and the Gemini keys' state.
+  { key: 'assistant_insights', label: 'Assistant Insights' }
 ];
 
 // Granular per-module action layers, layered on top of the coarse module

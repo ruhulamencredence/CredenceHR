@@ -690,6 +690,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
     { key: 'mail_admin', label: 'Mail Administration', icon: Mail, onClick: () => onGoToAdminModule('mail_admin'), href: adminHref('mail_admin') },
     { key: 'user_feedback', label: 'User Feedback', icon: MessageSquareHeart, onClick: () => onGoToAdminModule('user_feedback'), href: adminHref('user_feedback') },
     { key: 'chat_reports', label: 'Chat Reports', icon: Flag, onClick: () => onGoToAdminModule('chat_reports'), href: adminHref('chat_reports') },
+    { key: 'assistant_insights', label: 'Assistant Insights', icon: Sparkles, onClick: () => onGoToAdminModule('assistant_insights'), href: adminHref('assistant_insights') },
   ].filter((i) => canSeeModule(i.key as AdminModuleKey));
 
   // Not part of MIS — Superadmin-only, but not "Users management", so kept
@@ -821,7 +822,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
       key: 'g_settings',
       label: 'Settings & Administration',
       icon: Server,
-      entries: pick('users', 'projects', 'branches', 'mail_admin', 'user_feedback', 'chat_reports', 'companies', 'devices', 'active_users', 'chat_data', 'data_import', 'permanent_delete_log')
+      entries: pick('users', 'projects', 'branches', 'mail_admin', 'user_feedback', 'chat_reports', 'assistant_insights', 'companies', 'devices', 'active_users', 'chat_data', 'data_import', 'permanent_delete_log')
     },
     { key: 'g_pepm', label: 'PEPM Management', icon: BarChart3, entries: pick('reports', 'mprs', 'imports', 'recycle', 'editlog') }
   ]);

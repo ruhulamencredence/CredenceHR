@@ -367,3 +367,24 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 ২ ডিসেম্বর — **Timesheet Corrections**: নতুন Admin Panel module `timesheet_corrections` (ডিফল্টে বন্ধ)। `GET /api/timesheet-corrections` Timesheet edit-এ `timesheet_corrections` module, আর `kind=offsite` (project-এর বাইরের In / Out, Remote Attendance পাতায়) `attendance` module চায় (অন্যথায় 403); sidebar / tab শুধু `canSeeModule` দিয়ে। Single-step সিদ্ধান্ত `POST /api/attendance/corrections/:id/decision` এখন `attendance` বা `timesheet_corrections` module-এ চলে, আর ফাইল দেখা (`/file`) এই module-এও। নতুন নিয়ম: নিজের সংশোধন নিজে approve / reject করলে 403 (Superadmin ছাড়া); chain-এ আগের মতো শুধু সেই ধাপের approver। পরীক্ষা: module ছাড়া 403, module দিলে 200, নিজের সারিতে 403।
 
 ৬ ডিসেম্বর — **ছুটি বাতিল সরানো হয়েছে**: কর্মীর `POST /api/leave-applications/:id/cancel` আর HR-এর `POST /api/leave-applications/:id/hr-cancel` দুটো route-ই মুছে ফেলা হয়েছে (404), Leave Manage-এর `cancel_leave` layer-ও আর নেই — তাই কেউ API দিয়েও ছুটি বাতিল করতে পারে না। আগের বাতিল রেকর্ড শুধু দেখানো হয়।
+
+## AI Assistant: প্রশ্নের হিসাব ও Assistant Insights (৬ ডিসেম্বর)
+- **কী রাখা হয়:** প্রতিটা প্রশ্নের লেখা, কে, কখন, কোন টুল, ফল (`assistant_question_log`) — উত্তরের লেখা নয়। ৯০ দিন পর রোজ মুছে যায় (`ASSISTANT_LOG_DAYS`, ৭–৩৬৫)।
+- **কে দেখে:** শুধু Admin module `assistant_insights` (সার্ভারে `requireModule`, UI-তে `canSee`) আর Superadmin — নতুন module, কাউকে আপনা থেকে দেওয়া নয়। শুধু সক্রিয় কোম্পানির প্রশ্ন। "Could not answer" আর 👎-এ কে জিজ্ঞেস করেছিলেন সেই নাম দেখায় — তাই এটা শুধু বিশ্বস্ত MIS / Superadmin-কে দেওয়া উচিত।
+- **👍/👎:** শুধু নিজের প্রশ্নের সারি বদলানো যায় (`user_id` মিলিয়ে, না মিললে 404); মান শুধু 1 / -1 / 0, note ৩০০ অক্ষর ও শুধু 👎-এ।
+- **Gemini key:** Insights-এ key দেখায় শুধু ক্রমিক নম্বরে ("Key 1") — key-এর কোনো অংশ কখনো UI বা API-তে নয়।
+- **Cache:** ৫ মিনিট, চাবি = account + কোম্পানি + প্রশ্ন, তাই একজনের উত্তর অন্য কেউ বা অন্য কোম্পানিতে পায় না; খসড়া কার্ড cache হয় না; সর্বোচ্চ ৫০০টা, memory-তে (restart-এ মুছে যায়)।
+- **নতুন টুল** (`employee_custom_report`, `employee_360`, `compare_periods`) প্রশ্নকারীর token দিয়ে Report Builder / Reports & Insights-এর নিজের API ডাকে — module, layer, Department সীমা, কোম্পানি সেখানেই যাচাই; Payroll অনুমতি না থাকলে বেতনের কলাম সার্ভারই বাদ দেয়। কম টুল Gemini-কে পাঠানো শুধু খরচ কমায় — কোন টুল চলবে তার অনুমতি আগের মতোই।
+- পরীক্ষা: `docs/test-logs/2026-12-06/scripts/assistant-phase1.cjs` (৫৪টা, Gemini-র জায়গায় local stub)।
+
+## AI Assistant পর্ব ২: নতুন টুলের অনুমতি (৭ ডিসেম্বর)
+- প্রতিটা টুল সেই পাতার API ডাকে প্রশ্নকারীর token দিয়ে — অনুমতি যাচাই API-তেই (My Payslip `can_view_payslip`, My OT `can_view_my_ot`, My Duty Roster `can_view_roster`, Documents to Sign `can_sign_documents`, Break Time `can_take_break`; module `timesheet_corrections`, `hr_operations` + layer `reminders_receive`, `disbursement`, `office_attendance`, `user_feedback`, `users`; `online_users` / `system_status` শুধু Superadmin)। নিজের payslip / OT / shift / break API login থেকে মানুষ বোঝে, কোনো argument থেকে নয় — তাই অন্যের চাওয়া যায় না।
+- অনুমতি না থাকলে টুলটা Gemini-কে দেওয়াই হয় না; নতুন সুইচগুলো আলাদা query-তে পড়া হয়, তাই কোনো database-এ column না থাকলেও Assistant বন্ধ হয় না (তখন API-ই 403 দেয়)।
+- Gemini-তে যা যায় না: device-এর IP, online মানুষের IP ও login, Gemini key-এর কোনো অংশ, Superadmin-এর account (Admin-এর প্রশ্নে)। Payslip-এ শুধু প্রকাশিত মাস (processed / paid, hold নয়)।
+- পরীক্ষা: `docs/test-logs/2026-12-06/scripts/assistant-phase2.cjs` (৪৮টা, Gemini-র জায়গায় local stub)।
+
+## AI Assistant পর্ব ৩: প্রতি পরিবর্তনে অনুমতি ও ফাঁসের পরীক্ষা (৭ ডিসেম্বর)
+- `docs/test-logs/2026-12-07/scripts/assistant-phase3.cjs` — কর্মী, HR admin, Superadmin × (১৮১ + ৬৯ অদেখা) প্রশ্ন, local engine আর Gemini stub দুই mode-এ; QA tests workflow-এ `assistant-local` / `assistant-gemini` suite হিসেবে প্রতি push-এ।
+- ব্যর্থ হয় যদি: অনুমতি ছাড়া কোনো টুলের উত্তর আসে; Gemini-কে এমন টুল দেওয়া হয় যা account চালাতে পারে না; কর্মী / HR-এর উত্তর, রিপোর্ট বা খসড়ায় অন্যের বেতন (সব সংখ্যা-রূপে) বা কর্মীর কাছে অন্যের ছুটির কারণ আসে; Gemini-তে device IP, Gemini key, bcrypt hash বা JWT যায়।
+- Local engine-এর প্রত্যাখ্যান এখন `assistant_question_log.outcome = no_access` (আগে answered) — Insights-এ দেখা যায়।
+- জানা কথা: `late_on_date` টুল Attendance Reports module থাকলেই Gemini-কে দেওয়া হয়, `late_list` layer না থাকলে API 403 দেয় (অনুমতি API-তেই রক্ষিত, শুধু একটা অকারণ Gemini call)।

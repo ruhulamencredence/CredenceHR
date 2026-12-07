@@ -2,6 +2,7 @@
  "K. Communication: Notices, Chat, Mail, Assistant, Feedback": [
   "app_feedback",
   "assistant_learned",
+  "assistant_question_log",
   "assistant_support_messages",
   "assistant_support_sessions",
   "chat_list_rooms",

@@ -306,3 +306,24 @@
 | Bill Claim-এর Claim Report (সব কর্মীর claim, টাকা সহ) কে দেখতে বা নামাতে পারে? | শুধু যাঁর Bill Disbursement-এ "Claim Report (PDF / Excel)" টিক দেওয়া (ডিফল্টে বন্ধ) আর Superadmin। Bill Claim-এ যাঁর বিভাগ সীমা দেওয়া, তিনি শুধু সেই বিভাগের claim পান। Server ও UI দুই জায়গায় আটকানো। | ✅ |
 | ছুটির আবেদন কে বাতিল করতে পারে? | কেউ না — বাতিলের সুবিধা (কর্মী ও HR দুটোই) সরানো হয়েছে, route দুটো 404। অপেক্ষায় থাকা আবেদন approver Reject করতে পারেন। আগে বাতিল হওয়া ছুটি শুধু দেখায়। | ✅ |
 | Timesheet-এর সংশোধন (Timesheet Corrections) কে দেখতে ও approve করতে পারে? | যাঁর Module Access-এ "Timesheet Corrections" টিক দেওয়া (ডিফল্টে বন্ধ) বা Remote Attendance আছে, আর Superadmin। Project-এর বাইরে থেকে দেওয়া In / Out-এর তালিকা দেখায় Remote Attendance পাতায়, শুধু Remote Attendance module যাঁর আছে। Approval chain থাকলে শুধু সেই ধাপের approver। নিজের সংশোধন নিজে approve / reject করা যায় না। Server ও UI দুই জায়গায় আটকানো। | ✅ |
+
+**প্রশ্ন: AI Assistant-কে করা প্রশ্ন কি কোথাও জমা থাকে? কে দেখতে পারে?**
+উত্তর: প্রশ্নের লেখা, কে, কখন আর কোন রিপোর্ট চলল — ৯০ দিন, তারপর নিজে থেকে মুছে যায়; Assistant-এর উত্তর জমা হয় না। দেখতে পান শুধু যাঁদের Admin Panel-এ "Assistant Insights" module দেওয়া আর Superadmin, শুধু সক্রিয় কোম্পানির। উদ্দেশ্য: কোন প্রশ্নের উত্তর দিতে পারেনি আর কোন উত্তরে 👎 পড়েছে দেখে Assistant-কে উন্নত করা।
+
+**প্রশ্ন: Assistant দিয়ে কি এমন রিপোর্ট পাওয়া যায় যা পাতায় আমার দেখার অনুমতি নেই?**
+উত্তর: না। নতুন "যেকোনো কলামের রিপোর্ট", "একজনের সব তথ্য" আর "দুই মাসের তুলনা" একই রিপোর্টের নিজের API ডাকে আপনার নিজের login দিয়ে — module / layer / Department সীমা না থাকলে "অনুমতি নেই"; Payroll-এর অনুমতি না থাকলে বেতনের কলাম আসে না। HR Operations না থাকলে কারো "সব তথ্য" চাইলে শুধু Directory-তে যা সবাই দেখে তা আসে।
+
+**প্রশ্ন: Insights পাতায় কি Gemini API key দেখা যায়?**
+উত্তর: না। শুধু "Key 1", "Key 2" — আজ কতবার ব্যবহার, কতবার quota শেষ, কতক্ষণ বিশ্রামে। Key-এর কোনো অক্ষর পাতা বা API-তে আসে না।
+
+**প্রশ্ন: Assistant যে অনুমতির বাইরে কিছু বলে না, সেটা কীভাবে নিশ্চিত — শুধু একবার পরীক্ষা করে?**
+উত্তর: না, প্রতিবার কোড বদলালে। QA tests workflow-এ (`assistant-local`, `assistant-gemini`) একজন সাধারণ কর্মী, একজন HR admin আর একজন Superadmin প্রত্যেকে ~২৫০টা প্রশ্ন করেন — local engine-এ আর Gemini-র জায়গায় একটা stub-এ। Suite ব্যর্থ হয় যদি: অনুমতি ছাড়া কোনো উত্তর আসে, কর্মী বা HR অন্যের বেতন দেখেন (সব সংখ্যা-রূপে খোঁজা হয়), কর্মী অন্যের ছুটির কারণ দেখেন, Gemini-কে এমন টুল দেওয়া হয় যা ওই account চালাতে পারে না, বা Google-এ device IP, Gemini key, password hash বা login token যায়। ৭ ডিসেম্বরের ফল: দুই mode-এ ৭৫০টা যাচাই সব ঠিক। আসল Google Gemini দিয়ে এই পরীক্ষা হয় না — শুধু stub দিয়ে।
+
+**প্রশ্ন: Assistant অনুমতি না থাকায় ফিরিয়ে দিলে সেটা কি কোথাও দেখা যায়?**
+উত্তর: হ্যাঁ। Local engine-এর "অনুমতি নেই" উত্তরও এখন প্রশ্নের হিসাবে `no_access` লেখা হয় (আগে "answered" লেখা হতো), তাই Assistant Insights-এ কে কী চেয়ে পাননি দেখা যায়।
+
+**প্রশ্ন: Assistant-কে "আমার payslip" বা "Rahim-এর payslip" জিজ্ঞেস করলে কী হয়?**
+উত্তর: শুধু নিজের payslip — আর তাও শুধু যাঁর account-এ My Payslip চালু। Assistant একই পাতার API ডাকে, যেটা login থেকেই মানুষ ঠিক করে, তাই অন্যের নাম দিলেও নিজেরটাই আসে। প্রকাশ না হওয়া বা hold-এ থাকা মাস আসে না।
+
+**প্রশ্ন: Assistant দিয়ে কে online বা কার কোন access আছে জানা যায়?**
+উত্তর: কার কোন module আছে — শুধু যাঁর Users module আছে, আর তিনি Superadmin-এর account দেখেন না। কে online আর সিস্টেমের অবস্থা — শুধু Superadmin। online তালিকায় নাম, app না website আর device আসে; IP address বা login Google-এ পাঠানো হয় না।

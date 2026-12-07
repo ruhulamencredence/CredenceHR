@@ -30,6 +30,8 @@
 import type { Express } from "express";
 import { GoogleGenAI, type Content, type FunctionDeclaration } from "@google/genai";
 import { salaryPeriodFor } from "./PayrollRoutes";
+import { activeCompanyId } from "./companyContext";
+import { REPORT_COLUMNS } from "./HrOpsReportsRoutes";
 
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 
@@ -42,6 +44,8 @@ interface AiAssistantDeps {
   // a report's page checks a layer its API doesn't, so the Assistant shows
   // only what the page would.
   hasModuleLayer: (user: any, moduleKey: string, layer: string) => Promise<boolean>;
+  // Admin Panel module gate (server.ts) — Assistant Insights ("assistant_insights").
+  requireModule: (moduleKey: any) => any;
 }
 
 // A page the client can open. kind:target is understood by AiAssistant.tsx.
@@ -66,7 +70,13 @@ interface Ctx {
   // The question said "salary month" (set by localAnswer, which rewrites
   // those words before matching).
   salaryAsked?: boolean;
+  // What answering this question took — for the question log (Assistant
+  // Insights): the tools that ran, whether one was refused (no access) or
+  // failed, and how many times Gemini was asked.
+  trace?: Trace;
 }
+
+interface Trace { tools: string[]; ok: number; noAccess: boolean; failed: boolean; geminiCalls: number; widened?: boolean }
 
 interface ToolResult {
   ok: boolean;
@@ -155,6 +165,10 @@ interface Answer {
   // Gemini only: which tool / how-to entry answered, kept so the local engine
   // can answer the same question itself later (see "Learning" below).
   learn?: { tool?: string; help?: string; args?: Record<string, any> };
+  // The local engine didn't understand the question (its "দুঃখিত, প্রশ্নটা বুঝতে পারিনি" reply).
+  noMatch?: boolean;
+  // The local engine refused: the asker may not use the tool the question needs.
+  noAccess?: boolean;
 }
 
 const SELF_FLAGS = [
@@ -162,6 +176,10 @@ const SELF_FLAGS = [
   "can_view_my_leave", "can_view_tasks", "can_view_mobile_bill", "can_view_loan_request", "can_view_targets", "can_manage_leave", "can_view_service_book",
   "can_use_attendance"
 ] as const;
+
+// Phase 2 switches: My Payslip, My OT, team OT approval, My Duty Roster,
+// Documents to Sign, Break Time.
+const EXTRA_FLAGS = ["can_view_payslip", "can_view_my_ot", "can_approve_team_ot", "can_view_roster", "can_sign_documents", "can_take_break"] as const;
 
 const BN_DIGITS = "০১২৩৪৫৬৭৮৯";
 const bn = (v: any) => String(v ?? "").replace(/[0-9]/g, (d) => BN_DIGITS[Number(d)]);
@@ -246,7 +264,7 @@ interface HelpEntry {
 }
 
 const HELP: HelpEntry[] = [
-  { id: "leave_apply", title: "ছুটির আবেদন", keys: ["leave apply", "apply leave", "chuti apply", "ছুটি apply", "ছুটির আবেদন কীভাবে", "chutir abedon", "leave application kivabe", "chuti nibo", "chuti nite", "leave nibo", "ছুটি নেব", "ছুটি নিতে", "ছুটির আবেদন", "leave application", "ছুটি চাই", "chuti chai"],
+  { id: "leave_apply", title: "ছুটির আবেদন", keys: ["leave er abedon", "chutir abedon kivabe", "leave apply", "apply leave", "chuti apply", "ছুটি apply", "ছুটির আবেদন কীভাবে", "chutir abedon", "leave application kivabe", "chuti nibo", "chuti nite", "leave nibo", "ছুটি নেব", "ছুটি নিতে", "ছুটির আবেদন", "leave application", "ছুটি চাই", "chuti chai"],
     steps: "মেনু → Leave & Attendance → **Leave Application** → \"New Leave Application\"। ছুটির ধরন, তারিখ আর কারণ দিন, দরকার হলে Reliever বেছে Submit করুন। আবেদন আপনার supervisor / approval chain-এ যাবে।",
     nav: "self:leaveApplication", can: (c) => isSuper(c) || c.flags.can_view_leave_application || c.flags.can_view_my_leave },
   { id: "movement_claim", title: "Check In/Out", keys: ["movement", "মুভমেন্ট", "check in", "check-in", "চেক ইন", "checkin"],
@@ -307,7 +325,7 @@ const HELP: HelpEntry[] = [
     steps: "উপরের বারে Chat আইকন (💬) চাপুন। কাউকে খুঁজে মেসেজ পাঠান; Calls চালু থাকলে অডিও/ভিডিও কলও করা যায়।",
     can: (c) => isSuper(c) || c.flags.can_use_chat },
   { id: "payslip", title: "বেতন / Payslip", keys: ["payslip", "পে স্লিপ", "salary slip", "বেতন", "salary", "স্যালারি"],
-    steps: "বেতনের হিসাব Payroll বিভাগ তৈরি করে। Payslip বা বেতন-সংক্রান্ত প্রশ্নে HR/Accounts-এ যোগাযোগ করুন। Salary certificate লাগলে My Letters থেকে চাইতে পারেন।", nav: "self:myLetters" },
+    steps: "মেনু → Self Service → **My Payslip** — প্রতি মাসের আয়, কর্তন, হাতে পাওয়া টাকা আর PDF (account-এ My Payslip চালু থাকলে; না থাকলে HR-কে বলুন)। আমাকেও জিজ্ঞেস করতে পারেন: \"amar ei maser payslip\"। Salary certificate লাগলে My Letters থেকে চাইতে পারেন।", nav: "self:myPayslips" },
   // HR / Admin pages
   { id: "add_employee", title: "নতুন Employee যোগ", keys: ["add employee", "new employee", "নতুন কর্মী", "নতুন employee", "notun employee", "employee add", "employee jog", "কর্মী যোগ"],
     steps: "Admin Panel → Employee Management → **Employees** → \"Add Employee\"। অনেকজন একসাথে হলে HR Data Import ব্যবহার করুন।\nনতুন কাউকে চাকরিতে নিলে পুরো পথ: **Recruitment (ATS)** → New Posting → Add Candidate → Interview → Offered → Hired → **\"Start onboarding\"** → joiner নিজের তথ্য জমা দেন → HR Operations → Onboarding-এ **Approve** করলে Employee record আর Employee ID আপনা থেকে তৈরি হয়, তারপর Appointment Letter।", nav: "admin:employees", can: (c) => hasMod(c, "employees") },
@@ -456,6 +474,12 @@ function canNav(c: Ctx, nav: string): boolean {
       case "myLoans": return f.can_view_loan_request;
       case "myTargets": return f.can_view_targets;
       case "payroll": return c.modules.includes("payroll");
+      case "myPayslips": return f.can_view_payslip;
+      case "myOt": return f.can_view_my_ot;
+      case "teamOt": return f.can_approve_team_ot;
+      case "myRoster": return f.can_view_roster;
+      case "mySignatures": return f.can_sign_documents;
+      case "myBreak": return f.can_take_break;
       default: return true;
     }
   }
@@ -548,7 +572,8 @@ const monthShift = (ym: string, delta: number) => {
 interface Tool {
   name: string;
   description: string;
-  params?: Record<string, { type: string; description: string }>;
+  // JSON schema of each argument (Gemini reads these). `items` for an array.
+  params?: Record<string, { type: string; description: string; items?: any }>;
   available?: (c: Ctx) => boolean;
   run: (c: Ctx, args: any) => Promise<ToolResult>;
 }
@@ -846,7 +871,7 @@ export function parseAttendanceQuestion(text: string) {
   const t = ` ${toAsciiDigits(raw.toLowerCase()).replace(/[,।!?]/g, " ").replace(/\s+/g, " ")} `;
   const out: Record<string, any> = {};
   const OUTW = /(ber|বের|out|আউট|chole|চলে|left|leave kor|gese|geche|গেছে|beriye|বেরিয়ে|bahir)/;
-  const INW = /(asche|asc?he|esheche|eseche|এসেছে|আসছে|aschhe|in\b|ইন|dhuk|ঢুক|came|arrive|reached|pouch)/;
+  const INW = /(aise|ashse|asche|asc?he|esheche|eseche|এসেছে|আসছে|aschhe|in\b|ইন|dhuk|ঢুক|came|arrive|reached|pouch)/;
   for (const x of parseClockTimes(raw)) {
     const after = t.slice(x.at, x.at + 28);
     const around = t.slice(Math.max(0, x.at - 26), x.at + 30);
@@ -866,12 +891,15 @@ export function parseAttendanceQuestion(text: string) {
   else if (/(\blate\b|deri|দেরি|লেট)/.test(t) && !out.in_after) out.late = "any";
   if (/(absent|অনুপস্থিত|anupasthit|asheni|আসেনি|ase nai)/.test(t)) out.status = "absent";
   else if (/(chuti|ছুটি|on leave|leave e)/.test(t)) out.status = "leave";
-  if (/(check ?out (?:den|dey|dei)? ?(?:ni|nai|nai)|out (?:den|dey) ?n[ai]|check-?out দেয়নি|আউট দেয়নি|missing (?:out|check ?out)|forgot to check out|check out kore ni)/.test(t)) out.missing_out = true;
+  if (/(check ?out (?:den|dey|dei)? ?(?:ni|nai|nai)|out (?:den|dey) ?n[ai]|check-?out দেয়নি|আউট দেয়নি|missing (?:out|check ?out)|forgot to check out|check out kore ni|out punch (?:den|dey|dei) ?n[ai]|punch out (?:den|dey|dei) ?n[ai]|out punch দেয়নি)/.test(t)) out.missing_out = true;
   const hrs = /(\d+(?:\.\d+)?)\s*(?:ghontar|ghonta|ঘণ্টার|ঘণ্টা|hours?|hrs?)\s*(kom|কম|less|under|er kom|beshi|বেশি|more|over)/.exec(t);
+  // "less than 8 hours", "more than 10 hours"
+  const hrsEn = /(less than|under|fewer than|more than|over)\s*(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)/.exec(t);
   if (hrs) out[/kom|কম|less|under/.test(hrs[2]) ? "max_hours" : "min_hours"] = Number(hrs[1]);
+  else if (hrsEn) out[/less|under|fewer/.test(hrsEn[1]) ? "max_hours" : "min_hours"] = Number(hrsEn[2]);
   if (/(overtime|ওভারটাইম|\bot\b)/.test(t)) out.overtime = true;
   if (/(early leave|agei ber|আগেই বের|তাড়াতাড়ি বের|taratari ber|left early)/.test(t)) out.early_leave = true;
-  const n = /(\d+)\s*(?:bar|বার|times?|din|দিন|dine)\s*(?:er|এর)?\s*(?:beshi|বেশি|or more|\+|ba tar beshi|বা তার বেশি)/.exec(t) || /(?:more than|at least|kompokkhe)\s*(\d+)/.exec(t);
+  const n = /(\d+)\s*(?:bar|বার|times?|din|দিন|dine)\s*(?:er|এর)?\s*(?:beshi|বেশি|or more|\+|ba tar beshi|বা তার বেশি)/.exec(t) || /(?:more than|at least|kompokkhe)\s*(\d+)(?!\s*(?:hours?|hrs?|ghonta))/.exec(t);
   if (n) {
     out.view = "summary";
     out.group_by = "employee";
@@ -889,9 +917,22 @@ export function parseAttendanceQuestion(text: string) {
 
 // "Rahim er chuti koto" -> "rahim": the word(s) right before a separate
 // "er" / "-এর" / "এর" ("ajker" and "মাসের" are not names).
-const NOT_NAMES = new Set(["amar", "আমার", "ei", "এই", "e", "এ", "ajker", "maser", "masher", "মাসের", "gotomaser", "গত", "tomar", "তোমার", "apnar", "আপনার", "kar", "কার", "sobar", "সবার", "team", "office", "company"]);
+const NOT_NAMES = new Set(["mase", "mashe", "maser", "soptahe", "bochor", "what", "that", "it", "who", "there", "here", "let", "today", "yesterday", "tomorrow", "everyone", "employee", "employees", "staff", "hr", "me", "mine", "amar", "আমার", "ei", "এই", "e", "এ", "ajker", "maser", "masher", "মাসের", "gotomaser", "গত", "tomar", "তোমার", "apnar", "আপনার", "kar", "কার", "sobar", "সবার", "team", "office", "company"]);
+// "everything about Rahim", "details of Karim", "রহিমের সব তথ্য": the person a
+// profile question is about (nameBefore covers "Rahim er …" / "Rahim-এর …").
+const personOf = (t: string) => {
+  const ok = (w?: string) => (w && !NOT_NAMES.has(w) && !topicWords().has(w) ? w : "");
+  const en = /(?:about|profile of|details of|info of|information of)\s+([a-z.]{2,}(?:\s+[a-z.]{2,})?)/.exec(t)?.[1]?.split(/\s+/).filter((w) => ok(w)).join(" ");
+  const bn = /([\u0980-\u09ff]{2,}?)(?:ের|র)\s+(?:সব|সকল|বিস্তারিত|প্রোফাইল|তথ্য)/.exec(t)?.[1];
+  // "Zarif সম্পর্কে সব তথ্য", "Zarif somporke"
+  const about = /([a-z.]{2,}|[\u0980-\u09ff]{2,})\s+(?:সম্পর্কে|সম্বন্ধে|somporke|shomporke)\s/.exec(t)?.[1];
+  return nameBefore(t) || en || ok(bn) || ok(about) || "";
+};
+
 const nameBefore = (t: string) => {
-  const m = /([a-z.]{2,}(?:\s+[a-z.]{2,})?)\s+er\s/.exec(t) || /([\u0980-\u09ff]{2,}(?:\s+[\u0980-\u09ff]{2,})?)(?:-এর|\s+এর)\s/.exec(t);
+  const m = /([a-z.]{2,}(?:\s+[a-z.]{2,})?)\s+er\s/.exec(t) || /([\u0980-\u09ff]{2,}(?:\s+[\u0980-\u09ff]{2,})?)(?:-এর|\s+এর)\s/.exec(t) ||
+    // "Nadia's attendance", "Nadia-র ছুটি", "leave balance of Nadia"
+    /\s([a-z.]{2,})(?:'s|-র|-এর|-er)\s/.exec(t) || /\sof\s([a-z.]{2,})\s$/.exec(t);
   // "attendance er obostha": a word the assistant knows as a topic isn't a name.
   // "october er hajira": a month is not a name either.
   const words = (m?.[1] || "").split(/\s+/).filter((w) => w && !NOT_NAMES.has(w) && !topicWords().has(w) && !monthOf(w));
@@ -942,6 +983,52 @@ const monthEndOf = (isoDate: string) => {
   const [y, m] = isoDate.split("-").map(Number);
   return iso(y, m, new Date(Date.UTC(y, m, 0)).getUTCDate());
 };
+
+// The Report Builder's columns for Gemini, by group ("Employee: name, …; Salary: gross_salary*, …").
+const COLUMN_CATALOG = (() => {
+  const by = new Map<string, string[]>();
+  for (const col of REPORT_COLUMNS) {
+    if (!by.has(col.group)) by.set(col.group, []);
+    by.get(col.group)!.push(col.key + (col.payroll ? "*" : ""));
+  }
+  return [...by.entries()].map(([g, ks]) => `${g}: ${ks.join(", ")}`).join("; ");
+})();
+
+// "2026-10" / "2026" / "2026-10-01..2026-10-15" (also "this_month", "last_month",
+// "this_year", "last_year") -> the dates it covers, never past today.
+function periodRange(v: string, today: string): { from: string; to: string; label: string } | null {
+  const s = v.trim().toLowerCase();
+  const ym = today.slice(0, 7);
+  const cap = (d: string) => (d > today ? today : d);
+  const monthEnd = (m: string) => { const [y, mo] = m.split("-").map(Number); return `${m}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, "0")}`; };
+  if (s === "this_month") return periodRange(ym, today);
+  if (s === "last_month") return periodRange(monthShift(ym, -1), today);
+  if (s === "this_year") return periodRange(today.slice(0, 4), today);
+  if (s === "last_year") return periodRange(String(Number(today.slice(0, 4)) - 1), today);
+  let m = /^(\d{4}-\d{2})$/.exec(s);
+  if (m) return { from: `${m[1]}-01`, to: cap(monthEnd(m[1])), label: m[1] };
+  m = /^(\d{4})$/.exec(s);
+  if (m) return { from: `${m[1]}-01-01`, to: cap(`${m[1]}-12-31`), label: m[1] };
+  m = /^(\d{4}-\d{2}-\d{2})\s*(?:\.\.|to|–|-{1,2}>?|,)\s*(\d{4}-\d{2}-\d{2})$/.exec(s);
+  if (m && m[1] <= m[2]) return { from: m[1], to: cap(m[2]), label: `${m[1]}..${m[2]}` };
+  return null;
+}
+
+// "2026-10", "this_month", "last_month" -> "YYYY-MM" (null when not a month).
+const monthArg = (v: any, today: string): string | null => {
+  const s = String(v || "").trim().toLowerCase();
+  if (/^\d{4}-\d{2}$/.test(s)) return s;
+  if (s === "this_month") return today.slice(0, 7);
+  if (s === "last_month") return monthShift(today.slice(0, 7), -1);
+  return null;
+};
+// 135 -> "২ ঘণ্টা ১৫ মিনিট".
+const dur = (m: any) => {
+  const n = Math.max(0, Math.round(Number(m) || 0));
+  const h = Math.floor(n / 60), r = n % 60;
+  return h && r ? `${bn(h)} ঘণ্টা ${bn(r)} মিনিট` : h ? `${bn(h)} ঘণ্টা` : `${bn(r)} মিনিট`;
+};
+const OT_STATUS: Record<string, string> = { pending: "অপেক্ষায়", approved: "অনুমোদিত", auto: "নিজে থেকে অনুমোদিত", rejected: "বাতিল" };
 
 const TOOLS: Tool[] = [
   {
@@ -3039,6 +3126,557 @@ const TOOLS: Tool[] = [
     }
   },
   {
+    name: "employee_custom_report",
+    description:
+      "HR Operations -> Employee Reports, built to order: any list / count of employees with the columns, filters and grouping the question needs " +
+      "(e.g. 'Sales er kara 5 bochorer beshi chakri korche', 'B+ blood group er female kara', 'probation 30 diner moddhe shesh', 'kar kar document missing', 'department onujayi gross salary', 'kara ei mase 3 dine beshi late'). " +
+      "Columns (* = needs Payroll; hidden otherwise): " + COLUMN_CATALOG + ". " +
+      "Filter ops — text: eq, neq, contains, not_contains, in (value 'a|b'), empty, not_empty; number/money: eq, neq, gt, gte, lt, lte, between (value 'a|b'); " +
+      "date (YYYY-MM-DD): before, after, between ('a|b'), next_days (N), past_days (N); list: contains, not_contains, count_gt, count_lt, empty, not_empty; bool: is_true, is_false. " +
+      "Attendance / claims columns are for `month` (YYYY-MM, default this month); leave / training / salary-year columns for `year`. Ex-employees only with include_inactive.",
+    params: {
+      columns: { type: "array", items: { type: "string" }, description: "Column keys to show (name is always first)." },
+      filters: { type: "array", items: { type: "object", properties: { key: { type: "string" }, op: { type: "string" }, value: { type: "string" } }, required: ["key", "op"] }, description: "Conditions on column keys." },
+      match: { type: "string", description: "all (default) = every filter; any = at least one." },
+      group_by: { type: "string", description: "Column key to count by (e.g. department, blood_group, gender)." },
+      sort_by: { type: "string", description: "Column key to sort by (optional)." },
+      sort: { type: "string", description: "asc or desc (default desc for numbers)." },
+      limit: { type: "string", description: "Show only the top N rows (optional)." },
+      month: { type: "string", description: "YYYY-MM for attendance / claims columns (default this month)." },
+      year: { type: "string", description: "YYYY for leave / training / salary-year columns (default this year)." },
+      include_inactive: { type: "string", description: "yes = include employees who have left." }
+    },
+    available: (c) => hasMod(c, "hr_operations"),
+    run: async (c, args) => {
+      const keys = new Set(REPORT_COLUMNS.map((x) => x.key));
+      const list = (v: any): any[] => (Array.isArray(v) ? v : typeof v === "string" && v.trim() ? (() => { try { const j = JSON.parse(v); return Array.isArray(j) ? j : [j]; } catch { return v.split(/[,;]/); } })() : []);
+      const columns = list(args?.columns).map((k) => String(k).trim()).filter((k) => keys.has(k)).slice(0, 14);
+      const filters = list(args?.filters)
+        .map((f: any) => (typeof f === "string" ? (() => { const m = /^\s*(\w+)\s+(\w+)\s*(.*)$/.exec(f); return m ? { key: m[1], op: m[2], value: m[3] } : null; })() : f))
+        .filter((f: any) => f && keys.has(String(f.key)) && typeof f.op === "string")
+        .map((f: any) => ({ key: String(f.key), op: String(f.op), value: typeof f.value === "string" && f.value.includes("|") ? f.value.split("|").map((x: string) => x.trim()) : f.value }))
+        .slice(0, 8);
+      const groupBy = keys.has(String(args?.group_by || "")) ? String(args.group_by) : null;
+      if (!columns.length && !filters.length && !groupBy) return { ok: false, text: "কোন তথ্যের তালিকা চান বুঝতে পারিনি — যেমন \"Sales-এর কারা ৫ বছরের বেশি চাকরি করছে\"।", data: { error: "no_columns" } };
+      const cols = columns.length ? columns : ["name", "employee_code", "designation", "department", ...filters.map((f: any) => f.key), ...(groupBy ? [groupBy] : [])];
+      const body = {
+        columns: [...new Set(cols)], filters, match: args?.match === "any" ? "any" : "all", group_by: groupBy,
+        month: /^\d{4}-\d{2}$/.test(String(args?.month || "")) ? args.month : "current",
+        year: /^\d{4}$/.test(String(args?.year || "")) ? args.year : "current",
+        include_inactive: /^(yes|true|1)$/i.test(String(args?.include_inactive || ""))
+      };
+      const r = await callApiPost(c.req, "/api/hr-ops/reports/run", body);
+      if (!r.ok) return fail(r.status);
+      const rcols: any[] = r.body?.columns || [];
+      let rows: any[] = r.body?.rows || [];
+      const sortBy = rcols.find((x) => x.key === args?.sort_by);
+      if (sortBy) {
+        const num = ["number", "money"].includes(sortBy.type);
+        const desc = args?.sort ? String(args.sort).toLowerCase() === "desc" : num;
+        rows = [...rows].sort((a, b) => {
+          const x = a[sortBy.key], y = b[sortBy.key];
+          const d = num ? (Number(x) || 0) - (Number(y) || 0) : String(x ?? "").localeCompare(String(y ?? ""));
+          return desc ? -d : d;
+        });
+      }
+      const limit = Number(args?.limit);
+      if (Number.isFinite(limit) && limit > 0) rows = rows.slice(0, Math.min(500, Math.floor(limit)));
+      const val = (v: any) => (Array.isArray(v) ? v.join(", ") : v === true ? "Yes" : v === false ? "No" : v ?? "");
+      const groups: any[] = r.body?.groups || [];
+      const hidden = cols.some((k) => REPORT_COLUMNS.find((x) => x.key === k)?.payroll) && !rcols.some((x) => x.payroll);
+      const shown = rcols.slice(0, 5);
+      const text = `**Employee report** — ${bn(rows.length)} জন\n` +
+        (groups.length ? groups.slice(0, 15).map((g) => `• ${g.key}: ${bn(g.count)} জন`).join("\n") + "\n" : "") +
+        rows.slice(0, 15).map((x) => "• " + shown.map((col) => val(x[col.key])).filter((v) => v !== "").join(" · ")).join("\n") +
+        (rows.length > 15 ? `\n…আরও ${bn(rows.length - 15)} জন (পুরোটা PDF / Excel-এ)` : "") +
+        (hidden ? "\n(বেতনের কলামগুলো দেখানো হয়নি — এর জন্য Payroll অনুমতি লাগে।)" : "");
+      return {
+        ok: true, text,
+        data: { total: rows.length, month: r.body?.month, year: r.body?.year, groups: groups.slice(0, 30).map((g) => ({ key: g.key, count: g.count })), columns: rcols.map((x) => x.label), rows: rows.slice(0, 40).map((x) => Object.fromEntries(rcols.map((col) => [col.label, val(x[col.key])]))), salary_hidden: hidden },
+        actions: [{ label: "HR Operations → Reports খুলুন", nav: "hrops:reports" }],
+        report: report("Employee report", `employees-${c.today}`, rcols.map((col) => col.label), rows.map((x) => rcols.map((col) => { const v = val(x[col.key]); return typeof v === "number" ? v : String(v); })),
+          [["Employees", String(rows.length)], ...(filters.length ? [["Filters", filters.map((f: any) => `${f.key} ${f.op} ${Array.isArray(f.value) ? f.value.join("–") : f.value ?? ""}`).join("; ")] as [string, string]] : []), ...(groupBy ? [["Grouped by", groupBy] as [string, string]] : [])])
+      };
+    }
+  },
+  {
+    name: "employee_360",
+    description:
+      "HR Operations: everything about ONE employee in one answer — job (ID, designation, department, supervisor, joining, service years, status, probation / contract), personal (age, blood group, contact), " +
+      "this month's attendance, leave taken / balance this year, claims, assets, documents missing / expired, disciplinary actions, last rating, and salary / loans (only with Payroll). employee = name or Employee ID.",
+    params: { employee: { type: "string", description: "Name (or part of it) or Employee ID." } },
+    available: (c) => hasMod(c, "hr_operations"),
+    run: async (c, args) => {
+      const q = String(args?.employee || "").trim();
+      if (q.length < 2) return { ok: false, text: "কার তথ্য চান? নাম বা Employee ID লিখুন — যেমন \"Rahim-এর সব তথ্য\"।", data: { error: "no_name" } };
+      const columns = ["name", "employee_code", "designation", "department", "branch", "project", "grade", "supervisor", "job_status", "service_status", "joining_date", "service_years", "probation_end_date", "contract_end_date",
+        "gender", "age", "blood_group", "mobile", "email", "att_present", "att_absent", "att_late", "att_leave", "att_percent", "leave_taken", "leave_remaining", "leave_pending", "claims_count", "claims_claimed", "claims_pending",
+        "assets_held", "asset_names", "missing_documents", "expired_documents", "disciplinary_count", "last_disciplinary", "last_rating", "exit_status", "gross_salary", "last_increment_date", "loan_outstanding"];
+      const look = (op: string, key: string) => callApiPost(c.req, "/api/hr-ops/reports/run", { columns, filters: [{ key, op, value: q }], match: "all", group_by: null, month: "current", year: "current", include_inactive: true });
+      let r = await look("eq", "employee_code");
+      if (r.ok && !(r.body?.rows || []).length) r = await look("contains", "name");
+      if (!r.ok) return fail(r.status);
+      const rows: any[] = r.body?.rows || [];
+      if (!rows.length) return { ok: true, text: `"${q}" নামে কাউকে পাওয়া যায়নি।`, data: { results: [] } };
+      if (rows.length > 1) {
+        return { ok: true, text: `"${q}" নামে ${bn(rows.length)} জন আছেন — কার তথ্য চান?\n` + rows.slice(0, 8).map((x) => `• **${x.name}** (${x.employee_code || "-"}) — ${x.designation || "-"}, ${x.department || "-"}`).join("\n"),
+          data: { several: rows.slice(0, 8).map((x) => ({ name: x.name, id: x.employee_code, designation: x.designation, department: x.department })) } };
+      }
+      const e = rows[0];
+      const rcols: any[] = r.body?.columns || [];
+      const has = (k: string) => rcols.some((x) => x.key === k);
+      const v = (k: string) => { const x = e[k]; return Array.isArray(x) ? (x.length ? x.join(", ") : "") : x === null || x === undefined ? "" : String(x); };
+      const line = (label: string, parts: [string, string][]) => { const t = parts.filter(([, x]) => x !== "").map(([l, x]) => (l ? `${l} ${x}` : x)).join(" · "); return t ? `• **${label}:** ${t}` : ""; };
+      const text = [
+        `**${e.name}** (${v("employee_code") || "-"}) — ${v("designation") || "-"}, ${v("department") || "-"}`,
+        line("চাকরি", [["যোগদান", e.joining_date ? bnDate(e.joining_date) : ""], ["", e.service_years !== null && e.service_years !== undefined ? `${bn(e.service_years)} বছর` : ""], ["", v("job_status")], ["", v("service_status")], ["Supervisor", v("supervisor")], ["Probation শেষ", e.probation_end_date ? bnDate(e.probation_end_date) : ""], ["Contract শেষ", e.contract_end_date ? bnDate(e.contract_end_date) : ""]]),
+        line("ব্যক্তিগত", [["", v("gender")], ["বয়স", e.age ? bn(e.age) : ""], ["Blood", v("blood_group")], ["📞", v("mobile")], ["", v("email")]]),
+        line("এই মাসের হাজিরা", [["উপস্থিত", bn(v("att_present"))], ["অনুপস্থিত", bn(v("att_absent"))], ["দেরি", bn(v("att_late"))], ["ছুটি", bn(v("att_leave"))], ["", e.att_percent !== null && e.att_percent !== undefined ? `${bn(e.att_percent)}%` : ""]]),
+        line("ছুটি (এ বছর)", [["নিয়েছেন", bn(v("leave_taken"))], ["বাকি", bn(v("leave_remaining"))], ["অপেক্ষায়", bn(v("leave_pending"))]]),
+        line("Claim (এই মাস)", [["", e.claims_count ? `${bn(e.claims_count)}টি` : ""], ["দাবি", e.claims_claimed ? money(e.claims_claimed) : ""], ["অপেক্ষায়", e.claims_pending ? money(e.claims_pending) : ""]]),
+        line("Asset", [["", e.assets_held ? `${bn(e.assets_held)}টি` : ""], ["", v("asset_names")]]),
+        line("কাগজপত্র", [["বাকি", v("missing_documents")], ["মেয়াদ শেষ", v("expired_documents")]]),
+        line("শৃঙ্খলা / মূল্যায়ন", [["Disciplinary", e.disciplinary_count ? bn(e.disciplinary_count) : ""], ["শেষ", v("last_disciplinary")], ["Rating", v("last_rating")], ["Exit", v("exit_status")]]),
+        has("gross_salary") ? line("বেতন", [["Gross", e.gross_salary !== null && e.gross_salary !== undefined ? money(e.gross_salary) : ""], ["শেষ increment", e.last_increment_date ? bnDate(e.last_increment_date) : ""], ["Loan বাকি", e.loan_outstanding ? money(e.loan_outstanding) : ""]]) : ""
+      ].filter(Boolean).join("\n");
+      return {
+        ok: true, text,
+        data: { employee: Object.fromEntries(rcols.map((col) => [col.label, Array.isArray(e[col.key]) ? e[col.key].join(", ") : e[col.key] ?? null])), salary_hidden: !has("gross_salary") },
+        actions: [{ label: "Employees খুলুন", nav: "admin:employees" }]
+      };
+    }
+  },
+  {
+    name: "compare_periods",
+    description:
+      "Compare the same figures for two periods (this month vs last month, this year vs last year, two months…): attendance (present / absent / late / leave days, attendance %), leave_applications, leave_taken, " +
+      "bill_claims, conveyance_bills, bill_disbursements, movement_claims, remote_attendance, vehicle_rides, asset_requisitions, joiners (new employees). " +
+      "period_a / period_b: YYYY-MM, YYYY, or YYYY-MM-DD..YYYY-MM-DD (default: last month vs this month). Optional department. For salary use payroll_month_comparison.",
+    params: {
+      metric: { type: "string", description: "attendance, leave_applications, leave_taken, bill_claims, conveyance_bills, bill_disbursements, movement_claims, remote_attendance, vehicle_rides, asset_requisitions or joiners" },
+      period_a: { type: "string", description: "The earlier period." },
+      period_b: { type: "string", description: "The later period." },
+      department: { type: "string", description: "Department name (optional)." }
+    },
+    available: (c) => isSuper(c) || c.role === "admin" || c.modules.length > 0,
+    run: async (c, args) => {
+      const metric = String(args?.metric || "attendance").trim().toLowerCase().replace(/\s+/g, "_");
+      const RI: Record<string, string> = { attendance: "attendance_summary", leave_applications: "leave_applications", leave_taken: "leave_taken", bill_claims: "bill_claims", conveyance_bills: "conveyance_bills",
+        bill_disbursements: "bill_disbursements", movement_claims: "movement_claims", remote_attendance: "remote_attendance", vehicle_rides: "vehicle_rides", asset_requisitions: "asset_requisitions" };
+      if (!RI[metric] && metric !== "joiners") return { ok: false, text: "কোন হিসাবের তুলনা চান বুঝতে পারিনি — যেমন হাজিরা, ছুটি, bill claim, নতুন যোগদান।", data: { error: "unknown_metric", metrics: [...Object.keys(RI), "joiners"] } };
+      const thisMonth = c.today.slice(0, 7);
+      const a = periodRange(String(args?.period_a || ""), c.today) || periodRange(monthShift(thisMonth, -1), c.today)!;
+      const b = periodRange(String(args?.period_b || ""), c.today) || periodRange(thisMonth, c.today)!;
+      const dept = String(args?.department || "").trim();
+      // name -> number for each period
+      const figures = async (p: { from: string; to: string }): Promise<{ ok: boolean; status?: number; vals: [string, number][] }> => {
+        if (metric === "joiners") {
+          if (!hasMod(c, "hr_operations")) return { ok: false, status: 403, vals: [] };
+          const r = await callApiPost(c.req, "/api/hr-ops/reports/run", { columns: ["name", "department"], filters: [{ key: "joining_date", op: "between", value: [p.from, p.to] }, ...(dept ? [{ key: "department", op: "contains", value: dept }] : [])], match: "all", group_by: null, month: "current", year: "current", include_inactive: true });
+          return r.ok ? { ok: true, vals: [["New employees", (r.body?.rows || []).length]] } : { ok: false, status: r.status, vals: [] };
+        }
+        const r = await callApiPost(c.req, "/api/reports-insights/run", { key: RI[metric], from: p.from, to: p.to, department: dept, employee: "", status: "" });
+        if (!r.ok) return { ok: false, status: r.status, vals: [] };
+        const vals: [string, number][] = ((r.body?.summary || []) as any[]).filter((x) => typeof x.value === "number" || /^-?\d+(\.\d+)?$/.test(String(x.value))).map((x) => [String(x.label), Number(x.value)]);
+        if (metric === "attendance") {
+          const rows: any[] = r.body?.rows || [];
+          const sum = (k: string) => rows.reduce((n, x) => n + (Number(x[k]) || 0), 0);
+          vals.push(["Leave days", sum("leave")]);
+          const pc = rows.map((x) => Number(x.attendance_percent)).filter((n) => Number.isFinite(n));
+          if (pc.length) vals.push(["Average attendance %", Math.round((pc.reduce((n, x) => n + x, 0) / pc.length) * 10) / 10]);
+        }
+        return { ok: true, vals };
+      };
+      const [fa, fb] = await Promise.all([figures(a), figures(b)]);
+      if (!fa.ok || !fb.ok) return fail(fa.status || fb.status || 500);
+      const labels = [...new Set([...fa.vals.map((x) => x[0]), ...fb.vals.map((x) => x[0])])];
+      const get = (vals: [string, number][], l: string) => vals.find((x) => x[0] === l)?.[1] ?? 0;
+      const fmt = (n: number) => bn(Math.round(n * 10) / 10);
+      const lines = labels.map((l) => {
+        const x = get(fa.vals, l), y = get(fb.vals, l), d = y - x;
+        const pct = x ? ` (${d >= 0 ? "+" : ""}${bn(Math.round((d / x) * 100))}%)` : "";
+        return { l, x, y, d, text: `• ${l}: ${fmt(x)} → **${fmt(y)}** ${d === 0 ? "(একই)" : `${d > 0 ? "▲" : "▼"} ${fmt(Math.abs(d))}${pct}`}` };
+      });
+      const name = (p: { from: string; to: string; label: string }) => `${p.label} (${bnDate(p.from)} – ${bnDate(p.to)})`;
+      const text = `**${metric.replace(/_/g, " ")}${dept ? ` — ${dept}` : ""}**: ${name(a)} বনাম ${name(b)}\n` + (lines.length ? lines.map((x) => x.text).join("\n") : "এই দুই সময়ে কিছু নেই।");
+      return {
+        ok: true, text,
+        data: { metric, department: dept || null, period_a: a, period_b: b, figures: lines.map((x) => ({ figure: x.l, a: x.x, b: x.y, change: x.d })) },
+        report: report(`Comparison: ${metric.replace(/_/g, " ")}`, `compare-${metric}-${a.from}-${b.to}`, ["Figure", `${a.label}`, `${b.label}`, "Change"], lines.map((x) => [x.l, x.x, x.y, x.d]),
+          [["Period A", `${enDate(a.from)} – ${enDate(a.to)}`], ["Period B", `${enDate(b.from)} – ${enDate(b.to)}`], ...(dept ? [["Department", dept] as [string, string]] : [])])
+      };
+    }
+  },
+  // ---- Phase 2: self service (each behind the page's own switch, checked by its API) ----
+  {
+    name: "my_payslip",
+    description: "The asker's own payslip (Self Service -> My Payslip): a month's gross, deductions, net, paid or not, and each earning / deduction line. Default: the latest month. Needs the account's My Payslip switch.",
+    params: { month: { type: "string", description: "YYYY-MM, or this_month / last_month. Leave out for the latest payslip." } },
+    available: (c) => isSuper(c) || c.flags.can_view_payslip,
+    run: async (c, args) => {
+      const r = await callApi(c.req, "/api/my-payslips");
+      if (!r.ok) return fail(r.status);
+      if (r.body?.linked === false) return notLinked(c, "payslip");
+      const list: any[] = r.body?.payslips || [];
+      if (!list.length) return { ok: true, text: "আপনার এখনো কোনো payslip প্রকাশ হয়নি।", data: { payslips: 0 }, actions: [{ label: "My Payslip খুলুন", nav: "self:myPayslips" }] };
+      const want = monthArg(args?.month, c.today);
+      const p = want ? list.find((x) => String(x.month_year).slice(0, 7) === want) : list[0];
+      if (!p) return { ok: true, text: `${bnMonth(want!)}-এর payslip পাওয়া যায়নি। আছে: ${list.slice(0, 6).map((x) => bnMonth(String(x.month_year).slice(0, 7))).join(", ")}।`, data: { months: list.map((x) => x.month_year) }, actions: [{ label: "My Payslip খুলুন", nav: "self:myPayslips" }] };
+      const d = await callApi(c.req, `/api/my-payslips/${Number(p.id)}`);
+      const full = d.ok ? d.body : p;
+      const lines: any[] = full.pay_lines || [];
+      const ym = String(p.month_year).slice(0, 7);
+      const parts: [string, any][] = lines.length
+        ? lines.map((l) => [`${l.kind === "deduction" ? "−" : "+"} ${l.name}`, l.amount])
+        : ([["+ Basic", full.basic_amount], ["+ Allowances", full.allowances_total], ["+ Overtime", full.overtime_amount], ["+ Bonus", full.bonus_amount],
+            ["− Absent", full.absent_deduction], ["− Tax", full.tax_deduction], ["− PF", full.pf_deduction], ["− Advance / loan", full.advance_deduction], ["− Other", full.other_deduction]] as [string, any][])
+            .filter(([, v]) => Number(v) > 0);
+      const paid = /paid/i.test(String(p.payment_status || ""));
+      const text = `**${bnMonth(ym)}-এর payslip:** মোট আয় ${money(p.gross_earned)}, কর্তন ${money(p.total_deduction)}, **হাতে ${money(p.net_salary)}** — ${paid ? `পরিশোধিত${p.payment_date || p.paid_at ? ` (${bnDate(p.payment_date || p.paid_at)})` : ""}` : "এখনো পরিশোধ হয়নি"}` +
+        (full.present_days != null ? `\nউপস্থিত ${bn(full.present_days)} দিন, ছুটি ${bn(full.leave_days ?? 0)}, অনুপস্থিত ${bn(full.absent_days ?? 0)}${Number(full.lwp_days) ? `, বিনা বেতনে ${bn(full.lwp_days)}` : ""}` : "") +
+        (parts.length ? "\n" + parts.map(([k, v]) => `• ${k}: ${money(v)}`).join("\n") : "");
+      return {
+        ok: true, text,
+        data: { month: ym, gross: Number(p.gross_earned), deductions: Number(p.total_deduction), net: Number(p.net_salary), paid, lines: parts.map(([k, v]) => ({ item: k, amount: Number(v) })), other_months: list.slice(0, 12).map((x) => String(x.month_year).slice(0, 7)) },
+        actions: [{ label: "My Payslip খুলুন", nav: "self:myPayslips" }],
+        report: report(`Payslip ${ym}`, `Payslip-${ym}`, ["Item", "Amount"], [...parts.map(([k, v]) => [k, Number(v)]), ["Gross", Number(p.gross_earned)], ["Deductions", Number(p.total_deduction)], ["Net", Number(p.net_salary)]], [["Name", c.name], ["Month", ym], ["Status", paid ? "Paid" : "Not paid yet"]])
+      };
+    }
+  },
+  {
+    name: "my_overtime",
+    description: "The asker's own overtime (Self Service -> My OT) for a month: approved hours, hours still waiting, each day's OT and its status. Needs the My OT switch.",
+    params: { month: { type: "string", description: "YYYY-MM, or this_month / last_month. Default this month." } },
+    available: (c) => isSuper(c) || c.flags.can_view_my_ot,
+    run: async (c, args) => {
+      const ym = monthArg(args?.month, c.today) || c.today.slice(0, 7);
+      const r = await callApi(c.req, `/api/my-ot?month=${ym}`);
+      if (!r.ok) return fail(r.status);
+      if (r.body?.linked === false) return notLinked(c, "OT");
+      const b = r.body || {};
+      const days: any[] = (b.entries || []).filter((x: any) => x.status !== "not_eligible" && Number(x.calc_minutes) > 0);
+      if (b.gets_ot === false) return { ok: true, text: "আপনার Employee record-এ OT পাওয়ার নিয়ম চালু নেই (gets OT = না)। ভুল মনে হলে HR-কে বলুন।", data: { gets_ot: false }, actions: [{ label: "My OT খুলুন", nav: "self:myOt" }] };
+      const text = `${bnMonth(ym)}-এ OT: অনুমোদিত **${dur(b.approved_minutes)}**, অপেক্ষায় ${dur(b.waiting_minutes)}` +
+        (days.length ? "\n" + days.slice(-10).map((x) => `• ${bnDate(x.date)} — ${dur(x.calc_minutes)} (${OT_STATUS[x.status] || x.status}${x.status === "approved" && x.approved_minutes !== x.calc_minutes ? `, অনুমোদিত ${dur(x.approved_minutes)}` : ""})`).join("\n") : "\nএই মাসে কোনো OT হয়নি।");
+      return {
+        ok: true, text,
+        data: { month: ym, approved_minutes: b.approved_minutes, waiting_minutes: b.waiting_minutes, days: days.map((x) => ({ date: x.date, minutes: x.calc_minutes, approved: x.approved_minutes, status: x.status })) },
+        actions: [{ label: "My OT খুলুন", nav: "self:myOt" }],
+        report: report(`My OT ${ym}`, `My-OT-${ym}`, ["Date", "In", "Out", "OT (min)", "Approved (min)", "Status"], days.map((x) => [x.date, enTime(x.in_at), enTime(x.out_at), x.calc_minutes, x.approved_minutes, x.status]), [["Name", c.name], ["Approved", `${b.approved_minutes} min`], ["Waiting", `${b.waiting_minutes} min`]])
+      };
+    }
+  },
+  {
+    name: "my_shift",
+    description: "The asker's own duty roster (Self Service -> My Duty Roster): which shift (and its times) on a day or the days ahead, off days, holidays. Needs the My Duty Roster switch.",
+    params: {
+      date: { type: "string", description: "YYYY-MM-DD for one day (today / tomorrow resolved by you). Leave out for the next 7 days." },
+      days: { type: "number", description: "How many days from the date (1–31). Default 7, or 1 when a date is given." }
+    },
+    available: (c) => isSuper(c) || c.flags.can_view_roster,
+    run: async (c, args) => {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(args?.date || "")) ? String(args.date) : c.today;
+      const n = Math.min(31, Math.max(1, Math.floor(Number(args?.days)) || (args?.date ? 1 : 7)));
+      const to = addDays(from, n - 1);
+      const r = await callApi(c.req, `/api/my-roster?from=${from}&to=${to}`);
+      if (!r.ok) return fail(r.status);
+      if (r.body?.linked === false) return notLinked(c, "duty roster");
+      const days: any[] = r.body?.days || [];
+      const line = (d: any) => d.holiday ? `${d.holiday.title} (ছুটি)` : d.is_off ? "Off day" : d.shift ? `${d.shift.name}${d.shift.start_time ? ` ${enTime(d.shift.start_time)}–${enTime(d.shift.end_time)}` : ""}` : "Roster-এ কিছু দেওয়া নেই (সাধারণ অফিস সময়)";
+      const text = days.length === 1
+        ? `${bnDate(days[0].date)}: **${line(days[0])}**`
+        : `${bnDate(from)} – ${bnDate(to)} আপনার roster:\n` + days.map((d) => `• ${bnDate(d.date)}: ${line(d)}`).join("\n");
+      return {
+        ok: true, text,
+        data: { days: days.map((d) => ({ date: d.date, shift: d.shift ? { name: d.shift.name, start: enTime(d.shift.start_time), end: enTime(d.shift.end_time) } : null, off: !!d.is_off, holiday: d.holiday?.title || null })) },
+        actions: [{ label: "My Duty Roster খুলুন", nav: "self:myRoster" }]
+      };
+    }
+  },
+  {
+    name: "my_documents_to_sign",
+    description: "Documents to Sign (Self Service): documents waiting for the asker's signature now, ones waiting on someone else, and the asker's own documents out for signing. Needs the Documents to Sign switch.",
+    available: (c) => isSuper(c) || c.flags.can_sign_documents,
+    run: async (c) => {
+      const r = await callApi(c.req, "/api/esign/my");
+      if (!r.ok) return fail(r.status);
+      const docs: any[] = Array.isArray(r.body) ? r.body : [];
+      const mine = docs.filter((d) => d.my_turn);
+      const waiting = docs.filter((d) => !d.my_turn && d.sign_status === "pending");
+      const name = (d: any) => `${d.doc_type || "Document"}${d.file_name ? ` (${d.file_name})` : ""}`;
+      const next = (d: any) => (d.signers || []).find((s: any) => s.status === "pending")?.name || "—";
+      if (!mine.length && !waiting.length) return { ok: true, text: "আপনার সই করার মতো কোনো কাগজ অপেক্ষায় নেই। 👍", data: { my_turn: 0, waiting: 0 }, actions: [{ label: "Documents to Sign খুলুন", nav: "self:mySignatures" }] };
+      const text = (mine.length ? `**আপনার সই বাকি ${bn(mine.length)}টি:**\n` + mine.slice(0, 8).map((d) => `• ${name(d)} — পাঠিয়েছেন ${d.requested_by || "—"}${d.requested_at ? `, ${bnDate(d.requested_at)}` : ""}`).join("\n") : "আপনার নিজের সই বাকি নেই।") +
+        (waiting.length ? `\n\nঅন্যের সইয়ের অপেক্ষায় ${bn(waiting.length)}টি:\n` + waiting.slice(0, 6).map((d) => `• ${name(d)} — এখন ${next(d)}-এর কাছে`).join("\n") : "");
+      return {
+        ok: true, text,
+        data: { my_turn: mine.map((d) => ({ document: name(d), from: d.requested_by, since: d.requested_at })), waiting_on_others: waiting.map((d) => ({ document: name(d), with: next(d) })) },
+        actions: [{ label: "Documents to Sign খুলুন", nav: "self:mySignatures" }]
+      };
+    }
+  },
+  {
+    name: "my_breaks",
+    description: "The asker's own Break Time today: breaks taken, minutes used, minutes left of the allowance, whether a break is running now. Needs the Break Time switch.",
+    available: (c) => isSuper(c) || c.flags.can_take_break,
+    run: async (c) => {
+      const r = await callApi(c.req, "/api/breaks/me");
+      if (!r.ok) return fail(r.status);
+      const b = r.body || {};
+      const list: any[] = b.breaks || [];
+      const text = `আজ break: **${bn(list.length)}বার, ${dur(b.used_minutes)}** — নিয়ম ${dur(b.rules?.allowed_minutes)}${b.rules?.max_breaks ? `, সর্বোচ্চ ${bn(b.rules.max_breaks)}বার` : ""}। ` +
+        (b.over_minutes > 0 ? `সীমার চেয়ে ${dur(b.over_minutes)} বেশি।` : `বাকি ${dur(b.remaining_minutes)}।`) +
+        (b.open ? `\nএখন break চলছে (${enTime(b.open.started_at)} থেকে)।` : "") +
+        (list.length ? "\n" + list.map((x) => `• ${enTime(x.started_at)}–${x.ended_at ? enTime(x.ended_at) : "চলছে"} (${dur(x.minutes)})${x.note ? ` — ${x.note}` : ""}`).join("\n") : "");
+      return {
+        ok: true, text,
+        data: { today: b.today, used_minutes: b.used_minutes, remaining_minutes: b.remaining_minutes, over_minutes: b.over_minutes, allowed_minutes: b.rules?.allowed_minutes, max_breaks: b.rules?.max_breaks, running: !!b.open, breaks: list.map((x) => ({ from: enTime(x.started_at), to: x.ended_at ? enTime(x.ended_at) : null, minutes: x.minutes })) },
+        actions: [{ label: "Break Time খুলুন", nav: "self:myBreak" }]
+      };
+    }
+  },
+  // ---- Phase 2: Admin (each through the page's own gated API) ----
+  {
+    name: "timesheet_corrections_pending",
+    description: "HR / Admin (Timesheet Corrections module): attendance correction requests waiting — who, which date, the in / out asked for, the reason, since when. Also approved / rejected ones.",
+    params: { status: { type: "string", description: "pending (default), approved or rejected." } },
+    available: (c) => hasMod(c, "timesheet_corrections"),
+    run: async (c, args) => {
+      const status = ["approved", "rejected"].includes(String(args?.status)) ? String(args.status) : "pending";
+      const r = await callApi(c.req, `/api/timesheet-corrections?status=${status}`);
+      if (!r.ok) return fail(r.status);
+      const rows: any[] = r.body?.rows || [];
+      const label = status === "pending" ? "অপেক্ষায়" : st(status);
+      if (!rows.length) return { ok: true, text: `কোনো Timesheet correction ${label} নেই।`, data: { status, total: 0 }, actions: [{ label: "Timesheet Corrections খুলুন", nav: "admin:timesheet_corrections" }] };
+      const text = `Timesheet correction ${label}: **${bn(rows.length)}টি**\n` + rows.slice(0, 10).map((x) => `• **${x.name}**${x.department ? ` (${x.department})` : ""} — ${bnDate(x.attendance_date)}: ${x.requested_check_in_at ? `In ${enTime(x.requested_check_in_at)}` : ""}${x.requested_check_out_at ? ` Out ${enTime(x.requested_check_out_at)}` : ""}${x.remarks ? ` — "${String(x.remarks).slice(0, 60)}"` : ""}`).join("\n") +
+        (rows.length > 10 ? `\n…আরও ${bn(rows.length - 10)}টি` : "");
+      return {
+        ok: true, text,
+        data: { status, total: rows.length, rows: rows.slice(0, 40).map((x) => ({ name: x.name, department: x.department, date: String(x.attendance_date).slice(0, 10), in: enTime(x.requested_check_in_at), out: enTime(x.requested_check_out_at), reason: x.remarks, requested: String(x.created_at || "").slice(0, 10) })) },
+        actions: [{ label: "Timesheet Corrections খুলুন", nav: "admin:timesheet_corrections" }],
+        report: report(`Timesheet Corrections (${status})`, `Timesheet-Corrections-${status}-${c.today}`, ["Name", "Code", "Department", "Date", "Asked In", "Asked Out", "Reason", "Requested"],
+          rows.map((x) => [x.name, x.code || "", x.department || "", String(x.attendance_date).slice(0, 10), enTime(x.requested_check_in_at), enTime(x.requested_check_out_at), x.remarks || "", String(x.created_at || "").slice(0, 10)]))
+      };
+    }
+  },
+  {
+    name: "overtime_approvals",
+    description: "Overtime waiting for approval (Duty Roster -> OT Approval, or a Team Supervisor's team OT): who, which day, how many minutes, with whom it waits. Also approved / rejected. Only the people this account may approve for.",
+    params: {
+      status: { type: "string", description: "pending (default), approved, rejected or all." },
+      period: { type: "string", description: "this_month (default), last_month or YYYY-MM." }
+    },
+    available: (c) => isSuper(c) || c.modules.includes("duty_roster") || c.flags.can_approve_team_ot,
+    run: async (c, args) => {
+      const status = ["approved", "rejected", "all"].includes(String(args?.status)) ? String(args.status) : "pending";
+      const p = periodRange(String(args?.period || "this_month"), c.today) || periodRange("this_month", c.today)!;
+      const r = await callApi(c.req, `/api/ot/approvals?status=${status}&from=${p.from}&to=${p.to}`);
+      if (!r.ok) return fail(r.status);
+      const list: any[] = r.body?.entries || [];
+      const total = list.reduce((n, x) => n + Number(x.calc_minutes || 0), 0);
+      if (!list.length) return { ok: true, text: `${bnDate(p.from)} – ${bnDate(p.to)}: কোনো OT ${status === "pending" ? "অনুমোদনের অপেক্ষায়" : st(status)} নেই।`, data: { status, total: 0 } };
+      const text = `${bnDate(p.from)} – ${bnDate(p.to)} OT ${status === "pending" ? "অনুমোদনের অপেক্ষায়" : st(status)}: **${bn(list.length)}টি, মোট ${dur(total)}**\n` +
+        list.slice(0, 10).map((x) => `• **${x.name}** — ${bnDate(x.date)}: ${dur(x.calc_minutes)}${x.waiting_for ? ` · ${x.waiting_for}-এর কাছে` : ""}`).join("\n") + (list.length > 10 ? `\n…আরও ${bn(list.length - 10)}টি` : "");
+      return {
+        ok: true, text,
+        data: { status, from: p.from, to: p.to, count: list.length, total_minutes: total, rows: list.slice(0, 40).map((x) => ({ name: x.name, department: x.department, date: x.date, minutes: x.calc_minutes, approved: x.approved_minutes, status: x.status, waiting_for: x.waiting_for })) },
+        actions: [{ label: "OT Approval খুলুন", nav: c.modules.includes("duty_roster") || isSuper(c) ? "admin:duty_roster" : "self:teamOt" }],
+        report: report(`Overtime (${status}) ${p.label}`, `OT-${status}-${p.label}`, ["Name", "Code", "Department", "Date", "In", "Out", "OT (min)", "Approved (min)", "Status", "Waiting for"],
+          list.map((x) => [x.name, x.employee_code || "", x.department || "", x.date, enTime(x.in_at), enTime(x.out_at), x.calc_minutes, x.approved_minutes, x.status, x.waiting_for || ""]))
+      };
+    }
+  },
+  {
+    name: "hr_reminders",
+    description: "HR reminders (HR Operations, layer 'Receive reminders'): probation ending, contract ending, documents expiring and other HR dates in the next N days, overdue ones too.",
+    params: {
+      kind: { type: "string", description: "Optional: probation, contract, document (or another reminder kind)." },
+      days: { type: "number", description: "How many days ahead (1–60). Default 30." }
+    },
+    available: (c) => hasMod(c, "hr_operations"),
+    run: async (c, args) => {
+      const r = await callApi(c.req, "/api/hr-ops/reminders/upcoming");
+      if (!r.ok) return fail(r.status);
+      const ahead = Math.min(60, Math.max(1, Math.floor(Number(args?.days)) || 30));
+      const kind = String(args?.kind || "").toLowerCase();
+      const ev: any[] = (r.body?.events || []).filter((e: any) => e.days <= ahead && (!kind || e.kind === kind || String(e.label || "").toLowerCase().includes(kind)));
+      if (!ev.length) return { ok: true, text: `সামনের ${bn(ahead)} দিনে ${kind ? `${kind}-এর ` : ""}কোনো HR reminder নেই।`, data: { total: 0 }, actions: [{ label: "HR Operations খুলুন", nav: "admin:hr_operations" }] };
+      ev.sort((a, b) => a.days - b.days);
+      const when = (d: number) => (d < 0 ? `${bn(-d)} দিন পেরিয়েছে` : d === 0 ? "আজ" : `${bn(d)} দিন পরে`);
+      const text = `সামনের ${bn(ahead)} দিনের HR reminder **${bn(ev.length)}টি**:\n` + ev.slice(0, 12).map((e) => `• ${e.label}${e.detail ? ` (${e.detail})` : ""} — **${e.name}**${e.designation ? `, ${e.designation}` : ""}: ${bnDate(e.date)} (${when(e.days)})`).join("\n") + (ev.length > 12 ? `\n…আরও ${bn(ev.length - 12)}টি` : "");
+      return {
+        ok: true, text,
+        data: { total: ev.length, events: ev.slice(0, 40).map((e) => ({ kind: e.kind, what: e.label, detail: e.detail, name: e.name, date: e.date, days: e.days })) },
+        actions: [{ label: "HR Operations খুলুন", nav: "admin:hr_operations" }],
+        report: report("HR Reminders", `HR-Reminders-${c.today}`, ["Reminder", "Detail", "Name", "Code", "Designation", "Date", "Days"], ev.map((e) => [e.label, e.detail || "", e.name, e.employee_code || "", e.designation || "", e.date, e.days]))
+      };
+    }
+  },
+  {
+    name: "disbursement_queue",
+    description: "Bill Disbursement (module): approved bill claims waiting to be paid — who, how much, since when, with whom; total amount.",
+    available: (c) => hasMod(c, "disbursement"),
+    run: async (c) => {
+      const r = await callApi(c.req, "/api/disbursement/awaiting-claims");
+      if (!r.ok) return fail(r.status);
+      const list: any[] = Array.isArray(r.body) ? r.body : [];
+      if (!list.length) return { ok: true, text: "পরিশোধের অপেক্ষায় কোনো bill claim নেই।", data: { total: 0 }, actions: [{ label: "Disbursement খুলুন", nav: "admin:disbursement" }] };
+      const sum = list.reduce((n, x) => n + Number(x.approved_amount || 0), 0);
+      const text = `পরিশোধের অপেক্ষায় **${bn(list.length)}টি bill claim, মোট ${money(sum)}**\n` + list.slice(0, 10).map((x) => `• **${x.user_name || "—"}**${x.department ? ` (${x.department})` : ""} — ${money(x.approved_amount)}, ${x.category || "bill"} ${bnDate(x.claim_date)}${(x.waiting_on || []).length ? ` · ${x.waiting_on.join(" / ")}-এর কাছে` : ""}`).join("\n") + (list.length > 10 ? `\n…আরও ${bn(list.length - 10)}টি` : "");
+      return {
+        ok: true, text,
+        data: { count: list.length, total_amount: sum, rows: list.slice(0, 40).map((x) => ({ name: x.user_name, department: x.department, amount: x.approved_amount, category: x.category, date: x.claim_date, with: x.waiting_on })) },
+        actions: [{ label: "Disbursement খুলুন", nav: "admin:disbursement" }],
+        report: report("Bill Claims Awaiting Disbursement", `Disbursement-${c.today}`, ["Name", "Code", "Department", "Claim Date", "Category", "Description", "Approved Amount", "Waiting with"],
+          list.map((x) => [x.user_name || "", x.employee_code || "", x.department || "", x.claim_date || "", x.category || "", x.description || "", Number(x.approved_amount || 0), (x.waiting_on || []).join(" / ")]), [["Total", String(sum)]])
+      };
+    }
+  },
+  {
+    name: "device_status",
+    description: "Office Attendance (module): fingerprint / attendance devices — online, quiet, offline or off, when last seen, punches today.",
+    available: (c) => hasMod(c, "office_attendance"),
+    run: async (c) => {
+      const r = await callApi(c.req, "/api/zk-devices/overview");
+      if (!r.ok) return fail(r.status);
+      const list: any[] = Array.isArray(r.body) ? r.body : [];
+      if (!list.length) return { ok: true, text: "কোনো attendance device যুক্ত নেই।", data: { total: 0 } };
+      const S: Record<string, string> = { online: "🟢 online", quiet: "🟡 চুপ (৩০ মিনিট+)", offline: "🔴 offline", never: "⚪ কখনো যুক্ত হয়নি", off: "⚫ বন্ধ করা" };
+      const count = (s: string) => list.filter((d) => d.status === s).length;
+      const ago = (m: any) => (m == null ? "" : m < 60 ? `${bn(m)} মিনিট আগে` : m < 1440 ? `${bn(Math.round(m / 60))} ঘণ্টা আগে` : `${bn(Math.round(m / 1440))} দিন আগে`);
+      const text = `Device ${bn(list.length)}টি — online ${bn(count("online"))}, offline ${bn(count("offline") + count("never"))}, চুপ ${bn(count("quiet"))}, বন্ধ ${bn(count("off"))}\n` +
+        list.map((d) => `• **${d.name}**${d.branch ? ` (${d.branch})` : ""}: ${S[d.status] || d.status}${d.status !== "online" && d.minutes_ago != null ? `, শেষ দেখা ${ago(d.minutes_ago)}` : ""} · আজ punch ${bn(d.today_punches)}`).join("\n");
+      return {
+        ok: true, text,
+        data: { devices: list.map((d) => ({ name: d.name, branch: d.branch, status: d.status, minutes_since_seen: d.minutes_ago, punches_today: d.today_punches })) },
+        actions: [{ label: "Office Attendance খুলুন", nav: "admin:office_attendance" }]
+      };
+    }
+  },
+  {
+    name: "user_feedback_overview",
+    description: "User Feedback (module): app feedback people sent — how many waiting for follow-up, average stars, the latest comments, by kind.",
+    params: { status: { type: "string", description: "pending (default) or done." } },
+    available: (c) => hasMod(c, "user_feedback"),
+    run: async (c, args) => {
+      const status = args?.status === "done" ? "done" : "pending";
+      const r = await callApi(c.req, `/api/feedback?status=${status}`);
+      if (!r.ok) return fail(r.status);
+      const b = r.body || {};
+      const rows: any[] = b.rows || [];
+      const f = b.follow_up || {};
+      const text = `Feedback: অপেক্ষায় **${bn(f.pending ?? 0)}টি**, শেষ ${bn(f.done ?? 0)}টি${b.summary?.average ? ` · গড় ${bn(b.summary.average)}★` : ""}` +
+        (rows.length ? `\n${status === "pending" ? "অপেক্ষায় থাকা" : "শেষ হওয়া"} সাম্প্রতিক:\n` + rows.slice(0, 8).map((x) => `• ${x.rating ? `${bn(x.rating)}★ ` : ""}${x.kind ? `[${x.kind}] ` : ""}${String(x.message || x.comment || "").slice(0, 90) || "—"}${x.user_name ? ` — ${x.user_name}` : ""}`).join("\n") : "");
+      return {
+        ok: true, text,
+        data: { pending: f.pending, done: f.done, average: b.summary?.average, by_kind: b.summary?.byKind, latest: rows.slice(0, 15).map((x) => ({ rating: x.rating, kind: x.kind, text: String(x.message || x.comment || "").slice(0, 200), from: x.user_name, at: x.created_at })) },
+        actions: [{ label: "User Feedback খুলুন", nav: "admin:user_feedback" }]
+      };
+    }
+  },
+  // ---- Phase 2: Superadmin / account administration ----
+  {
+    name: "online_users",
+    description: "Superadmin only: who is signed in and active now (or today / this week) — app or website, device, last seen.",
+    params: { range: { type: "string", description: "online (default, now), today or 7d." } },
+    available: isSuper,
+    run: async (c, args) => {
+      const range = ["today", "7d"].includes(String(args?.range)) ? String(args.range) : "online";
+      const r = await callApi(c.req, `/api/active-users?range=${range}`);
+      if (!r.ok) return fail(r.status);
+      const s = r.body?.summary || {};
+      const seen = new Set<number>();
+      const people = (r.body?.sessions || []).filter((x: any) => !seen.has(x.user_id) && seen.add(x.user_id));
+      const head = range === "online" ? `এখন online **${bn(s.online_users ?? people.length)} জন** (app ${bn(s.online_app ?? 0)}, website ${bn(s.online_web ?? 0)})` : range === "today" ? `আজ ঢুকেছেন **${bn(s.today_users ?? people.length)} জন**` : `৭ দিনে ঢুকেছেন **${bn(s.week_users ?? people.length)} জন**`;
+      const text = `${head} — মোট account ${bn(s.total_accounts ?? 0)}\n` + people.slice(0, 15).map((x: any) => `• **${x.name}** — ${x.client === "app" ? "App" : "Website"}${x.device_name ? ` (${x.device_name})` : x.os ? ` (${x.os})` : ""}, শেষ ${enTime(String(x.last_seen_at || "").replace("T", " "))}`).join("\n") + (people.length > 15 ? `\n…আরও ${bn(people.length - 15)} জন` : "");
+      return {
+        ok: true, text,
+        data: { range, summary: s, people: people.slice(0, 40).map((x: any) => ({ name: x.name, client: x.client, device: x.device_name || x.os, last_seen: x.last_seen_at })) },
+        actions: [{ label: "Users খুলুন", nav: "admin:users" }]
+      };
+    }
+  },
+  {
+    name: "access_review",
+    description: "Users module: who has which access. With module: every account that has that Admin Panel module (and its layers). With person: that account's role, modules, layers, blocked or not. Neither: a summary (accounts by role, blocked accounts, modules by how many accounts hold them). Superadmins have everything.",
+    params: {
+      module: { type: "string", description: "Admin module key or name, e.g. payroll, users, attendance, leave_applications, hr_operations, disbursement." },
+      person: { type: "string", description: "A name, login or employee ID to show one account's access." }
+    },
+    available: (c) => hasMod(c, "users"),
+    run: async (c, args) => {
+      const r = await callApi(c.req, "/api/users");
+      if (!r.ok) return fail(r.status);
+      const users: any[] = (Array.isArray(r.body) ? r.body : []).filter((u) => u.role !== "superadmin" || isSuper(c));
+      const mods = (u: any): string[] => u.module_permissions || [];
+      const layers = (u: any, m: string): string[] => (u.module_permission_layers || {})[m] || [];
+      const norm = (s: any) => String(s || "").toLowerCase().trim().replace(/[\s-]+/g, "_");
+      const supers = users.filter((u) => u.role === "superadmin").map((u) => u.name);
+      if (args?.person) {
+        const q = String(args.person).toLowerCase().trim();
+        const hits = users.filter((u) => [u.name, u.email, u.username, u.employee_code].some((v) => String(v || "").toLowerCase().includes(q)));
+        if (!hits.length) return { ok: true, text: `"${args.person}" নামে কোনো account পাওয়া যায়নি।`, data: { matches: 0 } };
+        if (hits.length > 1 && !hits.some((u) => String(u.name).toLowerCase() === q)) return { ok: true, text: `"${args.person}" নামে ${bn(hits.length)}টি account — কারটা?\n` + hits.slice(0, 8).map((u) => `• **${u.name}** (${u.employee_code || u.email || u.username || "-"}) — ${u.role}`).join("\n"), data: { matches: hits.slice(0, 8).map((u) => ({ name: u.name, code: u.employee_code, role: u.role })) } };
+        const u = hits.find((x) => String(x.name).toLowerCase() === q) || hits[0];
+        const m = mods(u);
+        const text = `**${u.name}** (${u.employee_code || u.email || u.username || "-"}) — role **${u.role}**${Number(u.is_blocked) ? ` · 🔒 blocked${u.blocked_reason ? ` (${u.blocked_reason})` : ""}` : ""}${u.employee_active === false ? " · কর্মী inactive" : ""}\n` +
+          (u.role === "superadmin" ? "Superadmin — সব module ও layer আছে।" : m.length ? `Admin module ${bn(m.length)}টি:\n` + m.map((k) => `• ${k}${layers(u, k).length ? ` — ${layers(u, k).join(", ")}` : ""}`).join("\n") : "কোনো Admin Panel module নেই।");
+        return { ok: true, text, data: { name: u.name, role: u.role, blocked: !!Number(u.is_blocked), modules: m.map((k) => ({ module: k, layers: layers(u, k) })) }, actions: [{ label: "Users খুলুন", nav: "admin:users" }] };
+      }
+      if (args?.module) {
+        const want = norm(args.module);
+        const all = [...new Set(users.flatMap(mods))];
+        const key = all.find((k) => k === want) || all.find((k) => k.includes(want) || want.includes(k));
+        if (!key) return { ok: true, text: `"${args.module}" module কারো কাছে নেই (Superadmin ছাড়া)। module-এর নাম ঠিক আছে কিনা দেখুন।`, data: { module: want, holders: 0, superadmins: supers } };
+        const holders = users.filter((u) => mods(u).includes(key) && !Number(u.is_blocked));
+        const text = `**${key}** module আছে ${bn(holders.length)} জনের (Superadmin ছাড়া):\n` + holders.slice(0, 20).map((u) => `• **${u.name}**${u.designation ? ` (${u.designation})` : ""}${layers(u, key).length ? ` — ${layers(u, key).join(", ")}` : ""}`).join("\n") + (holders.length > 20 ? `\n…আরও ${bn(holders.length - 20)} জন` : "") + (supers.length ? `\nSuperadmin (সব আছে): ${supers.join(", ")}` : "");
+        return {
+          ok: true, text,
+          data: { module: key, holders: holders.map((u) => ({ name: u.name, designation: u.designation, layers: layers(u, key) })), superadmins: supers },
+          actions: [{ label: "Users খুলুন", nav: "admin:users" }],
+          report: report(`Who has ${key}`, `Access-${key}-${c.today}`, ["Name", "Code", "Designation", "Department", "Role", "Layers"], holders.map((u) => [u.name, u.employee_code || "", u.designation || "", u.department || "", u.role, layers(u, key).join(", ")]))
+        };
+      }
+      const byRole: Record<string, number> = {};
+      for (const u of users) byRole[u.role] = (byRole[u.role] || 0) + 1;
+      const blocked = users.filter((u) => Number(u.is_blocked));
+      const count = new Map<string, number>();
+      for (const u of users) for (const k of mods(u)) count.set(k, (count.get(k) || 0) + 1);
+      const top = [...count.entries()].sort((a, b) => b[1] - a[1]);
+      const text = `Account ${bn(users.length)}টি — ${Object.entries(byRole).map(([k, v]) => `${k} ${bn(v)}`).join(", ")} · blocked ${bn(blocked.length)}\n` +
+        `সবচেয়ে বেশি জনের কাছে থাকা module:\n` + top.slice(0, 10).map(([k, v]) => `• ${k}: ${bn(v)} জন`).join("\n") +
+        (blocked.length ? `\nBlocked: ${blocked.slice(0, 8).map((u) => u.name).join(", ")}${blocked.length > 8 ? " …" : ""}` : "");
+      return {
+        ok: true, text,
+        data: { accounts: users.length, by_role: byRole, blocked: blocked.map((u) => ({ name: u.name, reason: u.blocked_reason })), modules: top.map(([k, v]) => ({ module: k, accounts: v })) },
+        actions: [{ label: "Users খুলুন", nav: "admin:users" }],
+        report: report("Module access by account", `Access-review-${c.today}`, ["Name", "Code", "Role", "Department", "Blocked", "Modules"], users.map((u) => [u.name, u.employee_code || "", u.role, u.department || "", Number(u.is_blocked) ? "Yes" : "", u.role === "superadmin" ? "All" : mods(u).join(", ")]))
+      };
+    }
+  },
+  {
+    name: "system_status",
+    description: "Superadmin only: the system at a glance — the AI Assistant's Gemini keys (in use, resting, calls today; by number, never the key), attendance devices online / offline, people online now, app feedback waiting.",
+    available: isSuper,
+    run: async (c) => {
+      const [dev, act, fb] = await Promise.all([callApi(c.req, "/api/zk-devices/overview"), callApi(c.req, "/api/active-users?range=online"), callApi(c.req, "/api/feedback?status=pending")]);
+      const keys = geminiKeyStatus();
+      const devices: any[] = dev.ok && Array.isArray(dev.body) ? dev.body : [];
+      const down = devices.filter((d) => d.is_active && d.status !== "online");
+      const lines = [
+        keys.length ? `• **AI (Gemini):** ${keys.map((k) => `${k.key} ${k.in_use ? "চলছে" : k.resting_until ? `বিশ্রামে (${enTime(k.resting_until)} পর্যন্ত)` : "প্রস্তুত"}, আজ ${bn(k.calls_today)} বার${k.quota_hits_today ? `, quota শেষ ${bn(k.quota_hits_today)} বার` : ""}`).join(" · ")}` : "• **AI (Gemini):** কোনো key দেওয়া নেই — Assistant শুধু local engine-এ চলছে।",
+        dev.ok ? `• **Attendance device:** ${bn(devices.length)}টি, online ${bn(devices.filter((d) => d.status === "online").length)}${down.length ? ` — সমস্যা: ${down.map((d) => `${d.name} (${d.status})`).join(", ")}` : ""}` : "",
+        act.ok ? `• **এখন online:** ${bn(act.body?.summary?.online_users ?? 0)} জন (app ${bn(act.body?.summary?.online_app ?? 0)}, website ${bn(act.body?.summary?.online_web ?? 0)})` : "",
+        fb.ok ? `• **Feedback অপেক্ষায়:** ${bn(fb.body?.follow_up?.pending ?? 0)}টি` : ""
+      ].filter(Boolean);
+      return {
+        ok: true, text: `সিস্টেমের অবস্থা:\n${lines.join("\n")}`,
+        data: { gemini_keys: keys, devices: devices.map((d) => ({ name: d.name, status: d.status })), online: act.body?.summary || null, feedback_pending: fb.body?.follow_up?.pending ?? null },
+        actions: [{ label: "Assistant Insights খুলুন", nav: "admin:assistant_insights" }]
+      };
+    }
+  },
+  {
     name: "app_help",
     description: "How to do something in the CredenceHR app (apply leave, claim a bill, request an asset, change password, add employee, run payroll…). Returns the steps and the page to open.",
     params: { topic: { type: "string", description: "What the user wants to do, in their words." } },
@@ -3053,6 +3691,24 @@ const TOOLS: Tool[] = [
 ];
 
 const toolAvailable = (t: Tool, c: Ctx) => !t.available || t.available(c);
+
+// Every tool notes in the question's trace that it ran, and whether it was
+// refused or failed (Assistant Insights counts these).
+for (const t of TOOLS) {
+  const run = t.run;
+  t.run = async (c, args) => {
+    const r = await run(c, args);
+    if (c.trace) {
+      c.trace.tools.push(t.name);
+      if (r.ok) c.trace.ok++;
+      else {
+        if (r.data?.error === "no_access") c.trace.noAccess = true;
+        else if (r.data?.error === "failed") c.trace.failed = true;
+      }
+    }
+    return r;
+  };
+}
 
 // The parts of the daily HR report (daily_hr_report), in order. Parts that
 // only matter when something is there are left out when empty.
@@ -3150,7 +3806,27 @@ function matchHelp(c: Ctx, text: string, limit: number, blocked = false): HelpEn
     .map((x) => x.h);
 }
 
-const HOW = ["ki kore", "কী করে", "কি করে", "kivabe", "kibhabe", "kivabe", "kemne", "kothay", "kotha", "কিভাবে", "কীভাবে", "কেমনে", "কোথায়", "how ", "where ", "how do", "how to", "নিয়ম", "niyom", "process", "প্রক্রিয়া", "দিতে চাই", "করতে চাই", "korte chai", "dite chai"];
+const HOW = ["ki kore", "কী করে", "কি করে", "kivabe", "kibhabe", "kivabe", "kemne", "kothay", "kotha", "কিভাবে", "কীভাবে", "কেমনে", "কোথায়", " how ", " where ", "how do", "how to", "নিয়ম", "niyom", "process ki", "ki process", "the process", "প্রক্রিয়া", "দিতে চাই", "করতে চাই", "korte chai", "dite chai"];
+
+// "october er payslip" -> "2026-10" (the last such month, not in the future).
+const monthOfText = (t: string, c: Ctx): string | undefined => {
+  for (const w of t.split(/\s+/)) {
+    const m = monthOf(w);
+    if (!m) continue;
+    const y = Number(c.today.slice(0, 4)) - (m > Number(c.today.slice(5, 7)) ? 1 : 0);
+    return `${y}-${String(m).padStart(2, "0")}`;
+  }
+  return undefined;
+};
+// "kar kache payroll access" -> "payroll" (an Admin module key).
+const MODULE_WORDS: [RegExp, string][] = [
+  [/payroll|বেতন|beton|salary/, "payroll"], [/hr op|hr_operations|এইচআর অপারেশন/, "hr_operations"], [/disburs|ডিসবার্স/, "disbursement"],
+  [/bill claim|বিল ক্লেইম/, "bill_claim"], [/leave|ছুটি|chuti/, "leave_applications"], [/timesheet|টাইমশিট/, "timesheet_corrections"],
+  [/attendance report/, "attendance_reports"], [/attendance|হাজিরা|hajira/, "attendance"], [/employee|কর্মী|kormi/, "employees"], [/\busers?\b|ইউজার/, "users"],
+  [/vehicle|gari|গাড়ি/, "vehicle_management"], [/asset|অ্যাসেট/, "asset_management"], [/recruit|নিয়োগ/, "recruitment"], [/roster|রোস্টার/, "duty_roster"],
+  [/notice|নোটিশ/, "notices"], [/approval|অনুমোদন/, "approvals"], [/tracking|ট্র্যাকিং/, "tracking"], [/mail/, "mail_admin"], [/report|রিপোর্ট/, "reports"]
+];
+const moduleOfText = (t: string) => MODULE_WORDS.find(([re]) => re.test(t))?.[1];
 
 interface Intent { tool: string; keys: string[]; args?: (t: string, c: Ctx) => any }
 
@@ -3261,12 +3937,59 @@ const INTENTS: Intent[] = [
     args: (t, c) => ({ ...parseAttendanceQuestion(t), ...attPeriodOf(t, c, "hr") }) },
   { tool: "attendance_department_summary", keys: ["department summary", "department wise attendance", "department onujayi hajira", "বিভাগ অনুযায়ী হাজিরা", "department e koto absent", "department wise absent", "ডিপার্টমেন্ট অনুযায়ী"],
     args: (t, c) => { const p = periodOf(t, c); return p.date ? { date: p.date } : p.month ? { month: p.month } : hasAny(t, ["mas", "month", "মাস"]) ? { month: c.today.slice(0, 7) } : {}; } },
-  { tool: "payroll_month_comparison", keys: ["salary comparison", "beton er tulona", "বেতনের তুলনা", "salary difference", "beton keno barlo", "ager maser sathe beton", "বেতন কেন বাড়ল", "বেতন কেন কমল", "payroll comparison"], args: (t, c) => ({ month_year: periodOf(t, c).month_year }) },
-  { tool: "payroll_salary_sheet", keys: ["salary sheet", "বেতনের শীট", "salary list", "beton koto gese", "বেতন কত গেছে", "kar koto beton", "কার কত বেতন"], args: (t, c) => ({ month_year: periodOf(t, c).month_year }) },
+  { tool: "payroll_month_comparison", keys: ["koto barlo", "koto komlo", "beton barlo", "বেতন কত বাড়ল", "salary barlo", "salary comparison", "beton er tulona", "বেতনের তুলনা", "salary difference", "beton keno barlo", "ager maser sathe beton", "বেতন কেন বাড়ল", "বেতন কেন কমল", "payroll comparison"], args: (t, c) => ({ month_year: periodOf(t, c).month_year }) },
+  // "gotomaser sathe ei maser hajira tulona koro", "gotobochorer sathe ei bochorer chuti" -> compare_periods.
+  { tool: "compare_periods", keys: ["barse na kome", "bereche na komeche", "বেড়েছে না কমেছে", "gotomaser theke", "গত মাসের থেকে", "vs last year", "vs last month", " vs ", "tulona", "তুলনা", "compare", "comparison", "parthokko", "পার্থক্য", "ager maser sathe", "আগের মাসের সাথে", "gotomaser sathe", "গত মাসের সাথে", "gotobochorer sathe", "গত বছরের সাথে", "ager bochorer sathe", "আগের বছরের সাথে"],
+    args: (t) => {
+      const metric = /join|যোগদান|notun|নতুন|new employee|hire/.test(t) ? "joiners"
+        : /conveyance|কনভেয়েন্স/.test(t) ? "conveyance_bills"
+        : /disburs|ডিসবার্স|payment/.test(t) ? "bill_disbursements"
+        : /bill|বিল|claim|ক্লেইম/.test(t) ? "bill_claims"
+        : /movement|মুভমেন্ট/.test(t) ? "movement_claims"
+        : /gari|গাড়ি|ride|রাইড|vehicle/.test(t) ? "vehicle_rides"
+        : /abedon|আবেদন|application/.test(t) ? "leave_applications"
+        : /chuti|ছুটি|leave/.test(t) ? "leave_taken"
+        : "attendance";
+      const years = /bochor|বছর|year/.test(t);
+      const d = /([a-z&]{2,}|[ঀ-৿]{2,})\s+(?:department|dept|বিভাগ|বিভাগের|ডিপার্টমেন্ট)/.exec(t)?.[1];
+      return { metric, period_a: years ? "last_year" : "last_month", period_b: years ? "this_year" : "this_month", department: d && !["sob", "সব", "kon", "কোন", "er", "এর", "ei", "এই", "all"].includes(d) ? d : undefined };
+    } },
+  // "Rahim er sob tottho", "Karim-এর বিস্তারিত" -> employee_360.
+  { tool: "employee_360", keys: ["সম্পর্কে সব", "somporke", "shomporke", " er sob tottho", " er sob info", " er details", " er biodata", " er profile", " er sob kichu", " er puro tottho", "এর সব তথ্য", "-এর সব তথ্য", "এর বিস্তারিত", "-এর বিস্তারিত", "এর প্রোফাইল", "all about", "everything about", "full profile of", "details of", "ের সব তথ্য", "র সব তথ্য", "ের বিস্তারিত"],
+    args: (t) => ({ employee: personOf(t) }) },
+  // ---- Phase 2 ----
+  { tool: "my_payslip", keys: ["payslip", "pay slip", "পেস্লিপ", "পে স্লিপ", "salary slip", "স্যালারি স্লিপ", "বেতনের স্লিপ", "amar beton", "আমার বেতন", "amar salary", "my salary", "beton koto pailam", "বেতন কত পেলাম", "hate koto pabo", "হাতে কত পাব", "net salary koto"],
+    args: (t, c) => ({ month: periodOf(t, c).month_year || monthOfText(t, c) }) },
+  { tool: "my_overtime", keys: ["amar ot", "আমার ওটি", "my ot", "my overtime", "amar overtime", "আমার ওভারটাইম", "ot koto hoise", "ওটি কত", "overtime koto", "ওভারটাইম কত", "koto ghonta ot"],
+    args: (t, c) => ({ month: periodOf(t, c).month_year || monthOfText(t, c) }) },
+  { tool: "overtime_approvals", keys: ["kar overtime approve", "kar ot approve", "overtime approve", "ot approve korte", "ot approval", "ot approve", "ওটি অনুমোদন", "overtime approval", "kar ot pending", "কার ওটি", "ot pending", "pending ot", "ওটি পেন্ডিং", "team er ot"],
+    args: (t) => ({ status: hasAny(t, ["approved", "অনুমোদিত", "approve hoise"]) && !hasAny(t, ["pending", "baki", "বাকি"]) ? "approved" : "pending", period: hasAny(t, LAST_MONTH) ? "last_month" : "this_month" }) },
+  { tool: "my_shift", keys: ["amar shift", "আমার শিফট", "my shift", "amar duty", "আমার ডিউটি", "amar roster", "আমার রোস্টার", "my roster", "kon shift", "কোন শিফট", "shift kokhon", "শিফট কখন", "duty kokhon", "ডিউটি কখন", "off day kobe", "অফ ডে কবে", "kobe off", "কবে অফ", "shift koyta theke", "শিফট কয়টা থেকে"],
+    args: (t, c) => hasAny(t, [" kal ", "কাল ", "আগামীকাল", "tomorrow", "agamikal"]) && !hasAny(t, ["gotokal", "গতকাল"]) ? { date: addDays(c.today, 1), days: 1 }
+      : hasAny(t, [" aj ", " ajke ", "আজ", "today"]) ? { date: c.today, days: 1 } : { days: 7 } },
+  { tool: "my_documents_to_sign", keys: ["need to sign", "to sign", "sign dite hobe", "sign baki", "সই বাকি", "signature baki", "kon kagoj e sign", "কোন কাগজে সই", "documents to sign", "sign korte hobe", "সই করতে হবে", "e-sign", "esign", "ই-সাইন", "sign korar"] },
+  { tool: "my_breaks", keys: ["বিরতি", "birti", "break nisi", "break nilam", "amar break", "আমার ব্রেক", "my break", "break koto baki", "ব্রেক কত বাকি", "break time baki", "koto minute break", "ajke koto break"] },
+  { tool: "timesheet_corrections_pending", keys: ["timesheet edit er request", "timesheet edit request", "edit requests", "edit er request", "timesheet correction", "টাইমশিট সংশোধন", "correction pending", "সংশোধন অপেক্ষায়", "attendance correction pending", "correction request", "হাজিরা সংশোধনের আবেদন", "correction er abedon"] },
+  { tool: "hr_reminders", keys: ["probation shesh", "প্রবেশন শেষ", "probation ending", "probation sesh", "contract shesh", "চুক্তি শেষ", "contract ending", "contract sesh", "meyad shesh", "মেয়াদ শেষ", "expire hocche", "hr reminder", "এইচআর রিমাইন্ডার"],
+    args: (t) => ({ kind: hasAny(t, ["probation", "প্রবেশন"]) ? "probation" : hasAny(t, ["contract", "চুক্তি"]) ? "contract" : hasAny(t, ["document", "kagoj", "কাগজ", "ডকুমেন্ট", "passport", "nid"]) ? "document" : undefined }) },
+  { tool: "disbursement_queue", keys: ["pending disbursement", "payment er opekkhay", "bill payment er", "disbursement queue", "disburse korte hobe", "পরিশোধের অপেক্ষায়", "payment er opekkhay", "kon bill pay kora baki", "কোন বিল পরিশোধ বাকি", "bill pay baki kar", "কার বিল পরিশোধ বাকি"] },
+  { tool: "device_status", keys: ["device online", "device offline", "ডিভাইস", "fingerprint machine", "ফিঙ্গারপ্রিন্ট মেশিন", "attendance machine", "হাজিরার মেশিন", "machine offline", "মেশিন বন্ধ", "machine cholche", "zk device"] },
+  { tool: "user_feedback_overview", keys: ["user feedback", "app feedback", "feedback koyta", "ফিডব্যাক", "feedback dekhao", "rating koto", "app er rating"] },
+  { tool: "online_users", keys: ["logged in", "login ache", "koto jon online", "app e koto jon", "ke online", "কে অনলাইন", "online ache", "who is online", "এখন অনলাইন", "online koto jon", "কতজন অনলাইন", "active users", "ke ke login", "কে কে লগইন"],
+    args: (t) => ({ range: hasAny(t, ["ajke", " aj ", "আজ", "today"]) && !hasAny(t, ["ekhon", "এখন", " now"]) ? "today" : hasAny(t, ["soptah", "সপ্তাহ", "week", "7 din", "৭ দিন"]) ? "7d" : "online" }) },
+  { tool: "access_review", keys: ["permission deya", "permission dewa", "ki ki permission", "কী কী অনুমতি", "access deya", "kar kache access", "access ache", "অ্যাক্সেস", "permission ache", "কার অনুমতি আছে", "module access", "who has access", "kar kon module", "কার কোন মডিউল", "kon module ache", "কোন মডিউল আছে", "blocked account", "ব্লক করা account", "ke ke blocked"],
+    // "hr operations er access": a module named means no person ("operations" is not a name).
+    args: (t) => {
+      const module = moduleOfText(t);
+      const ke = /^\s([a-z.]{2,})\s+(?:ke|কে)\s/.exec(t)?.[1];
+      return { module, person: module ? undefined : nameBefore(t) || (ke && !NOT_NAMES.has(ke) && !topicWords().has(ke) ? ke : undefined) };
+    } },
+  { tool: "system_status", keys: ["system status", "সিস্টেমের অবস্থা", "system kemon", "gemini quota", "gemini key", "api key status", "সিস্টেম ঠিক আছে", "system thik ache"] },
+  { tool: "payroll_salary_sheet", keys: ["department wise salary", "বিভাগ অনুযায়ী বেতন", "total salary koto", "salary koto gese", "salary sheet", "বেতনের শীট", "salary list", "beton koto gese", "বেতন কত গেছে", "kar koto beton", "কার কত বেতন"], args: (t, c) => ({ month_year: periodOf(t, c).month_year }) },
   presetIntent("salary_register", ["salary register", "বেতন রেজিস্টার"]),
   presetIntent("loans_outstanding", ["loan outstanding", "কার কত লোন বাকি", "loan baki sobar", "sobar loan"]),
   presetIntent("training_summary", ["training summary", "ট্রেনিং রিপোর্ট", "training report"]),
-  presetIntent("pending_documents", ["pending document", "কাগজ বাকি", "document missing", "documents pending"]),
+  presetIntent("pending_documents", ["jama dey nai", "jama deyni", "জমা দেয়নি", "missing document", "document jama", "pending document", "কাগজ বাকি", "document missing", "documents pending"]),
   presetIntent("missing_documents_by_type", ["missing document by type", "কোন কাগজ বাকি"]),
   presetIntent("nominee_gaps", ["nominee", "নমিনি", "emergency contact nai"]),
   presetIntent("education_levels", ["education level", "শিক্ষাগত যোগ্যতা", "education report"]),
@@ -3276,7 +3999,7 @@ const INTENTS: Intent[] = [
   presetIntent("probation_ending", ["probation ending", "probation shesh", "প্রবেশন শেষ"]),
   presetIntent("blood_group_directory", ["blood group list", "রক্তের গ্রুপের তালিকা", "blood group directory", "kar blood group"]),
   presetIntent("assets_with_employees", ["assets with employees", "kar kache asset", "কার কাছে asset"]),
-  { tool: "mobile_bill_report", keys: ["mobile bill report", "মোবাইল বিলের রিপোর্ট", "sim bill report", "limit er beshi", "সীমার বেশি বিল", "mobile bill koto"], args: (t, c) => { const p = periodOf(t, c); return p.month ? { from: p.month, to: p.month } : {}; } },
+  { tool: "mobile_bill_report", keys: ["limit cross", "kar mobile bill", "cross korse", "limit par", "mobile bill report", "মোবাইল বিলের রিপোর্ট", "sim bill report", "limit er beshi", "সীমার বেশি বিল", "mobile bill koto"], args: (t, c) => { const p = periodOf(t, c); return p.month ? { from: p.month, to: p.month } : {}; } },
   { tool: "sim_list", keys: ["sim koto gula", "sim kotogula", "sim koyta", "sim koita", "সিম কয়টা", "সিম কতগুলো", "koto gula sim", "kotogula sim", "koto sim", "koyta sim", "koita sim", "কয়টা সিম", "কতগুলো সিম", "কত সিম", "sim deya ache", "sim dewa ache", "সিম দেওয়া আছে", "sim list", "সিমের তালিকা", "sim details", "sim report", "সিম রিপোর্ট", "kar kache sim", "কার কাছে সিম", "department er sim", "sim kar kache", "sim number list"],
     args: (t) => {
       const d = /([a-z&]{2,}|[ঀ-৿]{2,})\s+(?:department|dept|বিভাগ|বিভাগের|ডিপার্টমেন্ট)/.exec(t)?.[1];
@@ -3284,16 +4007,18 @@ const INTENTS: Intent[] = [
       const notGiven = hasAny(t, ["not given", "deya hoy nai", "deya hoyni", "dewa hoy nai", "দেওয়া হয়নি", "stock", "স্টক", "khali sim", "খালি সিম", "spare"]);
       return { department: d && !["sob", "সব", "kon", "কোন", "er", "এর", "ei", "এই", "all", "protiti", "প্রতিটি"].includes(d) ? d : undefined, operator, given: notGiven ? "no" : undefined };
     } },
-  { tool: "tracking_overview", keys: ["tracking e ke ache", "কে ট্র্যাকিং", "tracking status", "location pathacche", "লোকেশন পাঠাচ্ছে", "ke track e"] },
-  { tool: "tracking_stay_report", keys: ["stay report", "কোথায় ছিল", "kothay chilo"], args: (t, c) => ({ name: nameBefore(t), ...periodOf(t, c) }) },
-  { tool: "duty_roster_overview", keys: ["duty roster", "রোস্টার", "kar kon shift", "কার কোন শিফট", "shift ke"], args: (t, c) => periodOf(t, c) },
-  { tool: "break_report", keys: ["break report", "ব্রেক রিপোর্ট", "ke break e", "কে ব্রেকে", "break niyeche"], args: (t, c) => periodOf(t, c) },
+  { tool: "tracking_overview", keys: ["tracking e", "field e ekhon", "kara field e", "field e kara", "tracking e ke ache", "কে ট্র্যাকিং", "tracking status", "location pathacche", "লোকেশন পাঠাচ্ছে", "ke track e"] },
+  { tool: "tracking_stay_report", keys: ["kototokhon", "koto khon chilo", "কতক্ষণ ছিল", "office e chilo", "stay report", "কোথায় ছিল", "kothay chilo"], args: (t, c) => ({ name: nameBefore(t), ...periodOf(t, c) }) },
+  { tool: "duty_roster_overview", keys: ["night shift", "on shift", "shift e ke", "kar shift", "duty roster", "রোস্টার", "kar kon shift", "কার কোন শিফট", "shift ke"], args: (t, c) => periodOf(t, c) },
+  { tool: "break_report", keys: ["kara break", "break e ache", "break e ke", "who is on break", "break e kara", "break report", "ব্রেক রিপোর্ট", "ke break e", "কে ব্রেকে", "break niyeche"], args: (t, c) => periodOf(t, c) },
   { tool: "pepm_report", keys: ["mpr entry", "এমপিআর", "mpr report"], args: (t, c) => ({ kind: "mpr_entries", ...periodOf(t, c) }) },
   { tool: "pepm_report", keys: ["budget submission", "বাজেট জমা", "budget submit"], args: () => ({ kind: "budget_submission" }) },
   { tool: "pepm_report", keys: ["dispatch", "ডিসপ্যাচ"], args: () => ({ kind: "dispatch" }) },
+  // "kon project pepm report deyni": who hasn't submitted; otherwise the MPR entries.
+  { tool: "pepm_report", keys: ["pepm", "পিইপিএম", "pepm report", "project pepm"], args: (t, c) => (/(deyni|dey nai|submit|jama|জমা|দেয়নি)/.test(t) ? { kind: "budget_submission" } : { kind: "mpr_entries", ...periodOf(t, c) }) },
   { tool: "management_dashboard_overview", keys: ["management dashboard", "ম্যানেজমেন্ট ড্যাশবোর্ড", "company overview", "কোম্পানির অবস্থা", "companyr obostha"], args: (t, c) => ({ month: periodOf(t, c).month }) },
   { tool: "grievance_overview", keys: ["grievance", "অভিযোগ", "disciplinary", "শাস্তিমূলক"] },
-  { tool: "activity_log", keys: ["payroll log", "payroll e ke dhukeche", "payroll activity"], args: () => ({ kind: "payroll" }) },
+  { tool: "activity_log", keys: ["payroll log", "payroll e ke dhukeche", "payroll activity", "salary te change", "beton change", "salary change korse", "বেতন কে বদলেছে", "payroll change"], args: () => ({ kind: "payroll" }) },
   { tool: "activity_log", keys: ["edit log", "edit history", "এডিট লগ"], args: () => ({ kind: "entry_edits" }) },
   { tool: "activity_log", keys: ["device punch", "office punch", "মেশিনের পাঞ্চ", "punch log"], args: (t, c) => ({ kind: "office_punches", date: periodOf(t, c).date }) },
   // Forms the Assistant fills (cards the person submits) — in INTENTS so a
@@ -3303,16 +4028,16 @@ const INTENTS: Intent[] = [
   { tool: "prepare_ride_booking", keys: ["book a ride", "gari book", "car book", "গাড়ি বুক", "gari lagbe", "গাড়ি লাগবে", "car lagbe", "ride book"], args: (t, c) => parseRideRequest(t, c.today) },
   { tool: "prepare_attendance_correction", keys: ["timesheet edit", "attendance correction", "hajira thik", "হাজিরা ঠিক", "check in dite bhule", "চেক ইন দিতে ভুলে", "punch dite bhule"], args: (t, c) => parseCorrectionRequest(t, c.today) },
   { tool: "my_leave_balance", keys: ["leave balance", "balance", "ব্যালেন্স", "chuti koto", "chuti baki", "koto chuti", "ছুটি কত", "কত ছুটি", "ছুটি বাকি", "বাকি ছুটি", "leave baki", "leave koto", "leave left", "how many leave", "কয় দিন ছুটি", "koydin chuti"] },
-  { tool: "my_leave_applications", keys: ["leave status", "amar leave", "আমার ছুটির আবেদন", "আবেদনের অবস্থা", "application status", "approve hoyeche", "অনুমোদন হয়েছে", "approved hoise", "leave ki holo", "ছুটির কী হল", "ছুটির কি হলো", "my leave", "leave application"] },
-  { tool: "my_late_days", keys: ["kon din late", "কোন দিন দেরি", "কোন কোন দিন", "late days", "which days late", "late er din", "দেরির দিন", "কবে দেরি", "kobe late"],
+  { tool: "my_leave_applications", keys: ["chutir abedon", "ছুটির আবেদন", "approve hoise", "approve hoyse", "leave request", "abedon er obostha", "আবেদনগুলোর অবস্থা", "leave status", "amar leave", "আমার ছুটির আবেদন", "আবেদনের অবস্থা", "application status", "approve hoyeche", "অনুমোদন হয়েছে", "approved hoise", "leave ki holo", "ছুটির কী হল", "ছুটির কি হলো", "my leave", "leave application"] },
+  { tool: "my_late_days", keys: ["came late", "days i came", "tarikhe deri", "তারিখে দেরি", "kon tarikhe", "kon din late", "কোন দিন দেরি", "কোন কোন দিন", "late days", "which days late", "late er din", "দেরির দিন", "কবে দেরি", "kobe late"],
     args: (t, c) => { const p = attPeriodOf(t, c); return p.from ? { from: p.from, to: p.to } : {}; } },
-  { tool: "my_attendance_summary", keys: ["attendance", "হাজিরা", "hajira", "present", "উপস্থিত", "absent", "অনুপস্থিত", "late", "দেরি", "লেট", "deri", "এটেন্ডেন্স", "অ্যাটেনডেন্স"],
+  { tool: "my_attendance_summary", keys: ["dhukechi", "dhukesi", "dhuksi", "ঢুকেছি", "koytay office", "attendance", "হাজিরা", "hajira", "present", "উপস্থিত", "absent", "অনুপস্থিত", "late", "দেরি", "লেট", "deri", "এটেন্ডেন্স", "অ্যাটেনডেন্স"],
     args: (t, c) => { const p = attPeriodOf(t, c); return p.month ? { month_year: p.month } : {}; } },
-  { tool: "my_claims", keys: ["claim", "ক্লেইম", "ক্লেম", "bill", "বিল", "conveyance", "কনভেয়েন্স", "movement", "মুভমেন্ট"] },
-  { tool: "my_loans", keys: ["loan", "লোন", "ঋণ", "advance", "অ্যাডভান্স", "অগ্রিম", "কিস্তি", "kisti", "installment"] },
-  { tool: "my_tasks", keys: ["task", "টাস্ক", "amar kaj", "আমার কাজ", "কাজ বাকি", "kaj baki"] },
-  { tool: "upcoming_holidays", keys: ["holiday", "হলিডে", "ছুটির দিন", "সরকারি ছুটি", "next chuti", "porer chuti", "পরের ছুটি", "সামনের ছুটি", "eid", "ঈদ", "পূজা", "puja"] },
-  { tool: "admin_pending_work", keys: ["pending", "পেন্ডিং", "অপেক্ষ", "বাকি কাজ", "কী বাকি", "ki baki", "to do", "todo", "approval baki"] },
+  { tool: "my_claims", keys: ["reimburse", "রিইমবার্স", "khoroch er taka", "খরচের টাকা", "claim", "ক্লেইম", "ক্লেম", "bill", "বিল", "conveyance", "কনভেয়েন্স", "movement", "মুভমেন্ট"] },
+  { tool: "my_loans", keys: ["loan balance", "outstanding loan", "loan er kisti", "loan", "লোন", "ঋণ", "advance", "অ্যাডভান্স", "অগ্রিম", "কিস্তি", "kisti", "installment"] },
+  { tool: "my_tasks", keys: ["task assign", "assign kora", "assigned to me", "amake kon", "amake ki kaj", "task", "টাস্ক", "amar kaj", "আমার কাজ", "কাজ বাকি", "kaj baki"] },
+  { tool: "upcoming_holidays", keys: ["sorkari chuti", "sarkari chuti", "public holiday", "govt holiday", "holiday", "হলিডে", "ছুটির দিন", "সরকারি ছুটি", "next chuti", "porer chuti", "পরের ছুটি", "সামনের ছুটি", "eid", "ঈদ", "পূজা", "puja"] },
+  { tool: "admin_pending_work", keys: ["admin hishebe", "admin hisebe", "as admin", "pending approvals", "pending", "পেন্ডিং", "অপেক্ষ", "বাকি কাজ", "কী বাকি", "ki baki", "to do", "todo", "approval baki"] },
   { tool: "attendance_on_date", keys: ["ke ke absent", "কে কে অনুপস্থিত", "কতজন অনুপস্থিত", "kotojon absent", "koto jon absent", "কতজন উপস্থিত", "koto jon present", "kotojon present", "today attendance", "আজকের হাজিরা", "ajker attendance", "who is absent", "who absent", "সবার হাজিরা", "কে আসেনি", "ke asheni", "ke ase nai"],
     args: (t, c) => {
       const d = /(\d{4}-\d{2}-\d{2})/.exec(t)?.[1];
@@ -3331,25 +4056,25 @@ const INTENTS: Intent[] = [
       const p = attPeriodOf(t, c, "hr");
       return p.salary_month ? { name: nameBefore(t), from: p.from, to: p.to, salary_month: p.salary_month } : { name: nameBefore(t), month_year: p.month || (hasAny(t, LAST_MONTH) ? monthShift(c.today.slice(0, 7), -1) : undefined) };
     } },
-  { tool: "stuck_applications", keys: ["atke ache", "আটকে আছে", "stuck", "din dhore pending", "দিন ধরে পেন্ডিং", "din dhore pore", "অনেকদিন পড়ে", "onekdin pending", "3 din", "৩ দিন"],
+  { tool: "stuck_applications", keys: ["diner beshi", "দিনের বেশি", "more than a week", "pore ache", "পড়ে আছে", "stuck for", "atke ache", "আটকে আছে", "stuck", "din dhore pending", "দিন ধরে পেন্ডিং", "din dhore pore", "অনেকদিন পড়ে", "onekdin pending", "3 din", "৩ দিন"],
     args: (t) => { const n = /(\d{1,2})\s*(?:din|দিন|days?)/.exec(toAsciiDigits(t))?.[1]; return { days: n ? Number(n) : 3 }; } },
-  { tool: "exits_overview", keys: ["ke ke chole jacche", "কে কে চলে যাচ্ছে", "exit list", "exit koyta", "কয়টা exit", "offboarding", "অফবোর্ডিং", "resign koreche", "রিজাইন করেছে", "kar clearance", "কার clearance", "settlement baki", "সেটেলমেন্ট বাকি", "last working day ke"] },
-  { tool: "recruitment_overview", keys: ["recruitment", "রিক্রুটমেন্ট", "interview", "ইন্টারভিউ", "khola pod", "খোলা পদ", "open position", "vacancy", "শূন্য পদ", "offer", "অফার", "candidate", "প্রার্থী", "job posting"] },
-  { tool: "payroll_status", keys: ["payroll", "পে-রোল", "পেরোল", "salary kobe", "বেতন কবে", "beton kobe", "salary hold", "বেতন hold", "salary paid", "বেতন দেওয়া", "audit e ache", "salary sheet"],
+  { tool: "exits_overview", keys: ["exit process", "resign korse", "kara resign", "ke resign", "exit clearance", "clearance pending", "ke ke chole jacche", "কে কে চলে যাচ্ছে", "exit list", "exit koyta", "কয়টা exit", "offboarding", "অফবোর্ডিং", "resign koreche", "রিজাইন করেছে", "kar clearance", "কার clearance", "settlement baki", "সেটেলমেন্ট বাকি", "last working day ke"] },
+  { tool: "recruitment_overview", keys: ["job position", "open job", "khali pod", "pod khali", "recruitment", "রিক্রুটমেন্ট", "interview", "ইন্টারভিউ", "khola pod", "খোলা পদ", "open position", "vacancy", "শূন্য পদ", "offer", "অফার", "candidate", "প্রার্থী", "job posting"] },
+  { tool: "payroll_status", keys: ["beton process", "salary process", "process hoise", "বেতন প্রসেস", "স্যালারি কি ছাড়া", "ছাড়া হয়েছে", "salary release", "beton chara", "payroll", "পে-রোল", "পেরোল", "salary kobe", "বেতন কবে", "beton kobe", "salary hold", "বেতন hold", "salary paid", "বেতন দেওয়া", "audit e ache", "salary sheet"],
     args: (t, c) => (hasAny(t, LAST_MONTH) ? { month_year: monthShift(c.today.slice(0, 7), -1) } : {}) },
   { tool: "asset_lookup", keys: ["kar kache", "কার কাছে", "asset koyta", "কয়টা asset", "asset khali", "খালি asset", "laptop koyta", "কয়টা laptop", "asset list", "who has", "কার নামে"],
     args: (t) => { const m = /(\S{2,30})\s+(?:kar kache|কার কাছে|কার নামে)/.exec(t) || /(?:who has|kar kache|কার কাছে)\s+(?!ache|আছে)(\S{2,30})/.exec(t); return { query: m ? m[1].replace(/[?]/g, "").trim() : "" }; } },
-  { tool: "my_pending_approvals", keys: ["approve korar jonno", "approve er jonno", "amar kache approve", "অনুমোদনের জন্য কিছু", "অনুমোদন করার জন্য", "approve korte hobe ki", "amar kache approval", "amar approval", "আমার কাছে কয়টা", "আমার অনুমোদনের", "আমার কাছে অনুমোদন", "approval koyta", "koyta approval", "কয়টা approval", "pending approval amar", "amar kache pending", "আমার কাছে পেন্ডিং", "approve korte hobe", "approve বাকি", "approve baki", "waiting for my approval", "my approvals", "my pending approvals"] },
-  { tool: "my_profile", keys: ["amar supervisor", "আমার supervisor", "আমার সুপারভাইজার", "amar boss", "my supervisor", "amar joining", "আমার যোগদান", "joining date", "যোগদানের তারিখ", "amar designation", "আমার পদবি", "amar podobi", "amar employee id", "আমার employee id", "আমার আইডি", "amar department", "আমার department", "my profile", "আমার প্রোফাইল", "amar profile", "koto bochor chakri", "কত বছর চাকরি", "amar confirmation", "probation kobe sesh"] },
-  { tool: "my_assets", keys: ["amar asset", "আমার asset", "আমার অ্যাসেট", "amar kache ki asset", "আমার কাছে কী", "my asset", "laptop amar", "acknowledge asset", "asset acknowledge", "asset requisition status", "requisition koi", "asset er obostha"] },
+  { tool: "my_pending_approvals", keys: ["waiting for me", "me to approve", "waiting for my approval", "approve korar jonno", "approve er jonno", "amar kache approve", "অনুমোদনের জন্য কিছু", "অনুমোদন করার জন্য", "approve korte hobe ki", "amar kache approval", "amar approval", "আমার কাছে কয়টা", "আমার অনুমোদনের", "আমার কাছে অনুমোদন", "approval koyta", "koyta approval", "কয়টা approval", "pending approval amar", "amar kache pending", "আমার কাছে পেন্ডিং", "approve korte hobe", "approve বাকি", "approve baki", "waiting for my approval", "my approvals", "my pending approvals"] },
+  { tool: "my_profile", keys: ["line manager", "manager ke", "my manager", "amar manager", "employee id", "amar id", "amar supervisor", "আমার supervisor", "আমার সুপারভাইজার", "amar boss", "my supervisor", "amar joining", "আমার যোগদান", "joining date", "যোগদানের তারিখ", "amar designation", "আমার পদবি", "amar podobi", "amar employee id", "আমার employee id", "আমার আইডি", "amar department", "আমার department", "my profile", "আমার প্রোফাইল", "amar profile", "koto bochor chakri", "কত বছর চাকরি", "amar confirmation", "probation kobe sesh"] },
+  { tool: "my_assets", keys: ["ki ki jinis", "কী কী জিনিস", "jinis ache", "issued to me", "assets issued", "ল্যাপটপ দেওয়া", "laptop deya", "laptop dewa", "amar asset", "আমার asset", "আমার অ্যাসেট", "amar kache ki asset", "আমার কাছে কী", "my asset", "laptop amar", "acknowledge asset", "asset acknowledge", "asset requisition status", "requisition koi", "asset er obostha"] },
   { tool: "my_rides", keys: ["amar ride", "আমার ride", "amar gari", "আমার গাড়ি", "gari booking", "গাড়ির বুকিং", "ride status", "my ride", "vehicle requisition status", "gari kobe", "গাড়ি কবে", "driver ke", "ড্রাইভার কে"] },
-  { tool: "my_letters", keys: ["amar letter", "আমার চিঠি", "letter request status", "certificate request", "সার্টিফিকেট", "certificate kobe", "letter kobe", "chithi", "acknowledge letter", "hr ki cheyeche", "HR কী চেয়েছে", "hr amar kache", "info request", "document joma", "কী জমা দিতে হবে", "ki joma dite hobe"] },
+  { tool: "my_letters", keys: ["my letter request", "experience letter", "letter er abedon", "my letter", "চিঠির আবেদন", "certificate er abedon", "amar letter", "আমার চিঠি", "letter request status", "certificate request", "সার্টিফিকেট", "certificate kobe", "letter kobe", "chithi", "acknowledge letter", "hr ki cheyeche", "HR কী চেয়েছে", "hr amar kache", "info request", "document joma", "কী জমা দিতে হবে", "ki joma dite hobe"] },
   { tool: "my_targets_progress", keys: ["amar target", "আমার target", "আমার টার্গেট", "target koto", "target progress", "টার্গেট কত", "my target", "target deadline", "target koto percent"] },
   { tool: "my_mobile_sim", keys: ["amar sim", "আমার সিম", "mobile bill", "মোবাইল বিল", "amar bill limit", "sim limit", "phone bill", "ফোন বিল", "bill limit"] },
-  { tool: "my_resignation", keys: ["amar resignation", "আমার resignation", "resignation status", "রিজাইন", "পদত্যাগ", "clearance koi", "clearance status", "ক্লিয়ারেন্স", "last working day", "শেষ কর্মদিবস", "amar exit"] },
-  { tool: "my_cases", keys: ["amar complaint", "আমার অভিযোগ", "grievance status", "abhijog", "obhijog", "complaint status", "disciplinary", "শোকজ", "show cause"] },
+  { tool: "my_resignation", keys: ["amar resign", "resign er abedon", "resign status", "amar resignation", "আমার resignation", "resignation status", "রিজাইন", "পদত্যাগ", "clearance koi", "clearance status", "ক্লিয়ারেন্স", "last working day", "শেষ কর্মদিবস", "amar exit"] },
+  { tool: "my_cases", keys: ["nalish", "নালিশ", "amar complaint", "আমার অভিযোগ", "grievance status", "abhijog", "obhijog", "complaint status", "disciplinary", "শোকজ", "show cause"] },
   { tool: "my_team_attendance", keys: ["team attendance", "টিম হাজিরা", "amar team", "আমার টিম", "site attendance", "muster", "মাস্টার", "team er hajira", "টিমের হাজিরা"] },
-  { tool: "upcoming_leaves", keys: ["ke ke leave application", "kara leave application", "leave application koreche", "leave application korche", "leave apply koreche", "ছুটির আবেদন করেছে", "ছুটির আবেদন করেছেন", "কে কে ছুটির আবেদন", "কারা ছুটির আবেদন",
+  { tool: "upcoming_leaves", keys: ["chuti shuru", "ছুটি শুরু", "leaves starting", "leave starting", "ছুটিতে যাবে", "chutite jabe", "leave e jabe", "ke ke leave application", "kara leave application", "leave application koreche", "leave application korche", "leave apply koreche", "ছুটির আবেদন করেছে", "ছুটির আবেদন করেছেন", "কে কে ছুটির আবেদন", "কারা ছুটির আবেদন",
       "koyta leave application", "কয়টা ছুটির আবেদন", "কতগুলো ছুটির আবেদন", "koyta leave", "কয়টা ছুটি", "upcoming leave", "samner leave", "সামনের ছুটির আবেদন", "next days leave", "next few days leave", "kal theke", "কাল থেকে", "ei month e leave", "এই মাসে ছুটি", "ei mase leave"],
     args: (t, c) => {
       const d = [...t.matchAll(/(\d{4}-\d{2}-\d{2})/g)].map((m) => m[1]);
@@ -3357,7 +4082,7 @@ const INTENTS: Intent[] = [
       if (hasAny(t, ["next week", "ei saptah", "এই সপ্তাহ", "সামনের সপ্তাহ", "7 din", "৭ দিন"])) return { from: addDays(c.today, 1), to: addDays(c.today, 7) };
       return {};
     } },
-  { tool: "leave_pending_layers", keys: ["kon layer", "কোন লেয়ার", "কোন layer", "layer e atke", "লেয়ারে আটকে", "atke ache", "আটকে আছে", "atke ase", "kon step", "kon dhape", "কোন ধাপে", "কার কাছে আটকে", "kar kache atke", "kar kache pending", "stuck", "pending leave", "অপেক্ষমাণ ছুটি", "leave pending", "ছুটি পেন্ডিং"] },
+  { tool: "leave_pending_layers", keys: ["with whom", "pending with", "kar approval", "kon layer", "কোন লেয়ার", "কোন layer", "layer e atke", "লেয়ারে আটকে", "atke ache", "আটকে আছে", "atke ase", "kon step", "kon dhape", "কোন ধাপে", "কার কাছে আটকে", "kar kache atke", "kar kache pending", "stuck", "pending leave", "অপেক্ষমাণ ছুটি", "leave pending", "ছুটি পেন্ডিং"] },
   { tool: "late_on_date", keys: ["ke ke late", "kara late", "ke late", "কে কে দেরি", "কারা দেরি", "কে দেরি", "কে কে লেট", "কারা লেট", "late koreche", "late korse", "late eseche", "late ashche", "দেরিতে এসেছে", "দেরি করেছে", "লেট করেছে", "late list", "লেট লিস্ট", "দেরির তালিকা", "who came late", "who is late", "late today", "ajke late", "ajk late", "আজ দেরি", "আজকে দেরি", "আজ লেট"],
     args: (t, c) => {
       const d = /(\d{4}-\d{2}-\d{2})/.exec(t)?.[1];
@@ -3377,7 +4102,7 @@ const INTENTS: Intent[] = [
     args: (t, c) => (hasAny(t, ["kal", "কাল", "tomorrow", "আগামীকাল"]) ? { date: addDays(c.today, 1) } : {}) },
   { tool: "active_notices", keys: ["notice", "নোটিশ", "ঘোষণা", "announcement"] },
   { tool: "onboarding_overview", keys: ["onboarding", "অনবোর্ডিং", "joiner", "নতুন যোগদান", "id card", "আইডি কার্ড", "business card", "বিজনেস কার্ড"] },
-  { tool: "service_length", keys: ["bochor hoiche", "bochor hoyeche", "bochor hoise", "bochor holo", "bochor purno", "বছর হয়েছে", "বছর হলো", "বছর হল", "বছর পূর্ণ", "বছর ধরে", "bochor dhore",
+  { tool: "service_length", keys: ["bochorer beshi", "bochor er beshi", "বছরের বেশি", "years of service", "bochor hoiche", "bochor hoyeche", "bochor hoise", "bochor holo", "bochor purno", "বছর হয়েছে", "বছর হলো", "বছর হল", "বছর পূর্ণ", "বছর ধরে", "bochor dhore",
       "years of service", "year of service", "service length", "length of service", "years in company", "service year", "চাকরির মেয়াদ", "chakrir meyad", "চাকরির বয়স",
       "work anniversary", "job anniversary", "service anniversary", "বর্ষপূর্তি"],
     args: (t) => {
@@ -3402,13 +4127,36 @@ const INTENTS: Intent[] = [
       "hindu employee", "muslim employee", "হিন্দু কর্মী", "মুসলিম কর্মী", "female employee", "male employee", "মহিলা কর্মী", "নারী কর্মী", "পুরুষ কর্মী", "gender wise", "লিঙ্গ",
       "blood group", "রক্তের গ্রুপ", "married employee", "unmarried employee", "বিবাহিত", "অবিবাহিত", "marital"],
     args: (t) => breakdownArgs(t) },
-  { tool: "headcount", keys: ["headcount", "হেডকাউন্ট", "মোট কর্মী", "কতজন কর্মী", "koto jon employee", "kotojon employee", "total employee", "how many employee", "কর্মী সংখ্যা"] }
+  // "joining date ar designation shoho sob employee er list", "department wise koto jon kaj kore".
+  { tool: "employee_custom_report", keys: ["employee er list", "employee list", "list of employees", "employees with", "sob employee", "sobar list", "কর্মীদের তালিকা", "সব কর্মীর তালিকা", "department wise koto jon", "department onujayi koto jon", "বিভাগ অনুযায়ী কতজন", "employees by department"],
+    args: (t) => {
+      const cols = ["name"];
+      const add = (re: RegExp, k: string) => { if (re.test(t)) cols.push(k); };
+      add(/\bid\b|আইডি|employee code/, "employee_code");
+      add(/designation|podobi|পদবি/, "designation");
+      add(/department|dept|বিভাগ/, "department");
+      add(/joining|join date|যোগদান/, "joining_date");
+      add(/mobile|phone|ফোন|মোবাইল|number|nombor/, "mobile");
+      add(/email|ইমেইল/, "email");
+      add(/blood|রক্ত/, "blood_group");
+      add(/supervisor|boss|manager/, "supervisor");
+      const grouped = /(wise|onujayi|অনুযায়ী|by department|koto jon|কতজন)/.test(t) && /department|dept|বিভাগ/.test(t);
+      if (cols.length === 1) cols.push("employee_code", "designation", "department");
+      return grouped ? { columns: ["name", "department"], group_by: "department" } : { columns: cols };
+    } },
+  { tool: "headcount", keys: ["koto employee", "mot koto jon", "total staff", "employee koto", "কর্মী কত", "headcount", "হেডকাউন্ট", "মোট কর্মী", "কতজন কর্মী", "koto jon employee", "kotojon employee", "total employee", "how many employee", "কর্মী সংখ্যা"] }
 ];
 
-const OWN_TOOL: Record<string, string> = { employee_attendance: "my_attendance_summary", late_on_date: "my_late_days", task_overview: "my_tasks", target_progress: "my_targets_progress", vehicle_overview: "my_rides", sim_list: "my_mobile_sim" };
+const OWN_TOOL: Record<string, string> = { employee_attendance: "my_attendance_summary", late_on_date: "my_late_days", task_overview: "my_tasks", target_progress: "my_targets_progress", vehicle_overview: "my_rides", sim_list: "my_mobile_sim", break_report: "my_breaks", duty_roster_overview: "my_shift", overtime_approvals: "my_overtime" };
 
-const GREET = ["hi", "hello", "hey", "salam", "assalam", "হাই", "হ্যালো", "সালাম", "আসসালাম", "kemon acho", "kemon achen", "কেমন আছ", "good morning", "শুভ সকাল",
+const GREET = ["hi", "hello", "hey", "salam", "assalam", "assalamu alaikum", "assalamualaikum", "আসসালামু আলাইকুম", "salam alaikum", "slm", "হাই", "হ্যালো", "সালাম", "আসসালাম", "kemon acho", "kemon achen", "কেমন আছ", "good morning", "শুভ সকাল",
   "ki khobor", "কী খবর", "কি খবর", "ki obostha apnar", "valo achen", "ভালো আছেন", "how are you"];
+// "hi" inside "shift" / "everything" is not a greeting: whole words only.
+const greeted = (t: string) => GREET.some((g) => t.includes(` ${g} `));
+// A Self Service tool whose switch is off: name the feature, so the person
+// knows what to ask HR for.
+const SELF_SWITCH: Record<string, string> = { my_payslip: "My Payslip", my_overtime: "My OT", my_shift: "My Duty Roster", my_documents_to_sign: "Documents to Sign", my_breaks: "Break Time" };
+const noAccessFor = (tool: string) => (SELF_SWITCH[tool] ? `**${SELF_SWITCH[tool]}** আপনার account-এ চালু নেই। দরকার হলে HR / Superadmin-কে বলুন — Module Access থেকে চালু করা যায়।` : NO_ACCESS.text);
 const THANKS = ["thanks", "thank you", "ধন্যবাদ", "dhonnobad", "thx", "অনেক ধন্যবাদ"];
 
 function suggestionsFor(c: Ctx): string[] {
@@ -3426,19 +4174,23 @@ const HUMAN_WORDS = ["human", "manush", "মানুষ", "agent", "এজে�
 
 const LEAVE_WORDS = ["leave", "ছুটি", "chuti", "chhuti", "ছুটির"];
 const APPLY_WORDS = ["kore dao", "kore den", "করে দাও", "করে দিন", "দিয়ে দাও", "diye dao", "apply", "অ্যাপ্লাই", "এপ্লাই", "lagbe", "লাগবে", "chai", "চাই", "nibo", "নেব", "নিব", "nite chai", "dao", "দাও"];
-const HOLIDAY_WORDS = ["ছুটির দিন", "holiday", "সরকারি ছুটি", "chutir din"];
+const HOLIDAY_WORDS = ["ছুটির দিন", "holiday", "সরকারি ছুটি", "chutir din", "sorkari chuti", "sarkari chuti", "public holiday"];
 
 // Asking for an office car ("gari lagbe", "book a ride", "car book koro") —
 // not asking about one already booked ("gari kothay", "ride status").
 const RIDE_WORDS = ["gari", "gaari", "গাড়ি", "গাড়ী", "car", "ride", "রাইড", "vehicle", "ভেহিকেল", "microbus", "মাইক্রো"];
 const RIDE_ASK = ["book", "বুক", "lagbe", "লাগবে", "chai", "চাই", "dorkar", "দরকার", "nibo", "নেব", "nite", "নিতে", "need", "want", "requisition", "রিকুইজিশন", "jabo", "যাব", "যাবো", "pathao", "পাঠাও"];
-const RIDE_STATUS = ["status", "স্ট্যাটাস", "kothay", "কোথায়", "ki holo", "কী হল", "কি হলো", "approve", "অনুমোদন", "koyta", "কয়টা", "list", "তালিকা", "cancel", "বাতিল", "driver ke", "কে চালাবে"];
+const RIDE_STATUS = ["obostha", "অবস্থা", "booking er", "ki hoise", "status", "স্ট্যাটাস", "kothay", "কোথায়", "ki holo", "কী হল", "কি হলো", "approve", "অনুমোদন", "koyta", "কয়টা", "list", "তালিকা", "cancel", "বাতিল", "driver ke", "কে চালাবে"];
 // An attendance question the Report Builder answers: a clock time with
 // came / left, no check-out, work hours, overtime, early leave, "N times",
 // or attendance by department / person / day. Plain "aj ke absent" /
 // "aj ke late" keep their own answers.
 const wantsAttendanceQuery = (t: string, raw: string) => {
-  const att = /(asche|asc?he|এসেছে|আসছে|eseche|esheche|ber|বের|out|আউট|in time|ইন টাইম|attendance|হাজিরা|hajira|late|দেরি|deri|লেট|absent|অনুপস্থিত|check ?out|check ?in|overtime|ওভারটাইম|ghonta|ঘণ্টা|hours?|chole|চলে|left|came|arrive|ঢুক|dhuk)/.test(t);
+  // "ei mase kon kon tarikhe deri hoise amar", "amar overtime koto": the asker's own.
+  if (aboutSelf(t)) return false;
+  // "kar overtime approve korte hobe": OT waiting for approval.
+  if (/approv|অনুমোদন/.test(t)) return false;
+  const att = /(aise|ashse|asche|asc?he|এসেছে|আসছে|eseche|esheche|ber|বের|out|আউট|in time|ইন টাইম|attendance|হাজিরা|hajira|late|দেরি|deri|লেট|absent|অনুপস্থিত|check ?out|check ?in|overtime|ওভারটাইম|ghonta|ঘণ্টা|hours?|chole|চলে|left|came|arrive|ঢুক|dhuk)/.test(t);
   if (!att) return false;
   const p = parseAttendanceQuestion(raw);
   // "goto maser kara late / absent chilo": who, over a month — a list of
@@ -3461,7 +4213,21 @@ const CORRECTION_WORDS = ["timesheet", "টাইমশিট", "correction", "�
   "in time", "out time", "ইন টাইম", "আউট টাইম", "check in", "checkin", "check out", "checkout", "চেক ইন", "চেক আউট", "punch", "পাঞ্চ"];
 const CORRECTION_ASK = ["thik", "ঠিক", "correct", "edit", "এডিট", "bhule", "ভুলে", "vule", "forgot", "missed", "miss", "dite pari nai", "দিতে পারিনি", "korte pari nai", "করতে পারিনি",
   "bosao", "বসাও", "add", "dao", "দাও", "kore dao", "করে দাও", "change", "বদল", "update", "lagbe", "লাগবে"];
-const wantsCorrection = (t: string) => hasAny(t, CORRECTION_WORDS) && hasAny(t, CORRECTION_ASK) && !hasAny(t, ["status", "স্ট্যাটাস", "ki holo", "কী হল", "approve hoyeche", "অনুমোদন হয়েছে"]);
+const wantsCorrection = (t: string) => hasAny(t, CORRECTION_WORDS) && hasAny(t, CORRECTION_ASK) && !hasAny(t, ["status", "স্ট্যাটাস", "ki holo", "কী হল", "approve hoyeche", "অনুমোদন হয়েছে"]) &&
+  // "kar kar timesheet edit er request ache", "pending timesheet edit requests": the queue, not a new request.
+  !aboutOthers(t) && !hasAny(t, ["pending", "পেন্ডিং", "requests", "request ache", "অপেক্ষায়"]);
+
+// The asker ("amar", "my", "amake") or other people ("ke ke", "kara", "list", "who").
+const SELF_WORDS = [" amar ", "আমার", " ami ", "আমি ", " my ", " i ", " me ", " amake ", "আমাকে", " mine "];
+const OTHERS_WORDS = [" ke ke ", " kara ", "কারা", "কে কে", " who ", " list ", "তালিকা", " der ", " kader ", "কাদের", " comers ", " everyone ", " sobai ", "সবাই", " kar kar ", "কার কার", " sobar ", "সবার"];
+const aboutSelf = (t: string) => hasAny(t, SELF_WORDS) && !hasAny(t, OTHERS_WORDS);
+const aboutOthers = (t: string) => hasAny(t, OTHERS_WORDS) && !hasAny(t, SELF_WORDS);
+// "amar casual leave ar koyta baki", "what's my remaining annual leave": how much
+// leave the asker has left — not an application, not someone else's.
+const LEAVE_LEFT = ["baki", "বাকি", "left", "remaining", "পাওনা", "pawna", "paona", "koyta ache", "কয়টা আছে", "koto ache", "কত আছে"];
+const wantsLeaveLeft = (t: string) =>
+  hasAny(t, LEAVE_WORDS) && hasAny(t, LEAVE_LEFT) && !hasAny(t, HOLIDAY_WORDS) && !aboutOthers(t) && !nameBefore(t) &&
+  !hasAny(t, ["abedon", "আবেদন", "application", "approve", "approval", "অনুমোদন", "request", "pending", "পেন্ডিং", "atke", "আটকে"]);
 
 // The keyword engine: an answer when the question matches something, else null.
 async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
@@ -3477,7 +4243,7 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
   // 3 bar er beshi late kara" -> the Attendance Report Builder.
   if (wantsAttendanceQuery(t, message) && !asksHow) {
     const tool = TOOLS.find((x) => x.name === "attendance_custom_report")!;
-    if (!toolAvailable(tool, c)) return { reply: NO_ACCESS.text, actions: [] };
+    if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [], noAccess: true };
     const r = await tool.run(c, { ...parseAttendanceQuestion(message), ...attPeriodOf(t, c, "hr") });
     return { reply: r.text, actions: allowedActions(c, r.actions || []), report: r.report };
   }
@@ -3501,6 +4267,10 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
     return { reply: r.text, actions: [], draft: r.draft };
   }
 
+  if (wantsLeaveLeft(t) && !asksHow) {
+    const r = await TOOLS.find((x) => x.name === "my_leave_balance")!.run(c, {});
+    return { reply: r.text, actions: allowedActions(c, r.actions || []) };
+  }
   // "20 oct family problem niye leave application kore dao" -> a draft card
   if (hasAny(t, LEAVE_WORDS) && !hasAny(t, HOLIDAY_WORDS) && !asksHow) {
     const parsed = parseLeaveRequest(message, c.today);
@@ -3518,20 +4288,23 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
 
   // "find X" / "X-এর নম্বর"
   const find = /(?:find|search|khujo|khuje dao|খুঁজ\S*)\s+(.{2,40})/.exec(t)?.[1] ||
-    /\s(.{2,30}?)\s*(?:er|এর|-এর|'s)\s*(?:number|nombor|নম্বর|নাম্বার|phone|ফোন|mobile|মোবাইল|email|ইমেইল|designation|পদবি)/.exec(t)?.[1];
+    /\s(.{2,30}?)\s*(?:er|এর|-এর|'s)\s*(?:number|nombor|নম্বর|নাম্বার|phone|ফোন|mobile|মোবাইল|email|ইমেইল|designation|পদবি)/.exec(t)?.[1] ||
+    // "Nadia kon department e kaj kore" (not "ei mase kon department e beshi absent")
+    [/^\s([a-z.]{2,}(?:\s[a-z.]{2,})?)\s+(?:kon|কোন|which)\s+(?:department|dept|ডিপার্টমেন্ট\S*|বিভাগ\S*)/.exec(t)?.[1]]
+      .find((n) => n && n.split(" ").every((w) => !NOT_NAMES.has(w) && !topicWords().has(w) && !monthOf(w)));
   if (find && !asksHow) {
     const r = await TOOLS.find((x) => x.name === "find_colleague")!.run(c, { query: find.replace(/\s+(er|এর|ke|কে)$/, "").trim() });
     return { reply: r.text, actions: r.actions || [] };
   }
 
   // "<name> er ... hajira / chuti": about that person, not the asker.
-  const other = !asksHow && !hasAny(t, [" amar ", "আমার", " ami ", "আমি "]) ? nameBefore(t) : "";
+  const other = !asksHow && !hasAny(t, SELF_WORDS) ? nameBefore(t) : "";
   if (other) {
     const kind = hasAny(t, ["hajira", "হাজিরা", "attendance", "present", "absent", "অনুপস্থিত", "late", "দেরি", "লেট"]) ? "employee_attendance"
       : hasAny(t, ["chuti", "ছুটি", "leave", "balance", "ব্যালেন্স"]) ? "employee_leave_balance" : null;
     if (kind) {
       const tool = TOOLS.find((x) => x.name === kind)!;
-      if (!toolAvailable(tool, c)) return { reply: NO_ACCESS.text, actions: [] };
+      if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [], noAccess: true };
       // The same period rules as the intent (calendar month; Payroll's dates
       // when "salary month" is said).
       const intent = INTENTS.find((i) => i.tool === kind);
@@ -3555,7 +4328,7 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
   // question ("leave balance set korbo" is about setting, not reading, it).
   const helpScore = Math.max(0, ...HELP.map((h) => helpKeyScore(h, t)));
   // …unless it asks where something stands ("ki holo", "status", "koi").
-  const asksState = hasAny(t, ["ki holo", "ki hoise", "ki hoyeche", "কী হল", "কি হলো", "কী হলো", "কি হল", "obostha", "অবস্থা", "status", " koi ", " কই ", "kothay ache", "কোথায় আছে", "koto ", "কত ", "kobe", "কবে"]);
+  const asksState = hasAny(t, ["hoise", "hoyeche", "hoyse", "হয়েছে", "porjaye", "পর্যায়ে", "ki update", "update ki", "issued", "assigned", "ki holo", "ki hoise", "ki hoyeche", "কী হল", "কি হলো", "কী হলো", "কি হল", "obostha", "অবস্থা", "status", " koi ", " কই ", "kothay ache", "কোথায় আছে", "koto ", "কত ", "kobe", "কবে"]);
   const helpWins = (help.length || blockedHelp.length) && helpScore > (scored[0]?.score || 0) && !asksState;
   if (scored.length && !(asksHow && (help.length || blockedHelp.length)) && !helpWins) {
     // "amar / ami … late" is about the asker's own days, not everyone's
@@ -3563,11 +4336,30 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
     const own = OWN_TOOL[scored[0].i.tool];
     // "october er hajira" names a month, not a person: the asker's own.
     const noName = scored[0].i.tool === "employee_attendance" && !nameBefore(t);
-    const intent = own && (noName || hasAny(t, [" amar ", " ami ", "আমার", "আমি", " my ", " i "]))
+    let intent = own && (noName || hasAny(t, [" amar ", " ami ", "আমার", "আমি", " my ", " i "]))
       ? INTENTS.find((i) => i.tool === own)!
       : scored[0].i;
+    // HR-only answers an employee can't use: "Rahim er details" finds the
+    // colleague in the Directory instead; a comparison falls to the next
+    // best match ("amar gotomaser sathe hajira" -> their own attendance).
+    // "ajke absent der list", "late comers today", "aj late kore ke ke dhukse": other people's day, not the asker's month.
+    if ((intent.tool === "my_attendance_summary" || intent.tool === "my_late_days") && aboutOthers(t)) {
+      intent = INTENTS.find((i) => i.tool === (hasAny(t, ["late", "দেরি", "deri", "লেট"]) ? "late_on_date" : "attendance_on_date"))!;
+    }
+    // "agami soptahe kara chutite jabe": leave still to come.
+    if (intent.tool === "on_leave" && hasAny(t, ["jabe", "যাবে", "agami", "আগামী", "next week", "samner", "সামনের", "starting", "shuru hobe", "শুরু হবে"])) {
+      intent = INTENTS.find((i) => i.tool === "upcoming_leaves")!;
+    }
+    if (intent.tool === "employee_360" && !toolAvailable(TOOLS.find((x) => x.name === "employee_360")!, c)) {
+      const r = await TOOLS.find((x) => x.name === "find_colleague")!.run(c, { query: personOf(t) });
+      return { reply: r.text, actions: allowedActions(c, r.actions || []) };
+    }
+    if (intent.tool === "compare_periods" && !toolAvailable(TOOLS.find((x) => x.name === "compare_periods")!, c)) {
+      const next = scored.find((x) => x.i.tool !== "compare_periods" && toolAvailable(TOOLS.find((y) => y.name === x.i.tool)!, c));
+      if (next) intent = next.i;
+    }
     const tool = TOOLS.find((x) => x.name === intent.tool)!;
-    if (!toolAvailable(tool, c)) return { reply: NO_ACCESS.text, actions: [] };
+    if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [], noAccess: true };
     // Form tools read the question as typed ("9.10" is a time, not "9 10").
     const r = await tool.run(c, intent.args ? intent.args(intent.tool.startsWith("prepare_") ? message : t, c) : {});
     return { reply: r.text, actions: allowedActions(c, r.actions || []), report: r.report, draft: r.draft };
@@ -3623,9 +4415,11 @@ async function answerLearned(c: Ctx, message: string, hit: LearnedRow): Promise<
   }
   const tool = TOOLS.find((x) => x.name === hit.tool);
   if (!tool) return { reply: "", actions: [] };
-  if (!toolAvailable(tool, c)) return { reply: NO_ACCESS.text, actions: [] };
+  if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [], noAccess: true };
   const intent = INTENTS.find((i) => i.tool === tool.name);
-  const r = await tool.run(c, { ...(intent?.args ? intent.args(message, c) : {}), ...(hit.args || {}) });
+  // Same text as the keyword match reads: normalized (" kal ", " aj " need the
+  // padding), except form tools, which read the question as typed.
+  const r = await tool.run(c, { ...(intent?.args ? intent.args(tool.name.startsWith("prepare_") ? message : t, c) : {}), ...(hit.args || {}) });
   return { reply: r.text, actions: allowedActions(c, r.actions || []), report: r.report, draft: r.draft };
 }
 
@@ -3652,7 +4446,7 @@ async function localAnswer(c: Ctx, message: string, history: { role: string; tex
   const matched = await matchWithSpelling(c, message);
   if (matched) return matched;
   if (hasAny(t, THANKS)) return { reply: "আপনাকেও ধন্যবাদ! আর কিছু লাগলে জিজ্ঞেস করুন। 🙂", actions: [] };
-  if (hasAny(t, GREET) && t.trim().split(" ").length <= 4) {
+  if (greeted(t) && t.trim().split(" ").length <= 4) {
     return { reply: `আসসালামু আলাইকুম, ${c.name.split(" ")[0]}! আমি CredenceHR AI Assistant। আপনার ছুটি, হাজিরা, claim, loan বা app-এর কোন কাজ কোথায় — জিজ্ঞেস করুন।`, actions: [] };
   }
   // A question Gemini answered before (this or a close wording of it).
@@ -3670,12 +4464,13 @@ async function localAnswer(c: Ctx, message: string, history: { role: string; tex
     const both = await matchWithSpelling(c, `${message} ${prev}`);
     if (both) return both;
   }
-  if (hasAny(t, GREET)) {
+  if (greeted(t)) {
     return { reply: `আসসালামু আলাইকুম, ${c.name.split(" ")[0]}! আমি CredenceHR AI Assistant। আপনার ছুটি, হাজিরা, claim, loan বা app-এর কোন কাজ কোথায় — জিজ্ঞেস করুন।`, actions: [] };
   }
   return {
     reply: "দুঃখিত, প্রশ্নটা বুঝতে পারিনি। এভাবে জিজ্ঞেস করে দেখুন:\n" + suggestionsFor(c).map((s) => `• ${s}`).join("\n") + "\n\nঅথবা একজন মানুষের সাথে সরাসরি কথা বলুন।",
-    actions: [{ label: "মানুষের সাথে কথা বলুন", nav: "support:request" }]
+    actions: [{ label: "মানুষের সাথে কথা বলুন", nav: "support:request" }],
+    noMatch: true
   };
 }
 
@@ -3691,7 +4486,7 @@ async function localAnswer(c: Ctx, message: string, history: { role: string; tex
 //     every word the engine knows before giving up.
 // ---------------------------------------------------------------------------
 const LEARNABLE = new Set(INTENTS.map((i) => i.tool));
-const LEARN_ARG_KEYS = new Set(["section", "field", "mode", "report", "preset", "kind"]);
+const LEARN_ARG_KEYS = new Set(["section", "field", "mode", "report", "preset", "kind", "metric", "module"]);
 interface LearnedRow { question: string; tool: string | null; help_id: string | null; args: Record<string, any> | null; grams: Set<string> }
 // Built-in examples: questions worded the way people actually ask, each
 // with what answers it ("help:<id>" = a how-to entry). Known from the start,
@@ -3713,6 +4508,24 @@ const TRAINING: [string, string, Record<string, any>?][] = [
   ["book a car for tomorrow 3pm", "prepare_ride_booking"], ["client meeting e jete hobe car dorkar", "prepare_ride_booking"], ["গাড়ি বুক করে দাও", "prepare_ride_booking"],
   ["gotokal check in dite bhule gechi", "prepare_attendance_correction"], ["amar timesheet edit kore dao", "prepare_attendance_correction"], ["হাজিরা ঠিক করে দাও", "prepare_attendance_correction"],
   ["out time bosano hoyni", "prepare_attendance_correction"], ["i forgot to check out yesterday", "prepare_attendance_correction"], ["punch dite pari nai attendance correction lagbe", "prepare_attendance_correction"],
+  ["rahim er sob tottho dao", "employee_360"], ["karim er details dekhao", "employee_360"], ["রহিমের সব তথ্য দাও", "employee_360"], ["give me everything about rahim", "employee_360"],
+  ["gotomaser sathe ei maser hajira tulona koro", "compare_periods", { metric: "attendance" }], ["গত মাসের সাথে এই মাসের হাজিরার তুলনা", "compare_periods", { metric: "attendance" }],
+  ["gotobochorer sathe ei bochorer chuti tulona", "compare_periods", { metric: "leave_taken" }], ["compare bill claims with last month", "compare_periods", { metric: "bill_claims" }],
+  ["ei mase koto jon notun join korse gotomaser tulonay", "compare_periods", { metric: "joiners" }],
+  ["amar ei maser payslip dekhao", "my_payslip"], ["আমার বেতনের স্লিপ দেখাও", "my_payslip"], ["show my latest payslip", "my_payslip"], ["gotomase hate koto beton pailam", "my_payslip"],
+  ["amar ei mase koto ghonta ot hoise", "my_overtime"], ["আমার ওভারটাইম কত হয়েছে", "my_overtime"], ["how much overtime do i have", "my_overtime"],
+  ["kar kar ot approve kora baki", "overtime_approvals"], ["ওটি অনুমোদনের অপেক্ষায় কারা", "overtime_approvals"], ["pending overtime approvals", "overtime_approvals"],
+  ["kal amar kon shift", "my_shift"], ["আমার এই সপ্তাহের ডিউটি কখন", "my_shift"], ["what is my shift tomorrow", "my_shift"], ["amar next off day kobe", "my_shift"],
+  ["amar kon kagoj e sign korte hobe", "my_documents_to_sign"], ["আমার সই করার কাগজ আছে কি", "my_documents_to_sign"], ["documents waiting for my signature", "my_documents_to_sign"],
+  ["ajke amar break koto minute baki", "my_breaks"], ["আজ আমি কতক্ষণ ব্রেক নিয়েছি", "my_breaks"], ["how much break time do i have left", "my_breaks"],
+  ["kar kar timesheet correction pending", "timesheet_corrections_pending"], ["হাজিরা সংশোধনের কোন আবেদন অপেক্ষায়", "timesheet_corrections_pending"], ["pending attendance corrections", "timesheet_corrections_pending"],
+  ["kar probation shesh hocche samne", "hr_reminders", { kind: "probation" }], ["কার চুক্তির মেয়াদ শেষ হচ্ছে", "hr_reminders", { kind: "contract" }], ["whose documents are expiring", "hr_reminders", { kind: "document" }],
+  ["kon kon bill er taka disburse kora baki", "disbursement_queue"], ["পরিশোধের অপেক্ষায় কোন বিল", "disbursement_queue"], ["bills waiting for payment", "disbursement_queue"],
+  ["fingerprint machine gula online ache", "device_status"], ["হাজিরার মেশিন চলছে কি", "device_status"], ["are the attendance devices online", "device_status"],
+  ["app er feedback koyta pending", "user_feedback_overview"], ["ব্যবহারকারীদের মতামত দেখাও", "user_feedback_overview"], ["show user feedback", "user_feedback_overview"],
+  ["ekhon ke ke online", "online_users"], ["এখন কতজন অনলাইনে", "online_users"], ["who is online now", "online_users"],
+  ["kar kache payroll er access ache", "access_review", { module: "payroll" }], ["কার কাছে Users মডিউল আছে", "access_review", { module: "users" }], ["who has access to payroll", "access_review", { module: "payroll" }], ["ke ke blocked account", "access_review"],
+  ["system er obostha kemon", "system_status"], ["সিস্টেম ঠিকমতো চলছে কি", "system_status"], ["gemini key er quota koto baki", "system_status"],
   ["amar koydin chuti ache", "my_leave_balance"], ["ar koto din leave nite parbo", "my_leave_balance"], ["আমি আর কয়দিন ছুটি নিতে পারব", "my_leave_balance"],
   ["casual leave koyta ache", "my_leave_balance"], ["sick leave baki ache koto", "my_leave_balance"], ["how many days off do i have", "my_leave_balance"],
   ["amar dorkhaster ki obostha", "my_leave_applications"], ["chutir abedon approve hoyeche ki", "my_leave_applications"], ["আমার ছুটি মঞ্জুর হয়েছে কি", "my_leave_applications"],
@@ -3893,7 +4706,8 @@ function editDistance(a: string, b: string, max: number) {
 function fixSpelling(message: string): string {
   const words = knownWords();
   const out = norm(message).trim().split(" ").map((w) => {
-    if (w.length < 4 || words.has(w) || /\d/.test(w)) return w;
+    // "nadia's", "nadia-র": a name with its ending, not a misspelt word.
+    if (w.length < 4 || words.has(w) || /\d|'|-/.test(w)) return w;
     const max = w.length >= 7 ? 2 : 1;
     let best = w;
     let bestD = max + 1;
@@ -3905,6 +4719,108 @@ function fixSpelling(message: string): string {
     return best;
   });
   return norm(out.join(" "));
+}
+
+// ---------------------------------------------------------------------------
+// Saving Gemini quota (free keys run out fast)
+//   - Tool groups: Gemini gets only the tools of the topics the question (and
+//     the last two questions before it) is about, not all of them — far fewer
+//     tokens per call. A question that matches no topic gets every tool, and
+//     when Gemini finds no tool in the smaller set it is asked once more with
+//     every tool.
+//   - Local first: a greeting / thanks, or a question (nearly) the same as a
+//     built-in or learned one whose answer needs no names or dates, is
+//     answered here without asking Gemini at all.
+//   - A short cache (in the chat route): the same question from the same
+//     account within 5 minutes gets the same answer again.
+// ---------------------------------------------------------------------------
+const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
+  { // leave
+    re: /leave|chuti|chhuti|ছুটি|balance|ব্যালেন্স|casual|sick|lwp|without pay|reliever|dorkhast|দরখাস্ত|abedon|আবেদন/i,
+    tools: ["my_leave_balance", "my_leave_applications", "prepare_leave_application", "employee_leave_balance", "on_leave", "upcoming_leaves", "leave_pending_layers", "stuck_applications", "company_report", "hr_dashboard", "upcoming_holidays", "compare_periods", "employee_custom_report", "employee_360"]
+  },
+  { // attendance
+    re: /attendance|hajira|hajra|হাজিরা|present|absent|aise|asche|worked|team|টিম|late|deri|দেরি|লেট|check ?in|check ?out|চেক ?ইন|চেক ?আউট|in ?time|out ?time|ghonta|ঘণ্টা|overtime|ওভারটাইম|roster|shift|শিফট|break|বিরতি|birti|ব্রেক|tracking|ট্র্যাকিং|location|উপস্থিত|অনুপস্থিত|timesheet|asche|aschi|এসেছ|ber ho|বের|office e|অফিসে|punch|movement|মুভমেন্ট/i,
+    tools: ["my_attendance_summary", "my_late_days", "attendance_custom_report", "attendance_department_summary", "attendance_on_date", "late_on_date", "employee_attendance", "my_team_attendance", "prepare_attendance_correction", "prepare_movement_claim", "duty_roster_overview", "break_report", "tracking_overview", "tracking_stay_report", "daily_hr_report", "company_report", "hr_dashboard", "compare_periods", "employee_custom_report", "employee_360", "my_overtime", "overtime_approvals", "my_shift", "my_breaks", "timesheet_corrections_pending", "device_status"]
+  },
+  { // payroll / loans
+    re: /salary|beton|বেতন|payroll|পেরোল|payslip|loan|লোন|ঋণ|advance|অগ্রিম|kisti|কিস্তি|bonus|বোনাস|increment|ইনক্রিমেন্ট|gross|basic|net ?pay|taka|টাকা/i,
+    tools: ["payroll_salary_sheet", "payroll_month_comparison", "payroll_status", "my_loans", "employee_records_report", "employee_custom_report", "employee_360", "activity_log", "compare_periods", "my_payslip", "my_overtime"]
+  },
+  { // claims / bills / SIM
+    re: /claim|ক্লেইম|bill|বিল|conveyance|কনভেয়েন্স|disburs|movement|মুভমেন্ট|mobile|মোবাইল|sim\b|সিম|taka|টাকা/i,
+    tools: ["my_claims", "company_report", "prepare_movement_claim", "mobile_bill_report", "sim_list", "my_mobile_sim", "compare_periods", "employee_custom_report", "disbursement_queue"]
+  },
+  { // people / HR records
+    re: /employee|kormi|কর্মী|কর্মচারী|staff|headcount|লোকবল|joining|join|যোগদান|service|chakri|চাকরি|bochor|বছর|years?\b|department|ডিপার্টমেন্ট|বিভাগ|designation|পদবি|blood|রক্ত|religion|ধর্ম|gender|male|female|নারী|পুরুষ|birthday|জন্মদিন|probation|প্রবেশন|contract|resign|ইস্তফা|exit|recruit|candidate|job|নিয়োগ|document|ডকুমেন্ট|কাগজ|nominee|নমিনি|education|শিক্ষা|degree|training|ট্রেনিং|performance|rating|grievance|অভিযোগ|disciplin|শাস্তি|profile|প্রোফাইল|number|phone|nombor|নম্বর|supervisor|boss|বস|manager|onboard|age|বয়স|list|তালিকা|kara|কারা|ke ke|কে কে|সবার|sobar|details|বিস্তারিত|info|তথ্য/i,
+    tools: ["find_colleague", "headcount", "employee_breakdown", "service_length", "employee_records_report", "employee_custom_report", "employee_360", "hr_dashboard", "onboarding_overview", "exits_overview", "recruitment_overview", "my_profile", "document_vault_overview", "performance_overview", "grievance_overview", "my_resignation", "my_cases", "compare_periods", "hr_reminders"]
+  },
+  { // assets / vehicles
+    re: /asset|অ্যাসেট|সম্পদ|laptop|ল্যাপটপ|jinish|jinis|জিনিস|gari|গাড়ি|car\b|ride|রাইড|vehicle|driver|ড্রাইভার/i,
+    tools: ["my_assets", "asset_lookup", "my_rides", "prepare_ride_booking", "vehicle_overview", "company_report"]
+  },
+  { // tasks / targets / projects / management
+    re: /task|টাস্ক|kaj|কাজ|target|টার্গেট|pepm|mpr|budget|বাজেট|project|প্রজেক্ট|sales|সেলস|dashboard|ড্যাশবোর্ড|management|ম্যানেজমেন্ট/i,
+    tools: ["my_tasks", "task_overview", "my_targets_progress", "target_progress", "pepm_report", "management_dashboard_overview", "admin_pending_work"]
+  },
+  { // approvals / notices / letters / support
+    re: /approv|অনুমোদন|manjur|মঞ্জুর|pending|পেন্ডিং|baki|বাকি|notice|নোটিশ|announce|ঘোষণা|letter|চিঠি|chithi|holiday|সরকারি ছুটি|eid|ঈদ|log|কে বদল|changed|edit/i,
+    tools: ["my_pending_approvals", "admin_pending_work", "stuck_applications", "active_notices", "my_letters", "upcoming_holidays", "activity_log", "leave_pending_layers", "timesheet_corrections_pending", "overtime_approvals", "disbursement_queue", "my_documents_to_sign", "hr_reminders"]
+  },
+  { // access / system / devices / signing / reminders
+    re: /access|অ্যাক্সেস|permission|পারমিশন|অনুমতি|module|মডিউল|layer|kar kache|কার কাছে|online|অনলাইন|login|logged|লগইন|block|ব্লক|device|ডিভাইস|machine|মেশিন|fingerprint|ফিঙ্গার|feedback|ফিডব্যাক|system|সিস্টেম|gemini|quota|\bkey\b|sign|সই|signature|reminder|রিমাইন্ডার|expir|মেয়াদ|payslip|পেস্লিপ|স্লিপ|\bot\b|ওটি/i,
+    tools: ["online_users", "access_review", "system_status", "device_status", "user_feedback_overview", "my_documents_to_sign", "hr_reminders", "my_payslip", "my_overtime", "overtime_approvals"]
+  },
+  { // reports / comparisons
+    re: /report|রিপোর্ট|summary|সারাংশ|সারসংক্ষেপ|compare|tulona|তুলনা|parthokko|পার্থক্য|ager mas|agher mas|goto ?mas|gotomas|last month|গত মাস|আগের মাস|trend|excel|pdf|daily|দৈনিক|aj ?ker|আজকের/i,
+    tools: ["company_report", "employee_records_report", "employee_custom_report", "daily_hr_report", "hr_dashboard", "compare_periods", "attendance_department_summary"]
+  }
+];
+// Always sent: how-to help, a real person, and finding a colleague.
+const BASE_TOOLS = ["app_help", "request_human_support", "find_colleague"];
+
+// The tools for this question, or null for every tool.
+function pickTools(message: string, history: { role: string; text: string }[]): Set<string> | null {
+  const recent = history.filter((m) => m.role !== "assistant").slice(-2).map((m) => String(m.text || "")).join(" ");
+  const text = `${message} ${recent}`;
+  const picked = new Set<string>(BASE_TOOLS);
+  let hit = false;
+  for (const g of TOOL_GROUPS) {
+    if (!g.re.test(text)) continue;
+    hit = true;
+    for (const t of g.tools) picked.add(t);
+  }
+  return hit ? picked : null;
+}
+
+// Answers that need no name, date or other words from the question — safe to
+// give straight from a (nearly) identical built-in or learned question.
+const LOCAL_FIRST_TOOLS = new Set([
+  "my_leave_balance", "my_leave_applications", "my_late_days", "my_claims", "my_loans", "my_tasks", "upcoming_holidays",
+  "my_profile", "my_assets", "my_rides", "my_letters", "my_targets_progress", "my_mobile_sim", "my_resignation", "my_cases",
+  "my_pending_approvals", "active_notices", "headcount", "admin_pending_work", "hr_dashboard", "my_team_attendance", "stuck_applications",
+  "my_payslip", "my_overtime", "my_documents_to_sign", "my_breaks", "timesheet_corrections_pending", "disbursement_queue", "device_status", "user_feedback_overview", "online_users", "system_status"
+]);
+
+// A question answered here before Gemini is asked, or null.
+async function quickLocal(c: Ctx, message: string, history: { role: string; text: string }[]): Promise<Answer | null> {
+  const t = norm(message);
+  const words = t.trim().split(" ").filter(Boolean);
+  // Whole words only ("everything" is not "hi").
+  const said = (keys: string[]) => keys.some((k) => ` ${t.trim()} `.includes(` ${k} `));
+  if (words.length <= 4 && said(THANKS)) return { reply: "আপনাকেও ধন্যবাদ! আর কিছু লাগলে জিজ্ঞেস করুন। 🙂", actions: [] };
+  if (words.length <= 3 && said(GREET)) {
+    return { reply: `আসসালামু আলাইকুম, ${c.name.split(" ")[0]}! আমি CredenceHR AI Assistant। আপনার ছুটি, হাজিরা, claim, loan বা app-এর কোন কাজ কোথায় — জিজ্ঞেস করুন।`, actions: [] };
+  }
+  // A short follow-up ("ar gotomaser?") needs the conversation — Gemini's job.
+  if (words.length <= 3 && history.some((m) => m.role !== "assistant")) return null;
+  // Any period / date / number in it changes the answer — Gemini's job.
+  if (/\d|[০-৯]|goto|gato|last|previous|ager|agher|আগের|গত|kal|কাল|porshu|পরশু|week|সপ্তাহ|month|mash|mas\b|মাস|year|bochor|বছর|january|february|march|april|may|june|july|august|september|october|november|december|জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর/i.test(message)) return null;
+  const hit = closestLearned(message, 0.85);
+  if (!hit || !learnedUsable(c, hit)) return null;
+  if (hit.tool && (!LOCAL_FIRST_TOOLS.has(hit.tool) || (hit.args && Object.keys(hit.args).length))) return null;
+  const r = await answerLearned(c, message, hit);
+  return r.reply ? r : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -3925,14 +4841,16 @@ let preferredModel = 0;
 // takes over at once, inside the same question. Only when every key is used
 // up does the local engine answer on its own (no 20 s wait per question).
 // One good answer resets a key.
-interface GeminiKey { label: string; ai: GoogleGenAI; pausedUntil: number; pauseMs: number }
+// calls / quotaHits: today's (Dhaka date in `day`) successful calls and
+// used-up-quota answers, for Assistant Insights. Counted in memory only.
+interface GeminiKey { label: string; ai: GoogleGenAI; pausedUntil: number; pauseMs: number; day: string; calls: number; quotaHits: number; lastQuotaAt: number }
 let geminiKeys: GeminiKey[] | null = null;
 let currentKey = 0;
 const keyPool = (): GeminiKey[] => {
   if (!geminiKeys) {
     const raw = [process.env.GEMINI_API_KEYS, process.env.GEMINI_API_KEY, process.env.GOOGLE_API_KEY].filter(Boolean).join(",");
     const keys = [...new Set(raw.split(/[,\s]+/).map((k) => k.trim()).filter(Boolean))];
-    geminiKeys = keys.map((key, i) => ({ label: `key ${i + 1} (…${key.slice(-4)})`, ai: new GoogleGenAI({ apiKey: key }), pausedUntil: 0, pauseMs: 0 }));
+    geminiKeys = keys.map((key, i) => ({ label: `key ${i + 1} (…${key.slice(-4)})`, ai: new GoogleGenAI({ apiKey: key }), pausedUntil: 0, pauseMs: 0, day: "", calls: 0, quotaHits: 0, lastQuotaAt: 0 }));
     if (keys.length > 1) console.log(`AI Assistant: ${keys.length} Gemini API keys — the next one takes over when one's quota is used up`);
   }
   return geminiKeys;
@@ -3958,9 +4876,36 @@ const QUOTA = /\b429\b|RESOURCE_EXHAUSTED|quota|rate limit/i;
 const geminiPaused = () => keyPool().length > 0 && keyPool().every((k) => Date.now() < k.pausedUntil);
 // This key's quota is used up: it rests, the next one takes over. Returns
 // true when another key is still available.
+// Today's counters of a key, started again when the Dhaka date changes.
+const dhakaDay = () => new Date(Date.now() + 6 * 3600_000).toISOString().slice(0, 10);
+function keyDay(k: GeminiKey) {
+  const d = dhakaDay();
+  if (k.day !== d) {
+    k.day = d;
+    k.calls = 0;
+    k.quotaHits = 0;
+  }
+  return k;
+}
+// For Assistant Insights: each key by number only (never any part of the key).
+export function geminiKeyStatus() {
+  return keyPool().map((k, i) => {
+    keyDay(k);
+    return {
+      key: `Key ${i + 1}`,
+      in_use: i === currentKey && Date.now() >= k.pausedUntil,
+      resting_until: Date.now() < k.pausedUntil ? new Date(k.pausedUntil).toISOString() : null,
+      calls_today: k.calls,
+      quota_hits_today: k.quotaHits,
+      last_quota_at: k.lastQuotaAt ? new Date(k.lastQuotaAt).toISOString() : null
+    };
+  });
+}
 function pauseGemini(ai?: GoogleGenAI | null): boolean {
   const k = keyOf(ai);
   if (!k) return false;
+  keyDay(k).quotaHits++;
+  k.lastQuotaAt = Date.now();
   k.pauseMs = Math.min(6 * 60 * 60_000, k.pauseMs ? k.pauseMs * 2 : 15 * 60_000);
   k.pausedUntil = Date.now() + k.pauseMs;
   const more = !geminiPaused();
@@ -3984,6 +4929,8 @@ async function generateWithFallback(_ai: GoogleGenAI, req: { contents: Content[]
     try {
       const resp = await generateWithModels(ai, req);
       geminiWorked(ai);
+      const k = keyOf(ai);
+      if (k) keyDay(k).calls++;
       return resp;
     } catch (err: any) {
       if (err?.quotaExhausted) {
@@ -4106,15 +5053,20 @@ export async function geminiTranscribe(audio: Buffer, mimetype: string): Promise
   return out.slice(0, 4000);
 }
 
-async function geminiAnswer(c: Ctx, history: { role: string; text: string }[], message: string): Promise<Answer> {
+async function geminiAnswer(c: Ctx, history: { role: string; text: string }[], message: string, only: Set<string> | null = null): Promise<Answer> {
   const ai = geminiClient();
   if (!ai) throw new Error("no key");
-  const tools = TOOLS.filter((t) => toolAvailable(t, c));
-  const declarations: FunctionDeclaration[] = tools.map((t) => ({
+  const allTools = TOOLS.filter((t) => toolAvailable(t, c));
+  const declare = (list: Tool[]): FunctionDeclaration[] => list.map((t) => ({
     name: t.name,
     description: t.description,
     parametersJsonSchema: { type: "object", properties: t.params || {} }
   }));
+  // Only the question's topics' tools first (see pickTools); every tool when
+  // that finds nothing.
+  let tools = only ? allTools.filter((t) => only.has(t.name)) : allTools;
+  let partial = tools.length < allTools.length;
+  let declarations = declare(tools);
   const system =
     `You are "CredenceHR AI Assistant", the helper inside CredenceHR, an HR app used by Credence Housing Limited in Bangladesh.\n` +
     `Today is ${c.today}. You are talking to ${c.name} (role: ${c.role}).\n` +
@@ -4126,6 +5078,7 @@ async function geminiAnswer(c: Ctx, history: { role: string; text: string }[], m
     `- If a tool returns error "no_access", say politely that their account doesn't have permission and they can ask HR / Superadmin.\n` +
     `- You can only read and guide, with these exceptions that fill a form card in the chat (never submit anything): apply for leave -> prepare_leave_application ("জমা দিন"); book an office car / ride -> prepare_ride_booking ("Book করুন"); correct a day's In / Out time on the Timesheet (forgot to check in / out, wrong time) -> prepare_attendance_correction ("Submit করুন"); start / end a Check In/Out (heading out for office work, reached / finished) -> prepare_movement_claim ("Check In" / "Check Out" — the card takes the phone's location then). The employee reviews the card and presses its button. Never say it was applied, booked or submitted — say the draft is ready below to check and submit. Ask for nothing extra first: missing fields can be filled in the card.\n` +
     `- You cannot approve, edit, cancel or delete anything — tell them which page to open (the app shows a button for it).\n` +
+    `- Lists or counts of employees with any conditions (department, service years, blood group, gender, documents, probation, salary…) -> employee_custom_report with the columns / filters / group_by that answer it; one person's full picture -> employee_360; "compared with last month / last year" -> compare_periods. Prefer these over saying a report doesn't exist.\n` +
     `- If they want a real person, or you can't help, call request_human_support (it shows a button; never claim someone is connected).\n` +
     `- For any "how do I… / where is…" question ALWAYS call app_help first and give only the steps it returns — never describe menus or buttons from your own knowledge. If it returns no_access, say that page isn't turned on for their account and HR / Superadmin can enable it. If it returns no_guide, say you don't have the exact steps for that and offer request_human_support — never claim the page is turned off or that they lack access unless a tool returned no_access. When app_help returns several entries, answer with the one that fits the question best and keep its steps, order and button names as written (you may translate into the user's language) — don't merge entries into a process of your own or add steps that aren't there.\n` +
     (isSuper(c) ? `- This user is a Superadmin: every page and module is open to them. Never tell them something isn't enabled for their account.\n` : "") +
@@ -4160,11 +5113,21 @@ async function geminiAnswer(c: Ctx, history: { role: string; text: string }[], m
     return { tool: names[0], ...(Object.keys(args).length ? { args } : {}) };
   };
   for (let round = 0; round < 4; round++) {
+    if (c.trace) c.trace.geminiCalls++;
     const resp = await generateWithFallback(ai, {
       contents,
       config: { systemInstruction: system, tools: [{ functionDeclarations: declarations }], temperature: 0.2 }
     });
     const calls = resp.functionCalls || [];
+    // Nothing fitting in the smaller set: ask once more with every tool.
+    if (!calls.length && round === 0 && partial) {
+      tools = allTools;
+      declarations = declare(tools);
+      partial = false;
+      if (c.trace) c.trace.widened = true;
+      round--;
+      continue;
+    }
     if (!calls.length) {
       const text = (resp.text || "").trim();
       if (helpOnly && helpSteps.length) return { reply: helpSteps.slice(0, 3).map((h) => `**${h.title}:** ${h.steps}`).join("\n\n"), actions, draft, report: rep, learn: learnOf() };
@@ -4196,6 +5159,17 @@ async function geminiAnswer(c: Ctx, history: { role: string; text: string }[], m
 // ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
+// ASSISTANT_LOG_DAYS: how long the question log is kept (default 90, 7–365).
+function envLimitDays() {
+  const n = Number(process.env.ASSISTANT_LOG_DAYS);
+  return Number.isFinite(n) && n >= 7 ? Math.min(365, Math.floor(n)) : 90;
+}
+
+// Answers kept for 5 minutes (see the chat route), per account, company,
+// question and previous question. In memory only.
+const CACHE_MS = 5 * 60_000;
+const answerCache = new Map<string, { at: number; out: Answer; tools: string[] }>();
+
 export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
   const { authenticateToken, queryDB, getAdminModules, todayInDhaka } = deps;
   layerCheck = deps.hasModuleLayer;
@@ -4214,6 +5188,35 @@ export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
     .then(() => loadLearned(true))
     .catch((err: any) => console.warn("⚠️ assistant_learned: " + (err?.message || err)));
 
+  // ---- Question log (Admin Panel -> MIS -> Assistant Insights) ----
+  // One row per question: who asked, the question as typed, which engine
+  // answered (and why Gemini didn't, when it didn't), which tools ran, how it
+  // went, how long it took, and the asker's 👍 / 👎. The answer itself is
+  // never stored. Rows older than ASSISTANT_LOG_DAYS (90) are deleted.
+  const LOG_DAYS = envLimitDays();
+  void queryDB(`/*unscoped*/ CREATE TABLE IF NOT EXISTS assistant_question_log (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NULL,
+      user_id INT NOT NULL,
+      question VARCHAR(1000) NOT NULL,
+      engine VARCHAR(10) NOT NULL,
+      fallback VARCHAR(20) NULL,
+      tools VARCHAR(400) NULL,
+      outcome VARCHAR(12) NOT NULL,
+      gemini_calls TINYINT NOT NULL DEFAULT 0,
+      ms INT NOT NULL DEFAULT 0,
+      feedback TINYINT NULL,
+      feedback_note VARCHAR(300) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      KEY idx_aql_created (created_at),
+      KEY idx_aql_company (company_id, created_at),
+      KEY idx_aql_user (user_id, created_at)
+    )`).catch((err: any) => console.warn("⚠️ assistant_question_log: " + (err?.message || err)));
+  const pruneLog = () =>
+    queryDB("/*unscoped*/ DELETE FROM assistant_question_log WHERE created_at < NOW() - INTERVAL ? DAY", [LOG_DAYS]).catch(() => undefined);
+  setTimeout(pruneLog, 60_000).unref?.();
+  setInterval(pruneLog, 24 * 3600_000).unref?.();
+
   // Per-account switch (Module Access -> "AI Assistant"), ON by default.
   const loadCtx = async (req: any): Promise<Ctx | null> => {
     const u = req.user;
@@ -4224,6 +5227,10 @@ export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
     if (row.role !== "superadmin" && !Number(row.can_use_ai_assistant ?? 1)) return null;
     const flags: Record<string, boolean> = {};
     for (const f of SELF_FLAGS) flags[f] = !!Number(row[f] || 0);
+    // Newer Self Service switches, read on their own so a database that lacks
+    // one of the columns still opens the Assistant (the tool's API is the gate).
+    const more: any = ((await queryDB(`SELECT ${EXTRA_FLAGS.join(", ")} FROM users WHERE id = ?`, [u.id]).catch(() => [])) || [])[0] || {};
+    for (const f of EXTRA_FLAGS) flags[f] = !!Number(more[f] || 0);
     // Chat is on unless turned off (users.can_use_chat).
     flags.can_use_chat = Number(row.can_use_chat ?? 1) !== 0;
     const modules = row.role === "superadmin" ? [] : await getAdminModules(u.id).catch(() => []);
@@ -4540,24 +5547,51 @@ export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
     const wait = limited(c.userId, "chat");
     if (wait) return tooMany(res, wait);
     const history = Array.isArray(req.body?.history) ? req.body.history.filter((m: any) => m && typeof m.text === "string") : [];
-    let engine: "gemini" | "local" = "local";
+    let engine: "gemini" | "local" | "cache" = "local";
     let out: Answer;
+    // Why Gemini didn't answer (for the question log): no key, every key
+    // resting, its quota ran out now, timeout or another error.
+    let fallback: string | null = null;
+    const t0 = Date.now();
+    c.trace = { tools: [], ok: 0, noAccess: false, failed: false, geminiCalls: 0 };
     void loadLearned();
+    // The same question (after the same previous question) from this account
+    // in this company within 5 minutes: the same answer, no Gemini call.
+    const prevQ = norm(String([...history].reverse().find((m: any) => m.role !== "assistant")?.text || "")).trim();
+    const cacheKey = `${c.userId}|${activeCompanyId()}|${norm(message).trim()}|${prevQ}`;
+    const cached = answerCache.get(cacheKey);
     try {
-      if (geminiClient() && !geminiPaused()) {
-        out = await Promise.race([
-          geminiAnswer(c, history, message),
-          new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 45000))
-        ]);
-        engine = "gemini";
-        geminiWorked();
-        if (out.learn) void remember(message, out.learn);
+      if (cached && Date.now() - cached.at < CACHE_MS) {
+        out = cached.out;
+        engine = "cache";
+        c.trace.tools = [...cached.tools];
+        c.trace.ok = cached.tools.length;
       } else {
-        out = await localAnswer(c, message, history);
+        const quick = await quickLocal(c, message, history);
+        if (quick) {
+          out = quick;
+          fallback = "local_first";
+        } else if (!geminiClient() || geminiPaused()) {
+          fallback = geminiClient() ? "keys_resting" : "no_key";
+          out = await localAnswer(c, message, history);
+        } else {
+          out = await Promise.race([
+            geminiAnswer(c, history, message, pickTools(message, history)),
+            new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 45000))
+          ]);
+          engine = "gemini";
+          geminiWorked();
+          if (out.learn) void remember(message, out.learn);
+        }
       }
     } catch (err: any) {
-      if (err?.quotaExhausted) { if (!err.alreadyPaused) pauseGemini(); }
-      else console.warn("AI Assistant: Gemini failed, using local answer:", err?.message || err);
+      if (err?.quotaExhausted) { if (!err.alreadyPaused) pauseGemini(); fallback = "quota"; }
+      else {
+        console.warn("AI Assistant: Gemini failed, using local answer:", err?.message || err);
+        fallback = String(err?.message || "") === "timeout" ? "timeout" : "error";
+      }
+      // The local engine starts a fresh trace (Gemini's tools didn't answer).
+      c.trace = { tools: [], ok: 0, noAccess: false, failed: false, geminiCalls: c.trace?.geminiCalls || 0 };
       out = await localAnswer(c, message, history);
     }
     const seen = new Set<string>();
@@ -4565,7 +5599,97 @@ export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
     // The full table goes only to accounts allowed to download it, and only
     // when there's something in it.
     const rep = c.canExport && out.report && out.report.rows.length ? { ...out.report, rows: out.report.rows.slice(0, 5000) } : null;
-    res.json({ reply: cleanReply(out.reply), actions, engine, draft: out.draft || null, report: rep });
+    const tr = c.trace!;
+    // no_access / failed only when nothing else answered (a daily report
+    // with one part refused still answered).
+    const outcome = out.noMatch ? "no_match"
+      : out.noAccess || out.reply === NO_ACCESS.text || (tr.noAccess && !tr.ok) ? "no_access"
+      : out.reply === FAILED.text || (tr.failed && !tr.ok) ? "failed"
+      : engine === "gemini" && !tr.tools.length && !out.draft ? "no_tool"
+      : "answered";
+    // Kept for 5 minutes: a plain answer (not a form card, not "didn't understand" / refused / failed).
+    if (engine !== "cache" && outcome === "answered" && !out.draft) {
+      answerCache.set(cacheKey, { at: Date.now(), out, tools: [...new Set(tr.tools)] });
+      if (answerCache.size > 500) answerCache.delete(answerCache.keys().next().value as string);
+    }
+    let logId: number | null = null;
+    try {
+      const r: any = await queryDB(
+        "/*unscoped*/ INSERT INTO assistant_question_log (company_id, user_id, question, engine, fallback, tools, outcome, gemini_calls, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [activeCompanyId(), c.userId, message, engine, engine === "local" ? fallback : tr.widened ? "widened" : null, [...new Set(tr.tools)].join(",").slice(0, 400) || null, outcome, Math.min(127, tr.geminiCalls), Date.now() - t0]
+      );
+      logId = Number(r?.insertId) || null;
+    } catch (err: any) {
+      console.warn("AI Assistant: question log:", err?.message || err);
+    }
+    res.json({ reply: cleanReply(out.reply), actions, engine, draft: out.draft || null, report: rep, log_id: logId });
+  });
+
+  // 👍 / 👎 on an answer — only on the asker's own question; value 0 takes it back.
+  app.post("/api/assistant/feedback", authenticateToken, async (req: any, res: any) => {
+    const id = Number(req.body?.id);
+    const v = Number(req.body?.value);
+    if (!Number.isInteger(id) || id <= 0 || ![1, -1, 0].includes(v)) return res.status(400).json({ error: "Bad feedback." });
+    const note = String(req.body?.note || "").trim().slice(0, 300) || null;
+    try {
+      const r: any = await queryDB("/*unscoped*/ UPDATE assistant_question_log SET feedback = ?, feedback_note = ? WHERE id = ? AND user_id = ?", [v || null, v === -1 ? note : null, id, req.user.id]);
+      if (!r?.affectedRows) return res.status(404).json({ error: "Not found." });
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Admin Panel -> MIS -> Assistant Insights (module "assistant_insights";
+  // Superadmin always): how the Assistant is doing — questions per day, which
+  // engine answered, why Gemini didn't, what it couldn't answer, 👎, and the
+  // Gemini keys' state today. Only the active company's questions.
+  app.get("/api/assistant/insights", authenticateToken, deps.requireModule("assistant_insights"), async (req: any, res: any) => {
+    const days = Math.min(90, Math.max(1, Number(req.query.days) || 7));
+    const cid = activeCompanyId();
+    const where = "l.company_id = ? AND l.created_at >= NOW() - INTERVAL ? DAY";
+    const p = [cid, days];
+    try {
+      const q = async (sql: string, params: any[] = p) => ((await queryDB(sql, params)) || []) as any[];
+      const [tot] = await q(`/*unscoped*/ SELECT COUNT(*) AS total, COUNT(DISTINCT l.user_id) AS people,
+          SUM(l.engine = 'gemini') AS gemini, SUM(l.engine = 'local') AS local_n, SUM(l.engine = 'cache') AS cache_n,
+          SUM(l.outcome = 'answered') AS answered, SUM(l.outcome = 'no_match') AS no_match, SUM(l.outcome = 'no_tool') AS no_tool,
+          SUM(l.outcome = 'no_access') AS no_access, SUM(l.outcome = 'failed') AS failed,
+          SUM(l.feedback = 1) AS up, SUM(l.feedback = -1) AS down, SUM(l.gemini_calls) AS gemini_calls, ROUND(AVG(l.ms)) AS avg_ms
+        FROM assistant_question_log l WHERE ${where}`);
+      const byDay = await q(`/*unscoped*/ SELECT DATE(l.created_at) AS day, COUNT(*) AS total, SUM(l.engine = 'gemini') AS gemini, SUM(l.engine = 'local') AS local_n,
+          SUM(l.engine = 'cache') AS cache_n, SUM(l.outcome IN ('no_match', 'no_tool')) AS not_answered
+        FROM assistant_question_log l WHERE ${where} GROUP BY DATE(l.created_at) ORDER BY day`);
+      const fallbacks = await q(`/*unscoped*/ SELECT l.fallback AS reason, COUNT(*) AS n FROM assistant_question_log l WHERE ${where} AND l.fallback IS NOT NULL GROUP BY l.fallback ORDER BY n DESC`);
+      const toolRows = await q(`/*unscoped*/ SELECT l.tools FROM assistant_question_log l WHERE ${where} AND l.tools IS NOT NULL`);
+      const toolCount = new Map<string, number>();
+      for (const r of toolRows) for (const t of String(r.tools).split(",")) if (t) toolCount.set(t, (toolCount.get(t) || 0) + 1);
+      const tools = [...toolCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([tool, n]) => ({ tool, n }));
+      const listCols = `l.id, l.question, l.engine, l.fallback, l.tools, l.outcome, l.feedback, l.feedback_note, l.created_at, u.name AS user_name`;
+      const unanswered = await q(`/*unscoped*/ SELECT ${listCols} FROM assistant_question_log l LEFT JOIN users u ON u.id = l.user_id
+        WHERE ${where} AND l.outcome IN ('no_match', 'no_tool', 'failed') ORDER BY l.id DESC LIMIT 200`);
+      const disliked = await q(`/*unscoped*/ SELECT ${listCols} FROM assistant_question_log l LEFT JOIN users u ON u.id = l.user_id
+        WHERE ${where} AND l.feedback = -1 ORDER BY l.id DESC LIMIT 200`);
+      const n = (v: any) => Number(v || 0);
+      res.json({
+        days,
+        log_days: LOG_DAYS,
+        engine_now: geminiClient() && !geminiPaused() ? "gemini" : "local",
+        totals: {
+          total: n(tot?.total), people: n(tot?.people), gemini: n(tot?.gemini), local: n(tot?.local_n), cache: n(tot?.cache_n),
+          answered: n(tot?.answered), no_match: n(tot?.no_match), no_tool: n(tot?.no_tool), no_access: n(tot?.no_access), failed: n(tot?.failed),
+          up: n(tot?.up), down: n(tot?.down), gemini_calls: n(tot?.gemini_calls), avg_ms: n(tot?.avg_ms)
+        },
+        by_day: byDay.map((r) => ({ day: ymd(r.day) || String(r.day).slice(0, 10), total: n(r.total), gemini: n(r.gemini), local: n(r.local_n), cache: n(r.cache_n), not_answered: n(r.not_answered) })),
+        fallbacks: fallbacks.map((r) => ({ reason: String(r.reason), n: n(r.n) })),
+        tools,
+        unanswered,
+        disliked,
+        keys: geminiKeyStatus()
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
   });
 }
 
