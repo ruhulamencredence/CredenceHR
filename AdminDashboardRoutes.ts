@@ -31,6 +31,9 @@ interface AdminDashboardRouteDeps {
   todayInDhaka: () => string;
   // Who approves a pending approval request's current step (server.ts).
   getCurrentStepApprovers: (request: any) => Promise<{ user_id: number; user_name: string | null }[]>;
+  // "Bills to disburse" needs Bill Disbursement's pay / undo tick, not just
+  // the module (a Claim-Report-only auditor doesn't see it).
+  hasModuleLayer: (user: any, moduleKey: any, layer: string) => Promise<boolean>;
 }
 
 // What a pending approval request is, the module that lists it (an account
@@ -82,7 +85,7 @@ const dateOnly = (v: any): string | null => {
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / DAY_MS);
 
 export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardRouteDeps) {
-  const { authenticateToken, queryDB, getAdminModules, todayInDhaka, getCurrentStepApprovers } = deps;
+  const { authenticateToken, queryDB, getAdminModules, todayInDhaka, getCurrentStepApprovers, hasModuleLayer } = deps;
   const rows = (sql: string, params: any[] = []) => queryDB(sql, params).then((r: any) => (Array.isArray(r) ? r : [])).catch(() => [] as any[]);
 
   // Same people who see the dashboard (AdminPanel's canSeeDashboard).
@@ -272,6 +275,7 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
         { key: "grievances", label: "Open grievances", count: count(grievances, (r) => r.status === "open" || r.status === "investigating"), tab: "grievance_disciplinary" }
       ];
 
+      const canPayBills = isSuper || (mods.includes("disbursement") && (await hasModuleLayer(req.user, "disbursement", "read")));
       res.json({
         today,
         birthdays: may("birthdays") ? birthdays : [],
@@ -279,7 +283,7 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
         attendance_corrections: may("attendance_corrections") ? pendingCorrections : [],
         documents: may("documents") ? documents : [],
         status_effective: may("status_effective") ? statusEffective : [],
-        tasks: tasks.filter((t) => isSuper || mods.includes(TASK_MODULE[t.key])),
+        tasks: tasks.filter((t) => isSuper || (mods.includes(TASK_MODULE[t.key]) && (t.key !== "bills" || canPayBills))),
         alerts: may("alerts") ? alerts : []
       });
     } catch (err: any) {

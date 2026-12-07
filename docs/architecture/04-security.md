@@ -443,3 +443,17 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 ৭ ডিসেম্বর — **Exit Report** (`GET /api/exit-requests/report`): Exit / Offboarding module + layer `exit_report` (শুধু পড়া, no-saved-layers default-এ আছে; save করা layer-এ না থাকলে 403)। Net payable সহ — module-এর Settlement যাঁরা আগে থেকেই দেখতেন তাঁরাই। Company scope: অন্য company-র কর্মীর Exit বাদ (Employee record ছাড়া login-এর Exit থাকে)। Dashboard-এর link / পাতার tab একই layer দেখে; Admin Dashboard-এর "Exits settled this month" সংখ্যা শুধু Exit / Offboarding module থাকলে। Ready Reports-এর নতুন কলাম শুধু তারিখ, টাকা নয়। পরীক্ষা: module ছাড়া 403, layer save করা কিন্তু `exit_report` নেই 403, default-এ 200, ভুল তারিখ 400।
 
 ৭ ডিসেম্বর — **Chat ছবির ছোট কপি** (`POST /api/chat/messages/:id/thumb`): শুধু message-এর sender (অন্য কেউ 404), শুধু `image` message যার ফাইল folder-এ আছে, শরীর `express.raw` ২০০ KB সীমায়, প্রথম তিন byte JPEG (FF D8 FF) না হলে 400, প্রতি ছবিতে একবার (দ্বিতীয়বার কিছু বদলায় না) — তাই অন্য কেউ কারো ছবির জায়গায় অন্য ছবি দেখাতে পারে না। ফাইলের নাম random, path আগের মতো folder-এর ভেতরে যাচাই। পড়া `GET …/attachment?thumb=1` আগের মতো সদস্য-যাচাই করে (সদস্য না হলে 403)। পরীক্ষা: অন্যের 404, JPEG নয় 400, দ্বিতীয়বার existed, সদস্য নন 403/401।
+
+৭ ডিসেম্বর — **Bill Claim / Bill Disbursement শুধু দেখা:**
+- Disburse / Undo (`POST /api/conveyance-bills/:id/disburse|undisburse`) আর `GET /api/disbursement/awaiting-claims` এখন `requireModuleLayer("disbursement","read")` দিয়ে আটকানো। আগে শুধু module দেখা হত, তাই শুধু Claim Report দেওয়া account-ও টাকা দিতে পারত।
+- Bill-এর তালিকা / বিস্তারিত (`GET /api/conveyance-bills*`) Bill Claim module থাকলে, নয়তো Disbursement-এর `read` টিক থাকলে খোলে।
+- Bill Claim-এ নতুন explicit-only layer:
+  - `bill_edit`: বিল বদলানো, item যোগ / বদল, available-claims, Admin-এর claim edit।
+  - `bill_delete`: বিল / item / অন্যের claim মোছা।
+- Claim মোছায় এখন role "user" + Bill Claim module + `bill_delete`-ও Admin হিসেবে গণ্য। নিজের claim তোলা আগের মতো।
+- একবারের migration আগের Bill Claim account-দের দুটো layer দেয়, তাই কারও access কমেনি।
+- UI-তে বোতাম `GET /api/bill-claims/on-behalf/access`-এর `edit` / `delete` দেখে।
+- পরীক্ষা:
+  - শুধু Claim Report: disburse / undo / awaiting / bills 403, report 200।
+  - শুধু Bill Claim: সব edit / delete route 403, তালিকা 200।
+  - Delete টিক দিলে claim মোছা 200।

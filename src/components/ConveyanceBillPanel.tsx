@@ -255,6 +255,10 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
   // is approved. Needs Conveyance -> "Claim on Behalf" (explicit-only layer);
   // never for oneself.
   const [canClaimOnBehalf, setCanClaimOnBehalf] = useState(false);
+  // Bill Claim -> Edit / Delete ticks (Module Access). Without them the page
+  // is look + PDF only; the API refuses the same actions.
+  const [canEditBills, setCanEditBills] = useState(false);
+  const [canDeleteBills, setCanDeleteBills] = useState(false);
   const [showBehalfPicker, setShowBehalfPicker] = useState(false);
   const [behalfUserId, setBehalfUserId] = useState('');
   const [behalfFor, setBehalfFor] = useState<{ id: number; name: string } | null>(null);
@@ -266,7 +270,10 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
     fetch(apiUrl('/api/bill-claims/on-behalf/access'), { headers: authHeaders })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!cancelled) setCanClaimOnBehalf(!!d?.on_behalf);
+        if (cancelled) return;
+        setCanClaimOnBehalf(!!d?.on_behalf);
+        setCanEditBills(!!d?.edit);
+        setCanDeleteBills(!!d?.delete);
       })
       .catch(() => {});
     return () => {
@@ -906,11 +913,11 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
                               type="button"
                               onClick={(e) => { e.stopPropagation(); setViewingBillId(row.bill.id); }}
                               className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                              title="View / Edit"
+                              title={canEditBills ? 'View / Edit' : 'View'}
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
-                            {Number(row.bill.user_id) !== Number(currentUserId) && !row.bill.is_disbursed && (
+                            {canDeleteBills && Number(row.bill.user_id) !== Number(currentUserId) && !row.bill.is_disbursed && (
                             <button
                               type="button"
                               onClick={(e) => { e.stopPropagation(); handleDeleteBill(row.bill.id); }}
@@ -1063,7 +1070,7 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
                 <>
                   {billLock ? (
                     <p className="text-xs px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">{billLock}</p>
-                  ) : (
+                  ) : !canEditBills ? null : (
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -1199,21 +1206,21 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
                                     <Clock className="w-3.5 h-3.5" /> History
                                   </button>
                                 )}
-                                {!billLock && <><button
+                                {!billLock && <>{canEditBills && <button
                                   type="button"
                                   onClick={() => startEditItem(it)}
                                   className="flex-1 flex items-center justify-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 font-medium transition-colors"
                                 >
                                   <Pencil className="w-3.5 h-3.5" /> Edit
-                                </button>
-                                <button
+                                </button>}
+                                {canDeleteBills && <button
                                   type="button"
                                   onClick={() => handleDeleteItem(it.id)}
                                   disabled={deletingItemId === it.id}
                                   className="flex items-center justify-center gap-1.5 text-xs px-3 py-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors disabled:opacity-50"
                                 >
                                   {deletingItemId === it.id ? <Spinner size={14} /> : <Trash2 className="w-3.5 h-3.5" />} Remove
-                                </button></>}
+                                </button>}</>}
                               </div>
                             </div>
                           )
@@ -1305,15 +1312,15 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
                                         <Clock className="w-3.5 h-3.5" />
                                       </button>
                                     )}
-                                    {!billLock && <><button
+                                    {!billLock && <>{canEditBills && <button
                                       type="button"
                                       onClick={() => startEditItem(it)}
                                       className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
                                       title="Edit item"
                                     >
                                       <Pencil className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
+                                    </button>}
+                                    {canDeleteBills && <button
                                       type="button"
                                       onClick={() => handleDeleteItem(it.id)}
                                       disabled={deletingItemId === it.id}
@@ -1321,7 +1328,7 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
                                       title="Remove item"
                                     >
                                       {deletingItemId === it.id ? <Spinner size={14} /> : <Trash2 className="w-3.5 h-3.5" />}
-                                    </button></>}
+                                    </button>}</>}
                                   </div>
                                 </td>
                               </tr>
@@ -1353,6 +1360,8 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
           token={token}
           onClose={() => setViewingBillClaimId(null)}
           onChanged={fetchAll}
+          canEdit={canEditBills}
+          canDelete={canDeleteBills}
           onFilerEdit={
             viewingBillClaim.filed_by === currentUserId && viewingBillClaim.editable && canClaimOnBehalf
               ? () => {
@@ -1453,7 +1462,10 @@ const AdminBillClaimDetailModal: React.FC<{
   // Set when this account filed the claim on the employee's behalf and it can
   // still be edited — opens the claim form for it.
   onFilerEdit?: () => void;
-}> = ({ claim, token, onClose, onChanged, onFilerEdit }) => {
+  // Bill Claim -> Edit / Delete ticks.
+  canEdit?: boolean;
+  canDelete?: boolean;
+}> = ({ claim, token, onClose, onChanged, onFilerEdit, canEdit = false, canDelete = false }) => {
   const authHeaders = { Authorization: `Bearer ${token}` };
 
   const [editing, setEditing] = useState(false);
@@ -1879,23 +1891,23 @@ const AdminBillClaimDetailModal: React.FC<{
                 </>
               )}
 
-              <div className="flex gap-2 justify-end pt-2 border-t border-slate-100">
-                <button
+              {(canEdit || canDelete) && <div className="flex gap-2 justify-end pt-2 border-t border-slate-100">
+                {canDelete && <button
                   type="button"
                   onClick={handleDelete}
                   disabled={deleting}
                   className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 font-medium disabled:opacity-50 transition-colors"
                 >
                   {deleting ? <Spinner size={14} /> : <Trash2 className="w-3.5 h-3.5" />} Delete
-                </button>
-                <button
+                </button>}
+                {canEdit && <button
                   type="button"
                   onClick={startEdit}
                   className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 font-medium transition-colors"
                 >
                   <Pencil className="w-3.5 h-3.5" /> Edit
-                </button>
-              </div>
+                </button>}
+              </div>}
             </>
           )}
         </div>
