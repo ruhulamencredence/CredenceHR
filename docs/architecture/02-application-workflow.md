@@ -1672,3 +1672,9 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 - **HR Operations → Ready Reports:** নতুন preset "Left / settled in a period" (গত ৩০ দিনে Settle হওয়া; চলে যাওয়া কর্মীসহ); Report Builder-এ নতুন দুই কলাম "Exit — Last Working Day" আর "Exit — Settled On"। এখানে টাকা নেই।
 - **অনুমতি:** Exit / Offboarding module-এর নতুন layer **"Exit — Exit Report"** (`exit_report`) — শুধু দেখা, তাই layer save না থাকা account-এ আছে; layer save করা থাকলে টিক দিতে হয়। API `requireModuleLayer("exit_offboarding", "exit_report")`, পাতায় tab আর dashboard-এর link-ও একই layer দেখে।
 
+## Management Dashboard: Joined / Left / Headcount HR Operations-এর সাথে মেলানো (৭ ডিসেম্বর)
+
+আগে Management Dashboard-এ "Left" গোনা হতো শুধু Exit / Offboarding-এর আবেদন থেকে — HR Operations → Personnel Actions-এ approve হওয়া Resignation / Termination / Retirement বাদ পড়ত, তাই "Left this month" কম (প্রায়ই 0) দেখাত; আর গত মাসের Headcount (আর "+N vs last month") হিসাব হতো এই ভুল সংখ্যা দিয়ে পেছন দিকে। Joined ধরত শুধু `joining_date`।
+
+এখন HR Operations → Monthly Report-এর একই নিয়ম (`ManagementDashboardRoutes.ts`): চলে যাওয়ার দিন = approve হওয়া separation action-এর effective date আর বাতিল নয় এমন Exit-এর শেষ কর্মদিবস — দুটোর আগেরটা; যোগদান = `joining_date` (না থাকলে record তৈরির দিন); কেউ কোনো দিনে Headcount-এ থাকেন যদি ততদিনে যোগ দিয়েছেন আর (চলে যাওয়ার দিন থাকলে) তার আগে চলে যাননি; দিন না থাকলে record active থাকলে। Headcount = মাসের শেষে (চলতি মাসে আজ), আগের মাসের Headcount = আগের মাসের শেষ দিনে — পেছন দিকে হিসাব নয়। 6 মাসের Joined / Left chart, Headcount কার্ড আর বিভাগ-প্রতি তালিকা একই নিয়মে। পাশের details panel-এ টেবিলের শিরোনাম এখন solid — আগে প্রথম সারিগুলো তার ভেতর দিয়ে দেখা যেত।
+

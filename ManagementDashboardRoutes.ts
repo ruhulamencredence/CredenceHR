@@ -105,7 +105,7 @@ export function registerManagementDashboardRoutes(app: Express, deps: Management
         .map((s) => s.trim())
         .filter(Boolean);
 
-      const [users, allEmps, exits, payrolls, leaves, approvals, targets, targetTasks, convBills, convItems, advances, mobileBills, rides, vehicles, assignments, postings, candidates, entries, projects, dispatches, tasks, grievances] =
+      const [users, allEmps, exits, payrolls, leaves, approvals, targets, targetTasks, convBills, convItems, advances, mobileBills, rides, vehicles, assignments, postings, candidates, entries, projects, dispatches, tasks, grievances, separations] =
         await Promise.all([
           safe(queryDB("SELECT id, name, role, is_blocked FROM users"), []),
           safe(queryDB("SELECT * FROM all_employees"), []),
@@ -128,7 +128,10 @@ export function registerManagementDashboardRoutes(app: Express, deps: Management
           safe(queryDB("SELECT id, project_name FROM projects"), []),
           safe(queryDB("SELECT d.id, d.status, d.dispatch_date, d.received_date, e.project_id FROM mpr_dispatches d JOIN entries e ON e.id = d.entry_id WHERE d.status <> 'cancelled'"), []),
           safe(queryDB("SELECT id, status, completed_at, department FROM tasks WHERE completed_at >= ?", [prevFrom]), []),
-          safe(queryDB("SELECT id, status FROM grievances"), [])
+          safe(queryDB("SELECT id, status FROM grievances"), []),
+          // Approved resignation / termination / retirement in HR Operations (Personnel Actions) — people also leave
+          // this way, not only through Exit / Offboarding.
+          safe(queryDB("SELECT employee_id, action_type, effective_date FROM hr_actions WHERE status = 'approved' AND action_type IN ('resignation', 'termination', 'retirement')"), [])
         ]);
 
       // People: employees (not just accounts), active ones, with their department.
@@ -146,23 +149,46 @@ export function registerManagementDashboardRoutes(app: Express, deps: Management
       const deptOfUser = (id: any) => deptOf(empByUser.get(Number(id)));
       const scoped = activeEmps.filter((e) => inScope(deptOf(e)));
 
-      // Joined / left per month (left = last working day of an exit that wasn't cancelled).
+      // Joined / left / headcount — the same rule as HR Operations -> Monthly Report (7 Dec 2026; before, "left"
+      // counted only Exit / Offboarding requests, so people who left through an approved resignation / termination /
+      // retirement in HR Operations were missing, and last month's headcount was worked back from those wrong numbers).
+      // Exit date = the earliest of an approved separation action's effective date and a not-cancelled exit request's
+      // last working day. Someone is on the headcount on a day when they had joined by then and, with an exit date,
+      // had not left before it; without one, when the record is active.
       const exitsLive = (exits as any[]).filter((x) => x.status !== "cancelled" && inScope(deptOfUser(x.user_id)));
-      const joinedIn = (m: string) => (allEmps as any[]).filter((e) => ym(e.joining_date) === m && inScope(deptOf(e)));
-      const leftIn = (m: string) => exitsLive.filter((x) => ym(x.last_working_day) === m);
+      const exitDate = new Map<number, string>();
+      const setExit = (empId: number | undefined, d: string | null) => {
+        if (!empId || !d) return;
+        if (!exitDate.has(empId) || d < exitDate.get(empId)!) exitDate.set(empId, d);
+      };
+      for (const a of separations as any[]) setExit(Number(a.employee_id), ymd(a.effective_date));
+      for (const x of exits as any[]) if (x.status !== "cancelled") setExit(empByUser.get(Number(x.user_id))?.id != null ? Number(empByUser.get(Number(x.user_id)).id) : undefined, ymd(x.last_working_day));
+      const joinDate = (e: any) => ymd(e.joining_date) || ymd(e.created_at);
+      const activeOn = (e: any, d: string) => {
+        const j = joinDate(e);
+        if (!j || j > d) return false;
+        const x = exitDate.get(Number(e.id));
+        if (x) return x >= d;
+        return Number(e.is_active ?? 1) !== 0;
+      };
+      const inScopeEmp = (allEmps as any[]).filter((e) => inScope(deptOf(e)));
+      const joinedIn = (m: string) => inScopeEmp.filter((e) => ym(joinDate(e)) === m);
+      const leftIn = (m: string) => inScopeEmp.filter((e) => ym(exitDate.get(Number(e.id)) || null) === m);
       const flow = [5, 4, 3, 2, 1, 0].map((back) => {
         const m = shiftMonth(month, -back);
         return { month: m, label: monthLabel(m), joined: joinedIn(m).length, left: leftIn(m).length };
       });
-      const headcount = scoped.length;
+      // On the headcount at the end of the month (today for the running month) and at the end of last month.
+      const onHeadcount = inScopeEmp.filter((e) => activeOn(e, to));
+      const headcount = onHeadcount.length;
       const joinedNow = joinedIn(month).length;
       const leftNow = leftIn(month).length;
-      const headcountPrev = headcount - joinedNow + leftNow;
+      const headcountPrev = inScopeEmp.filter((e) => activeOn(e, prevTo)).length;
       const headDept = new Map<string, { count: number; joined: number; left: number }>();
       const hd = (d: string) => headDept.get(d) || (headDept.set(d, { count: 0, joined: 0, left: 0 }), headDept.get(d)!);
-      for (const e of scoped) hd(deptOf(e)).count++;
+      for (const e of onHeadcount) hd(deptOf(e)).count++;
       for (const e of joinedIn(month)) hd(deptOf(e)).joined++;
-      for (const x of leftIn(month)) hd(deptOfUser(x.user_id)).left++;
+      for (const e of leftIn(month)) hd(deptOf(e)).left++;
 
       // Attendance — the Monthly Attendance engine, this month and last.
       const label = await safe(leaveLabelFn(queryDB as any), (k: string) => k);
