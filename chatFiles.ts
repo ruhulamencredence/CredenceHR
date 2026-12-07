@@ -164,6 +164,13 @@ export async function removeChatFileIfUnused(queryDB: (sql: string, params?: any
   const still: any[] = (await queryDB("SELECT 1 FROM chat_messages WHERE attachment_path = ? LIMIT 1", [stored])) || [];
   if (still.length) return;
   await fs.promises.unlink(full).catch(() => {});
+  // Its small copy (chat_attachment_thumbs) goes with it.
+  const t: any[] = (await queryDB("SELECT thumb_path FROM chat_attachment_thumbs WHERE attachment_path = ?", [stored]).catch(() => [])) || [];
+  for (const r of t) {
+    const tf = resolveChatPath(r.thumb_path);
+    if (tf) await fs.promises.unlink(tf).catch(() => {});
+  }
+  if (t.length) await queryDB("DELETE FROM chat_attachment_thumbs WHERE attachment_path = ?", [stored]).catch(() => {});
 }
 
 // One-time move of attachments saved in the database before this change:

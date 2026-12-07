@@ -38,3 +38,33 @@ export async function compressChatPhoto(blob: Blob, filename: string): Promise<{
     return null;
   }
 }
+
+// The small copy shown in a chat bubble (7 Dec 2026): at most 480 px, JPEG 70% — about 20–60 KB. Sent by the
+// sender's browser right after the photo (POST /api/chat/messages/:id/thumb); the full photo is only downloaded
+// when it is opened. null when the browser can't draw it (the bubble then shows the full photo, as before).
+export const CHAT_THUMB_MAX_SIDE = 480;
+export async function makeChatThumb(blob: Blob): Promise<Blob | null> {
+  try {
+    const type = (blob.type || '').toLowerCase();
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(type)) return null;
+    if (typeof createImageBitmap !== 'function') return null;
+    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, CHAT_THUMB_MAX_SIDE / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * scale));
+    const h = Math.max(1, Math.round(bmp.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(bmp, 0, 0, w, h);
+    bmp.close?.();
+    const out: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.7));
+    return out && out.size <= 200 * 1024 ? out : null;
+  } catch {
+    return null;
+  }
+}
+

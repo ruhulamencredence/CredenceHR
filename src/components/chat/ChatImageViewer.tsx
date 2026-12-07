@@ -47,6 +47,57 @@ export function chatAttachmentUrl(token: string, messageId: number): Promise<str
   return p;
 }
 
+// The small copy (?thumb=1 — the photo itself when it has none), for bubbles and the strip below the viewer.
+// At most 4 download at once, the rest wait their turn, so opening a chat full of photos doesn't start dozens
+// of downloads together (7 Dec 2026).
+const thumbCache = new Map<number, Promise<string | null>>();
+let thumbRunning = 0;
+const thumbQueue: (() => void)[] = [];
+const thumbSlot = () =>
+  new Promise<void>((go) => {
+    if (thumbRunning < 4) {
+      thumbRunning++;
+      go();
+    } else thumbQueue.push(() => {
+      thumbRunning++;
+      go();
+    });
+  });
+const thumbDone = () => {
+  thumbRunning--;
+  thumbQueue.shift()?.();
+};
+export function chatThumbUrl(token: string, messageId: number): Promise<string | null> {
+  let p = thumbCache.get(messageId);
+  if (!p) {
+    p = thumbSlot().then(() =>
+      fetch(apiUrl(`/api/chat/messages/${messageId}/attachment?thumb=1`), { headers: { Authorization: `Bearer ${token}` } })
+        .then(async (res) => (res.ok ? URL.createObjectURL(await res.blob()) : null))
+        .catch(() => null)
+        .finally(thumbDone)
+    );
+    p.then((u) => {
+      if (!u) thumbCache.delete(messageId);
+    });
+    thumbCache.set(messageId, p);
+  }
+  return p;
+}
+// Loads only once `visible` is true (the bubble has come near the screen).
+export function useChatThumbUrl(token: string, messageId: number | null, visible = true): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setUrl(null);
+    if (messageId == null || !visible) return;
+    void chatThumbUrl(token, messageId).then((u) => alive && setUrl(u));
+    return () => {
+      alive = false;
+    };
+  }, [token, messageId, visible]);
+  return url;
+}
+
 export function useChatImageUrl(token: string, messageId: number | null): string | null {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -70,7 +121,7 @@ const when = (s?: string | null) => {
 };
 
 const Thumb: React.FC<{ token: string; id: number; on: boolean; onClick: () => void }> = ({ token, id, on, onClick }) => {
-  const url = useChatImageUrl(token, id);
+  const url = useChatThumbUrl(token, id);
   return (
     <button
       type="button"

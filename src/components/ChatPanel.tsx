@@ -667,9 +667,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     if (token) connectChatSocket(token);
   }, [token]);
 
+  // The chat list first; the people list (New chat, add members, filters) a moment later, so it doesn't hold up
+  // opening Chat (7 Dec 2026). Opening New chat before then just shows it loading.
   useEffect(() => {
     fetchRooms();
-    fetchDirectory();
+    const t = setTimeout(() => void fetchDirectory(), 1200);
+    return () => clearTimeout(t);
   }, [fetchRooms, fetchDirectory]);
 
   // Waiting messages (lib/chatOutbox.ts): drawn at the end of their chat,
@@ -954,24 +957,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setUnreadMark(null);
       setScrolledUp(false);
       try {
-        const [res, marker] = await Promise.all([
-          fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=50`), { headers: { Authorization: `Bearer ${token}` } }),
-          fetch(apiUrl(`/api/chat/rooms/${roomId}/unread-marker`), { headers: { Authorization: `Bearer ${token}` } })
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null)
-        ]);
+        // The unread count first, then ONE request big enough to reach the first unread message (at most 300 —
+        // before, up to 10 more requests of 100 went one after another, 1,050 messages on screen).
+        const marker = await fetch(apiUrl(`/api/chat/rooms/${roomId}/unread-marker`), { headers: { Authorization: `Bearer ${token}` } })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        const want = marker && marker.unread > 40 ? Math.min(300, Number(marker.unread) + 10) : 50;
+        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=${want}`), { headers: { Authorization: `Bearer ${token}` } });
         if (res.ok) {
-          let data: ChatMessage[] = await res.json();
-          // More unread than one page: load earlier pages until the first unread one is on screen (at most 10 pages).
-          if (marker && marker.unread > 0 && marker.firstUnreadId) {
-            for (let i = 0; i < 10 && data.length && data[0].id > marker.firstUnreadId; i++) {
-              const older = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=100&beforeId=${data[0].id}`), { headers: { Authorization: `Bearer ${token}` } })
-                .then((r) => (r.ok ? r.json() : []))
-                .catch(() => []);
-              if (!older.length) break;
-              data = [...older, ...data];
-            }
-          }
+          const data: ChatMessage[] = await res.json();
           if (marker && marker.unread > 0 && activeRoomIdRef.current === roomId) setUnreadMark({ roomId, afterId: marker.lastReadId, count: marker.unread });
           setMessages(data);
           const lastId = data[data.length - 1]?.id;

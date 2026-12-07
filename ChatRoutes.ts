@@ -535,6 +535,16 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         fetched_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
       ) DEFAULT CHARSET=utf8mb4
     `);
+    // A small copy of a photo (about 480 px, JPEG) made by the sender's browser when the photo is sent, so a chat
+    // shows photos without downloading each full one (7 Dec 2026). Keyed by the photo's file, so a forwarded copy
+    // (same file) has it too; removed with the file (chatFiles.ts removeChatFileIfUnused).
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_attachment_thumbs (
+        attachment_path VARCHAR(255) NOT NULL PRIMARY KEY,
+        thumb_path VARCHAR(255) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      ) DEFAULT CHARSET=utf8mb4
+    `);
     await dbPool.query(`
       CREATE TABLE IF NOT EXISTS chat_message_hidden (
         message_id INT NOT NULL,
@@ -1139,21 +1149,20 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // already grants every signed-in account (chat is internal, org-wide).
   app.get("/api/chat/directory", authenticateToken, requireChat, async (req: any, res) => {
     try {
-      const rows = await queryDB(
-        `SELECT u.id, u.name, u.email, u.username, u.role,
-                (SELECT e.department FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS department,
-                (SELECT e.designation FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS designation,
-                (SELECT e.employee_id FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS employee_code
-         FROM users u WHERE u.id != ? AND ${CHAT_ON_SQL("u")} AND ${CHAT_PERSON_SQL("u")} ORDER BY u.name ASC`,
-        [req.user.id]
-      );
-      // Head Office / Project, by the type of each person's Branch (Admin
-      // Panel -> Branches) — the same rule as a Notice's audience — for the
-      // Head Office / Project filter in Chat.
-      const [emps, branchIdx] = await Promise.all([
-        queryDB("SELECT user_id, branch_id, branch, division, unit FROM all_employees WHERE user_id IS NOT NULL ORDER BY id").catch(() => []),
+      // Department / designation / Employee ID come from the one read of the employees below (7 Dec 2026 — before,
+      // three sub-queries per person, each over the company-scoped employee list, slowed every Chat open).
+      const [rows, emps, branchIdx] = await Promise.all([
+        queryDB(
+          `SELECT u.id, u.name, u.email, u.username, u.role
+           FROM users u WHERE u.id != ? AND ${CHAT_ON_SQL("u")} AND ${CHAT_PERSON_SQL("u")} ORDER BY u.name ASC`,
+          [req.user.id]
+        ),
+        // Head Office / Project, by the type of each person's Branch (Admin Panel -> Branches) — the same rule as a
+        // Notice's audience — for the Head Office / Project filter in Chat.
+        queryDB("SELECT user_id, department, designation, employee_id, branch_id, branch, division, unit FROM all_employees WHERE user_id IS NOT NULL ORDER BY id").catch(() => []),
         loadBranchIndex(queryDB)
       ]);
+      const workOfUser = new Map<number, { department: any; designation: any; employee_code: any }>();
       const placeOfUser = new Map<number, "head_office" | "project" | null>();
       // Where they work (Branch / Project · Division · Unit), as the Employee
       // Directory shows it, so typing a project's name in New Chat finds its people.
@@ -1161,6 +1170,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       for (const e of (emps as any[]) || []) {
         const uid = Number(e.user_id);
         if (placeOfUser.has(uid)) continue;
+        workOfUser.set(uid, { department: e.department ?? null, designation: e.designation ?? null, employee_code: e.employee_id ?? null });
         const kind = placeOf(e, branchIdx).kind;
         placeOfUser.set(uid, kind === "Project" ? "project" : kind === "Head Office" ? "head_office" : null);
         const parts = [e.branch, e.division, e.unit].map((v) => String(v || "").trim()).filter(Boolean);
@@ -1169,6 +1179,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       res.json(
         ((rows as any[]) || []).map((r) => ({
           ...r,
+          department: workOfUser.get(Number(r.id))?.department ?? null,
+          designation: workOfUser.get(Number(r.id))?.designation ?? null,
+          employee_code: workOfUser.get(Number(r.id))?.employee_code ?? null,
           place: placeOfUser.get(Number(r.id)) ?? null,
           location: locationOfUser.get(Number(r.id)) || null
         }))
@@ -1553,7 +1566,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!(await isMember(queryDB, roomId, req.user.id))) {
         return res.status(403).json({ error: "Not a member of this room." });
       }
-      const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+      // Up to 300 in one go: opening a chat with many unread messages gets them in one request (7 Dec 2026).
+      const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 300);
       const beforeId = req.query.beforeId ? Number(req.query.beforeId) : null;
       // Leaves out what this account deleted for itself ("Delete for me").
       const rows = await loadMessages(
@@ -1786,6 +1800,17 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!(await isMember(queryDB, row.room_id, req.user.id))) {
         return res.status(403).json({ error: "Not a member of this room." });
       }
+      // ?thumb=1: the photo's small copy when there is one (else the photo itself, below).
+      if (req.query?.thumb === "1" && row.attachment_path) {
+        const t: any = (((await queryDB("SELECT thumb_path FROM chat_attachment_thumbs WHERE attachment_path = ?", [row.attachment_path]).catch(() => [])) as any[]) || [])[0];
+        const tf = t ? resolveChatPath(t.thumb_path) : null;
+        if (tf && fs.existsSync(tf)) {
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          res.setHeader("Content-Type", "image/jpeg");
+          res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+          return res.sendFile(tf, { dotfiles: "deny", cacheControl: false, lastModified: false });
+        }
+      }
       // From the chat folder (streamed, with Range for video); a file saved
       // before that is still in the row.
       const full = row.attachment_path ? resolveChatPath(row.attachment_path) : null;
@@ -1802,6 +1827,38 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       res.status(500).json({ error: err.message });
     }
   });
+
+  // POST /api/chat/messages/:id/thumb — the sender's browser sends the small copy of a photo it just sent
+  // (JPEG, at most 200 KB). Only the sender, only a photo kept as a file, once per file.
+  app.post(
+    "/api/chat/messages/:id/thumb",
+    authenticateToken,
+    requireChat,
+    express.raw({ type: ["image/jpeg"], limit: "200kb" }),
+    async (req: any, res) => {
+      try {
+        const buf: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
+        // A real JPEG (starts FF D8 FF), whatever the header says.
+        if (!buf || buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) return res.status(400).json({ error: "Send a JPEG." });
+        const row: any = (((await queryDB("SELECT sender_id, message_type, attachment_path FROM chat_messages WHERE id = ? AND unsent_at IS NULL AND deleted_at IS NULL", [Number(req.params.id)])) as any[]) || [])[0];
+        if (!row || Number(row.sender_id) !== Number(req.user.id)) return res.status(404).json({ error: "Message not found." });
+        if (row.message_type !== "image" || !row.attachment_path) return res.status(400).json({ error: "Not a photo." });
+        const have: any[] = (await queryDB("SELECT 1 FROM chat_attachment_thumbs WHERE attachment_path = ?", [row.attachment_path])) || [];
+        if (have.length) return res.json({ success: true, existed: true });
+        const thumb = await saveChatFile(buf, "image/jpeg", "thumb.jpg", "image");
+        try {
+          await queryDB("INSERT INTO chat_attachment_thumbs (attachment_path, thumb_path) VALUES (?, ?)", [row.attachment_path, thumb]);
+        } catch {
+          // Two at once: the other one won; drop this copy.
+          const f = resolveChatPath(thumb);
+          if (f) await fs.promises.unlink(f).catch(() => {});
+        }
+        res.json({ success: true });
+      } catch (err: any) {
+        res.status(500).json({ error: err.message });
+      }
+    }
+  );
 
   // POST /api/chat/rooms/:id/read — mark everything up to messageId read.
   app.post("/api/chat/rooms/:id/read", authenticateToken, requireChat, async (req: any, res) => {
