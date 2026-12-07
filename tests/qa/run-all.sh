@@ -37,10 +37,10 @@ stop_server() {
   for _ in $(seq 1 20); do curl -s -o /dev/null "$BASE/" || break; sleep 0.5; done
 }
 trap stop_server EXIT
-fresh() {
+fresh() { # $1: extra server environment, e.g. "A=1 B=2"
   stop_server
   mysql_ -e "DROP DATABASE IF EXISTS $DB_NAME; CREATE DATABASE $DB_NAME CHARACTER SET utf8mb4"
-  ./node_modules/.bin/tsx server.ts >> "$QA_OUT/server.log" 2>&1 &
+  env ${1:-} ./node_modules/.bin/tsx server.ts >> "$QA_OUT/server.log" 2>&1 &
   SERVER_PID=$!
   # Ready once the workspace answers (tables made, company seeded).
   for _ in $(seq 1 120); do curl -sf -o /dev/null "$BASE/api/public/workspaces/credence" && break; sleep 1; done
@@ -53,7 +53,13 @@ fresh() {
   mysql_ "$DB_NAME" -e "UPDATE welcome_slides_settings SET enabled = 0 WHERE id = 1"
 }
 
-# name | needs a fresh server | command
+# The AI Assistant suite asks ~250 questions per account, far above the
+# assistant's normal per-user rate limit; in Gemini mode the server talks to a
+# stub the suite itself runs on 127.0.0.1:4599 (no real Google call).
+AI_ENV="ASSISTANT_RATE_PER_MIN=5000 ASSISTANT_RATE_PER_HOUR=50000 ASSISTANT_GLOBAL_PER_MIN=50000"
+A=docs/test-logs/2026-12-07/scripts
+
+# name | needs a fresh server | command | extra server environment (optional)
 SUITES=(
   "unit|1|ONB_TEST_BASE=$BASE ONB_TEST_ADMIN_EMAIL=$ADMIN_EMAIL ONB_TEST_ADMIN_PASSWORD=$ADMIN_PASSWORD npm run -s test:onboarding && ONB_TEST_BASE=$BASE ONB_TEST_ADMIN_EMAIL=$ADMIN_EMAIL ONB_TEST_ADMIN_PASSWORD=$ADMIN_PASSWORD npm run -s test:hr-linkage && npm run -s test:fingerprint && npm run -s test:apk"
   "bangla-excel|0|npx tsx $S/qa-bangla-excel.mts $QA_OUT/bangla-excel.json"
@@ -68,14 +74,16 @@ SUITES=(
   "pickers|1|node $S/qa-e2e-pickers.mjs $QA_OUT/pickers"
   "bangla-pdf|1|node $S/qa-bangla-pdf.mjs $QA_OUT/bangla-pdf"
   "bigdata|1|N=${BIGDATA_N:-2000} node $S/qa-bigdata.mjs $QA_OUT/bigdata.json"
+  "assistant-local|1|EXPECT_MODE=local node $A/assistant-phase3.cjs $QA_OUT/assistant-local.json|$AI_ENV GEMINI_API_KEYS="
+  "assistant-gemini|1|EXPECT_MODE=gemini node $A/assistant-phase3.cjs $QA_OUT/assistant-gemini.json|$AI_ENV GEMINI_API_KEYS=test-key-1,test-key-2 GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:4599"
 )
 
 failed=()
 for entry in "${SUITES[@]}"; do
-  IFS='|' read -r name needs cmd <<< "$entry"
+  IFS='|' read -r name needs cmd srvenv <<< "$entry"
   if [ -n "${QA_SUITES:-}" ] && [[ " $QA_SUITES " != *" $name "* ]]; then continue; fi
   echo "::group::$name"
-  [ "$needs" = 1 ] && fresh
+  [ "$needs" = 1 ] && fresh "$srvenv"
   out=$(bash -c "$cmd" 2>&1); code=$?
   echo "$out" > "$QA_OUT/$name.log"
   echo "$out" | grep -aE '^(PASS|FAIL|INFO|SUMMARY|# (pass|fail|skipped))|not ok' | tail -80

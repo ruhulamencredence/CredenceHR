@@ -1,7 +1,8 @@
 # Runs every QA suite automatically: unit tests, double-click / two-tab
 # races, company isolation, date edge cases, the approval chain, the forms
 # in a real browser (typing and clicking), Bangla in PDFs and Excel, and a
-# 2,000-employee performance run. Each suite gets a new empty MariaDB and a
+# 2,000-employee performance run, and ~250 AI Assistant questions per account
+# for an employee, an HR admin and a Superadmin (local engine and Gemini stub). Each suite gets a new empty MariaDB and a
 # freshly started server (tests/qa/run-all.sh). The JSON results, PDFs,
 # screenshots of failed steps and the server log are kept as the run's
 # "qa-results" artifact. Run it by hand from Actions -> "QA tests" -> Run
@@ -13,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       suites:
-        description: "Only these suites (space separated, empty = all): unit bangla-excel bangla-esign concurrency companies group-hr dates month-reconcile supervisor-chain e2e-forms pickers bangla-pdf bigdata"
+        description: "Only these suites (space separated, empty = all): unit bangla-excel bangla-esign concurrency companies group-hr dates month-reconcile supervisor-chain e2e-forms pickers bangla-pdf bigdata assistant-local assistant-gemini"
         required: false
         default: ""
   push:
@@ -26,6 +27,7 @@ on:
       - "package-lock.json"
       - "tests/**"
       - "docs/test-logs/2026-10-25/scripts/**"
+      - "docs/test-logs/2026-12-07/scripts/**"
       - ".github/workflows/qa-tests.yml"
   pull_request:
     paths:

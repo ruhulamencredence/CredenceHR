@@ -426,3 +426,9 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - অনুমতি না থাকলে টুলটা Gemini-কে দেওয়াই হয় না; নতুন সুইচগুলো আলাদা query-তে পড়া হয়, তাই কোনো database-এ column না থাকলেও Assistant বন্ধ হয় না (তখন API-ই 403 দেয়)।
 - Gemini-তে যা যায় না: device-এর IP, online মানুষের IP ও login, Gemini key-এর কোনো অংশ, Superadmin-এর account (Admin-এর প্রশ্নে)। Payslip-এ শুধু প্রকাশিত মাস (processed / paid, hold নয়)।
 - পরীক্ষা: `docs/test-logs/2026-12-06/scripts/assistant-phase2.cjs` (৪৮টা, Gemini-র জায়গায় local stub)।
+
+## AI Assistant পর্ব ৩: প্রতি পরিবর্তনে অনুমতি ও ফাঁসের পরীক্ষা (৭ ডিসেম্বর)
+- `docs/test-logs/2026-12-07/scripts/assistant-phase3.cjs` — কর্মী, HR admin, Superadmin × (১৮১ + ৬৯ অদেখা) প্রশ্ন, local engine আর Gemini stub দুই mode-এ; QA tests workflow-এ `assistant-local` / `assistant-gemini` suite হিসেবে প্রতি push-এ।
+- ব্যর্থ হয় যদি: অনুমতি ছাড়া কোনো টুলের উত্তর আসে; Gemini-কে এমন টুল দেওয়া হয় যা account চালাতে পারে না; কর্মী / HR-এর উত্তর, রিপোর্ট বা খসড়ায় অন্যের বেতন (সব সংখ্যা-রূপে) বা কর্মীর কাছে অন্যের ছুটির কারণ আসে; Gemini-তে device IP, Gemini key, bcrypt hash বা JWT যায়।
+- Local engine-এর প্রত্যাখ্যান এখন `assistant_question_log.outcome = no_access` (আগে answered) — Insights-এ দেখা যায়।
+- জানা কথা: `late_on_date` টুল Attendance Reports module থাকলেই Gemini-কে দেওয়া হয়, `late_list` layer না থাকলে API 403 দেয় (অনুমতি API-তেই রক্ষিত, শুধু একটা অকারণ Gemini call)।

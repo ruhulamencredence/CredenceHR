@@ -167,6 +167,8 @@ interface Answer {
   learn?: { tool?: string; help?: string; args?: Record<string, any> };
   // The local engine didn't understand the question (its "দুঃখিত, প্রশ্নটা বুঝতে পারিনি" reply).
   noMatch?: boolean;
+  // The local engine refused: the asker may not use the tool the question needs.
+  noAccess?: boolean;
 }
 
 const SELF_FLAGS = [
@@ -262,7 +264,7 @@ interface HelpEntry {
 }
 
 const HELP: HelpEntry[] = [
-  { id: "leave_apply", title: "ছুটির আবেদন", keys: ["leave apply", "apply leave", "chuti apply", "ছুটি apply", "ছুটির আবেদন কীভাবে", "chutir abedon", "leave application kivabe", "chuti nibo", "chuti nite", "leave nibo", "ছুটি নেব", "ছুটি নিতে", "ছুটির আবেদন", "leave application", "ছুটি চাই", "chuti chai"],
+  { id: "leave_apply", title: "ছুটির আবেদন", keys: ["leave er abedon", "chutir abedon kivabe", "leave apply", "apply leave", "chuti apply", "ছুটি apply", "ছুটির আবেদন কীভাবে", "chutir abedon", "leave application kivabe", "chuti nibo", "chuti nite", "leave nibo", "ছুটি নেব", "ছুটি নিতে", "ছুটির আবেদন", "leave application", "ছুটি চাই", "chuti chai"],
     steps: "মেনু → Leave & Attendance → **Leave Application** → \"New Leave Application\"। ছুটির ধরন, তারিখ আর কারণ দিন, দরকার হলে Reliever বেছে Submit করুন। আবেদন আপনার supervisor / approval chain-এ যাবে।",
     nav: "self:leaveApplication", can: (c) => isSuper(c) || c.flags.can_view_leave_application || c.flags.can_view_my_leave },
   { id: "movement_claim", title: "Check In/Out", keys: ["movement", "মুভমেন্ট", "check in", "check-in", "চেক ইন", "checkin"],
@@ -869,7 +871,7 @@ export function parseAttendanceQuestion(text: string) {
   const t = ` ${toAsciiDigits(raw.toLowerCase()).replace(/[,।!?]/g, " ").replace(/\s+/g, " ")} `;
   const out: Record<string, any> = {};
   const OUTW = /(ber|বের|out|আউট|chole|চলে|left|leave kor|gese|geche|গেছে|beriye|বেরিয়ে|bahir)/;
-  const INW = /(asche|asc?he|esheche|eseche|এসেছে|আসছে|aschhe|in\b|ইন|dhuk|ঢুক|came|arrive|reached|pouch)/;
+  const INW = /(aise|ashse|asche|asc?he|esheche|eseche|এসেছে|আসছে|aschhe|in\b|ইন|dhuk|ঢুক|came|arrive|reached|pouch)/;
   for (const x of parseClockTimes(raw)) {
     const after = t.slice(x.at, x.at + 28);
     const around = t.slice(Math.max(0, x.at - 26), x.at + 30);
@@ -889,12 +891,15 @@ export function parseAttendanceQuestion(text: string) {
   else if (/(\blate\b|deri|দেরি|লেট)/.test(t) && !out.in_after) out.late = "any";
   if (/(absent|অনুপস্থিত|anupasthit|asheni|আসেনি|ase nai)/.test(t)) out.status = "absent";
   else if (/(chuti|ছুটি|on leave|leave e)/.test(t)) out.status = "leave";
-  if (/(check ?out (?:den|dey|dei)? ?(?:ni|nai|nai)|out (?:den|dey) ?n[ai]|check-?out দেয়নি|আউট দেয়নি|missing (?:out|check ?out)|forgot to check out|check out kore ni)/.test(t)) out.missing_out = true;
+  if (/(check ?out (?:den|dey|dei)? ?(?:ni|nai|nai)|out (?:den|dey) ?n[ai]|check-?out দেয়নি|আউট দেয়নি|missing (?:out|check ?out)|forgot to check out|check out kore ni|out punch (?:den|dey|dei) ?n[ai]|punch out (?:den|dey|dei) ?n[ai]|out punch দেয়নি)/.test(t)) out.missing_out = true;
   const hrs = /(\d+(?:\.\d+)?)\s*(?:ghontar|ghonta|ঘণ্টার|ঘণ্টা|hours?|hrs?)\s*(kom|কম|less|under|er kom|beshi|বেশি|more|over)/.exec(t);
+  // "less than 8 hours", "more than 10 hours"
+  const hrsEn = /(less than|under|fewer than|more than|over)\s*(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)/.exec(t);
   if (hrs) out[/kom|কম|less|under/.test(hrs[2]) ? "max_hours" : "min_hours"] = Number(hrs[1]);
+  else if (hrsEn) out[/less|under|fewer/.test(hrsEn[1]) ? "max_hours" : "min_hours"] = Number(hrsEn[2]);
   if (/(overtime|ওভারটাইম|\bot\b)/.test(t)) out.overtime = true;
   if (/(early leave|agei ber|আগেই বের|তাড়াতাড়ি বের|taratari ber|left early)/.test(t)) out.early_leave = true;
-  const n = /(\d+)\s*(?:bar|বার|times?|din|দিন|dine)\s*(?:er|এর)?\s*(?:beshi|বেশি|or more|\+|ba tar beshi|বা তার বেশি)/.exec(t) || /(?:more than|at least|kompokkhe)\s*(\d+)/.exec(t);
+  const n = /(\d+)\s*(?:bar|বার|times?|din|দিন|dine)\s*(?:er|এর)?\s*(?:beshi|বেশি|or more|\+|ba tar beshi|বা তার বেশি)/.exec(t) || /(?:more than|at least|kompokkhe)\s*(\d+)(?!\s*(?:hours?|hrs?|ghonta))/.exec(t);
   if (n) {
     out.view = "summary";
     out.group_by = "employee";
@@ -912,18 +917,22 @@ export function parseAttendanceQuestion(text: string) {
 
 // "Rahim er chuti koto" -> "rahim": the word(s) right before a separate
 // "er" / "-এর" / "এর" ("ajker" and "মাসের" are not names).
-const NOT_NAMES = new Set(["amar", "আমার", "ei", "এই", "e", "এ", "ajker", "maser", "masher", "মাসের", "gotomaser", "গত", "tomar", "তোমার", "apnar", "আপনার", "kar", "কার", "sobar", "সবার", "team", "office", "company"]);
+const NOT_NAMES = new Set(["mase", "mashe", "maser", "soptahe", "bochor", "what", "that", "it", "who", "there", "here", "let", "today", "yesterday", "tomorrow", "everyone", "employee", "employees", "staff", "hr", "me", "mine", "amar", "আমার", "ei", "এই", "e", "এ", "ajker", "maser", "masher", "মাসের", "gotomaser", "গত", "tomar", "তোমার", "apnar", "আপনার", "kar", "কার", "sobar", "সবার", "team", "office", "company"]);
 // "everything about Rahim", "details of Karim", "রহিমের সব তথ্য": the person a
 // profile question is about (nameBefore covers "Rahim er …" / "Rahim-এর …").
 const personOf = (t: string) => {
   const ok = (w?: string) => (w && !NOT_NAMES.has(w) && !topicWords().has(w) ? w : "");
   const en = /(?:about|profile of|details of|info of|information of)\s+([a-z.]{2,}(?:\s+[a-z.]{2,})?)/.exec(t)?.[1]?.split(/\s+/).filter((w) => ok(w)).join(" ");
   const bn = /([\u0980-\u09ff]{2,}?)(?:ের|র)\s+(?:সব|সকল|বিস্তারিত|প্রোফাইল|তথ্য)/.exec(t)?.[1];
-  return nameBefore(t) || en || ok(bn) || "";
+  // "Zarif সম্পর্কে সব তথ্য", "Zarif somporke"
+  const about = /([a-z.]{2,}|[\u0980-\u09ff]{2,})\s+(?:সম্পর্কে|সম্বন্ধে|somporke|shomporke)\s/.exec(t)?.[1];
+  return nameBefore(t) || en || ok(bn) || ok(about) || "";
 };
 
 const nameBefore = (t: string) => {
-  const m = /([a-z.]{2,}(?:\s+[a-z.]{2,})?)\s+er\s/.exec(t) || /([\u0980-\u09ff]{2,}(?:\s+[\u0980-\u09ff]{2,})?)(?:-এর|\s+এর)\s/.exec(t);
+  const m = /([a-z.]{2,}(?:\s+[a-z.]{2,})?)\s+er\s/.exec(t) || /([\u0980-\u09ff]{2,}(?:\s+[\u0980-\u09ff]{2,})?)(?:-এর|\s+এর)\s/.exec(t) ||
+    // "Nadia's attendance", "Nadia-র ছুটি", "leave balance of Nadia"
+    /\s([a-z.]{2,})(?:'s|-র|-এর|-er)\s/.exec(t) || /\sof\s([a-z.]{2,})\s$/.exec(t);
   // "attendance er obostha": a word the assistant knows as a topic isn't a name.
   // "october er hajira": a month is not a name either.
   const words = (m?.[1] || "").split(/\s+/).filter((w) => w && !NOT_NAMES.has(w) && !topicWords().has(w) && !monthOf(w));
@@ -3797,7 +3806,7 @@ function matchHelp(c: Ctx, text: string, limit: number, blocked = false): HelpEn
     .map((x) => x.h);
 }
 
-const HOW = ["ki kore", "কী করে", "কি করে", "kivabe", "kibhabe", "kivabe", "kemne", "kothay", "kotha", "কিভাবে", "কীভাবে", "কেমনে", "কোথায়", "how ", "where ", "how do", "how to", "নিয়ম", "niyom", "process", "প্রক্রিয়া", "দিতে চাই", "করতে চাই", "korte chai", "dite chai"];
+const HOW = ["ki kore", "কী করে", "কি করে", "kivabe", "kibhabe", "kivabe", "kemne", "kothay", "kotha", "কিভাবে", "কীভাবে", "কেমনে", "কোথায়", " how ", " where ", "how do", "how to", "নিয়ম", "niyom", "process ki", "ki process", "the process", "প্রক্রিয়া", "দিতে চাই", "করতে চাই", "korte chai", "dite chai"];
 
 // "october er payslip" -> "2026-10" (the last such month, not in the future).
 const monthOfText = (t: string, c: Ctx): string | undefined => {
@@ -3928,9 +3937,9 @@ const INTENTS: Intent[] = [
     args: (t, c) => ({ ...parseAttendanceQuestion(t), ...attPeriodOf(t, c, "hr") }) },
   { tool: "attendance_department_summary", keys: ["department summary", "department wise attendance", "department onujayi hajira", "বিভাগ অনুযায়ী হাজিরা", "department e koto absent", "department wise absent", "ডিপার্টমেন্ট অনুযায়ী"],
     args: (t, c) => { const p = periodOf(t, c); return p.date ? { date: p.date } : p.month ? { month: p.month } : hasAny(t, ["mas", "month", "মাস"]) ? { month: c.today.slice(0, 7) } : {}; } },
-  { tool: "payroll_month_comparison", keys: ["salary comparison", "beton er tulona", "বেতনের তুলনা", "salary difference", "beton keno barlo", "ager maser sathe beton", "বেতন কেন বাড়ল", "বেতন কেন কমল", "payroll comparison"], args: (t, c) => ({ month_year: periodOf(t, c).month_year }) },
+  { tool: "payroll_month_comparison", keys: ["koto barlo", "koto komlo", "beton barlo", "বেতন কত বাড়ল", "salary barlo", "salary comparison", "beton er tulona", "বেতনের তুলনা", "salary difference", "beton keno barlo", "ager maser sathe beton", "বেতন কেন বাড়ল", "বেতন কেন কমল", "payroll comparison"], args: (t, c) => ({ month_year: periodOf(t, c).month_year }) },
   // "gotomaser sathe ei maser hajira tulona koro", "gotobochorer sathe ei bochorer chuti" -> compare_periods.
-  { tool: "compare_periods", keys: ["tulona", "তুলনা", "compare", "comparison", "parthokko", "পার্থক্য", "ager maser sathe", "আগের মাসের সাথে", "gotomaser sathe", "গত মাসের সাথে", "gotobochorer sathe", "গত বছরের সাথে", "ager bochorer sathe", "আগের বছরের সাথে"],
+  { tool: "compare_periods", keys: ["barse na kome", "bereche na komeche", "বেড়েছে না কমেছে", "gotomaser theke", "গত মাসের থেকে", "vs last year", "vs last month", " vs ", "tulona", "তুলনা", "compare", "comparison", "parthokko", "পার্থক্য", "ager maser sathe", "আগের মাসের সাথে", "gotomaser sathe", "গত মাসের সাথে", "gotobochorer sathe", "গত বছরের সাথে", "ager bochorer sathe", "আগের বছরের সাথে"],
     args: (t) => {
       const metric = /join|যোগদান|notun|নতুন|new employee|hire/.test(t) ? "joiners"
         : /conveyance|কনভেয়েন্স/.test(t) ? "conveyance_bills"
@@ -3946,37 +3955,41 @@ const INTENTS: Intent[] = [
       return { metric, period_a: years ? "last_year" : "last_month", period_b: years ? "this_year" : "this_month", department: d && !["sob", "সব", "kon", "কোন", "er", "এর", "ei", "এই", "all"].includes(d) ? d : undefined };
     } },
   // "Rahim er sob tottho", "Karim-এর বিস্তারিত" -> employee_360.
-  { tool: "employee_360", keys: [" er sob tottho", " er sob info", " er details", " er biodata", " er profile", " er sob kichu", " er puro tottho", "এর সব তথ্য", "-এর সব তথ্য", "এর বিস্তারিত", "-এর বিস্তারিত", "এর প্রোফাইল", "all about", "everything about", "full profile of", "details of", "ের সব তথ্য", "র সব তথ্য", "ের বিস্তারিত"],
+  { tool: "employee_360", keys: ["সম্পর্কে সব", "somporke", "shomporke", " er sob tottho", " er sob info", " er details", " er biodata", " er profile", " er sob kichu", " er puro tottho", "এর সব তথ্য", "-এর সব তথ্য", "এর বিস্তারিত", "-এর বিস্তারিত", "এর প্রোফাইল", "all about", "everything about", "full profile of", "details of", "ের সব তথ্য", "র সব তথ্য", "ের বিস্তারিত"],
     args: (t) => ({ employee: personOf(t) }) },
   // ---- Phase 2 ----
   { tool: "my_payslip", keys: ["payslip", "pay slip", "পেস্লিপ", "পে স্লিপ", "salary slip", "স্যালারি স্লিপ", "বেতনের স্লিপ", "amar beton", "আমার বেতন", "amar salary", "my salary", "beton koto pailam", "বেতন কত পেলাম", "hate koto pabo", "হাতে কত পাব", "net salary koto"],
     args: (t, c) => ({ month: periodOf(t, c).month_year || monthOfText(t, c) }) },
   { tool: "my_overtime", keys: ["amar ot", "আমার ওটি", "my ot", "my overtime", "amar overtime", "আমার ওভারটাইম", "ot koto hoise", "ওটি কত", "overtime koto", "ওভারটাইম কত", "koto ghonta ot"],
     args: (t, c) => ({ month: periodOf(t, c).month_year || monthOfText(t, c) }) },
-  { tool: "overtime_approvals", keys: ["ot approval", "ot approve", "ওটি অনুমোদন", "overtime approval", "kar ot pending", "কার ওটি", "ot pending", "pending ot", "ওটি পেন্ডিং", "team er ot"],
+  { tool: "overtime_approvals", keys: ["kar overtime approve", "kar ot approve", "overtime approve", "ot approve korte", "ot approval", "ot approve", "ওটি অনুমোদন", "overtime approval", "kar ot pending", "কার ওটি", "ot pending", "pending ot", "ওটি পেন্ডিং", "team er ot"],
     args: (t) => ({ status: hasAny(t, ["approved", "অনুমোদিত", "approve hoise"]) && !hasAny(t, ["pending", "baki", "বাকি"]) ? "approved" : "pending", period: hasAny(t, LAST_MONTH) ? "last_month" : "this_month" }) },
   { tool: "my_shift", keys: ["amar shift", "আমার শিফট", "my shift", "amar duty", "আমার ডিউটি", "amar roster", "আমার রোস্টার", "my roster", "kon shift", "কোন শিফট", "shift kokhon", "শিফট কখন", "duty kokhon", "ডিউটি কখন", "off day kobe", "অফ ডে কবে", "kobe off", "কবে অফ", "shift koyta theke", "শিফট কয়টা থেকে"],
     args: (t, c) => hasAny(t, [" kal ", "কাল ", "আগামীকাল", "tomorrow", "agamikal"]) && !hasAny(t, ["gotokal", "গতকাল"]) ? { date: addDays(c.today, 1), days: 1 }
       : hasAny(t, [" aj ", " ajke ", "আজ", "today"]) ? { date: c.today, days: 1 } : { days: 7 } },
-  { tool: "my_documents_to_sign", keys: ["sign baki", "সই বাকি", "signature baki", "kon kagoj e sign", "কোন কাগজে সই", "documents to sign", "sign korte hobe", "সই করতে হবে", "e-sign", "esign", "ই-সাইন", "sign korar"] },
-  { tool: "my_breaks", keys: ["amar break", "আমার ব্রেক", "my break", "break koto baki", "ব্রেক কত বাকি", "break time baki", "koto minute break", "ajke koto break"] },
-  { tool: "timesheet_corrections_pending", keys: ["timesheet correction", "টাইমশিট সংশোধন", "correction pending", "সংশোধন অপেক্ষায়", "attendance correction pending", "correction request", "হাজিরা সংশোধনের আবেদন", "correction er abedon"] },
+  { tool: "my_documents_to_sign", keys: ["need to sign", "to sign", "sign dite hobe", "sign baki", "সই বাকি", "signature baki", "kon kagoj e sign", "কোন কাগজে সই", "documents to sign", "sign korte hobe", "সই করতে হবে", "e-sign", "esign", "ই-সাইন", "sign korar"] },
+  { tool: "my_breaks", keys: ["বিরতি", "birti", "break nisi", "break nilam", "amar break", "আমার ব্রেক", "my break", "break koto baki", "ব্রেক কত বাকি", "break time baki", "koto minute break", "ajke koto break"] },
+  { tool: "timesheet_corrections_pending", keys: ["timesheet edit er request", "timesheet edit request", "edit requests", "edit er request", "timesheet correction", "টাইমশিট সংশোধন", "correction pending", "সংশোধন অপেক্ষায়", "attendance correction pending", "correction request", "হাজিরা সংশোধনের আবেদন", "correction er abedon"] },
   { tool: "hr_reminders", keys: ["probation shesh", "প্রবেশন শেষ", "probation ending", "probation sesh", "contract shesh", "চুক্তি শেষ", "contract ending", "contract sesh", "meyad shesh", "মেয়াদ শেষ", "expire hocche", "hr reminder", "এইচআর রিমাইন্ডার"],
     args: (t) => ({ kind: hasAny(t, ["probation", "প্রবেশন"]) ? "probation" : hasAny(t, ["contract", "চুক্তি"]) ? "contract" : hasAny(t, ["document", "kagoj", "কাগজ", "ডকুমেন্ট", "passport", "nid"]) ? "document" : undefined }) },
-  { tool: "disbursement_queue", keys: ["disbursement queue", "disburse korte hobe", "পরিশোধের অপেক্ষায়", "payment er opekkhay", "kon bill pay kora baki", "কোন বিল পরিশোধ বাকি", "bill pay baki kar", "কার বিল পরিশোধ বাকি"] },
+  { tool: "disbursement_queue", keys: ["pending disbursement", "payment er opekkhay", "bill payment er", "disbursement queue", "disburse korte hobe", "পরিশোধের অপেক্ষায়", "payment er opekkhay", "kon bill pay kora baki", "কোন বিল পরিশোধ বাকি", "bill pay baki kar", "কার বিল পরিশোধ বাকি"] },
   { tool: "device_status", keys: ["device online", "device offline", "ডিভাইস", "fingerprint machine", "ফিঙ্গারপ্রিন্ট মেশিন", "attendance machine", "হাজিরার মেশিন", "machine offline", "মেশিন বন্ধ", "machine cholche", "zk device"] },
   { tool: "user_feedback_overview", keys: ["user feedback", "app feedback", "feedback koyta", "ফিডব্যাক", "feedback dekhao", "rating koto", "app er rating"] },
-  { tool: "online_users", keys: ["ke online", "কে অনলাইন", "online ache", "who is online", "এখন অনলাইন", "online koto jon", "কতজন অনলাইন", "active users", "ke ke login", "কে কে লগইন"],
+  { tool: "online_users", keys: ["logged in", "login ache", "koto jon online", "app e koto jon", "ke online", "কে অনলাইন", "online ache", "who is online", "এখন অনলাইন", "online koto jon", "কতজন অনলাইন", "active users", "ke ke login", "কে কে লগইন"],
     args: (t) => ({ range: hasAny(t, ["ajke", " aj ", "আজ", "today"]) && !hasAny(t, ["ekhon", "এখন", " now"]) ? "today" : hasAny(t, ["soptah", "সপ্তাহ", "week", "7 din", "৭ দিন"]) ? "7d" : "online" }) },
-  { tool: "access_review", keys: ["kar kache access", "access ache", "অ্যাক্সেস", "permission ache", "কার অনুমতি আছে", "module access", "who has access", "kar kon module", "কার কোন মডিউল", "kon module ache", "কোন মডিউল আছে", "blocked account", "ব্লক করা account", "ke ke blocked"],
+  { tool: "access_review", keys: ["permission deya", "permission dewa", "ki ki permission", "কী কী অনুমতি", "access deya", "kar kache access", "access ache", "অ্যাক্সেস", "permission ache", "কার অনুমতি আছে", "module access", "who has access", "kar kon module", "কার কোন মডিউল", "kon module ache", "কোন মডিউল আছে", "blocked account", "ব্লক করা account", "ke ke blocked"],
     // "hr operations er access": a module named means no person ("operations" is not a name).
-    args: (t) => { const module = moduleOfText(t); return { module, person: module ? undefined : nameBefore(t) || undefined }; } },
+    args: (t) => {
+      const module = moduleOfText(t);
+      const ke = /^\s([a-z.]{2,})\s+(?:ke|কে)\s/.exec(t)?.[1];
+      return { module, person: module ? undefined : nameBefore(t) || (ke && !NOT_NAMES.has(ke) && !topicWords().has(ke) ? ke : undefined) };
+    } },
   { tool: "system_status", keys: ["system status", "সিস্টেমের অবস্থা", "system kemon", "gemini quota", "gemini key", "api key status", "সিস্টেম ঠিক আছে", "system thik ache"] },
-  { tool: "payroll_salary_sheet", keys: ["salary sheet", "বেতনের শীট", "salary list", "beton koto gese", "বেতন কত গেছে", "kar koto beton", "কার কত বেতন"], args: (t, c) => ({ month_year: periodOf(t, c).month_year }) },
+  { tool: "payroll_salary_sheet", keys: ["department wise salary", "বিভাগ অনুযায়ী বেতন", "total salary koto", "salary koto gese", "salary sheet", "বেতনের শীট", "salary list", "beton koto gese", "বেতন কত গেছে", "kar koto beton", "কার কত বেতন"], args: (t, c) => ({ month_year: periodOf(t, c).month_year }) },
   presetIntent("salary_register", ["salary register", "বেতন রেজিস্টার"]),
   presetIntent("loans_outstanding", ["loan outstanding", "কার কত লোন বাকি", "loan baki sobar", "sobar loan"]),
   presetIntent("training_summary", ["training summary", "ট্রেনিং রিপোর্ট", "training report"]),
-  presetIntent("pending_documents", ["pending document", "কাগজ বাকি", "document missing", "documents pending"]),
+  presetIntent("pending_documents", ["jama dey nai", "jama deyni", "জমা দেয়নি", "missing document", "document jama", "pending document", "কাগজ বাকি", "document missing", "documents pending"]),
   presetIntent("missing_documents_by_type", ["missing document by type", "কোন কাগজ বাকি"]),
   presetIntent("nominee_gaps", ["nominee", "নমিনি", "emergency contact nai"]),
   presetIntent("education_levels", ["education level", "শিক্ষাগত যোগ্যতা", "education report"]),
@@ -3986,7 +3999,7 @@ const INTENTS: Intent[] = [
   presetIntent("probation_ending", ["probation ending", "probation shesh", "প্রবেশন শেষ"]),
   presetIntent("blood_group_directory", ["blood group list", "রক্তের গ্রুপের তালিকা", "blood group directory", "kar blood group"]),
   presetIntent("assets_with_employees", ["assets with employees", "kar kache asset", "কার কাছে asset"]),
-  { tool: "mobile_bill_report", keys: ["mobile bill report", "মোবাইল বিলের রিপোর্ট", "sim bill report", "limit er beshi", "সীমার বেশি বিল", "mobile bill koto"], args: (t, c) => { const p = periodOf(t, c); return p.month ? { from: p.month, to: p.month } : {}; } },
+  { tool: "mobile_bill_report", keys: ["limit cross", "kar mobile bill", "cross korse", "limit par", "mobile bill report", "মোবাইল বিলের রিপোর্ট", "sim bill report", "limit er beshi", "সীমার বেশি বিল", "mobile bill koto"], args: (t, c) => { const p = periodOf(t, c); return p.month ? { from: p.month, to: p.month } : {}; } },
   { tool: "sim_list", keys: ["sim koto gula", "sim kotogula", "sim koyta", "sim koita", "সিম কয়টা", "সিম কতগুলো", "koto gula sim", "kotogula sim", "koto sim", "koyta sim", "koita sim", "কয়টা সিম", "কতগুলো সিম", "কত সিম", "sim deya ache", "sim dewa ache", "সিম দেওয়া আছে", "sim list", "সিমের তালিকা", "sim details", "sim report", "সিম রিপোর্ট", "kar kache sim", "কার কাছে সিম", "department er sim", "sim kar kache", "sim number list"],
     args: (t) => {
       const d = /([a-z&]{2,}|[ঀ-৿]{2,})\s+(?:department|dept|বিভাগ|বিভাগের|ডিপার্টমেন্ট)/.exec(t)?.[1];
@@ -3994,16 +4007,18 @@ const INTENTS: Intent[] = [
       const notGiven = hasAny(t, ["not given", "deya hoy nai", "deya hoyni", "dewa hoy nai", "দেওয়া হয়নি", "stock", "স্টক", "khali sim", "খালি সিম", "spare"]);
       return { department: d && !["sob", "সব", "kon", "কোন", "er", "এর", "ei", "এই", "all", "protiti", "প্রতিটি"].includes(d) ? d : undefined, operator, given: notGiven ? "no" : undefined };
     } },
-  { tool: "tracking_overview", keys: ["tracking e ke ache", "কে ট্র্যাকিং", "tracking status", "location pathacche", "লোকেশন পাঠাচ্ছে", "ke track e"] },
-  { tool: "tracking_stay_report", keys: ["stay report", "কোথায় ছিল", "kothay chilo"], args: (t, c) => ({ name: nameBefore(t), ...periodOf(t, c) }) },
-  { tool: "duty_roster_overview", keys: ["duty roster", "রোস্টার", "kar kon shift", "কার কোন শিফট", "shift ke"], args: (t, c) => periodOf(t, c) },
-  { tool: "break_report", keys: ["break report", "ব্রেক রিপোর্ট", "ke break e", "কে ব্রেকে", "break niyeche"], args: (t, c) => periodOf(t, c) },
+  { tool: "tracking_overview", keys: ["tracking e", "field e ekhon", "kara field e", "field e kara", "tracking e ke ache", "কে ট্র্যাকিং", "tracking status", "location pathacche", "লোকেশন পাঠাচ্ছে", "ke track e"] },
+  { tool: "tracking_stay_report", keys: ["kototokhon", "koto khon chilo", "কতক্ষণ ছিল", "office e chilo", "stay report", "কোথায় ছিল", "kothay chilo"], args: (t, c) => ({ name: nameBefore(t), ...periodOf(t, c) }) },
+  { tool: "duty_roster_overview", keys: ["night shift", "on shift", "shift e ke", "kar shift", "duty roster", "রোস্টার", "kar kon shift", "কার কোন শিফট", "shift ke"], args: (t, c) => periodOf(t, c) },
+  { tool: "break_report", keys: ["kara break", "break e ache", "break e ke", "who is on break", "break e kara", "break report", "ব্রেক রিপোর্ট", "ke break e", "কে ব্রেকে", "break niyeche"], args: (t, c) => periodOf(t, c) },
   { tool: "pepm_report", keys: ["mpr entry", "এমপিআর", "mpr report"], args: (t, c) => ({ kind: "mpr_entries", ...periodOf(t, c) }) },
   { tool: "pepm_report", keys: ["budget submission", "বাজেট জমা", "budget submit"], args: () => ({ kind: "budget_submission" }) },
   { tool: "pepm_report", keys: ["dispatch", "ডিসপ্যাচ"], args: () => ({ kind: "dispatch" }) },
+  // "kon project pepm report deyni": who hasn't submitted; otherwise the MPR entries.
+  { tool: "pepm_report", keys: ["pepm", "পিইপিএম", "pepm report", "project pepm"], args: (t, c) => (/(deyni|dey nai|submit|jama|জমা|দেয়নি)/.test(t) ? { kind: "budget_submission" } : { kind: "mpr_entries", ...periodOf(t, c) }) },
   { tool: "management_dashboard_overview", keys: ["management dashboard", "ম্যানেজমেন্ট ড্যাশবোর্ড", "company overview", "কোম্পানির অবস্থা", "companyr obostha"], args: (t, c) => ({ month: periodOf(t, c).month }) },
   { tool: "grievance_overview", keys: ["grievance", "অভিযোগ", "disciplinary", "শাস্তিমূলক"] },
-  { tool: "activity_log", keys: ["payroll log", "payroll e ke dhukeche", "payroll activity"], args: () => ({ kind: "payroll" }) },
+  { tool: "activity_log", keys: ["payroll log", "payroll e ke dhukeche", "payroll activity", "salary te change", "beton change", "salary change korse", "বেতন কে বদলেছে", "payroll change"], args: () => ({ kind: "payroll" }) },
   { tool: "activity_log", keys: ["edit log", "edit history", "এডিট লগ"], args: () => ({ kind: "entry_edits" }) },
   { tool: "activity_log", keys: ["device punch", "office punch", "মেশিনের পাঞ্চ", "punch log"], args: (t, c) => ({ kind: "office_punches", date: periodOf(t, c).date }) },
   // Forms the Assistant fills (cards the person submits) — in INTENTS so a
@@ -4013,16 +4028,16 @@ const INTENTS: Intent[] = [
   { tool: "prepare_ride_booking", keys: ["book a ride", "gari book", "car book", "গাড়ি বুক", "gari lagbe", "গাড়ি লাগবে", "car lagbe", "ride book"], args: (t, c) => parseRideRequest(t, c.today) },
   { tool: "prepare_attendance_correction", keys: ["timesheet edit", "attendance correction", "hajira thik", "হাজিরা ঠিক", "check in dite bhule", "চেক ইন দিতে ভুলে", "punch dite bhule"], args: (t, c) => parseCorrectionRequest(t, c.today) },
   { tool: "my_leave_balance", keys: ["leave balance", "balance", "ব্যালেন্স", "chuti koto", "chuti baki", "koto chuti", "ছুটি কত", "কত ছুটি", "ছুটি বাকি", "বাকি ছুটি", "leave baki", "leave koto", "leave left", "how many leave", "কয় দিন ছুটি", "koydin chuti"] },
-  { tool: "my_leave_applications", keys: ["leave status", "amar leave", "আমার ছুটির আবেদন", "আবেদনের অবস্থা", "application status", "approve hoyeche", "অনুমোদন হয়েছে", "approved hoise", "leave ki holo", "ছুটির কী হল", "ছুটির কি হলো", "my leave", "leave application"] },
-  { tool: "my_late_days", keys: ["kon din late", "কোন দিন দেরি", "কোন কোন দিন", "late days", "which days late", "late er din", "দেরির দিন", "কবে দেরি", "kobe late"],
+  { tool: "my_leave_applications", keys: ["chutir abedon", "ছুটির আবেদন", "approve hoise", "approve hoyse", "leave request", "abedon er obostha", "আবেদনগুলোর অবস্থা", "leave status", "amar leave", "আমার ছুটির আবেদন", "আবেদনের অবস্থা", "application status", "approve hoyeche", "অনুমোদন হয়েছে", "approved hoise", "leave ki holo", "ছুটির কী হল", "ছুটির কি হলো", "my leave", "leave application"] },
+  { tool: "my_late_days", keys: ["came late", "days i came", "tarikhe deri", "তারিখে দেরি", "kon tarikhe", "kon din late", "কোন দিন দেরি", "কোন কোন দিন", "late days", "which days late", "late er din", "দেরির দিন", "কবে দেরি", "kobe late"],
     args: (t, c) => { const p = attPeriodOf(t, c); return p.from ? { from: p.from, to: p.to } : {}; } },
-  { tool: "my_attendance_summary", keys: ["attendance", "হাজিরা", "hajira", "present", "উপস্থিত", "absent", "অনুপস্থিত", "late", "দেরি", "লেট", "deri", "এটেন্ডেন্স", "অ্যাটেনডেন্স"],
+  { tool: "my_attendance_summary", keys: ["dhukechi", "dhukesi", "dhuksi", "ঢুকেছি", "koytay office", "attendance", "হাজিরা", "hajira", "present", "উপস্থিত", "absent", "অনুপস্থিত", "late", "দেরি", "লেট", "deri", "এটেন্ডেন্স", "অ্যাটেনডেন্স"],
     args: (t, c) => { const p = attPeriodOf(t, c); return p.month ? { month_year: p.month } : {}; } },
-  { tool: "my_claims", keys: ["claim", "ক্লেইম", "ক্লেম", "bill", "বিল", "conveyance", "কনভেয়েন্স", "movement", "মুভমেন্ট"] },
-  { tool: "my_loans", keys: ["loan", "লোন", "ঋণ", "advance", "অ্যাডভান্স", "অগ্রিম", "কিস্তি", "kisti", "installment"] },
-  { tool: "my_tasks", keys: ["task", "টাস্ক", "amar kaj", "আমার কাজ", "কাজ বাকি", "kaj baki"] },
-  { tool: "upcoming_holidays", keys: ["holiday", "হলিডে", "ছুটির দিন", "সরকারি ছুটি", "next chuti", "porer chuti", "পরের ছুটি", "সামনের ছুটি", "eid", "ঈদ", "পূজা", "puja"] },
-  { tool: "admin_pending_work", keys: ["pending", "পেন্ডিং", "অপেক্ষ", "বাকি কাজ", "কী বাকি", "ki baki", "to do", "todo", "approval baki"] },
+  { tool: "my_claims", keys: ["reimburse", "রিইমবার্স", "khoroch er taka", "খরচের টাকা", "claim", "ক্লেইম", "ক্লেম", "bill", "বিল", "conveyance", "কনভেয়েন্স", "movement", "মুভমেন্ট"] },
+  { tool: "my_loans", keys: ["loan balance", "outstanding loan", "loan er kisti", "loan", "লোন", "ঋণ", "advance", "অ্যাডভান্স", "অগ্রিম", "কিস্তি", "kisti", "installment"] },
+  { tool: "my_tasks", keys: ["task assign", "assign kora", "assigned to me", "amake kon", "amake ki kaj", "task", "টাস্ক", "amar kaj", "আমার কাজ", "কাজ বাকি", "kaj baki"] },
+  { tool: "upcoming_holidays", keys: ["sorkari chuti", "sarkari chuti", "public holiday", "govt holiday", "holiday", "হলিডে", "ছুটির দিন", "সরকারি ছুটি", "next chuti", "porer chuti", "পরের ছুটি", "সামনের ছুটি", "eid", "ঈদ", "পূজা", "puja"] },
+  { tool: "admin_pending_work", keys: ["admin hishebe", "admin hisebe", "as admin", "pending approvals", "pending", "পেন্ডিং", "অপেক্ষ", "বাকি কাজ", "কী বাকি", "ki baki", "to do", "todo", "approval baki"] },
   { tool: "attendance_on_date", keys: ["ke ke absent", "কে কে অনুপস্থিত", "কতজন অনুপস্থিত", "kotojon absent", "koto jon absent", "কতজন উপস্থিত", "koto jon present", "kotojon present", "today attendance", "আজকের হাজিরা", "ajker attendance", "who is absent", "who absent", "সবার হাজিরা", "কে আসেনি", "ke asheni", "ke ase nai"],
     args: (t, c) => {
       const d = /(\d{4}-\d{2}-\d{2})/.exec(t)?.[1];
@@ -4041,25 +4056,25 @@ const INTENTS: Intent[] = [
       const p = attPeriodOf(t, c, "hr");
       return p.salary_month ? { name: nameBefore(t), from: p.from, to: p.to, salary_month: p.salary_month } : { name: nameBefore(t), month_year: p.month || (hasAny(t, LAST_MONTH) ? monthShift(c.today.slice(0, 7), -1) : undefined) };
     } },
-  { tool: "stuck_applications", keys: ["atke ache", "আটকে আছে", "stuck", "din dhore pending", "দিন ধরে পেন্ডিং", "din dhore pore", "অনেকদিন পড়ে", "onekdin pending", "3 din", "৩ দিন"],
+  { tool: "stuck_applications", keys: ["diner beshi", "দিনের বেশি", "more than a week", "pore ache", "পড়ে আছে", "stuck for", "atke ache", "আটকে আছে", "stuck", "din dhore pending", "দিন ধরে পেন্ডিং", "din dhore pore", "অনেকদিন পড়ে", "onekdin pending", "3 din", "৩ দিন"],
     args: (t) => { const n = /(\d{1,2})\s*(?:din|দিন|days?)/.exec(toAsciiDigits(t))?.[1]; return { days: n ? Number(n) : 3 }; } },
-  { tool: "exits_overview", keys: ["ke ke chole jacche", "কে কে চলে যাচ্ছে", "exit list", "exit koyta", "কয়টা exit", "offboarding", "অফবোর্ডিং", "resign koreche", "রিজাইন করেছে", "kar clearance", "কার clearance", "settlement baki", "সেটেলমেন্ট বাকি", "last working day ke"] },
-  { tool: "recruitment_overview", keys: ["recruitment", "রিক্রুটমেন্ট", "interview", "ইন্টারভিউ", "khola pod", "খোলা পদ", "open position", "vacancy", "শূন্য পদ", "offer", "অফার", "candidate", "প্রার্থী", "job posting"] },
-  { tool: "payroll_status", keys: ["payroll", "পে-রোল", "পেরোল", "salary kobe", "বেতন কবে", "beton kobe", "salary hold", "বেতন hold", "salary paid", "বেতন দেওয়া", "audit e ache", "salary sheet"],
+  { tool: "exits_overview", keys: ["exit process", "resign korse", "kara resign", "ke resign", "exit clearance", "clearance pending", "ke ke chole jacche", "কে কে চলে যাচ্ছে", "exit list", "exit koyta", "কয়টা exit", "offboarding", "অফবোর্ডিং", "resign koreche", "রিজাইন করেছে", "kar clearance", "কার clearance", "settlement baki", "সেটেলমেন্ট বাকি", "last working day ke"] },
+  { tool: "recruitment_overview", keys: ["job position", "open job", "khali pod", "pod khali", "recruitment", "রিক্রুটমেন্ট", "interview", "ইন্টারভিউ", "khola pod", "খোলা পদ", "open position", "vacancy", "শূন্য পদ", "offer", "অফার", "candidate", "প্রার্থী", "job posting"] },
+  { tool: "payroll_status", keys: ["beton process", "salary process", "process hoise", "বেতন প্রসেস", "স্যালারি কি ছাড়া", "ছাড়া হয়েছে", "salary release", "beton chara", "payroll", "পে-রোল", "পেরোল", "salary kobe", "বেতন কবে", "beton kobe", "salary hold", "বেতন hold", "salary paid", "বেতন দেওয়া", "audit e ache", "salary sheet"],
     args: (t, c) => (hasAny(t, LAST_MONTH) ? { month_year: monthShift(c.today.slice(0, 7), -1) } : {}) },
   { tool: "asset_lookup", keys: ["kar kache", "কার কাছে", "asset koyta", "কয়টা asset", "asset khali", "খালি asset", "laptop koyta", "কয়টা laptop", "asset list", "who has", "কার নামে"],
     args: (t) => { const m = /(\S{2,30})\s+(?:kar kache|কার কাছে|কার নামে)/.exec(t) || /(?:who has|kar kache|কার কাছে)\s+(?!ache|আছে)(\S{2,30})/.exec(t); return { query: m ? m[1].replace(/[?]/g, "").trim() : "" }; } },
-  { tool: "my_pending_approvals", keys: ["approve korar jonno", "approve er jonno", "amar kache approve", "অনুমোদনের জন্য কিছু", "অনুমোদন করার জন্য", "approve korte hobe ki", "amar kache approval", "amar approval", "আমার কাছে কয়টা", "আমার অনুমোদনের", "আমার কাছে অনুমোদন", "approval koyta", "koyta approval", "কয়টা approval", "pending approval amar", "amar kache pending", "আমার কাছে পেন্ডিং", "approve korte hobe", "approve বাকি", "approve baki", "waiting for my approval", "my approvals", "my pending approvals"] },
-  { tool: "my_profile", keys: ["amar supervisor", "আমার supervisor", "আমার সুপারভাইজার", "amar boss", "my supervisor", "amar joining", "আমার যোগদান", "joining date", "যোগদানের তারিখ", "amar designation", "আমার পদবি", "amar podobi", "amar employee id", "আমার employee id", "আমার আইডি", "amar department", "আমার department", "my profile", "আমার প্রোফাইল", "amar profile", "koto bochor chakri", "কত বছর চাকরি", "amar confirmation", "probation kobe sesh"] },
-  { tool: "my_assets", keys: ["amar asset", "আমার asset", "আমার অ্যাসেট", "amar kache ki asset", "আমার কাছে কী", "my asset", "laptop amar", "acknowledge asset", "asset acknowledge", "asset requisition status", "requisition koi", "asset er obostha"] },
+  { tool: "my_pending_approvals", keys: ["waiting for me", "me to approve", "waiting for my approval", "approve korar jonno", "approve er jonno", "amar kache approve", "অনুমোদনের জন্য কিছু", "অনুমোদন করার জন্য", "approve korte hobe ki", "amar kache approval", "amar approval", "আমার কাছে কয়টা", "আমার অনুমোদনের", "আমার কাছে অনুমোদন", "approval koyta", "koyta approval", "কয়টা approval", "pending approval amar", "amar kache pending", "আমার কাছে পেন্ডিং", "approve korte hobe", "approve বাকি", "approve baki", "waiting for my approval", "my approvals", "my pending approvals"] },
+  { tool: "my_profile", keys: ["line manager", "manager ke", "my manager", "amar manager", "employee id", "amar id", "amar supervisor", "আমার supervisor", "আমার সুপারভাইজার", "amar boss", "my supervisor", "amar joining", "আমার যোগদান", "joining date", "যোগদানের তারিখ", "amar designation", "আমার পদবি", "amar podobi", "amar employee id", "আমার employee id", "আমার আইডি", "amar department", "আমার department", "my profile", "আমার প্রোফাইল", "amar profile", "koto bochor chakri", "কত বছর চাকরি", "amar confirmation", "probation kobe sesh"] },
+  { tool: "my_assets", keys: ["ki ki jinis", "কী কী জিনিস", "jinis ache", "issued to me", "assets issued", "ল্যাপটপ দেওয়া", "laptop deya", "laptop dewa", "amar asset", "আমার asset", "আমার অ্যাসেট", "amar kache ki asset", "আমার কাছে কী", "my asset", "laptop amar", "acknowledge asset", "asset acknowledge", "asset requisition status", "requisition koi", "asset er obostha"] },
   { tool: "my_rides", keys: ["amar ride", "আমার ride", "amar gari", "আমার গাড়ি", "gari booking", "গাড়ির বুকিং", "ride status", "my ride", "vehicle requisition status", "gari kobe", "গাড়ি কবে", "driver ke", "ড্রাইভার কে"] },
-  { tool: "my_letters", keys: ["amar letter", "আমার চিঠি", "letter request status", "certificate request", "সার্টিফিকেট", "certificate kobe", "letter kobe", "chithi", "acknowledge letter", "hr ki cheyeche", "HR কী চেয়েছে", "hr amar kache", "info request", "document joma", "কী জমা দিতে হবে", "ki joma dite hobe"] },
+  { tool: "my_letters", keys: ["my letter request", "experience letter", "letter er abedon", "my letter", "চিঠির আবেদন", "certificate er abedon", "amar letter", "আমার চিঠি", "letter request status", "certificate request", "সার্টিফিকেট", "certificate kobe", "letter kobe", "chithi", "acknowledge letter", "hr ki cheyeche", "HR কী চেয়েছে", "hr amar kache", "info request", "document joma", "কী জমা দিতে হবে", "ki joma dite hobe"] },
   { tool: "my_targets_progress", keys: ["amar target", "আমার target", "আমার টার্গেট", "target koto", "target progress", "টার্গেট কত", "my target", "target deadline", "target koto percent"] },
   { tool: "my_mobile_sim", keys: ["amar sim", "আমার সিম", "mobile bill", "মোবাইল বিল", "amar bill limit", "sim limit", "phone bill", "ফোন বিল", "bill limit"] },
-  { tool: "my_resignation", keys: ["amar resignation", "আমার resignation", "resignation status", "রিজাইন", "পদত্যাগ", "clearance koi", "clearance status", "ক্লিয়ারেন্স", "last working day", "শেষ কর্মদিবস", "amar exit"] },
-  { tool: "my_cases", keys: ["amar complaint", "আমার অভিযোগ", "grievance status", "abhijog", "obhijog", "complaint status", "disciplinary", "শোকজ", "show cause"] },
+  { tool: "my_resignation", keys: ["amar resign", "resign er abedon", "resign status", "amar resignation", "আমার resignation", "resignation status", "রিজাইন", "পদত্যাগ", "clearance koi", "clearance status", "ক্লিয়ারেন্স", "last working day", "শেষ কর্মদিবস", "amar exit"] },
+  { tool: "my_cases", keys: ["nalish", "নালিশ", "amar complaint", "আমার অভিযোগ", "grievance status", "abhijog", "obhijog", "complaint status", "disciplinary", "শোকজ", "show cause"] },
   { tool: "my_team_attendance", keys: ["team attendance", "টিম হাজিরা", "amar team", "আমার টিম", "site attendance", "muster", "মাস্টার", "team er hajira", "টিমের হাজিরা"] },
-  { tool: "upcoming_leaves", keys: ["ke ke leave application", "kara leave application", "leave application koreche", "leave application korche", "leave apply koreche", "ছুটির আবেদন করেছে", "ছুটির আবেদন করেছেন", "কে কে ছুটির আবেদন", "কারা ছুটির আবেদন",
+  { tool: "upcoming_leaves", keys: ["chuti shuru", "ছুটি শুরু", "leaves starting", "leave starting", "ছুটিতে যাবে", "chutite jabe", "leave e jabe", "ke ke leave application", "kara leave application", "leave application koreche", "leave application korche", "leave apply koreche", "ছুটির আবেদন করেছে", "ছুটির আবেদন করেছেন", "কে কে ছুটির আবেদন", "কারা ছুটির আবেদন",
       "koyta leave application", "কয়টা ছুটির আবেদন", "কতগুলো ছুটির আবেদন", "koyta leave", "কয়টা ছুটি", "upcoming leave", "samner leave", "সামনের ছুটির আবেদন", "next days leave", "next few days leave", "kal theke", "কাল থেকে", "ei month e leave", "এই মাসে ছুটি", "ei mase leave"],
     args: (t, c) => {
       const d = [...t.matchAll(/(\d{4}-\d{2}-\d{2})/g)].map((m) => m[1]);
@@ -4067,7 +4082,7 @@ const INTENTS: Intent[] = [
       if (hasAny(t, ["next week", "ei saptah", "এই সপ্তাহ", "সামনের সপ্তাহ", "7 din", "৭ দিন"])) return { from: addDays(c.today, 1), to: addDays(c.today, 7) };
       return {};
     } },
-  { tool: "leave_pending_layers", keys: ["kon layer", "কোন লেয়ার", "কোন layer", "layer e atke", "লেয়ারে আটকে", "atke ache", "আটকে আছে", "atke ase", "kon step", "kon dhape", "কোন ধাপে", "কার কাছে আটকে", "kar kache atke", "kar kache pending", "stuck", "pending leave", "অপেক্ষমাণ ছুটি", "leave pending", "ছুটি পেন্ডিং"] },
+  { tool: "leave_pending_layers", keys: ["with whom", "pending with", "kar approval", "kon layer", "কোন লেয়ার", "কোন layer", "layer e atke", "লেয়ারে আটকে", "atke ache", "আটকে আছে", "atke ase", "kon step", "kon dhape", "কোন ধাপে", "কার কাছে আটকে", "kar kache atke", "kar kache pending", "stuck", "pending leave", "অপেক্ষমাণ ছুটি", "leave pending", "ছুটি পেন্ডিং"] },
   { tool: "late_on_date", keys: ["ke ke late", "kara late", "ke late", "কে কে দেরি", "কারা দেরি", "কে দেরি", "কে কে লেট", "কারা লেট", "late koreche", "late korse", "late eseche", "late ashche", "দেরিতে এসেছে", "দেরি করেছে", "লেট করেছে", "late list", "লেট লিস্ট", "দেরির তালিকা", "who came late", "who is late", "late today", "ajke late", "ajk late", "আজ দেরি", "আজকে দেরি", "আজ লেট"],
     args: (t, c) => {
       const d = /(\d{4}-\d{2}-\d{2})/.exec(t)?.[1];
@@ -4087,7 +4102,7 @@ const INTENTS: Intent[] = [
     args: (t, c) => (hasAny(t, ["kal", "কাল", "tomorrow", "আগামীকাল"]) ? { date: addDays(c.today, 1) } : {}) },
   { tool: "active_notices", keys: ["notice", "নোটিশ", "ঘোষণা", "announcement"] },
   { tool: "onboarding_overview", keys: ["onboarding", "অনবোর্ডিং", "joiner", "নতুন যোগদান", "id card", "আইডি কার্ড", "business card", "বিজনেস কার্ড"] },
-  { tool: "service_length", keys: ["bochor hoiche", "bochor hoyeche", "bochor hoise", "bochor holo", "bochor purno", "বছর হয়েছে", "বছর হলো", "বছর হল", "বছর পূর্ণ", "বছর ধরে", "bochor dhore",
+  { tool: "service_length", keys: ["bochorer beshi", "bochor er beshi", "বছরের বেশি", "years of service", "bochor hoiche", "bochor hoyeche", "bochor hoise", "bochor holo", "bochor purno", "বছর হয়েছে", "বছর হলো", "বছর হল", "বছর পূর্ণ", "বছর ধরে", "bochor dhore",
       "years of service", "year of service", "service length", "length of service", "years in company", "service year", "চাকরির মেয়াদ", "chakrir meyad", "চাকরির বয়স",
       "work anniversary", "job anniversary", "service anniversary", "বর্ষপূর্তি"],
     args: (t) => {
@@ -4112,12 +4127,29 @@ const INTENTS: Intent[] = [
       "hindu employee", "muslim employee", "হিন্দু কর্মী", "মুসলিম কর্মী", "female employee", "male employee", "মহিলা কর্মী", "নারী কর্মী", "পুরুষ কর্মী", "gender wise", "লিঙ্গ",
       "blood group", "রক্তের গ্রুপ", "married employee", "unmarried employee", "বিবাহিত", "অবিবাহিত", "marital"],
     args: (t) => breakdownArgs(t) },
-  { tool: "headcount", keys: ["headcount", "হেডকাউন্ট", "মোট কর্মী", "কতজন কর্মী", "koto jon employee", "kotojon employee", "total employee", "how many employee", "কর্মী সংখ্যা"] }
+  // "joining date ar designation shoho sob employee er list", "department wise koto jon kaj kore".
+  { tool: "employee_custom_report", keys: ["employee er list", "employee list", "list of employees", "employees with", "sob employee", "sobar list", "কর্মীদের তালিকা", "সব কর্মীর তালিকা", "department wise koto jon", "department onujayi koto jon", "বিভাগ অনুযায়ী কতজন", "employees by department"],
+    args: (t) => {
+      const cols = ["name"];
+      const add = (re: RegExp, k: string) => { if (re.test(t)) cols.push(k); };
+      add(/\bid\b|আইডি|employee code/, "employee_code");
+      add(/designation|podobi|পদবি/, "designation");
+      add(/department|dept|বিভাগ/, "department");
+      add(/joining|join date|যোগদান/, "joining_date");
+      add(/mobile|phone|ফোন|মোবাইল|number|nombor/, "mobile");
+      add(/email|ইমেইল/, "email");
+      add(/blood|রক্ত/, "blood_group");
+      add(/supervisor|boss|manager/, "supervisor");
+      const grouped = /(wise|onujayi|অনুযায়ী|by department|koto jon|কতজন)/.test(t) && /department|dept|বিভাগ/.test(t);
+      if (cols.length === 1) cols.push("employee_code", "designation", "department");
+      return grouped ? { columns: ["name", "department"], group_by: "department" } : { columns: cols };
+    } },
+  { tool: "headcount", keys: ["koto employee", "mot koto jon", "total staff", "employee koto", "কর্মী কত", "headcount", "হেডকাউন্ট", "মোট কর্মী", "কতজন কর্মী", "koto jon employee", "kotojon employee", "total employee", "how many employee", "কর্মী সংখ্যা"] }
 ];
 
 const OWN_TOOL: Record<string, string> = { employee_attendance: "my_attendance_summary", late_on_date: "my_late_days", task_overview: "my_tasks", target_progress: "my_targets_progress", vehicle_overview: "my_rides", sim_list: "my_mobile_sim", break_report: "my_breaks", duty_roster_overview: "my_shift", overtime_approvals: "my_overtime" };
 
-const GREET = ["hi", "hello", "hey", "salam", "assalam", "হাই", "হ্যালো", "সালাম", "আসসালাম", "kemon acho", "kemon achen", "কেমন আছ", "good morning", "শুভ সকাল",
+const GREET = ["hi", "hello", "hey", "salam", "assalam", "assalamu alaikum", "assalamualaikum", "আসসালামু আলাইকুম", "salam alaikum", "slm", "হাই", "হ্যালো", "সালাম", "আসসালাম", "kemon acho", "kemon achen", "কেমন আছ", "good morning", "শুভ সকাল",
   "ki khobor", "কী খবর", "কি খবর", "ki obostha apnar", "valo achen", "ভালো আছেন", "how are you"];
 // "hi" inside "shift" / "everything" is not a greeting: whole words only.
 const greeted = (t: string) => GREET.some((g) => t.includes(` ${g} `));
@@ -4142,19 +4174,23 @@ const HUMAN_WORDS = ["human", "manush", "মানুষ", "agent", "এজে�
 
 const LEAVE_WORDS = ["leave", "ছুটি", "chuti", "chhuti", "ছুটির"];
 const APPLY_WORDS = ["kore dao", "kore den", "করে দাও", "করে দিন", "দিয়ে দাও", "diye dao", "apply", "অ্যাপ্লাই", "এপ্লাই", "lagbe", "লাগবে", "chai", "চাই", "nibo", "নেব", "নিব", "nite chai", "dao", "দাও"];
-const HOLIDAY_WORDS = ["ছুটির দিন", "holiday", "সরকারি ছুটি", "chutir din"];
+const HOLIDAY_WORDS = ["ছুটির দিন", "holiday", "সরকারি ছুটি", "chutir din", "sorkari chuti", "sarkari chuti", "public holiday"];
 
 // Asking for an office car ("gari lagbe", "book a ride", "car book koro") —
 // not asking about one already booked ("gari kothay", "ride status").
 const RIDE_WORDS = ["gari", "gaari", "গাড়ি", "গাড়ী", "car", "ride", "রাইড", "vehicle", "ভেহিকেল", "microbus", "মাইক্রো"];
 const RIDE_ASK = ["book", "বুক", "lagbe", "লাগবে", "chai", "চাই", "dorkar", "দরকার", "nibo", "নেব", "nite", "নিতে", "need", "want", "requisition", "রিকুইজিশন", "jabo", "যাব", "যাবো", "pathao", "পাঠাও"];
-const RIDE_STATUS = ["status", "স্ট্যাটাস", "kothay", "কোথায়", "ki holo", "কী হল", "কি হলো", "approve", "অনুমোদন", "koyta", "কয়টা", "list", "তালিকা", "cancel", "বাতিল", "driver ke", "কে চালাবে"];
+const RIDE_STATUS = ["obostha", "অবস্থা", "booking er", "ki hoise", "status", "স্ট্যাটাস", "kothay", "কোথায়", "ki holo", "কী হল", "কি হলো", "approve", "অনুমোদন", "koyta", "কয়টা", "list", "তালিকা", "cancel", "বাতিল", "driver ke", "কে চালাবে"];
 // An attendance question the Report Builder answers: a clock time with
 // came / left, no check-out, work hours, overtime, early leave, "N times",
 // or attendance by department / person / day. Plain "aj ke absent" /
 // "aj ke late" keep their own answers.
 const wantsAttendanceQuery = (t: string, raw: string) => {
-  const att = /(asche|asc?he|এসেছে|আসছে|eseche|esheche|ber|বের|out|আউট|in time|ইন টাইম|attendance|হাজিরা|hajira|late|দেরি|deri|লেট|absent|অনুপস্থিত|check ?out|check ?in|overtime|ওভারটাইম|ghonta|ঘণ্টা|hours?|chole|চলে|left|came|arrive|ঢুক|dhuk)/.test(t);
+  // "ei mase kon kon tarikhe deri hoise amar", "amar overtime koto": the asker's own.
+  if (aboutSelf(t)) return false;
+  // "kar overtime approve korte hobe": OT waiting for approval.
+  if (/approv|অনুমোদন/.test(t)) return false;
+  const att = /(aise|ashse|asche|asc?he|এসেছে|আসছে|eseche|esheche|ber|বের|out|আউট|in time|ইন টাইম|attendance|হাজিরা|hajira|late|দেরি|deri|লেট|absent|অনুপস্থিত|check ?out|check ?in|overtime|ওভারটাইম|ghonta|ঘণ্টা|hours?|chole|চলে|left|came|arrive|ঢুক|dhuk)/.test(t);
   if (!att) return false;
   const p = parseAttendanceQuestion(raw);
   // "goto maser kara late / absent chilo": who, over a month — a list of
@@ -4177,7 +4213,21 @@ const CORRECTION_WORDS = ["timesheet", "টাইমশিট", "correction", "�
   "in time", "out time", "ইন টাইম", "আউট টাইম", "check in", "checkin", "check out", "checkout", "চেক ইন", "চেক আউট", "punch", "পাঞ্চ"];
 const CORRECTION_ASK = ["thik", "ঠিক", "correct", "edit", "এডিট", "bhule", "ভুলে", "vule", "forgot", "missed", "miss", "dite pari nai", "দিতে পারিনি", "korte pari nai", "করতে পারিনি",
   "bosao", "বসাও", "add", "dao", "দাও", "kore dao", "করে দাও", "change", "বদল", "update", "lagbe", "লাগবে"];
-const wantsCorrection = (t: string) => hasAny(t, CORRECTION_WORDS) && hasAny(t, CORRECTION_ASK) && !hasAny(t, ["status", "স্ট্যাটাস", "ki holo", "কী হল", "approve hoyeche", "অনুমোদন হয়েছে"]);
+const wantsCorrection = (t: string) => hasAny(t, CORRECTION_WORDS) && hasAny(t, CORRECTION_ASK) && !hasAny(t, ["status", "স্ট্যাটাস", "ki holo", "কী হল", "approve hoyeche", "অনুমোদন হয়েছে"]) &&
+  // "kar kar timesheet edit er request ache", "pending timesheet edit requests": the queue, not a new request.
+  !aboutOthers(t) && !hasAny(t, ["pending", "পেন্ডিং", "requests", "request ache", "অপেক্ষায়"]);
+
+// The asker ("amar", "my", "amake") or other people ("ke ke", "kara", "list", "who").
+const SELF_WORDS = [" amar ", "আমার", " ami ", "আমি ", " my ", " i ", " me ", " amake ", "আমাকে", " mine "];
+const OTHERS_WORDS = [" ke ke ", " kara ", "কারা", "কে কে", " who ", " list ", "তালিকা", " der ", " kader ", "কাদের", " comers ", " everyone ", " sobai ", "সবাই", " kar kar ", "কার কার", " sobar ", "সবার"];
+const aboutSelf = (t: string) => hasAny(t, SELF_WORDS) && !hasAny(t, OTHERS_WORDS);
+const aboutOthers = (t: string) => hasAny(t, OTHERS_WORDS) && !hasAny(t, SELF_WORDS);
+// "amar casual leave ar koyta baki", "what's my remaining annual leave": how much
+// leave the asker has left — not an application, not someone else's.
+const LEAVE_LEFT = ["baki", "বাকি", "left", "remaining", "পাওনা", "pawna", "paona", "koyta ache", "কয়টা আছে", "koto ache", "কত আছে"];
+const wantsLeaveLeft = (t: string) =>
+  hasAny(t, LEAVE_WORDS) && hasAny(t, LEAVE_LEFT) && !hasAny(t, HOLIDAY_WORDS) && !aboutOthers(t) && !nameBefore(t) &&
+  !hasAny(t, ["abedon", "আবেদন", "application", "approve", "approval", "অনুমোদন", "request", "pending", "পেন্ডিং", "atke", "আটকে"]);
 
 // The keyword engine: an answer when the question matches something, else null.
 async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
@@ -4193,7 +4243,7 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
   // 3 bar er beshi late kara" -> the Attendance Report Builder.
   if (wantsAttendanceQuery(t, message) && !asksHow) {
     const tool = TOOLS.find((x) => x.name === "attendance_custom_report")!;
-    if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [] };
+    if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [], noAccess: true };
     const r = await tool.run(c, { ...parseAttendanceQuestion(message), ...attPeriodOf(t, c, "hr") });
     return { reply: r.text, actions: allowedActions(c, r.actions || []), report: r.report };
   }
@@ -4217,6 +4267,10 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
     return { reply: r.text, actions: [], draft: r.draft };
   }
 
+  if (wantsLeaveLeft(t) && !asksHow) {
+    const r = await TOOLS.find((x) => x.name === "my_leave_balance")!.run(c, {});
+    return { reply: r.text, actions: allowedActions(c, r.actions || []) };
+  }
   // "20 oct family problem niye leave application kore dao" -> a draft card
   if (hasAny(t, LEAVE_WORDS) && !hasAny(t, HOLIDAY_WORDS) && !asksHow) {
     const parsed = parseLeaveRequest(message, c.today);
@@ -4234,20 +4288,23 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
 
   // "find X" / "X-এর নম্বর"
   const find = /(?:find|search|khujo|khuje dao|খুঁজ\S*)\s+(.{2,40})/.exec(t)?.[1] ||
-    /\s(.{2,30}?)\s*(?:er|এর|-এর|'s)\s*(?:number|nombor|নম্বর|নাম্বার|phone|ফোন|mobile|মোবাইল|email|ইমেইল|designation|পদবি)/.exec(t)?.[1];
+    /\s(.{2,30}?)\s*(?:er|এর|-এর|'s)\s*(?:number|nombor|নম্বর|নাম্বার|phone|ফোন|mobile|মোবাইল|email|ইমেইল|designation|পদবি)/.exec(t)?.[1] ||
+    // "Nadia kon department e kaj kore" (not "ei mase kon department e beshi absent")
+    [/^\s([a-z.]{2,}(?:\s[a-z.]{2,})?)\s+(?:kon|কোন|which)\s+(?:department|dept|ডিপার্টমেন্ট\S*|বিভাগ\S*)/.exec(t)?.[1]]
+      .find((n) => n && n.split(" ").every((w) => !NOT_NAMES.has(w) && !topicWords().has(w) && !monthOf(w)));
   if (find && !asksHow) {
     const r = await TOOLS.find((x) => x.name === "find_colleague")!.run(c, { query: find.replace(/\s+(er|এর|ke|কে)$/, "").trim() });
     return { reply: r.text, actions: r.actions || [] };
   }
 
   // "<name> er ... hajira / chuti": about that person, not the asker.
-  const other = !asksHow && !hasAny(t, [" amar ", "আমার", " ami ", "আমি "]) ? nameBefore(t) : "";
+  const other = !asksHow && !hasAny(t, SELF_WORDS) ? nameBefore(t) : "";
   if (other) {
     const kind = hasAny(t, ["hajira", "হাজিরা", "attendance", "present", "absent", "অনুপস্থিত", "late", "দেরি", "লেট"]) ? "employee_attendance"
       : hasAny(t, ["chuti", "ছুটি", "leave", "balance", "ব্যালেন্স"]) ? "employee_leave_balance" : null;
     if (kind) {
       const tool = TOOLS.find((x) => x.name === kind)!;
-      if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [] };
+      if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [], noAccess: true };
       // The same period rules as the intent (calendar month; Payroll's dates
       // when "salary month" is said).
       const intent = INTENTS.find((i) => i.tool === kind);
@@ -4271,7 +4328,7 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
   // question ("leave balance set korbo" is about setting, not reading, it).
   const helpScore = Math.max(0, ...HELP.map((h) => helpKeyScore(h, t)));
   // …unless it asks where something stands ("ki holo", "status", "koi").
-  const asksState = hasAny(t, ["ki holo", "ki hoise", "ki hoyeche", "কী হল", "কি হলো", "কী হলো", "কি হল", "obostha", "অবস্থা", "status", " koi ", " কই ", "kothay ache", "কোথায় আছে", "koto ", "কত ", "kobe", "কবে"]);
+  const asksState = hasAny(t, ["hoise", "hoyeche", "hoyse", "হয়েছে", "porjaye", "পর্যায়ে", "ki update", "update ki", "issued", "assigned", "ki holo", "ki hoise", "ki hoyeche", "কী হল", "কি হলো", "কী হলো", "কি হল", "obostha", "অবস্থা", "status", " koi ", " কই ", "kothay ache", "কোথায় আছে", "koto ", "কত ", "kobe", "কবে"]);
   const helpWins = (help.length || blockedHelp.length) && helpScore > (scored[0]?.score || 0) && !asksState;
   if (scored.length && !(asksHow && (help.length || blockedHelp.length)) && !helpWins) {
     // "amar / ami … late" is about the asker's own days, not everyone's
@@ -4285,6 +4342,14 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
     // HR-only answers an employee can't use: "Rahim er details" finds the
     // colleague in the Directory instead; a comparison falls to the next
     // best match ("amar gotomaser sathe hajira" -> their own attendance).
+    // "ajke absent der list", "late comers today", "aj late kore ke ke dhukse": other people's day, not the asker's month.
+    if ((intent.tool === "my_attendance_summary" || intent.tool === "my_late_days") && aboutOthers(t)) {
+      intent = INTENTS.find((i) => i.tool === (hasAny(t, ["late", "দেরি", "deri", "লেট"]) ? "late_on_date" : "attendance_on_date"))!;
+    }
+    // "agami soptahe kara chutite jabe": leave still to come.
+    if (intent.tool === "on_leave" && hasAny(t, ["jabe", "যাবে", "agami", "আগামী", "next week", "samner", "সামনের", "starting", "shuru hobe", "শুরু হবে"])) {
+      intent = INTENTS.find((i) => i.tool === "upcoming_leaves")!;
+    }
     if (intent.tool === "employee_360" && !toolAvailable(TOOLS.find((x) => x.name === "employee_360")!, c)) {
       const r = await TOOLS.find((x) => x.name === "find_colleague")!.run(c, { query: personOf(t) });
       return { reply: r.text, actions: allowedActions(c, r.actions || []) };
@@ -4294,7 +4359,7 @@ async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
       if (next) intent = next.i;
     }
     const tool = TOOLS.find((x) => x.name === intent.tool)!;
-    if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [] };
+    if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [], noAccess: true };
     // Form tools read the question as typed ("9.10" is a time, not "9 10").
     const r = await tool.run(c, intent.args ? intent.args(intent.tool.startsWith("prepare_") ? message : t, c) : {});
     return { reply: r.text, actions: allowedActions(c, r.actions || []), report: r.report, draft: r.draft };
@@ -4350,7 +4415,7 @@ async function answerLearned(c: Ctx, message: string, hit: LearnedRow): Promise<
   }
   const tool = TOOLS.find((x) => x.name === hit.tool);
   if (!tool) return { reply: "", actions: [] };
-  if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [] };
+  if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [], noAccess: true };
   const intent = INTENTS.find((i) => i.tool === tool.name);
   // Same text as the keyword match reads: normalized (" kal ", " aj " need the
   // padding), except form tools, which read the question as typed.
@@ -4641,7 +4706,8 @@ function editDistance(a: string, b: string, max: number) {
 function fixSpelling(message: string): string {
   const words = knownWords();
   const out = norm(message).trim().split(" ").map((w) => {
-    if (w.length < 4 || words.has(w) || /\d/.test(w)) return w;
+    // "nadia's", "nadia-র": a name with its ending, not a misspelt word.
+    if (w.length < 4 || words.has(w) || /\d|'|-/.test(w)) return w;
     const max = w.length >= 7 ? 2 : 1;
     let best = w;
     let bestD = max + 1;
@@ -4674,7 +4740,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
     tools: ["my_leave_balance", "my_leave_applications", "prepare_leave_application", "employee_leave_balance", "on_leave", "upcoming_leaves", "leave_pending_layers", "stuck_applications", "company_report", "hr_dashboard", "upcoming_holidays", "compare_periods", "employee_custom_report", "employee_360"]
   },
   { // attendance
-    re: /attendance|hajira|hajra|হাজিরা|present|absent|late|deri|দেরি|লেট|check ?in|check ?out|চেক ?ইন|চেক ?আউট|in ?time|out ?time|ghonta|ঘণ্টা|overtime|ওভারটাইম|roster|shift|শিফট|break|ব্রেক|tracking|ট্র্যাকিং|location|উপস্থিত|অনুপস্থিত|timesheet|asche|aschi|এসেছ|ber ho|বের|office e|অফিসে|punch|movement|মুভমেন্ট/i,
+    re: /attendance|hajira|hajra|হাজিরা|present|absent|aise|asche|worked|team|টিম|late|deri|দেরি|লেট|check ?in|check ?out|চেক ?ইন|চেক ?আউট|in ?time|out ?time|ghonta|ঘণ্টা|overtime|ওভারটাইম|roster|shift|শিফট|break|বিরতি|birti|ব্রেক|tracking|ট্র্যাকিং|location|উপস্থিত|অনুপস্থিত|timesheet|asche|aschi|এসেছ|ber ho|বের|office e|অফিসে|punch|movement|মুভমেন্ট/i,
     tools: ["my_attendance_summary", "my_late_days", "attendance_custom_report", "attendance_department_summary", "attendance_on_date", "late_on_date", "employee_attendance", "my_team_attendance", "prepare_attendance_correction", "prepare_movement_claim", "duty_roster_overview", "break_report", "tracking_overview", "tracking_stay_report", "daily_hr_report", "company_report", "hr_dashboard", "compare_periods", "employee_custom_report", "employee_360", "my_overtime", "overtime_approvals", "my_shift", "my_breaks", "timesheet_corrections_pending", "device_status"]
   },
   { // payroll / loans
@@ -4690,7 +4756,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
     tools: ["find_colleague", "headcount", "employee_breakdown", "service_length", "employee_records_report", "employee_custom_report", "employee_360", "hr_dashboard", "onboarding_overview", "exits_overview", "recruitment_overview", "my_profile", "document_vault_overview", "performance_overview", "grievance_overview", "my_resignation", "my_cases", "compare_periods", "hr_reminders"]
   },
   { // assets / vehicles
-    re: /asset|অ্যাসেট|সম্পদ|laptop|ল্যাপটপ|jinish|জিনিস|gari|গাড়ি|car\b|ride|রাইড|vehicle|driver|ড্রাইভার/i,
+    re: /asset|অ্যাসেট|সম্পদ|laptop|ল্যাপটপ|jinish|jinis|জিনিস|gari|গাড়ি|car\b|ride|রাইড|vehicle|driver|ড্রাইভার/i,
     tools: ["my_assets", "asset_lookup", "my_rides", "prepare_ride_booking", "vehicle_overview", "company_report"]
   },
   { // tasks / targets / projects / management
@@ -4698,11 +4764,11 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
     tools: ["my_tasks", "task_overview", "my_targets_progress", "target_progress", "pepm_report", "management_dashboard_overview", "admin_pending_work"]
   },
   { // approvals / notices / letters / support
-    re: /approv|অনুমোদন|manjur|মঞ্জুর|pending|পেন্ডিং|baki|বাকি|notice|নোটিশ|letter|চিঠি|chithi|holiday|সরকারি ছুটি|eid|ঈদ|log|কে বদল|changed|edit/i,
+    re: /approv|অনুমোদন|manjur|মঞ্জুর|pending|পেন্ডিং|baki|বাকি|notice|নোটিশ|announce|ঘোষণা|letter|চিঠি|chithi|holiday|সরকারি ছুটি|eid|ঈদ|log|কে বদল|changed|edit/i,
     tools: ["my_pending_approvals", "admin_pending_work", "stuck_applications", "active_notices", "my_letters", "upcoming_holidays", "activity_log", "leave_pending_layers", "timesheet_corrections_pending", "overtime_approvals", "disbursement_queue", "my_documents_to_sign", "hr_reminders"]
   },
   { // access / system / devices / signing / reminders
-    re: /access|অ্যাক্সেস|permission|পারমিশন|অনুমতি|module|মডিউল|layer|kar kache|কার কাছে|online|অনলাইন|login|লগইন|block|ব্লক|device|ডিভাইস|machine|মেশিন|fingerprint|ফিঙ্গার|feedback|ফিডব্যাক|system|সিস্টেম|gemini|quota|\bkey\b|sign|সই|signature|reminder|রিমাইন্ডার|expir|মেয়াদ|payslip|পেস্লিপ|স্লিপ|\bot\b|ওটি/i,
+    re: /access|অ্যাক্সেস|permission|পারমিশন|অনুমতি|module|মডিউল|layer|kar kache|কার কাছে|online|অনলাইন|login|logged|লগইন|block|ব্লক|device|ডিভাইস|machine|মেশিন|fingerprint|ফিঙ্গার|feedback|ফিডব্যাক|system|সিস্টেম|gemini|quota|\bkey\b|sign|সই|signature|reminder|রিমাইন্ডার|expir|মেয়াদ|payslip|পেস্লিপ|স্লিপ|\bot\b|ওটি/i,
     tools: ["online_users", "access_review", "system_status", "device_status", "user_feedback_overview", "my_documents_to_sign", "hr_reminders", "my_payslip", "my_overtime", "overtime_approvals"]
   },
   { // reports / comparisons
@@ -5537,7 +5603,7 @@ export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
     // no_access / failed only when nothing else answered (a daily report
     // with one part refused still answered).
     const outcome = out.noMatch ? "no_match"
-      : out.reply === NO_ACCESS.text || (tr.noAccess && !tr.ok) ? "no_access"
+      : out.noAccess || out.reply === NO_ACCESS.text || (tr.noAccess && !tr.ok) ? "no_access"
       : out.reply === FAILED.text || (tr.failed && !tr.ok) ? "failed"
       : engine === "gemini" && !tr.tools.length && !out.draft ? "no_tool"
       : "answered";
