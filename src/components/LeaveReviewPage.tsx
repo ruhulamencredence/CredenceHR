@@ -13,7 +13,7 @@ import { formatDate } from '../lib/formatDate';
 import { promptDialog } from '../lib/confirmDialog';
 import { NewLeaveApplicationModal } from './NewLeaveApplicationModal';
 import { useIsPhone } from './TimesheetPhone';
-import { LeaveGauge, LeavePhoneCard, LeaveTypeInfo, leaveTypeStyle, withdrawPassed } from './LeavePhone';
+import { LeaveDetailSheet, LeaveGauge, LeavePhoneCard, LeaveTypeInfo, leaveTypeStyle } from './LeavePhone';
 
 interface LeaveReviewPageProps {
   token: string;
@@ -121,6 +121,8 @@ useLiveRefresh(() => load(true));
   // deleted. "Apply again" opens the form with the same details.
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
   const [reapply, setReapply] = useState<LeaveApplication | null>(null);
+  // The tapped application (card or row): its details + Withdraw / Apply again.
+  const [openApp, setOpenApp] = useState<LeaveApplication | null>(null);
   const withdraw = async (a: LeaveApplication) => {
     const dates = String(a.start_date).slice(0, 10) === String(a.end_date).slice(0, 10) ? formatDate(a.start_date) : `${formatDate(a.start_date)} – ${formatDate(a.end_date)}`;
     const n = Number(a.day_count);
@@ -134,6 +136,7 @@ useLiveRefresh(() => load(true));
       tone: 'danger'
     });
     if (!reason) return;
+    setOpenApp(null);
     setWithdrawError(null);
     try {
       const res = await fetch(apiUrl(`/api/leave-applications/${a.id}/withdraw`), {
@@ -150,6 +153,7 @@ useLiveRefresh(() => load(true));
     loadBalance(true);
   };
   const applyAgain = (a: LeaveApplication) => {
+    setOpenApp(null);
     setReapply(a);
     setShowNewModal(true);
   };
@@ -253,8 +257,7 @@ useLiveRefresh(() => load(true));
                 app={a}
                 typeLabel={leaveTypeLabel(a)}
                 style={leaveTypeStyle(a.leave_type, typeKeys)}
-                onWithdraw={() => withdraw(a)}
-                onApplyAgain={() => applyAgain(a)}
+                onOpen={() => setOpenApp(a)}
               />
             ))
         )}
@@ -383,14 +386,13 @@ useLiveRefresh(() => load(true));
                   <th className="px-4 py-3">Purpose</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Approver / Decided By</th>
-                  <th className="px-4 py-3"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {[...applications]
                   .sort((a, b) => Number(b.id) - Number(a.id))
                   .map((a) => (
-                    <tr key={a.id} className="hover:bg-slate-50">
+                    <tr key={a.id} onClick={() => setOpenApp(a)} className="hover:bg-slate-50 cursor-pointer">
                       <td className="px-4 py-3 font-medium text-slate-900">{formatDate(a.apply_date)}</td>
                       <td className="px-4 py-3 text-slate-600">{leaveTypeLabel(a)}</td>
                       <td className="px-4 py-3 text-slate-600">{formatDate(a.start_date)}</td>
@@ -412,22 +414,6 @@ useLiveRefresh(() => load(true));
                         )}
                         {takenBack(a) && a.cancel_reason && (
                           <span className="block text-[11px] text-slate-400 mt-0.5">Reason: {a.cancel_reason}</span>
-                        )}
-                        {a.replaces_id ? <span className="block text-[11px] text-slate-400 mt-0.5">Replaces #{a.replaces_id}</span> : null}
-                      </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        {a.status === 'pending' &&
-                          (withdrawPassed(a) ? (
-                            <span className="text-[11px] text-slate-400" title="The date has passed — can't withdraw">—</span>
-                          ) : (
-                            <button type="button" onClick={() => withdraw(a)} className="text-xs font-semibold text-rose-700 hover:underline">
-                              Withdraw
-                            </button>
-                          ))}
-                        {a.status === 'withdrawn' && (
-                          <button type="button" onClick={() => applyAgain(a)} className="text-xs font-semibold text-orange-700 hover:underline">
-                            Apply again
-                          </button>
                         )}
                       </td>
                     </tr>
@@ -463,7 +449,7 @@ useLiveRefresh(() => load(true));
               // pages (Employee Directory, Job Entry Details) stutter on
               // Android. A plain, more opaque white keeps the same glass
               // look without that per-item cost.
-              <div key={a.id} className="border border-white/60 rounded-2xl bg-white/80 p-3.5">
+              <div key={a.id} onClick={() => setOpenApp(a)} className="border border-white/60 rounded-2xl bg-white/80 p-3.5 cursor-pointer">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
                   <CalendarDays className="w-3.5 h-3.5" style={{ color: 'var(--g-accent)' }} />
                   {formatDate(a.apply_date)}
@@ -493,11 +479,6 @@ useLiveRefresh(() => load(true));
                   <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center gap-1.5 text-[11px] text-amber-700">
                     <Clock className="w-3 h-3" /> {a.no_approver ? 'No approver set yet — tell HR' : a.stuck ? 'No active approver on this layer — tell HR' : `Awaiting approval${a.approver_name ? ` from ${a.approver_name}` : ''}`}
                     {a.total_steps ? <span className="text-amber-500">&nbsp;(Layer {a.current_step} of {a.total_steps})</span> : null}
-                    {!withdrawPassed(a) && (
-                      <button type="button" onClick={() => withdraw(a)} className="ml-auto font-semibold text-rose-700 hover:underline">
-                        Withdraw
-                      </button>
-                    )}
                   </div>
                 ) : (
                   <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
@@ -556,6 +537,15 @@ useLiveRefresh(() => load(true));
           </button>,
           document.body
         )}
+      {openApp && (
+        <LeaveDetailSheet
+          app={openApp}
+          typeLabel={leaveTypeLabel(openApp)}
+          onClose={() => setOpenApp(null)}
+          onWithdraw={() => withdraw(openApp)}
+          onApplyAgain={() => applyAgain(openApp)}
+        />
+      )}
       {showNewModal && (
         <NewLeaveApplicationModal
           token={token}

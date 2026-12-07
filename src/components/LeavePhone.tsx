@@ -10,6 +10,7 @@
 // switch, and compact application cards. Desktop keeps its table.
 
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { SelfCard } from './SelfCard';
 import { Check, Clock, X } from 'lucide-react';
 import { LeaveApplication } from '../types';
@@ -208,16 +209,14 @@ const typeBadge = (label: string) => {
 
 // One application on a phone: type badge, type + purpose, status chip; a
 // From / To / Days row; and who it waits on or who decided it.
-// onWithdraw: shown while it waits (before the last approval); off once its
-// first day has passed. onApplyAgain: on a withdrawn one — a new application
-// with the same details.
+// onOpen: a tap opens LeaveDetailSheet (Withdraw / Apply again live there,
+// so the card itself stays as clean as before).
 export const LeavePhoneCard: React.FC<{
   app: LeaveApplication;
   typeLabel: string;
   style: { soft: string; fg: string };
-  onWithdraw?: () => void;
-  onApplyAgain?: () => void;
-}> = ({ app: a, typeLabel, style, onWithdraw, onApplyAgain }) => {
+  onOpen?: () => void;
+}> = ({ app: a, typeLabel, style, onOpen }) => {
   const start = String(a.start_date).slice(0, 10);
   const end = String(a.end_date).slice(0, 10);
   const st = STATUS[a.status];
@@ -251,6 +250,7 @@ export const LeavePhoneCard: React.FC<{
       tone={tone}
       lead={typeBadge(typeLabel)}
       leadStyle={{ background: style.soft, color: style.fg }}
+      onClick={onOpen}
       title={title}
       sub={`${dates} ${end.slice(0, 4)} · ${days} day${days === 1 ? '' : 's'}`}
       chips={[{ label: st.label, tone }]}
@@ -260,21 +260,86 @@ export const LeavePhoneCard: React.FC<{
         <Icon className="w-3.5 h-3.5 shrink-0 mt-px" style={a.status === 'approved' ? { color: '#16a34a' } : undefined} />
         <span className="min-w-0 break-words">{note}</span>
       </div>
-      {a.replaces_id ? <p className="text-[11px] text-slate-500">Replaces application #{a.replaces_id}</p> : null}
-      {a.status === 'pending' && onWithdraw && (
-        withdrawPassed(a) ? (
-          <p className="text-[11px] text-slate-400">The date has passed — can't withdraw</p>
-        ) : (
-          <button type="button" onClick={onWithdraw} className="self-start text-[12px] font-semibold text-rose-700 underline underline-offset-2">
-            Withdraw
-          </button>
-        )
-      )}
-      {a.status === 'withdrawn' && onApplyAgain && (
-        <button type="button" onClick={onApplyAgain} className="self-start liquid-glass-button rounded-full px-3 py-1.5 text-[12px] font-semibold text-orange-700">
-          Apply again with these details
-        </button>
-      )}
     </SelfCard>
+  );
+};
+
+// A tapped Leave Application (phone card or web row): every detail, and what
+// the applicant can still do — Withdraw while it waits and its first day
+// hasn't passed; "Apply again with these details" on a withdrawn one.
+export const LeaveDetailSheet: React.FC<{
+  app: LeaveApplication;
+  typeLabel: string;
+  onClose: () => void;
+  onWithdraw: () => void;
+  onApplyAgain: () => void;
+}> = ({ app: a, typeLabel, onClose, onWithdraw, onApplyAgain }) => {
+  const start = String(a.start_date).slice(0, 10);
+  const end = String(a.end_date).slice(0, 10);
+  const st = STATUS[a.status];
+  const days = Number(a.day_count);
+  const fmt = (d: string) => `${dayMonth(d)} ${d.slice(0, 4)}`;
+  const when = (v?: string | null) => (v ? fmt(String(v).slice(0, 10)) : '');
+  const rows: [string, React.ReactNode][] = [
+    ['Dates', start === end ? fmt(start) : `${fmt(start)} – ${fmt(end)}`],
+    ['Days', `${days}${a.is_half_day ? ' (half day)' : ''}`],
+    ['Applied', when(a.apply_date)],
+    ...(a.reliever_name ? ([['Reliever', a.reliever_name]] as [string, React.ReactNode][]) : []),
+    ...(a.purpose ? ([['Purpose', a.purpose]] as [string, React.ReactNode][]) : []),
+    ...(a.status === 'pending'
+      ? ([['Waiting on', a.no_approver ? 'No approver set yet — tell HR' : `${a.approver_name || 'approver'}${a.total_steps ? ` (layer ${a.current_step} of ${a.total_steps})` : ''}`]] as [string, React.ReactNode][])
+      : a.status === 'approved' || a.status === 'rejected'
+      ? ([[a.status === 'approved' ? 'Approved by' : 'Rejected by', `${a.decided_by_name || '—'}${a.decided_at ? ` · ${when(a.decided_at)}` : ''}`]] as [string, React.ReactNode][])
+      : ([[a.status === 'withdrawn' ? 'Withdrawn by' : 'Cancelled by', `${a.cancelled_by_name || '—'}${a.cancelled_at ? ` · ${when(a.cancelled_at)}` : ''}`]] as [string, React.ReactNode][])),
+    ...((a.status === 'rejected' && a.remarks) || a.cancel_reason ? ([['Reason', a.status === 'rejected' ? a.remarks : a.cancel_reason]] as [string, React.ReactNode][]) : []),
+    ...(a.replaces_id ? ([['Replaces', `Application #${a.replaces_id}`]] as [string, React.ReactNode][]) : [])
+  ];
+  const passed = withdrawPassed(a);
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-3 sm:p-4">
+      <div className="liquid-glass-backdrop absolute inset-0" onClick={onClose} />
+      <div className="relative w-full max-w-md">
+        <div className="liquid-glass liquid-glass-in rounded-[32px] p-5 max-h-[85vh] overflow-y-auto">
+          <div className="flex items-start justify-between gap-3 mb-3">
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-slate-900">{/leave/i.test(typeLabel) ? typeLabel : `${typeLabel} leave`}</h3>
+              <span className="inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full" style={{ background: st.soft, color: st.fg }}>
+                {st.label}
+              </span>
+            </div>
+            <button type="button" onClick={onClose} className="liquid-glass-chip w-9 h-9 rounded-full flex items-center justify-center shrink-0" aria-label="Close">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <dl className="liquid-glass-inset rounded-2xl p-3 text-xs space-y-2">
+            {rows.map(([k, v]) => (
+              <div key={k} className="flex gap-3">
+                <dt className="w-24 shrink-0 text-slate-500">{k}</dt>
+                <dd className="min-w-0 text-slate-800 whitespace-pre-wrap break-words">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          {a.status === 'pending' &&
+            (passed ? (
+              <p className="mt-3 text-[11px] text-slate-500 text-center">The date has passed — it can't be withdrawn now.</p>
+            ) : (
+              <button
+                type="button"
+                onClick={onWithdraw}
+                className="liquid-glass-button rounded-full w-full mt-4 py-2.5 text-sm font-semibold"
+                style={{ '--g-accent': '#e11d48' } as React.CSSProperties}
+              >
+                Withdraw
+              </button>
+            ))}
+          {a.status === 'withdrawn' && (
+            <button type="button" onClick={onApplyAgain} className="liquid-glass-button rounded-full w-full mt-4 py-2.5 text-sm font-semibold">
+              Apply again with these details
+            </button>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 };
