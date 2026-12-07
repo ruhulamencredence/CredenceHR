@@ -4230,6 +4230,118 @@ const wantsLeaveLeft = (t: string) =>
   !hasAny(t, ["abedon", "আবেদন", "application", "approve", "approval", "অনুমোদন", "request", "pending", "পেন্ডিং", "atke", "আটকে"]);
 
 // The keyword engine: an answer when the question matches something, else null.
+// ---------------------------------------------------------------------------
+// Employee lists by the names this company uses
+// ---------------------------------------------------------------------------
+// "Inventory department er cluster head koto jon", "head office e kara ache",
+// "kader supervisor nai": the designations, departments and branches written
+// on this company's active Employee records are read (names only, cached 10
+// minutes per company), so such a question becomes Report Builder filters
+// without Gemini. The report itself runs with the asker's login (HR
+// Operations, Department scope), like every tool.
+interface OrgVocab { at: number; designations: string[]; departments: string[]; branches: string[] }
+const orgVocabCache = new Map<number, OrgVocab>();
+async function orgVocab(): Promise<OrgVocab> {
+  const cid = activeCompanyId();
+  const hit = orgVocabCache.get(cid);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit;
+  const names = async (col: string) => {
+    if (!learnedQuery) return [] as string[];
+    const rows: any[] = (await learnedQuery(`/*unscoped*/ SELECT DISTINCT ${col} AS n FROM all_employees WHERE company_id = ? AND is_active = 1 AND ${col} IS NOT NULL AND ${col} <> ''`, [cid]).catch(() => [])) || [];
+    return [...new Set(rows.map((r) => String(r.n ?? "").trim()).filter((s) => s.length >= 2 && s.length <= 80))];
+  };
+  const v: OrgVocab = { at: Date.now(), designations: await names("designation"), departments: await names("department"), branches: await names("branch") };
+  if (orgVocabCache.size > 50) orgVocabCache.clear();
+  orgVocabCache.set(cid, v);
+  return v;
+}
+const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Words that are never read as a designation / branch on their own.
+const NOT_ORG_NAMES = new Set(["staff", "employee", "employees", "member", "members", "people", "person", "worker", "workers", "all", "none", "n/a", "na", "other", "others", "office", "head"]);
+// Finds the names said in the question (longest first); each match is taken
+// out of the text so "Head Office" isn't also read as something else. Every
+// stored spelling of a name that was said is kept ("Cluster Head", "cluster head ").
+function namesSaid(t: string, names: string[], short: RegExp | null): { said: string[]; label: string[]; rest: string } {
+  const byForm = new Map<string, string[]>();
+  for (const n of names) {
+    const forms = [n, n.replace(/\([^)]*\)/g, ""), /\(([^)]+)\)/.exec(n)?.[1] || ""].map((f) => norm(f).trim()).filter((f) => f.length >= 2 && !NOT_ORG_NAMES.has(f));
+    for (const f of new Set(forms)) byForm.set(f, [...(byForm.get(f) || []), n]);
+  }
+  const said: string[] = [], label: string[] = [];
+  let rest = t;
+  for (const f of [...byForm.keys()].sort((a, b) => b.length - a.length)) {
+    // Short names ("HR", "MIS", "HO") only when "department" / "branch" follows.
+    const re = f.length < 4
+      ? (short ? new RegExp(`\\s${reEsc(f)}\\s+(?=${short.source})`) : null)
+      : new RegExp(`\\s${reEsc(f)}(?:s|'s|-এর|-er|er|e|এ)?(?=\\s)`);
+    if (!re || !re.test(rest)) continue;
+    rest = rest.replace(re, " ⟂ ");
+    said.push(...byForm.get(f)!);
+    label.push(byForm.get(f)![0]);
+  }
+  return { said: [...new Set(said)], label, rest };
+}
+const NO_SUPERVISOR = (t: string) =>
+  hasAny(t, ["supervisor", "superviser", "supervisior", "সুপারভাইজার", " chain", "চেইন", "reporting line", "reporting boss"]) &&
+  hasAny(t, [" nai", " nei", "নাই", "নেই", " no ", " without ", "chara", "ছাড়া", "missing", "hoyni", "hoy ni", "হয়নি", "deya hoy", "dewa hoy"]);
+const ASKS_PEOPLE = ["koto jon", "kotojon", "কতজন", "কত জন", "koy jon", "koyjon", "কয়জন", "how many", " kara ", "কারা", " ke ke ", "কে কে", "kon kon", "কোন কোন",
+  " list", "লিস্ট", "তালিকা", "talika", "who are", "kader ", "কাদের", " count", "sonkha", "সংখ্যা", " ache kina", "আছে কিনা", "ache ki", "আছে কি"];
+// Questions about something else ("MIS department e koyta SIM", "Sales er
+// kara late") stay with their own tools.
+const NOT_EMPLOYEE_LIST = ["sim", "সিম", "leave", "chuti", "ছুটি", "hajira", "হাজিরা", "attendance", "late", "লেট", "deri", "দেরি", "absent", "অনুপস্থিত", "present", "উপস্থিত",
+  "claim", "ক্লেইম", "bill", "বিল", "salary", "beton", "বেতন", "payroll", "payslip", "asset", "সম্পদ", "target", "টার্গেট", "overtime", " ot ", "ride", "gari", "গাড়ি", "task", "টাস্ক",
+  "roster", "shift", "training", "document", "ডকুমেন্ট", "loan", "ঋণ", "birthday", "জন্মদিন", "probation", "contract", "resign", "exit", "interview", "recruit", "access", "module",
+  "online", "break", "bochor", "year", "বছর", " age", "বয়স", "blood", "রক্ত", "female", "male", "মহিলা", "পুরুষ", "religion", "ধর্ম", "joining", "যোগদান", "tracking", "location",
+  "kothay", "কোথায়", "number", "nombor", "নম্বর", "phone", "ফোন", "mobile", "email", "inactive", "ex employee", "ex-employee", "chole gese", "চলে গেছে", "pepm", "mpr", "visit", "movement",
+  "join", "জয়েন", "notun", "নতুন", " new ", "promotion", "পদোন্নতি", "transfer", "বদলি", "increment", "rating", "performance", "disciplinary", "warning", "case", "complain", "অভিযোগ",
+  "approve", "অনুমোদন", "pending", "পেন্ডিং", "request", "application", "আবেদন", "notice", "নোটিশ", "grade", "gross", "net "];
+
+async function employeeFilterAnswer(c: Ctx, message: string): Promise<Answer | null> {
+  let t = norm(message);
+  if (hasAny(t, HOW) || aboutSelf(t) || hasAny(t, NOT_EMPLOYEE_LIST)) return null;
+  // "6 jon kara" is a number of people; any other number is a condition this
+  // reading doesn't handle (Gemini's job).
+  t = t.replace(/\s[\d০-৯]+\s*(?:jon|জন)\s/g, " ");
+  if (/[\d০-৯]/.test(t)) return null;
+  const noSup = NO_SUPERVISOR(t);
+  const v = await orgVocab();
+  const des = namesSaid(t, v.designations, null);
+  const br = namesSaid(des.rest, v.branches, /branch|office|শাখা|অফিস/);
+  const dep = namesSaid(br.rest, v.departments, /department|dept|ডিপার্টমেন্ট|বিভাগ/);
+  if (!noSup && !(des.said.length || br.said.length || dep.said.length)) return null;
+  if (!noSup && !hasAny(t, ASKS_PEOPLE)) return null;
+  const tool = TOOLS.find((x) => x.name === "employee_custom_report")!;
+  if (!toolAvailable(tool, c)) return { reply: noAccessFor(tool.name), actions: [], noAccess: true };
+
+  const f = (key: string, vals: string[]) => (vals.length === 1 ? { key, op: "eq", value: vals[0] } : { key, op: "in", value: vals.join("|") });
+  const common: any[] = [...(dep.said.length ? [f("department", dep.said)] : []), ...(noSup ? [{ key: "supervisor", op: "empty" }] : [])];
+  const commonLabel = [...dep.label, ...(noSup ? ["Supervisor নেই"] : [])];
+  // "cluster head AND head office employee" asks two counts; "head office er
+  // cluster head" one.
+  const both = des.said.length && br.said.length && /\s(and|ar|o|ebong|এবং|আর|ও)\s/.test(t);
+  const sections = both
+    ? [{ filters: [...common, f("designation", des.said)], label: [...commonLabel, ...des.label] }, { filters: [...common, f("branch", br.said)], label: [...commonLabel, ...br.label] }]
+    : [{ filters: [...common, ...(des.said.length ? [f("designation", des.said)] : []), ...(br.said.length ? [f("branch", br.said)] : [])], label: [...commonLabel, ...des.label, ...br.label] }];
+  const columns = ["name", "employee_code", "designation", "department", "branch"];
+  const out: { label: string; r: any }[] = [];
+  for (const s of sections) {
+    // A long "no supervisor" list is counted by department first.
+    const r = await tool.run(c, { columns, filters: s.filters, ...(noSup && !dep.said.length ? { group_by: "department" } : {}) });
+    if (!r.ok) return { reply: r.text, actions: [] };
+    out.push({ label: s.label.join(" · "), r });
+  }
+  const head = (x: { label: string; r: any }) => String(x.r.text).replace(/^\*\*Employee report\*\*/, `**${x.label}**`);
+  const reply = out.map(head).join("\n\n") + (out.every((x) => !x.r.data?.total) ? "\n\nএমন কোনো active কর্মী পাওয়া যায়নি।" : "");
+  // One file for both lists, with a column saying which list a row is in.
+  let rep: AssistantReport | undefined = out[0].r.report;
+  if (out.length > 1 && rep) {
+    const cols = rep.columns.slice(1);
+    rep = report(out.map((x) => x.label).join(" + "), `employees-${c.today}`, ["List", ...cols],
+      out.flatMap((x) => (x.r.report?.rows || []).map((row: any[]) => [x.label, ...row.slice(1)])), out.map((x) => [x.label, String(x.r.data?.total ?? 0)] as [string, string]));
+  }
+  return { reply, actions: allowedActions(c, out[0].r.actions || []), report: rep };
+}
+
 async function matchLocal(c: Ctx, message: string): Promise<Answer | null> {
   const t = norm(message);
   const asksHow = hasAny(t, HOW);
@@ -4436,6 +4548,11 @@ async function localAnswer(c: Ctx, message: string, history: { role: string; tex
     c = { ...c, salaryAsked: true };
   }
   const t = norm(message);
+  // "Inventory er cluster head koto jon", "kader supervisor nai": read with
+  // this company's own names before anything learned (whose wording may be
+  // close but about something else).
+  const listed = await employeeFilterAnswer(c, message);
+  if (listed) return listed;
   // A question that is (nearly) one Gemini answered, or a built-in example,
   // goes the way it went then — when this account may use that answer.
   const strong = closestLearned(message, 0.7) || closestLearned(fixSpelling(message), 0.7);
@@ -4814,6 +4931,10 @@ async function quickLocal(c: Ctx, message: string, history: { role: string; text
   }
   // A short follow-up ("ar gotomaser?") needs the conversation — Gemini's job.
   if (words.length <= 3 && history.some((m) => m.role !== "assistant")) return null;
+  // An employee list by designation / department / branch / no supervisor is
+  // read exactly without Gemini (it gives up on anything it can't read).
+  const listed = await employeeFilterAnswer(c, message);
+  if (listed) return listed;
   // Any period / date / number in it changes the answer — Gemini's job.
   if (/\d|[০-৯]|goto|gato|last|previous|ager|agher|আগের|গত|kal|কাল|porshu|পরশু|week|সপ্তাহ|month|mash|mas\b|মাস|year|bochor|বছর|january|february|march|april|may|june|july|august|september|october|november|december|জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর/i.test(message)) return null;
   const hit = closestLearned(message, 0.85);

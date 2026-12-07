@@ -58,3 +58,11 @@ Known: `late_on_date` is offered to Gemini when the account has the Attendance R
 Regression on the same build: assistant-phase1 (54) and assistant-phase2 (48) ALL PASS. Against the phase 2 answers (434), 18 changed: 16 from the new seed data, plus "what tasks are assigned to me" (employee, still refused, now with the general text) and "ajke kara deri kore aise" (above).
 
 Not tested: real Google Gemini.
+
+## Employee lists by designation / department / branch / no supervisor (same day, later)
+
+The HR head's questions — "Active employee der modde emon kono employee ache jar ekhono kono chain nai or supervisor", "Inventory department er cluster head and head office employee koto jon ache?", "Cluster head 6 jon kara list dao" — were all answered wrongly by the local engine (a how-to, the company headcount, a team's attendance). Asked straight to the Report Builder, the right filters gave the right lists, so the local engine now reads them: the designations, departments and branches on the company's active Employee records are matched in the question and become Report Builder filters ("supervisor nai / chain nai" = the Supervisor column empty: no own supervisor, no team supervisor, no Head of Department). It is tried before Gemini too.
+
+Test (added to `assistant-phase3.cjs`): an Inventory department, a Head Office branch, 6 Cluster Heads (4 in Inventory), store staff, one with a supervisor of his own. Six questions × 3 accounts: HR and the Superadmin get `employee_custom_report` with counts equal to the database's (`Inventory · Cluster Head — N জন`, `Inventory · Head Office — N জন`, `Cluster Head — N জন`, `Store Keeper — N জন`), the "no supervisor" list counts every Inventory person but the one with a supervisor; the employee gets `no_access` and no names.
+
+Result: local 768 checks ALL PASS, Gemini stub 768 ALL PASS; the 181 tuned questions route as before (only the order of tools in a multi-tool answer differs); held-out 104/207 local, 207/207 Gemini. Regression: assistant-phase1 ALL PASS; assistant-phase2 one known data problem on the dev database (9 probations ending in 10 days from earlier runs, the answer lists 8, so this run's person is cut off) — the same before this change.

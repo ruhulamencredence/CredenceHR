@@ -401,6 +401,9 @@
 **প্রশ্ন: Assistant যে অনুমতির বাইরে কিছু বলে না, সেটা কীভাবে নিশ্চিত — শুধু একবার পরীক্ষা করে?**
 উত্তর: না, প্রতিবার কোড বদলালে। QA tests workflow-এ (`assistant-local`, `assistant-gemini`) একজন সাধারণ কর্মী, একজন HR admin আর একজন Superadmin প্রত্যেকে ~২৫০টা প্রশ্ন করেন — local engine-এ আর Gemini-র জায়গায় একটা stub-এ। Suite ব্যর্থ হয় যদি: অনুমতি ছাড়া কোনো উত্তর আসে, কর্মী বা HR অন্যের বেতন দেখেন (সব সংখ্যা-রূপে খোঁজা হয়), কর্মী অন্যের ছুটির কারণ দেখেন, Gemini-কে এমন টুল দেওয়া হয় যা ওই account চালাতে পারে না, বা Google-এ device IP, Gemini key, password hash বা login token যায়। ৭ ডিসেম্বরের ফল: দুই mode-এ ৭৫০টা যাচাই সব ঠিক। আসল Google Gemini দিয়ে এই পরীক্ষা হয় না — শুধু stub দিয়ে।
 
+**প্রশ্ন: "Inventory-র cluster head কতজন" বা "কার supervisor নেই" — Assistant কি যে কাউকে এই তালিকা দেবে?**
+উত্তর: না। তালিকাটা HR Operations-এর Report Builder থেকে আসে প্রশ্নকারীর নিজের login দিয়ে — HR Operations module না থাকলে "অনুমতি নেই", Department সীমা থাকলে শুধু সেই department-এর কর্মী। প্রশ্ন বোঝার জন্য server শুধু পদবি, department আর branch-এর নামগুলো পড়ে (কোনো ব্যক্তিগত তথ্য নয়), আর এগুলো Gemini-তে পাঠায় না — এই প্রশ্ন Gemini ছাড়াই উত্তর হয়।
+
 **প্রশ্ন: Assistant অনুমতি না থাকায় ফিরিয়ে দিলে সেটা কি কোথাও দেখা যায়?**
 উত্তর: হ্যাঁ। Local engine-এর "অনুমতি নেই" উত্তরও এখন প্রশ্নের হিসাবে `no_access` লেখা হয় (আগে "answered" লেখা হতো), তাই Assistant Insights-এ কে কী চেয়ে পাননি দেখা যায়।
 

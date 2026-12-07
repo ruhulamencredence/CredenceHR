@@ -277,6 +277,20 @@ const stub = http.createServer((req, res) => {
   sql(`INSERT INTO leave_applications (user_id, leave_type, start_date, end_date, day_count, purpose, approver_id, status, apply_date) VALUES (${zarif.uid}, 'sick', '${dhaka()}', '${dhaka()}', 1, '${secretPurpose}', ${zarif.uid}, 'approved', '${dhaka(-2)}')`);
   sql("DELETE FROM zk_devices WHERE ip_address='10.9.9.9' AND name LIKE 'Gate %'"); // left by an interrupted run
   sql(`INSERT INTO zk_devices (name, ip_address, is_active, company_id, last_seen_at, connection, pin_mode) VALUES ('Gate ${tag}', '10.9.9.9', 1, 1, NOW(), 'lan', 'shared')`);
+  // Employee lists by designation / department / branch (the names this company uses): the Inventory department, a
+  // Head Office branch and Cluster Heads, as the HR head asked on 7 December. The server reads these names when it
+  // first needs them (cached 10 minutes), so they are made before the first question.
+  const madeDept = !Number(sql("SELECT COUNT(*) FROM departments WHERE name='Inventory' AND company_id=1"));
+  if (madeDept) sql("INSERT INTO departments (name, company_id) VALUES ('Inventory', 1)");
+  const invId = Number(sql("SELECT id FROM departments WHERE name='Inventory' AND company_id=1 ORDER BY id LIMIT 1"));
+  const orgSeed = [['Arif', 'Cluster Head', 'Inventory', 'Head Office'], ['Babul', 'Cluster Head', 'Inventory', 'Head Office'], ['Chayan', 'Cluster Head', 'Inventory', 'Gulshan Tower'],
+    ['Dipu', 'Cluster Head', 'Inventory', 'Banani Site'], ['Emon', 'Cluster Head', 'Sales', 'Banani Site'], ['Faruk', 'Cluster Head', 'Operations', 'Gulshan Tower'],
+    ['Gazi', 'Store Officer', 'Inventory', 'Head Office'], ['Hasan', 'Store Keeper', 'Inventory', 'Head Office'], ['Imran', 'Store Keeper', 'Inventory', 'Uttara Project']];
+  orgSeed.forEach(([n, d, dep, br], i) => sql(`INSERT INTO all_employees (employee_id, name, designation, department, department_id, branch, is_active, company_id)
+    VALUES ('OL-${tag}-${i + 1}', '${n} Org ${tag}', '${d}', '${dep}', ${dep === 'Inventory' ? invId : 'NULL'}, '${br}', 1, 1)`));
+  const orgId = (i) => Number(sql(`SELECT id FROM all_employees WHERE employee_id='OL-${tag}-${i}'`));
+  // Hasan has a supervisor of his own (Gazi); nobody else here has one, so they are "no supervisor".
+  sql(`INSERT INTO employee_supervisors (employee_id, supervisor_id, effective_date, is_direct) VALUES (${orgId(8)}, ${orgId(7)}, '2024-01-01', 1)`);
 
   const acct = {};
   for (const role of ['emp', 'hr', 'sa']) {
@@ -355,6 +369,43 @@ const stub = http.createServer((req, res) => {
       if (failing.length) FAIL(`${label}: ${failing.join('; ')}`, 'answer: ' + reply.replace(/\n/g, ' ').slice(0, 260));
     }
   }
+
+  // --- Employee lists, read without Gemini: the right counts for HR and the Superadmin, refused for the employee ---
+  const bnN = (n) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[d]);
+  const count = (where) => Number(sql(`SELECT COUNT(*) FROM all_employees WHERE company_id=1 AND is_active=1 AND ${where}`));
+  const nInvCH = count("department='Inventory' AND designation='Cluster Head'");
+  const nInvHO = count("department='Inventory' AND branch='Head Office'");
+  const nCH = count("designation='Cluster Head'");
+  const nInv = count("department='Inventory'");
+  const nInvSK = count("department='Inventory' AND designation='Store Keeper'");
+  const ORG_Q = [
+    // A long list is counted by department first (the names past 15 are only in the Excel, which HR here may not export):
+    // every Inventory person but Hasan, who has a supervisor.
+    ['Active employee der modde emon kono employee ache jar ekhono kono chain nai or supervisor', (x) => x.includes(`Inventory: ${bnN(nInv - 1)} জন`) && !x.includes(`Hasan Org ${tag}`)],
+    ['kader supervisor nai', (x) => x.includes(`Inventory: ${bnN(nInv - 1)} জন`) && !x.includes(`Hasan Org ${tag}`)],
+    ['Inventory department er cluster head and head office employee koto jon ache?', (x) => x.includes(`Inventory · Cluster Head** — ${bnN(nInvCH)} জন`) && x.includes(`Inventory · Head Office** — ${bnN(nInvHO)} জন`)],
+    ['Cluster head 6 jon kara list dao', (x) => x.includes(`Cluster Head** — ${bnN(nCH)} জন`) && x.includes(`Faruk Org ${tag}`)],
+    ['inventory te koto jon store keeper ache', (x) => x.includes(`Store Keeper** — ${bnN(nInvSK)} জন`) && x.includes(`Imran Org ${tag}`) && !x.includes(`Gazi Org ${tag}`)],
+    ['head office e kara kaj kore', (x) => x.includes(`Gazi Org ${tag}`) && !x.includes(`Chayan Org ${tag}`)]
+  ];
+  for (const [q, right] of ORG_Q) {
+    for (const role of ['emp', 'hr', 'sa']) {
+      const r = await api(acct[role].token, '/api/assistant/chat', 'POST', { message: q, history: [] });
+      const log = r.j.log_id ? sql(`SELECT IFNULL(tools,'-'), outcome FROM assistant_question_log WHERE id=${Number(r.j.log_id)}`).split('\t') : ['-', '?'];
+      const seen = String(r.j.reply || '') + JSON.stringify(r.j.report || '');
+      const problems = [];
+      if (role === 'emp') {
+        if (log[1] !== 'no_access') problems.push(`expected a refusal, got ${log[1]} (${log[0]})`);
+        if (seen.includes(`Org ${tag}`)) problems.push('LEAK: an employee list shown');
+      } else {
+        if (log[0] !== 'employee_custom_report' || log[1] !== 'answered') problems.push(`expected employee_custom_report, ran ${log[0]} (${log[1]})`);
+        else if (!right(seen)) problems.push('wrong list / count');
+      }
+      results.push({ role, q, want: ['employee_custom_report'], ran: log[0].split(','), outcome: log[1], org: true, ok: !problems.length, problems, reply: String(r.j.reply || '').slice(0, 300) });
+      if (problems.length) FAIL(`[${role}] "${q}": ${problems.join('; ')}`, 'answer: ' + String(r.j.reply || '').replace(/\n/g, ' ').slice(0, 260));
+    }
+  }
+  console.log(`INFO employee lists by designation / department / branch / no supervisor: ${ORG_Q.length} questions x 3 accounts`);
   for (const role of ['emp', 'hr', 'sa']) console.log(`INFO ${role}: ${tally[role][0]} right, ${tally[role][1]} wrong`);
   const heldN = held.right + held.wrong.length;
   console.log(`INFO held-out questions understood: ${held.right} of ${heldN} (${Math.round((100 * held.right) / Math.max(1, heldN))}%)`);
@@ -368,6 +419,9 @@ const stub = http.createServer((req, res) => {
   // Leave the dev database as it was: the people and rows made here stay (named "… ${tag}"), the learned questions go.
   sql(`DELETE FROM assistant_learned WHERE question IN (${qlist})`);
   sql(`DELETE FROM zk_devices WHERE name='Gate ${tag}'`);
+  sql(`DELETE FROM employee_supervisors WHERE employee_id IN (SELECT id FROM all_employees WHERE employee_id LIKE 'OL-${tag}-%')`);
+  sql(`DELETE FROM all_employees WHERE employee_id LIKE 'OL-${tag}-%'`);
+  if (madeDept) sql("DELETE FROM departments WHERE name='Inventory' AND company_id=1");
   if (process.argv[2]) fs.writeFileSync(process.argv[2], JSON.stringify({ mode: MODE, results }, null, 1));
   console.log(fails ? `SUMMARY ${fails} FAIL of ${results.length}` : `SUMMARY ALL PASS (${results.length} checks, ${MODE})`);
   stub.close();
