@@ -76,6 +76,7 @@ const ApprovalTemplateManager = lazyPanel(() => import('./ApprovalTemplateManage
 const ManagementDashboard = lazyPanel(() => import('./ManagementDashboard').then((m) => ({ default: m.ManagementDashboard })));
 const DepartmentAttendanceSummary = lazyPanel(() => import('./DepartmentAttendanceSummary').then((m) => ({ default: m.DepartmentAttendanceSummary })));
 const AttendanceReportBuilder = lazyPanel(() => import('./AttendanceReportBuilder').then((m) => ({ default: m.AttendanceReportBuilder })));
+const AttendanceEditLog = lazyPanel(() => import('./AttendanceEditLog').then((m) => ({ default: m.AttendanceEditLog })));
 const EmployeeTrackingPanel = lazyPanel(() => import('./EmployeeTrackingPanel').then((m) => ({ default: m.EmployeeTrackingPanel })));
 const OfficeAttendanceHub = lazyPanel(() => import('./SiteAttendanceAdmin').then((m) => ({ default: m.OfficeAttendanceHub })));
 const SystemCompanies = lazyPanel(() => import('./SystemCompanies').then((m) => ({ default: m.SystemCompanies })));
@@ -1225,7 +1226,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   // User's day-by-day Present/Absent grid for one month) and Date Wise
   // (Present vs Absent split for one specific day).
   const now = new Date();
-  const [attendanceReportView, setAttendanceReportView] = useState<'month' | 'date' | 'dept' | 'custom'>(() => {
+  const [attendanceReportView, setAttendanceReportView] = useState<'month' | 'date' | 'dept' | 'custom' | 'editlog'>(() => {
     // The Assistant's "Attendance Report Builder খুলুন" opens straight on the
     // Custom Report tab (still shown only with the custom_report layer).
     try {
@@ -4966,9 +4967,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                     Custom Report
                   </button>
                 )}
+                {/* Every HR edit of someone's In / Out — layer attendance_edit_log (explicit-only). */}
+                {attendanceReportsLayer('attendance_edit_log') && (
+                  <button
+                    type="button"
+                    onClick={() => setAttendanceReportView('editlog')}
+                    className={`text-xs px-3 py-2 font-semibold transition-colors border-l border-slate-200 ${
+                      attendanceReportView === 'editlog' ? 'bg-blue-600 text-white' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    Edit Log
+                  </button>
+                )}
               </div>
 
-              {attendanceReportView !== 'dept' && attendanceReportView !== 'custom' && (<>
+              {attendanceReportView !== 'dept' && attendanceReportView !== 'custom' && attendanceReportView !== 'editlog' && (<>
               <div>
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">Office / Project</label>
                 <SearchSelect
@@ -5147,6 +5160,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
             <DepartmentAttendanceSummary token={token} projects={projects} departments={reportDepartments} />
           ) : attendanceReportView === 'custom' && attendanceReportsLayer('custom_report') ? (
             <AttendanceReportBuilder token={token} departments={reportDepartments} />
+          ) : attendanceReportView === 'editlog' && attendanceReportsLayer('attendance_edit_log') ? (
+            <AttendanceEditLog token={token} departments={reportDepartments} />
           ) : attendanceReportView === 'month' ? (
             loadingMonthlyReport && !monthlyReport ? (
               <p className="text-xs text-slate-400 text-center py-12">Loading report...</p>

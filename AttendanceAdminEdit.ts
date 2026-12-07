@@ -29,6 +29,9 @@ interface Deps {
   requireModuleLayer: (key: any, layer: string) => any;
   queryDB: Query;
   todayInDhaka: () => string;
+  // Attendance Reports Department limit (null = every department).
+  getAttendanceReportDeptScope: (userId: number) => Promise<string[] | null>;
+  createAlert: (q: Query, a: { userId: number; type: any; title: string; message: string; relatedType?: string; relatedId?: number }) => Promise<void>;
 }
 
 const HM = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -65,13 +68,31 @@ export async function ensureAttendanceAdminEditSchema(dbPool: any): Promise<void
         INDEX idx_att_admin_edits_user_date (user_id, attendance_date)
       )`
     );
+    // Edit Log switch "Tell the employee when HR changes their attendance".
+    // A new row each time it is changed (latest wins) — who turned it on/off stays.
+    await dbPool.query(
+      `CREATE TABLE IF NOT EXISTS attendance_edit_settings (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        notify_employee TINYINT(1) NOT NULL DEFAULT 0,
+        changed_by INT NULL,
+        changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )`
+    );
   } catch (err: any) {
     console.warn("⚠️ Could not ensure attendance_admin_edits: " + err.message);
   }
 }
 
+const hm = (v: any) => (v ? String(v).replace("T", " ").slice(11, 16) : null);
+const ymd = (v: any) => (v ? String(v).replace("T", " ").slice(0, 10) : null);
+const dmy = (d: string | null) => (d ? `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}` : "");
+
 export function registerAttendanceAdminEditRoutes(app: Express, deps: Deps) {
-  const { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB, todayInDhaka } = deps;
+  const { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB, todayInDhaka, getAttendanceReportDeptScope, createAlert } = deps;
+  const notifyOn = async () => {
+    const r: any[] = (await queryDB("SELECT notify_employee FROM attendance_edit_settings ORDER BY id DESC LIMIT 1").catch(() => [])) || [];
+    return !!Number(r[0]?.notify_employee);
+  };
   const gate = [authenticateToken, requireAdmin, requireModule("attendance_reports"), requireModuleLayer("attendance_reports", "attendance_edit")];
 
   // What the day has now + the Projects to pick from + earlier HR edits.
@@ -172,7 +193,140 @@ export function registerAttendanceAdminEditRoutes(app: Express, deps: Deps) {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [userId, date, attendanceId, projectId, row?.check_in_at ?? null, row?.check_out_at ?? null, inAt ?? row?.check_in_at ?? null, outAt ?? row?.check_out_at ?? null, remarks, Number(req.user.id)]
       );
+      // Edit Log switch on: the employee hears about it (alert + push).
+      if (await notifyOn()) {
+        const finalIn = hm(inAt ?? row?.check_in_at);
+        const finalOut = hm(outAt ?? row?.check_out_at);
+        const editor: any = ((await queryDB("SELECT name FROM users WHERE id = ?", [Number(req.user.id)]).catch(() => [])) as any[])?.[0];
+        await createAlert(queryDB, {
+          userId,
+          type: "hr_action",
+          title: "Your attendance was changed",
+          message: `${dmy(date)}: ${[finalIn ? `In ${finalIn}` : "", finalOut ? `Out ${finalOut}` : ""].filter(Boolean).join(", ")} — by ${editor?.name || "HR"}. Reason: ${remarks}`.slice(0, 1000),
+          relatedType: "attendance_admin_edit",
+          relatedId: attendanceId
+        }).catch(() => {});
+      }
       res.json({ success: true, attendance_id: attendanceId });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ---- Edit Log: every HR edit, for someone who checks them --------------
+  // Attendance Reports layer "attendance_edit_log" (explicit-only): a list of
+  // all edits with filters, Excel / PDF on the page, and the switch that
+  // alerts the employee. Editing (attendance_edit) does not include it.
+  const logGate = [authenticateToken, requireAdmin, requireModule("attendance_reports"), requireModuleLayer("attendance_reports", "attendance_edit_log")];
+  const isDate = (v: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+
+  // ?from&to (dates) &date_by=attendance|edited &user_id &department
+  //  &edited_by &kind=all|in|out|new
+  app.get("/api/attendance/edit-log", ...logGate, async (req: any, res: any) => {
+    try {
+      const q = req.query || {};
+      const from = isDate(q.from) ? String(q.from) : null;
+      const to = isDate(q.to) ? String(q.to) : null;
+      if (!from || !to || from > to) return res.status(400).json({ error: "Pick a date range (From – To)." });
+      const col = q.date_by === "edited" ? "DATE(ae.edited_at)" : "ae.attendance_date";
+      const where = [`${col} BETWEEN ? AND ?`];
+      const params: any[] = [from, to];
+      if (Number(q.user_id) > 0) {
+        where.push("ae.user_id = ?");
+        params.push(Number(q.user_id));
+      }
+      if (Number(q.edited_by) > 0) {
+        where.push("ae.edited_by = ?");
+        params.push(Number(q.edited_by));
+      }
+      if (q.kind === "new") where.push("ae.old_check_in_at IS NULL AND ae.old_check_out_at IS NULL");
+      else if (q.kind === "in") where.push("NOT (ae.new_check_in_at <=> ae.old_check_in_at)");
+      else if (q.kind === "out") where.push("NOT (ae.new_check_out_at <=> ae.old_check_out_at)");
+      const rows: any[] =
+        (await queryDB(
+          `SELECT ae.*, CONVERT_TZ(ae.edited_at, @@session.time_zone, '+06:00') AS edited_at_dhaka, u.name AS user_name, ed.name AS edited_by_name, p.project_name,
+              e.id AS emp_id, e.name AS emp_name, e.employee_id AS employee_code, e.designation, e.department
+           FROM attendance_admin_edits ae
+           LEFT JOIN users u ON u.id = ae.user_id
+           LEFT JOIN users ed ON ed.id = ae.edited_by
+           LEFT JOIN projects p ON p.id = ae.project_id
+           LEFT JOIN all_employees e ON e.user_id = ae.user_id
+           WHERE ${where.join(" AND ")}
+           ORDER BY ae.edited_at DESC, ae.id DESC
+           LIMIT 5000`,
+          params
+        )) || [];
+      // A login with no Employee record anywhere is fine (it shows on the
+      // reports); one whose record is in another company is not shown.
+      const noEmp = [...new Set(rows.filter((r) => !r.emp_id).map((r) => Number(r.user_id)))];
+      const elsewhere = new Set<number>();
+      if (noEmp.length) {
+        const x: any[] = (await queryDB(`/*unscoped*/ SELECT DISTINCT user_id FROM all_employees WHERE user_id IN (${noEmp.map(() => "?").join(",")})`, noEmp)) || [];
+        for (const r of x) elsewhere.add(Number(r.user_id));
+      }
+      const scope = req.user.role === "superadmin" ? null : await getAttendanceReportDeptScope(Number(req.user.id));
+      const dept = String(q.department || "").trim();
+      const seen = new Set<number>();
+      const list = rows
+        .filter((r) => (r.emp_id || !elsewhere.has(Number(r.user_id))) && !seen.has(Number(r.id)) && seen.add(Number(r.id)))
+        .filter((r) => !scope || scope.includes(String(r.department || "")))
+        .filter((r) => !dept || String(r.department || "") === dept)
+        .map((r) => ({
+          id: Number(r.id),
+          user_id: Number(r.user_id),
+          name: r.emp_name || r.user_name || "—",
+          employee_code: r.employee_code || "",
+          designation: r.designation || "",
+          department: r.department || "",
+          date: ymd(r.attendance_date),
+          project: r.project_name || "",
+          old_in: r.old_check_in_at,
+          old_out: r.old_check_out_at,
+          new_in: r.new_check_in_at,
+          new_out: r.new_check_out_at,
+          is_new: !r.old_check_in_at && !r.old_check_out_at,
+          remarks: r.remarks,
+          edited_by: r.edited_by != null ? Number(r.edited_by) : null,
+          edited_by_name: r.edited_by_name || "—",
+          // Bangladesh time (the column is stored in the server's own zone).
+          edited_at: r.edited_at_dhaka || r.edited_at
+        }));
+      res.json({ rows: list, notify_employee: await notifyOn() });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // One day's full story: every edit plus the office machine's punches.
+  app.get("/api/attendance/edit-log/day", ...logGate, async (req: any, res: any) => {
+    try {
+      const userId = Number(req.query.user_id);
+      const date = String(req.query.date || "");
+      if (!userId || !isDate(date)) return res.status(400).json({ error: "Pick a person and a day." });
+      if (!(await target(queryDB, userId))) return res.status(403).json({ error: "This person isn't in the employees you can see." });
+      const [edits, punches]: any[] = await Promise.all([
+        queryDB("SELECT e.*, CONVERT_TZ(e.edited_at, @@session.time_zone, '+06:00') AS edited_at_dhaka, u.name AS edited_by_name FROM attendance_admin_edits e LEFT JOIN users u ON u.id = e.edited_by WHERE e.user_id = ? AND e.attendance_date = ? ORDER BY e.id", [userId, date]),
+        queryDB(
+          `SELECT l.punch_time FROM zk_attendance_logs l
+           JOIN all_employees e ON e.zk_device_pin = l.device_user_pin
+           WHERE e.user_id = ? AND DATE(l.punch_time) = ? ORDER BY l.punch_time`,
+          [userId, date]
+        ).catch(() => [])
+      ]);
+      res.json({
+        edits: (edits || []).map((e: any) => ({ old_in: e.old_check_in_at, old_out: e.old_check_out_at, new_in: e.new_check_in_at, new_out: e.new_check_out_at, remarks: e.remarks, by: e.edited_by_name || "—", at: e.edited_at_dhaka || e.edited_at })),
+        punches: (punches || []).map((p: any) => hm(p.punch_time)).filter(Boolean)
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.put("/api/attendance/edit-log/settings", ...logGate, async (req: any, res: any) => {
+    try {
+      const on = !!req.body?.notify_employee;
+      await queryDB("INSERT INTO attendance_edit_settings (notify_employee, changed_by) VALUES (?, ?)", [on ? 1 : 0, Number(req.user.id)]);
+      res.json({ notify_employee: on });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
