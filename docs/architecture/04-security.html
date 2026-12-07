@@ -914,4 +914,10 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 - পরীক্ষা:
   - শুধু Claim Report: disburse / undo / awaiting / bills 403, report 200।
   - শুধু Bill Claim: সব edit / delete route 403, তালিকা 200।
-  - Delete টিক দিলে claim মোছা 200।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+  - Delete টিক দিলে claim মোছা 200।</p>
+<p>৭ ডিসেম্বর — <strong>Chat ছবি ঘোরানো / দাগ:</strong>
+- পুরোটাই browser-এ হয়। নতুন কোনো API বা অনুমতি নেই।
+- আসল ছবি বা তার ফাইল বদলায় না। Rotate শুধু CSS, দাগ শুধু canvas-এ।
+- পাঠানো কপি সাধারণ ছবির পথেই যায় (<code>POST /api/chat/rooms/:id/messages</code>), তাই সদস্যপদ, admin-only group আর আকারের সীমা আগের মতো server-এ যাচাই হয়।
+- Download-ও আগের Download-এর মতো।
+- পরীক্ষা: ছবি ঘুরিয়ে দাগ দিয়ে Send করলে নতুন <code>image</code> message <code>reply_to_id</code> = আসল ছবি; আসল message অপরিবর্তিত।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

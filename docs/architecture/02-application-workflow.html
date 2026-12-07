@@ -1395,4 +1395,20 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <li><strong>Bill Disbursement:</strong> Module Access-এ আগের "Bill Disbursement" (<code>read</code>) টিকের নাম এখন <strong>"Disbursement — pay / undo"</strong>। এটা না দিয়ে শুধু "Claim Report (PDF / Excel)" দিলে পাতায় শুধু Claim Report খোলে। Disbursement tab, Disburse / Undo, বাকি বিলের তালিকা, sidebar-এর সংখ্যা আর Admin Dashboard-এর "Bills to disburse" কিছুই দেখায় না।</li>
 <li><strong>Bill Claim:</strong> দুটো নতুন টিক, <strong>"Edit bills / items / claims"</strong> (<code>bill_edit</code>) আর <strong>"Delete bills / items / claims"</strong> (<code>bill_delete</code>)। দুটোই explicit-only। শুধু "Bill Claim" থাকলে সব দেখা ও PDF নেওয়া যায়, কিন্তু বিল / item / claim বদলানো বা মোছার বোতাম দেখায় না।</li>
 <li><strong>আগের account:</strong> release-এর পর প্রথম চালুতে যাঁদের Bill Claim আছে তাঁরা একবার নিজে থেকেই Edit + Delete পান। Marker <code>bill_claim_edit_delete_grant</code>, company ধরে। যাঁর কোনো টিক save করা ছিল না, তিনি default টিকগুলোও পান। তাই কারও কাজ বন্ধ হয় না। Audit-এর লোকের জন্য টিক তুলে দিতে হয়।</li>
+</ul>
+<h2 id="chat">Chat — ছবি ঘোরানো ও ছবির উপর দাগ (৭ ডিসেম্বর)</h2>
+<p>Chat-এ ছবি খুললে viewer-এর উপরের সারিতে দুটো নতুন বোতাম আছে (<code>ChatImageViewer.tsx</code>, <code>ChatPhotoMarkup.tsx</code>)।</p>
+<ul>
+<li><strong>⟳ Rotate:</strong> প্রতি চাপে ছবি ৯০° ঘোরে। এটা শুধু পর্দায় হয়, আসল ছবি বদলায় না। পরের ছবিতে গেলে বা viewer বন্ধ করলে আবার সোজা।</li>
+<li><strong>✎ Mark:</strong> ছবির উপর আঁকার পাতা খোলে।</li>
+<li>আঁকার জিনিস: Pen, Highlighter, Arrow, Box, Text। Text-এর লেখা চাওয়া হয় <code>promptDialog</code> দিয়ে।</li>
+<li>৫টা রং আছে, সাথে Undo আর Rotate।</li>
+<li>দাগগুলো ছবির নিজের pixel-এ রাখা হয়, তাই ঘোরালে বা পর্দার মাপ বদলালে সরে না।</li>
+<li><strong>শেষে:</strong></li>
+<li><strong>Send in this chat:</strong> দাগ দেওয়া কপি (JPEG, লম্বা দিক সর্বোচ্চ 2560 px, পর্দায় যেভাবে ঘোরানো সেভাবে) সাধারণ ছবির মতো outbox দিয়ে যায়, আসল ছবির reply হিসেবে।</li>
+<li><strong>Download:</strong> শুধু নিজের ফোন বা কম্পিউটারে নামে।</li>
+<li><strong>✕ / Back / Esc:</strong> দাগ থাকলে আগে জিজ্ঞেস করে (<code>confirmDialog</code>), তারপর সব মুছে যায়।</li>
+<li><strong>কারা পারেন:</strong></li>
+<li>Chat-এ যাঁরা ছবিটা দেখতে পারেন, তাঁরা সবাই (owner-এর সিদ্ধান্ত, আলাদা অনুমতি নেই)।</li>
+<li>"Send" বোতাম দেখায় শুধু যেখানে এই account পাঠাতে পারে। শুধু admin পাঠাতে পারে এমন group-এ সাধারণ সদস্য শুধু Download পান।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
