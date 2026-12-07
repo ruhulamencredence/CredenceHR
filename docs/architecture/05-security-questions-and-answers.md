@@ -391,3 +391,30 @@
 
 প্রশ্ন: Live কোড office repo-তে নিজে নিজে যায় — এতে office repo-র token কি ফাঁস হতে পারে?
 উত্তর: Token থাকে শুধু GitHub-এর encrypted secret-এ (`OFFICE_REPO_TOKEN`), কোডে বা repo-তে নয়; GitHub run-এর log-এ তা ঢেকে দেয়। Token-টা fine-grained — শুধু office-এর একটা repo-তে কোড লেখার অনুমতি, আর কিছু নয়। Workflow শুধু `deployed-live`-এ push হলে চলে, আর নিজে থেকে force push করে না, তাই office repo-র আলাদা কাজ মুছে যায় না। একবার office branch পুরোটা live দিয়ে বদলানো যায় শুধু হাতে চালিয়ে — আগে তুলনা দেখায়, তারপর `yes` লিখলে ও office branch তখনও ঠিক বলা commit-এ থাকলে তবেই। দরকার হলে GitHub-এ token revoke করলেই সব বন্ধ।
+
+**প্রশ্ন: AI Assistant-কে করা প্রশ্ন কি কোথাও জমা থাকে? কে দেখতে পারে?**
+উত্তর: প্রশ্নের লেখা, কে, কখন আর কোন রিপোর্ট চলল — ৯০ দিন, তারপর নিজে থেকে মুছে যায়; Assistant-এর উত্তর জমা হয় না। দেখতে পান শুধু যাঁদের Admin Panel-এ "Assistant Insights" module দেওয়া আর Superadmin, শুধু সক্রিয় কোম্পানির। উদ্দেশ্য: কোন প্রশ্নের উত্তর দিতে পারেনি আর কোন উত্তরে 👎 পড়েছে দেখে Assistant-কে উন্নত করা।
+
+**প্রশ্ন: Assistant দিয়ে কি এমন রিপোর্ট পাওয়া যায় যা পাতায় আমার দেখার অনুমতি নেই?**
+উত্তর: না। নতুন "যেকোনো কলামের রিপোর্ট", "একজনের সব তথ্য" আর "দুই মাসের তুলনা" একই রিপোর্টের নিজের API ডাকে আপনার নিজের login দিয়ে — module / layer / Department সীমা না থাকলে "অনুমতি নেই"; Payroll-এর অনুমতি না থাকলে বেতনের কলাম আসে না। HR Operations না থাকলে কারো "সব তথ্য" চাইলে শুধু Directory-তে যা সবাই দেখে তা আসে।
+
+**প্রশ্ন: Insights পাতায় কি Gemini API key দেখা যায়?**
+উত্তর: না। শুধু "Key 1", "Key 2" — আজ কতবার ব্যবহার, কতবার quota শেষ, কতক্ষণ বিশ্রামে। Key-এর কোনো অক্ষর পাতা বা API-তে আসে না।
+
+**প্রশ্ন: Assistant যে অনুমতির বাইরে কিছু বলে না, সেটা কীভাবে নিশ্চিত — শুধু একবার পরীক্ষা করে?**
+উত্তর: না, প্রতিবার কোড বদলালে। QA tests workflow-এ (`assistant-local`, `assistant-gemini`) একজন সাধারণ কর্মী, একজন HR admin আর একজন Superadmin প্রত্যেকে ~২৫০টা প্রশ্ন করেন — local engine-এ আর Gemini-র জায়গায় একটা stub-এ। Suite ব্যর্থ হয় যদি: অনুমতি ছাড়া কোনো উত্তর আসে, কর্মী বা HR অন্যের বেতন দেখেন (সব সংখ্যা-রূপে খোঁজা হয়), কর্মী অন্যের ছুটির কারণ দেখেন, Gemini-কে এমন টুল দেওয়া হয় যা ওই account চালাতে পারে না, বা Google-এ device IP, Gemini key, password hash বা login token যায়। ৭ ডিসেম্বরের ফল: দুই mode-এ ৭৫০টা যাচাই সব ঠিক। আসল Google Gemini দিয়ে এই পরীক্ষা হয় না — শুধু stub দিয়ে।
+
+**প্রশ্ন: "Inventory-র cluster head কতজন" বা "কার supervisor নেই" — Assistant কি যে কাউকে এই তালিকা দেবে?**
+উত্তর: না। তালিকাটা HR Operations-এর Report Builder থেকে আসে প্রশ্নকারীর নিজের login দিয়ে — HR Operations module না থাকলে "অনুমতি নেই", Department সীমা থাকলে শুধু সেই department-এর কর্মী। প্রশ্ন বোঝার জন্য server শুধু পদবি, department আর branch-এর নামগুলো পড়ে (কোনো ব্যক্তিগত তথ্য নয়), আর এগুলো Gemini-তে পাঠায় না — এই প্রশ্ন Gemini ছাড়াই উত্তর হয়।
+
+**প্রশ্ন: "Accounts department-এর অক্টোবর থেকে আজকের হাজিরা" — Assistant কি যে কাউকে দেবে? আর বড় department-এ এক বছর চাইলে server কি আটকে যাবে?**
+উত্তর: না, আর না। হিসাবটা Monthly Attendance Report → Date Wise-এর API থেকে আসে প্রশ্নকারীর নিজের login দিয়ে — Attendance Reports module না থাকলে "অনুমতি নেই", Department সীমা থাকলে শুধু সেই department। এক প্রশ্নে সর্বোচ্চ এক বছর; server মাসে মাসে নিয়ে গুনে ফেলে, পুরো দৈনিক তালিকা memory-তে রাখে না — dev database-এ ১৫৮৭ জন × ১২৯ দিন ৫ সেকেন্ডে আসে। হাতে Date Wise এখন ৯২ দিন পর্যন্ত নেয়।
+
+**প্রশ্ন: Assistant অনুমতি না থাকায় ফিরিয়ে দিলে সেটা কি কোথাও দেখা যায়?**
+উত্তর: হ্যাঁ। Local engine-এর "অনুমতি নেই" উত্তরও এখন প্রশ্নের হিসাবে `no_access` লেখা হয় (আগে "answered" লেখা হতো), তাই Assistant Insights-এ কে কী চেয়ে পাননি দেখা যায়।
+
+**প্রশ্ন: Assistant-কে "আমার payslip" বা "Rahim-এর payslip" জিজ্ঞেস করলে কী হয়?**
+উত্তর: শুধু নিজের payslip — আর তাও শুধু যাঁর account-এ My Payslip চালু। Assistant একই পাতার API ডাকে, যেটা login থেকেই মানুষ ঠিক করে, তাই অন্যের নাম দিলেও নিজেরটাই আসে। প্রকাশ না হওয়া বা hold-এ থাকা মাস আসে না।
+
+**প্রশ্ন: Assistant দিয়ে কে online বা কার কোন access আছে জানা যায়?**
+উত্তর: কার কোন module আছে — শুধু যাঁর Users module আছে, আর তিনি Superadmin-এর account দেখেন না। কে online আর সিস্টেমের অবস্থা — শুধু Superadmin। online তালিকায় নাম, app না website আর device আসে; IP address বা login Google-এ পাঠানো হয় না।

@@ -4,7 +4,7 @@
  */
 
 // Monthly Attendance Report -> Date Wise: everyone's day — one date or a range
-// (up to 31 days) — in one table grouped by Department (a header row per
+// (up to 92 days) — in one table grouped by Department (a header row per
 // Department with how many people and Present / Absent / Leave / Delay), the
 // way the owner asked on 29 Nov 2026. "Date › Department" puts each date
 // first; "Department › Date" each Department first. PDF and Excel keep the

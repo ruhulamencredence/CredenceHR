@@ -50,3 +50,4 @@
 | Break Time | `break_time` | `read` See break report<br>🔒`break_manage` Break rules, end forgotten breaks |
 | User Feedback | `user_feedback` | `read` See feedback<br>🔒`feedback_resolve` Mark feedback Done / Pending |
 | Chat Reports | `chat_reports` | `read` See reported messages<br>🔒`report_resolve` Resolve / dismiss / reopen reports |
+| Assistant Insights | `assistant_insights` | শুধু মডিউলের অনুমতি (layer নেই) |

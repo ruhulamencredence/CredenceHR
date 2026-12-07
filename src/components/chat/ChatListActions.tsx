@@ -13,7 +13,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArchiveRestore, Pin, PinOff, MailOpen, Mail, Heart, HeartOff, ListPlus, Eraser, Trash2, LogOut, ChevronRight, Check, Plus, X } from 'lucide-react';
+import { Archive, ArchiveRestore, Pin, PinOff, MailOpen, Mail, Heart, HeartOff, ListPlus, Eraser, Trash2, LogOut, ChevronRight, Check, Plus, X, Info, Search, CheckSquare, Bell, BellOff, Timer, Palette, XCircle } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
@@ -111,7 +111,8 @@ export const ChatListChips: React.FC<{
   };
   return (
     <div className="mt-2">
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* One row that scrolls sideways (like WhatsApp), not several rows of chips. */}
+      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-3 px-3" data-testid="chat-chips">
         {([['all', 'All'], ['unread', unread ? `Unread ${unread}` : 'Unread'], ['favorites', 'Favorites'], ...(showGroups ? [['groups', 'Groups']] : [])] as [ChatChip, string][]).map(([k, label]) => (
           <button key={k} type="button" onClick={() => setChip(k)} aria-pressed={chip === k} className={`${base} ${on(chip === k)}`} style={accent(chip === k)}>
             {label}
@@ -168,8 +169,24 @@ export const ChatListChips: React.FC<{
   );
 };
 
+const mutedNow = (r: ChatRoom) => !!r.muted_until && new Date(String(r.muted_until).replace(' ', 'T')).getTime() > Date.now();
+
+// The open chat's ⋮ in its header (like WhatsApp's): these open things that
+// already live in the chat screen — the info panel, search, selecting.
+export interface ChatHeaderActions {
+  onInfo: () => void;
+  onSearch: () => void;
+  onSelect: () => void;
+  onDisappearing: () => void;
+  onWallpaper: () => void;
+  onCloseChat: () => void;
+}
+
 // The menu for one chat: a small glass card next to the ⌄ (computer), or a
-// glass sheet from the bottom (phone, `anchor` null).
+// glass sheet from the bottom (phone, `anchor` null). With `header` it is the
+// open chat's ⋮ menu instead: Contact / Group info, Search, Select messages,
+// Mute, Disappearing messages, Chat wallpaper, Favorites, lists, Close chat,
+// Clear and Delete / Exit — no Archive / Pin / Mark unread (those stay on the row).
 export const ChatRoomMenu: React.FC<{
   token: string;
   room: ChatRoom;
@@ -186,8 +203,10 @@ export const ChatRoomMenu: React.FC<{
   // Clear chat emptied it (starred messages stay).
   onCleared: (roomId: number) => void;
   userId: number;
-}> = ({ token, room, roomName, anchor, pinnedCount, lists, onCreateList, onClose, onChanged, onGone, onCleared, userId }) => {
+  header?: ChatHeaderActions;
+}> = ({ token, room, roomName, anchor, pinnedCount, lists, onCreateList, onClose, onChanged, onGone, onCleared, userId, header }) => {
   const [showLists, setShowLists] = useState(false);
+  const [showMute, setShowMute] = useState(false);
   const [newList, setNewList] = useState<string | null>(null);
   const [err, setErr] = useState('');
   const [inLists, setInLists] = useState<number[]>(room.list_ids || []);
@@ -208,7 +227,7 @@ export const ChatRoomMenu: React.FC<{
     const below = anchor.bottom + 6;
     const top = below + h > window.innerHeight - 8 ? Math.max(8, anchor.top - h - 6) : below;
     setPos({ left, top });
-  }, [anchor, showLists, newList]);
+  }, [anchor, showLists, showMute, newList]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -224,6 +243,20 @@ export const ChatRoomMenu: React.FC<{
     } catch (e: any) {
       setErr(e.message);
     }
+  };
+  const mute = async (key: '8h' | '1w' | 'always' | 'off') => {
+    try {
+      await call(token, `/api/chat/rooms/${room.id}/mute`, 'PUT', { for: key });
+      onChanged();
+      onClose();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+  // A header action: close the menu, then do it.
+  const go = (fn: () => void) => () => {
+    onClose();
+    fn();
   };
   const toggleList = async (id: number) => {
     const isIn = inLists.includes(id);
@@ -277,8 +310,56 @@ export const ChatRoomMenu: React.FC<{
 
   const body = (
     <>
-      {!showLists ? (
+      {showMute ? (
         <>
+          <button type="button" className={`${item} font-semibold`} onClick={() => setShowMute(false)}>
+            <ChevronRight className="w-4 h-4 text-slate-400 rotate-180" /> Mute notifications
+          </button>
+          <p className="px-3 pb-1 text-xs text-slate-500">Messages still arrive; you just aren't notified.</p>
+          {(
+            [
+              ['8h', 'For 8 hours'],
+              ['1w', 'For 1 week'],
+              ['always', 'Always']
+            ] as const
+          ).map(([k, label]) => (
+            <button key={k} type="button" className={item} onClick={() => void mute(k)} data-testid={`chat-mute-${k}`}>
+              <BellOff className={ic} /> {label}
+            </button>
+          ))}
+        </>
+      ) : !showLists ? (
+        <>
+          {header && (
+            <>
+              <button type="button" className={item} onClick={go(header.onInfo)} data-testid="chat-head-info">
+                <Info className={ic} /> {room.type === 'direct' ? 'Contact info' : room.type === 'community' ? 'Community info' : 'Group info'}
+              </button>
+              <button type="button" className={item} onClick={go(header.onSearch)} data-testid="chat-head-search">
+                <Search className={ic} /> Search
+              </button>
+              <button type="button" className={item} onClick={go(header.onSelect)} data-testid="chat-head-select">
+                <CheckSquare className={ic} /> Select messages
+              </button>
+              {mutedNow(room) ? (
+                <button type="button" className={item} onClick={() => void mute('off')} data-testid="chat-head-mute">
+                  <Bell className={ic} /> Unmute notifications
+                </button>
+              ) : (
+                <button type="button" className={item} onClick={() => setShowMute(true)} data-testid="chat-head-mute">
+                  <BellOff className={ic} /> <span className="flex-1">Mute notifications</span> <ChevronRight className="w-4 h-4 text-slate-400" />
+                </button>
+              )}
+              <button type="button" className={item} onClick={go(header.onDisappearing)} data-testid="chat-head-disappear">
+                <Timer className={ic} /> Disappearing messages
+              </button>
+              <button type="button" className={item} onClick={go(header.onWallpaper)} data-testid="chat-head-wallpaper">
+                <Palette className={ic} /> Chat wallpaper
+              </button>
+            </>
+          )}
+          {!header && (
+          <>
           <button type="button" className={item} onClick={() => prefs({ archived: !room.archived })}>
             {room.archived ? <ArchiveRestore className={ic} /> : <Archive className={ic} />} {room.archived ? 'Unarchive chat' : 'Archive chat'}
           </button>
@@ -290,12 +371,19 @@ export const ChatRoomMenu: React.FC<{
           <button type="button" className={item} onClick={() => prefs({ marked_unread: !isUnread(room) })}>
             {isUnread(room) ? <MailOpen className={ic} /> : <Mail className={ic} />} {isUnread(room) ? 'Mark as read' : 'Mark as unread'}
           </button>
+          </>
+          )}
           <button type="button" className={item} onClick={() => prefs({ favorite: !room.favorite })}>
             {room.favorite ? <HeartOff className={ic} /> : <Heart className={ic} />} {room.favorite ? 'Remove from Favorites' : 'Add to Favorites'}
           </button>
           <button type="button" className={item} onClick={() => setShowLists(true)}>
             <ListPlus className={ic} /> <span className="flex-1">Add to list</span> <ChevronRight className="w-4 h-4 text-slate-400" />
           </button>
+          {header && (
+            <button type="button" className={item} onClick={go(header.onCloseChat)} data-testid="chat-head-close">
+              <XCircle className={ic} /> Close chat
+            </button>
+          )}
           <div className="my-1 h-px bg-slate-200/70" />
           <button type="button" className={red} onClick={clear}>
             <Eraser className="w-4 h-4 shrink-0" /> Clear chat
