@@ -851,12 +851,33 @@ async function pollsFor(queryDB: ChatRouteDeps["queryDB"], ids: number[], viewer
 // can never hold the server; the person is told to search more exactly or inside one chat.
 export const SEARCH_SECONDS = Number(process.env.CHAT_SEARCH_SECONDS || 5);
 export const SEARCH_TOO_SLOW = { error: "This search took too long. Try a more exact word, or search inside one chat.", code: "SEARCH_TOO_SLOW" };
-const isStatementTimeout = (err: any) => err?.errno === 1969 || err?.code === "ER_STATEMENT_TIMEOUT" || /max_statement_time/i.test(String(err?.message || ""));
+// MariaDB stops it with max_statement_time (1969); MySQL with the MAX_EXECUTION_TIME hint (3024).
+const isStatementTimeout = (err: any) =>
+  err?.errno === 1969 || err?.errno === 3024 || err?.code === "ER_STATEMENT_TIMEOUT" || err?.code === "ER_QUERY_TIMEOUT" || /max_statement_time|maximum statement execution time/i.test(String(err?.message || ""));
+// "SET STATEMENT … FOR" is MariaDB-only. On a database that refuses it (MySQL, an old MariaDB) every search failed
+// and the chat showed "No messages found" (7 Dec 2026). The first refusal switches to the MySQL hint instead, which
+// MariaDB would simply read as a comment.
+let statementLimitStyle: "mariadb" | "hint" = "mariadb";
+const unsupportedSyntax = (err: any) => err?.errno === 1064 || err?.errno === 1295 || err?.code === "ER_PARSE_ERROR" || err?.code === "ER_UNSUPPORTED_PS";
 export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: string, params: any[], tail = "", viewerId?: number, maxSeconds?: number): Promise<any[]> {
   // A disappearing message is gone once its time is up (the clean-up job
   // then removes it for good).
-  const limit = maxSeconds ? `SET STATEMENT max_statement_time=${Number(maxSeconds)} FOR ` : "";
-  const rows: any[] = (await queryDB(`${limit}${MESSAGE_SELECT} WHERE (${where}) AND (cm.expires_at IS NULL OR cm.expires_at > NOW()) ${tail}`, params)) || [];
+  const body = `${MESSAGE_SELECT} WHERE (${where}) AND (cm.expires_at IS NULL OR cm.expires_at > NOW()) ${tail}`;
+  const limited = (style: "mariadb" | "hint") =>
+    !maxSeconds
+      ? body
+      : style === "mariadb"
+      ? `SET STATEMENT max_statement_time=${Number(maxSeconds)} FOR ${body}`
+      : body.replace(/^\s*SELECT/i, `SELECT /*+ MAX_EXECUTION_TIME(${Math.round(Number(maxSeconds) * 1000)}) */`);
+  let rows: any[];
+  try {
+    rows = (await queryDB(limited(statementLimitStyle), params)) || [];
+  } catch (err: any) {
+    if (!maxSeconds || statementLimitStyle !== "mariadb" || !unsupportedSyntax(err)) throw err;
+    statementLimitStyle = "hint";
+    console.warn("⚠️ Chat search: this database does not take SET STATEMENT — using the MAX_EXECUTION_TIME hint instead.");
+    rows = (await queryDB(limited("hint"), params)) || [];
+  }
   if (!rows.length) return rows;
   const ids = rows.map((r) => Number(r.id));
   // Which of these the viewer starred (their own bookmarks only).

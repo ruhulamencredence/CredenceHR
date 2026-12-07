@@ -368,12 +368,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [msgSearchOpen, setMsgSearchOpen] = useState(false);
   const [msgSearch, setMsgSearch] = useState('');
   const [msgResults, setMsgResults] = useState<ChatMessage[] | null>(null);
+  // In-chat search: the newest query wins (a slower, older answer is dropped) and a failed search says so
+  // instead of "No messages found".
+  const msgSearchSeq = useRef(0);
+  const [msgSearchErr, setMsgSearchErr] = useState<string | null>(null);
   // Search in the open chat (header 🔍, ⋮ -> Search, Contact info -> Search): the box above the messages.
   const openChatSearch = () => {
     setShowInfoPanel(false);
     setMsgSearchOpen(true);
     setMsgSearch('');
     setMsgResults(null);
+    setMsgSearchErr(null);
   };
   // Search across every chat (the list's search box): messages, files or links.
   type GlobalHit = ChatMessage & { room_name: string; room_type: string };
@@ -393,12 +398,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       try {
         const res = await fetch(apiUrl(`/api/chat/search?q=${encodeURIComponent(q)}&kind=${globalKind}`), { headers: { Authorization: `Bearer ${token}` } });
         if (run !== globalRunRef.current) return;
-        // A search the database had to stop (too slow) says so instead of "nothing found".
-        const slow = res.status === 503 ? (await res.json().catch(() => ({}))).error || 'This search took too long.' : '';
-        setGlobalErr(slow);
-        setGlobalHits(res.ok ? await res.json() : []);
+        // A search the database had to stop (too slow), or one that failed, says so instead of "nothing found".
+        const d = await res.json().catch(() => null);
+        if (run !== globalRunRef.current) return;
+        setGlobalErr(res.ok ? '' : (d && d.error) || (res.status === 503 ? 'This search took too long.' : 'Search failed — try again.'));
+        setGlobalHits(res.ok && Array.isArray(d) ? d : []);
       } catch {
-        if (run === globalRunRef.current) setGlobalHits([]);
+        if (run === globalRunRef.current) {
+          setGlobalErr('Could not reach the server — try again.');
+          setGlobalHits([]);
+        }
       }
     }, 350);
     return () => clearTimeout(t);
@@ -2399,12 +2408,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     onChange={(e) => {
                       const q = e.target.value;
                       setMsgSearch(q);
-                      if (q.trim().length < 2) return setMsgResults(null);
+                      const seq = ++msgSearchSeq.current;
+                      if (q.trim().length < 2) {
+                        setMsgSearchErr(null);
+                        return setMsgResults(null);
+                      }
                       const roomId = activeRoom.id;
+                      const current = () => msgSearchSeq.current === seq && activeRoomIdRef.current === roomId;
                       fetch(apiUrl(`/api/chat/rooms/${roomId}/search?q=${encodeURIComponent(q.trim())}`), { headers: { Authorization: `Bearer ${token}` } })
-                        .then((r) => (r.ok ? r.json() : []))
-                        .then((rows) => activeRoomIdRef.current === roomId && setMsgResults(Array.isArray(rows) ? rows : []))
-                        .catch(() => {});
+                        .then(async (r) => {
+                          const d = await r.json().catch(() => null);
+                          if (!current()) return;
+                          if (!r.ok) {
+                            setMsgSearchErr((d && d.error) || 'Search failed — try again.');
+                            return setMsgResults([]);
+                          }
+                          setMsgSearchErr(null);
+                          setMsgResults(Array.isArray(d) ? d : []);
+                        })
+                        .catch(() => {
+                          if (!current()) return;
+                          setMsgSearchErr('Could not reach the server — try again.');
+                          setMsgResults([]);
+                        });
                     }}
                     placeholder="Search messages and files…"
                     aria-label="Search messages in this chat"
@@ -2417,7 +2443,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 {msgResults && (
                   <div className="absolute left-3 right-3 top-full mt-1 z-20 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-72 overflow-y-auto divide-y divide-slate-100">
                     {msgResults.length === 0 ? (
-                      <div className="px-3 py-3 text-xs text-slate-400">No messages found.</div>
+                      <div className={`px-3 py-3 text-xs ${msgSearchErr ? 'text-rose-600' : 'text-slate-400'}`}>{msgSearchErr || 'No messages found.'}</div>
                     ) : (
                       msgResults.map((m) => (
                         <button
