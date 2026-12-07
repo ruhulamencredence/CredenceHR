@@ -1694,3 +1694,20 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 - **Bill Disbursement:** Module Access-এ আগের "Bill Disbursement" (`read`) টিকের নাম এখন **"Disbursement — pay / undo"**। এটা না দিয়ে শুধু "Claim Report (PDF / Excel)" দিলে পাতায় শুধু Claim Report খোলে। Disbursement tab, Disburse / Undo, বাকি বিলের তালিকা, sidebar-এর সংখ্যা আর Admin Dashboard-এর "Bills to disburse" কিছুই দেখায় না।
 - **Bill Claim:** দুটো নতুন টিক, **"Edit bills / items / claims"** (`bill_edit`) আর **"Delete bills / items / claims"** (`bill_delete`)। দুটোই explicit-only। শুধু "Bill Claim" থাকলে সব দেখা ও PDF নেওয়া যায়, কিন্তু বিল / item / claim বদলানো বা মোছার বোতাম দেখায় না।
 - **আগের account:** release-এর পর প্রথম চালুতে যাঁদের Bill Claim আছে তাঁরা একবার নিজে থেকেই Edit + Delete পান। Marker `bill_claim_edit_delete_grant`, company ধরে। যাঁর কোনো টিক save করা ছিল না, তিনি default টিকগুলোও পান। তাই কারও কাজ বন্ধ হয় না। Audit-এর লোকের জন্য টিক তুলে দিতে হয়।
+
+## Chat — ছবি ঘোরানো ও ছবির উপর দাগ (৭ ডিসেম্বর)
+
+Chat-এ ছবি খুললে viewer-এর উপরের সারিতে দুটো নতুন বোতাম আছে (`ChatImageViewer.tsx`, `ChatPhotoMarkup.tsx`)।
+
+- **⟳ Rotate:** প্রতি চাপে ছবি ৯০° ঘোরে। এটা শুধু পর্দায় হয়, আসল ছবি বদলায় না। পরের ছবিতে গেলে বা viewer বন্ধ করলে আবার সোজা।
+- **✎ Mark:** ছবির উপর আঁকার পাতা খোলে।
+  - আঁকার জিনিস: Pen, Highlighter, Arrow, Box, Text। Text-এর লেখা চাওয়া হয় `promptDialog` দিয়ে।
+  - ৫টা রং আছে, সাথে Undo আর Rotate।
+  - দাগগুলো ছবির নিজের pixel-এ রাখা হয়, তাই ঘোরালে বা পর্দার মাপ বদলালে সরে না।
+- **শেষে:**
+  - **Send in this chat:** দাগ দেওয়া কপি (JPEG, লম্বা দিক সর্বোচ্চ 2560 px, পর্দায় যেভাবে ঘোরানো সেভাবে) সাধারণ ছবির মতো outbox দিয়ে যায়, আসল ছবির reply হিসেবে।
+  - **Download:** শুধু নিজের ফোন বা কম্পিউটারে নামে।
+  - **✕ / Back / Esc:** দাগ থাকলে আগে জিজ্ঞেস করে (`confirmDialog`), তারপর সব মুছে যায়।
+- **কারা পারেন:**
+  - Chat-এ যাঁরা ছবিটা দেখতে পারেন, তাঁরা সবাই (owner-এর সিদ্ধান্ত, আলাদা অনুমতি নেই)।
+  - "Send" বোতাম দেখায় শুধু যেখানে এই account পাঠাতে পারে। শুধু admin পাঠাতে পারে এমন group-এ সাধারণ সদস্য শুধু Download পান।

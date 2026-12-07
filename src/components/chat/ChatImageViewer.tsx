@@ -11,16 +11,21 @@
 //   - double-tap / double-click or pinch to zoom, drag to look around while
 //     zoomed (swiping to the next photo waits until it is back to normal size);
 //   - Download (the Share sheet on the apps, saveBlobCrossPlatform);
+//   - ⟳ Rotate (90° a tap, only on screen; back to normal on the next photo)
+//     and ✎ Mark (ChatPhotoMarkup.tsx: draw on it, then send the marked copy
+//     to this chat, download it or throw it away) — 7 Dec 2026, for everyone
+//     who can see the photo;
 //   - ✕, Esc or the phone's Back button closes it.
 // Photos come through chatAttachmentUrl (one fetch per photo, shared with the
 // bubbles, so opening the viewer doesn't download them again).
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Download, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Pencil, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
+import { ChatPhotoMarkup } from './ChatPhotoMarkup';
 
 export interface ChatImageItem {
   id: number;
@@ -142,18 +147,31 @@ const Slide: React.FC<{
   active: boolean;
   scale: number;
   pan: { x: number; y: number };
-}> = ({ token, id, active, scale, pan }) => {
+  rot: number;
+}> = ({ token, id, active, scale, pan, rot }) => {
   const url = useChatImageUrl(token, id);
+  // Turned sideways, the photo fits the box with width and height swapped.
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || !rot) return;
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth - 16, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [rot]);
+  const side = rot % 180 !== 0 && box.w > 0;
   return (
-    <div className="w-full h-full shrink-0 flex items-center justify-center overflow-hidden px-2">
+    <div ref={boxRef} className="w-full h-full shrink-0 flex items-center justify-center overflow-hidden px-2">
       {url ? (
         <img
           src={url}
           alt=""
           draggable={false}
-          className="max-w-full max-h-full object-contain select-none"
+          className={`object-contain select-none ${side ? '' : 'max-w-full max-h-full'}`}
           style={{
-            transform: active ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})` : 'none',
+            ...(side ? { maxWidth: box.h, maxHeight: box.w } : {}),
+            transform: active ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale}) rotate(${rot}deg)` : 'none',
             transition: 'transform .18s ease-out',
             touchAction: 'none'
           }}
@@ -170,12 +188,17 @@ export const ChatImageViewer: React.FC<{
   images: ChatImageItem[];
   startId: number;
   onClose: () => void;
-}> = ({ token, images, startId, onClose }) => {
+  // Marked copy -> this chat as a reply to the photo. Left out when this
+  // account can't send here; then Mark offers only Download.
+  onSendMarked?: (blob: Blob, filename: string, replyToId: number) => void;
+}> = ({ token, images, startId, onClose, onSendMarked }) => {
   const [index, setIndex] = useState(() => Math.max(0, images.findIndex((i) => i.id === startId)));
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [drag, setDrag] = useState(0); // swipe offset in px while a finger moves
   const [saving, setSaving] = useState(false);
+  const [rot, setRot] = useState(0);
+  const [marking, setMarking] = useState<string | null>(null); // object URL of the photo being marked
   useBackButtonClose(true, onClose);
   const cur = images[index];
   const many = images.length > 1;
@@ -186,19 +209,21 @@ export const ChatImageViewer: React.FC<{
       setIndex(to);
       setScale(1);
       setPan({ x: 0, y: 0 });
+      setRot(0);
     },
     [images.length]
   );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (marking) return; // the markup screen has its own keys
       if (e.key === 'Escape') onClose();
       else if (e.key === 'ArrowLeft') go(index - 1);
       else if (e.key === 'ArrowRight') go(index + 1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [go, index, onClose]);
+  }, [go, index, onClose, marking]);
 
   // The neighbours load before they are needed.
   useEffect(() => {
@@ -288,6 +313,12 @@ export const ChatImageViewer: React.FC<{
     }
   };
 
+  const openMarkup = async () => {
+    if (!cur) return;
+    const url = await chatAttachmentUrl(token, cur.id);
+    if (url) setMarking(url);
+  };
+
   const trackStyle = useMemo(
     () => ({
       transform: `translate3d(calc(${-index * 100}% + ${drag}px), 0, 0)`,
@@ -316,6 +347,12 @@ export const ChatImageViewer: React.FC<{
         <button type="button" onClick={toggleZoom} aria-label={scale > 1 ? 'Zoom out' : 'Zoom in'} className="hidden md:flex w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 items-center justify-center shrink-0">
           {scale > 1 ? <ZoomOut className="w-5 h-5" /> : <ZoomIn className="w-5 h-5" />}
         </button>
+        <button type="button" onClick={() => setRot((r) => (r + 90) % 360)} aria-label="Rotate" title="Rotate" className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0">
+          <RotateCw className="w-5 h-5" />
+        </button>
+        <button type="button" onClick={() => void openMarkup()} aria-label="Mark on photo" title="Mark on photo" className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0">
+          <Pencil className="w-5 h-5" />
+        </button>
         <button type="button" onClick={download} disabled={saving} aria-label="Download" className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0 disabled:opacity-50">
           <Download className="w-5 h-5" />
         </button>
@@ -341,7 +378,7 @@ export const ChatImageViewer: React.FC<{
       >
         <div className="flex h-full" style={trackStyle} data-testid="chat-viewer-track">
           {images.map((im, i) => (
-            <Slide key={im.id} token={token} id={im.id} active={i === index} scale={i === index ? scale : 1} pan={i === index ? pan : { x: 0, y: 0 }} />
+            <Slide key={im.id} token={token} id={im.id} active={i === index} scale={i === index ? scale : 1} pan={i === index ? pan : { x: 0, y: 0 }} rot={i === index ? rot : 0} />
           ))}
         </div>
         {many && index > 0 && (
@@ -367,6 +404,23 @@ export const ChatImageViewer: React.FC<{
             <Thumb key={im.id} token={token} id={im.id} on={i === index} onClick={() => go(i)} />
           ))}
         </div>
+      )}
+      {marking && (
+        <ChatPhotoMarkup
+          src={marking}
+          rotation={rot}
+          name={cur.filename || `chat-photo-${cur.id}`}
+          onClose={() => setMarking(null)}
+          onSend={
+            onSendMarked
+              ? (blob, filename) => {
+                  onSendMarked(blob, filename, cur.id);
+                  setMarking(null);
+                  onClose();
+                }
+              : undefined
+          }
+        />
       )}
     </div>,
     document.body
