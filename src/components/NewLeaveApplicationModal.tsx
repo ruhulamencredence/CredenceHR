@@ -6,7 +6,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, AlertTriangle, CheckCircle2, CalendarDays, UserCheck } from 'lucide-react';
-import { LeaveType, LeaveBalance, LeaveApprover, LeaveCategory, LeaveCategoryPolicy } from '../types';
+import { LeaveType, LeaveBalance, LeaveApprover, LeaveCategory, LeaveCategoryPolicy, LeaveApplication } from '../types';
 import { apiUrl } from '../lib/api';
 import { todayDateOnlyString, formatDate } from '../lib/formatDate';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
@@ -17,6 +17,9 @@ import { SearchSelect } from './Combobox';
 import { personLabel } from '../lib/personLabel';
 interface NewLeaveApplicationModalProps {
   token: string;
+  // "Apply again" after a Withdraw: the form starts with that application's
+  // details, and the new one is linked to it (replaces_id).
+  initial?: LeaveApplication;
   onClose: () => void;
   onSubmitted: () => void;
 }
@@ -61,7 +64,7 @@ function calcDayCount(start: string, end: string, halfDay: boolean): number {
 // Approve/Reject FIRST, and only once they Approve does it move into the
 // Template-driven Approval Workflow above. See GET /api/leave-applications/
 // relievers and POST /api/leave-applications/:id/reliever-decision.
-export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> = ({ token, onClose, onSubmitted }) => {
+export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> = ({ token, initial, onClose, onSubmitted }) => {
   const today = todayDateOnlyString();
   const authHeaders = { Authorization: `Bearer ${token}` };
 
@@ -81,14 +84,14 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
   const [policies, setPolicies] = useState<LeaveCategoryPolicy[]>([]);
   const [loadingContext, setLoadingContext] = useState(true);
 
-  const [leaveType, setLeaveType] = useState<string>('');
-  const [startDate, setStartDate] = useState(today);
-  const [endDate, setEndDate] = useState(today);
-  const [isHalfDay, setIsHalfDay] = useState(false);
-  const [includeExtraWorkDates, setIncludeExtraWorkDates] = useState(false);
-  const [isForeignLeave, setIsForeignLeave] = useState(false);
-  const [purpose, setPurpose] = useState('');
-  const [relieverId, setRelieverId] = useState('');
+  const [leaveType, setLeaveType] = useState<string>(initial?.leave_type || '');
+  const [startDate, setStartDate] = useState(initial ? String(initial.start_date).slice(0, 10) : today);
+  const [endDate, setEndDate] = useState(initial ? String(initial.end_date).slice(0, 10) : today);
+  const [isHalfDay, setIsHalfDay] = useState(!!initial?.is_half_day);
+  const [includeExtraWorkDates, setIncludeExtraWorkDates] = useState(!!initial?.include_extra_work_dates);
+  const [isForeignLeave, setIsForeignLeave] = useState(!!initial?.is_foreign_leave);
+  const [purpose, setPurpose] = useState(initial?.purpose || '');
+  const [relieverId, setRelieverId] = useState(initial?.reliever_id ? String(initial.reliever_id) : '');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -264,7 +267,8 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
           include_extra_work_dates: includeExtraWorkDates,
           is_foreign_leave: isForeignLeave,
           purpose: purpose.trim(),
-          reliever_id: needsReliever && relieverId ? Number(relieverId) : null
+          reliever_id: needsReliever && relieverId ? Number(relieverId) : null,
+          replaces_id: initial?.status === 'withdrawn' ? initial.id : null
         })
       });
       const data = await res.json();
@@ -297,7 +301,10 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
         style={{ maxHeight: '100%' }}
       >
         <div className="p-5 border-b border-slate-200/70 flex items-center justify-between shrink-0">
-          <h3 className="text-base font-bold text-slate-900">New Leave Application</h3>
+          <div className="min-w-0">
+            <h3 className="text-base font-bold text-slate-900">New Leave Application</h3>
+            {initial?.status === 'withdrawn' && <p className="text-[11px] text-slate-500">Replaces your withdrawn application #{initial.id} — fix what was wrong and send.</p>}
+          </div>
           <button
             type="button"
             onClick={onClose}

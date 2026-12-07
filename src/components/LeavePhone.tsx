@@ -191,8 +191,13 @@ const STATUS = {
   pending: { label: 'In review', soft: '#fef3c7', fg: '#92400e' },
   approved: { label: 'Approved', soft: '#dcfce7', fg: '#166534' },
   rejected: { label: 'Rejected', soft: '#ffe4e6', fg: '#9f1239' },
-  cancelled: { label: 'Cancelled', soft: '#f1f5f9', fg: '#475569' }
+  cancelled: { label: 'Cancelled', soft: '#f1f5f9', fg: '#475569' },
+  withdrawn: { label: 'Withdrawn', soft: '#f1f5f9', fg: '#475569' }
 };
+
+// Withdraw stops once the leave's first day is in the past (Dhaka date).
+export const withdrawPassed = (a: LeaveApplication) =>
+  String(a.start_date).slice(0, 10) < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
 
 // "Casual" -> "CL", "Sick" -> "SL", "Leave Without Pay" -> "LWP".
 const typeBadge = (label: string) => {
@@ -203,7 +208,16 @@ const typeBadge = (label: string) => {
 
 // One application on a phone: type badge, type + purpose, status chip; a
 // From / To / Days row; and who it waits on or who decided it.
-export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string; style: { soft: string; fg: string } }> = ({ app: a, typeLabel, style }) => {
+// onWithdraw: shown while it waits (before the last approval); off once its
+// first day has passed. onApplyAgain: on a withdrawn one — a new application
+// with the same details.
+export const LeavePhoneCard: React.FC<{
+  app: LeaveApplication;
+  typeLabel: string;
+  style: { soft: string; fg: string };
+  onWithdraw?: () => void;
+  onApplyAgain?: () => void;
+}> = ({ app: a, typeLabel, style, onWithdraw, onApplyAgain }) => {
   const start = String(a.start_date).slice(0, 10);
   const end = String(a.end_date).slice(0, 10);
   const st = STATUS[a.status];
@@ -217,6 +231,8 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
         : `Waiting on ${a.approver_name || 'approver'}${a.total_steps ? ` (layer ${a.current_step} of ${a.total_steps})` : ''}`
       : a.status === 'approved'
       ? `Approved${a.decided_by_name ? ` by ${a.decided_by_name}` : ''}${decided}`
+      : a.status === 'withdrawn'
+      ? `Withdrawn by ${a.cancelled_by_name || 'you'}${a.cancelled_at ? ` · ${dayMonth(String(a.cancelled_at).slice(0, 10))}` : ''}${a.cancel_reason ? ` — ${a.cancel_reason}` : ''}`
       : a.status === 'cancelled'
       ? `Cancelled${a.cancelled_by_name ? ` by ${a.cancelled_by_name}` : ''}${a.cancel_reason ? ` — ${a.cancel_reason}` : ''}`
       : a.remarks
@@ -227,7 +243,7 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
 
   // The shared Directory-style card (SelfCard): tinted by the state, the
   // leave type's own colour on the tile.
-  const tone = a.status === 'approved' ? 'green' : a.status === 'rejected' ? 'rose' : a.status === 'cancelled' ? 'slate' : 'amber';
+  const tone = a.status === 'approved' ? 'green' : a.status === 'rejected' ? 'rose' : a.status === 'cancelled' || a.status === 'withdrawn' ? 'slate' : 'amber';
   const dates = start === end ? dayMonth(start) : `${dayMonth(start)} – ${dayMonth(end)}`;
   const days = Number(a.day_count);
   return (
@@ -244,6 +260,21 @@ export const LeavePhoneCard: React.FC<{ app: LeaveApplication; typeLabel: string
         <Icon className="w-3.5 h-3.5 shrink-0 mt-px" style={a.status === 'approved' ? { color: '#16a34a' } : undefined} />
         <span className="min-w-0 break-words">{note}</span>
       </div>
+      {a.replaces_id ? <p className="text-[11px] text-slate-500">Replaces application #{a.replaces_id}</p> : null}
+      {a.status === 'pending' && onWithdraw && (
+        withdrawPassed(a) ? (
+          <p className="text-[11px] text-slate-400">The date has passed — can't withdraw</p>
+        ) : (
+          <button type="button" onClick={onWithdraw} className="self-start text-[12px] font-semibold text-rose-700 underline underline-offset-2">
+            Withdraw
+          </button>
+        )
+      )}
+      {a.status === 'withdrawn' && onApplyAgain && (
+        <button type="button" onClick={onApplyAgain} className="self-start liquid-glass-button rounded-full px-3 py-1.5 text-[12px] font-semibold text-orange-700">
+          Apply again with these details
+        </button>
+      )}
     </SelfCard>
   );
 };

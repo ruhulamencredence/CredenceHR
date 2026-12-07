@@ -2456,6 +2456,15 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   await dbPool
     .query(`ALTER TABLE leave_applications MODIFY COLUMN status ENUM('pending', 'approved', 'rejected', 'cancelled') NOT NULL DEFAULT 'pending'`)
     .catch(() => {});
+  // Withdrawn (7 Dec 2026): the applicant took back their own application
+  // before the last approval and before its first day (LeaveRoutes.ts
+  // /withdraw). Who / when / why go in cancelled_by / cancelled_at /
+  // cancel_reason. replaces_id: "Apply again" links the new one to it.
+  // Widening only — existing rows keep their value.
+  await dbPool
+    .query(`ALTER TABLE leave_applications MODIFY COLUMN status ENUM('pending', 'approved', 'rejected', 'cancelled', 'withdrawn') NOT NULL DEFAULT 'pending'`)
+    .catch(() => {});
+  await dbPool.query(`ALTER TABLE leave_applications ADD COLUMN replaces_id INT NULL`).catch(() => {});
   for (const col of ["cancelled_by INT NULL", "cancelled_at DATETIME NULL", "cancel_reason TEXT NULL"]) {
     await dbPool.query(`ALTER TABLE leave_applications ADD COLUMN ${col}`).catch(() => {});
   }
