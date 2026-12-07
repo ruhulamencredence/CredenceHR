@@ -369,6 +369,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td><code>AttendanceAdminEdit.ts</code>, <code>OfficeAttendanceRoutes.ts</code></td>
 </tr>
 <tr>
+<td>HR edit-এর হিসাব (Edit Log)</td>
+<td>Attendance Reports → <strong>Edit Log</strong> — সব HR edit এক তালিকায় (কে, কার, কোন দিন, আগে → পরে, কারণ), Excel / PDF; নতুন explicit-only layer <code>attendance_edit_log</code> (no-saved-layers default-এ নেই), আর edit করার layer <code>attendance_edit</code> থাকলেও log দেখা যায় না — যিনি বদলান তাঁর কাজ আরেকজন দেখেন। Department সীমা ও company scope মেনে; অন্য company-র কর্মীর edit আসে না। "Tell the employee" switch চালু থাকলে প্রতিটা edit-এ কর্মী alert + push পান (নতুন সময় ও কারণ); switch-এর প্রতিটা বদল কে-কখন সহ <code>attendance_edit_settings</code>-এ নতুন সারি।</td>
+<td><code>AttendanceAdminEdit.ts</code>, <code>AttendanceEditLog.tsx</code></td>
+</tr>
+<tr>
 <td>সব কর্মীর তথ্য একবারে বের করা (Export)</td>
 <td>Employees / HR Operations-এর Export শুধু আলাদা explicit-only layer (<code>emp_export</code> / <code>hr_emp_export</code>) থাকলে; layer ছাড়া API 403। ফাইলে Login ID, Password, বেতনের ব্যাংক / MFS হিসাব নেই; কর্মী আসে নিজের Department / কোম্পানি সীমা থেকে।</td>
 <td><code>EmployeeHeadcount.ts</code></td>
