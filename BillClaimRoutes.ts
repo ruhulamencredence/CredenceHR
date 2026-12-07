@@ -53,8 +53,10 @@ interface BillClaimRouteDeps {
   requireBillClaimAccess: any;
   // Conveyance -> "Claim on Behalf" layer (explicit-only, see
   // CONVEYANCE_LAYER_KEYS in server.ts).
-  requireModuleLayer: (moduleKey: "bill_claim", layer: "on_behalf") => any;
-  hasModuleLayer: (user: any, moduleKey: "bill_claim", layer: "on_behalf") => Promise<boolean>;
+  // Bill Claim -> Edit / Delete (bill_edit / bill_delete, explicit only) and
+  // Bill Disbursement -> "Disbursement — pay / undo" ('read').
+  requireModuleLayer: (moduleKey: "bill_claim" | "disbursement", layer: "on_behalf" | "bill_edit" | "bill_delete" | "read") => any;
+  hasModuleLayer: (user: any, moduleKey: "bill_claim" | "disbursement", layer: "on_behalf" | "bill_edit" | "bill_delete" | "read") => Promise<boolean>;
   queryDB: (sql: string, params?: any[]) => Promise<any>;
   createAlert: (queryDB: (sql: string, params?: any[]) => Promise<any>, alert: any) => Promise<any>;
   // Every account's Admin Panel module grants — used directly here (not just
@@ -171,6 +173,21 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
     getBillClaimDeptScope
   } = deps;
 
+  // After requireAnyModule(["bill_claim", "disbursement"]): an account that
+  // reaches the bills only through Bill Disbursement also needs its
+  // "Disbursement — pay / undo" tick. One given just Claim Report (an
+  // auditor) reads claims through /api/claim-report instead.
+  const billsReader = async (req: any, res: any, next: any) => {
+    try {
+      if (req.user.role === "superadmin") return next();
+      if ((await getAdminModules(req.user.id)).includes("bill_claim")) return next();
+      if (await hasModuleLayer(req.user, "disbursement", "read")) return next();
+      return res.status(403).json({ error: "You don't have access to this section. Ask your Superadmin to grant it." });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  };
+
   // Bills are made only from approved claims now (finalizeBillClaimApproval
   // in server.ts). What an Admin with the "bill_claim" module may still do
   // to a bill, and what it may not:
@@ -211,7 +228,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   // module — requireModule already lets a Superadmin through unconditionally and
   // otherwise checks admin_module_permissions, exactly like every other module.
 
-  app.get("/api/conveyance-bills", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), async (req, res) => {
+  app.get("/api/conveyance-bills", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), billsReader, async (req, res) => {
     try {
       // ?slim=1 (with ?since=YYYY-MM-DD): disbursed bills only, as id/date/disbursed/total —
       // all the Admin Dashboard adds up.
@@ -429,7 +446,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   // The choices for the Disbursement tab's filters: only what the bills
   // actually have (departments, designations, branches of their claimants,
   // who disbursed, claim categories). Same access as the list.
-  app.get("/api/conveyance-bills/filter-options", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), async (_req: any, res) => {
+  app.get("/api/conveyance-bills/filter-options", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), billsReader, async (_req: any, res) => {
     try {
       const EMP = (col: string) => `(SELECT e.${col} FROM all_employees e WHERE e.user_id = b.user_id ORDER BY e.id LIMIT 1)`;
       const BRANCH = `(SELECT COALESCE(NULLIF(TRIM(e.branch), ''), (SELECT bb.branch_name FROM branches bb WHERE bb.id = e.branch_id)) FROM all_employees e WHERE e.user_id = b.user_id ORDER BY e.id LIMIT 1)`;
@@ -463,7 +480,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
     }
   });
 
-  app.get("/api/conveyance-bills/combined/list", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), async (req: any, res) => {
+  app.get("/api/conveyance-bills/combined/list", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), billsReader, async (req: any, res) => {
     try {
       const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit)) || 50));
       const page = Math.max(1, Math.floor(Number(req.query.page)) || 1);
@@ -734,7 +751,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   // designations and branches of everyone with a Claim or a Bill (Claims
   // inside the account's Department scope), every category, who approved
   // Claims, and who pending Claims are waiting on. Same access as the list.
-  app.get("/api/conveyance-bills/combined/filter-options", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), async (req: any, res) => {
+  app.get("/api/conveyance-bills/combined/filter-options", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), billsReader, async (req: any, res) => {
     try {
       const modules = req.user.role === "superadmin" ? ["bill_claim"] : await getAdminModules(req.user.id);
       let claimScope = "";
@@ -799,7 +816,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
     }
   });
 
-  app.get("/api/conveyance-bills/:id", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), async (req, res) => {
+  app.get("/api/conveyance-bills/:id", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), billsReader, async (req, res) => {
     try {
       const { id } = req.params;
       const bills = await queryDB(
@@ -855,7 +872,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   // the Bill and Voucher"; off -> enabled:false and nothing else). One entry per
   // approver and Layer even when several claims on the bill went through the
   // same people. For the "Approved By" block of the Bill and Payment Voucher PDFs.
-  app.get("/api/conveyance-bills/:id/approver-signatures", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), async (req, res) => {
+  app.get("/api/conveyance-bills/:id/approver-signatures", authenticateToken, requireAdmin, requireAnyModule(["bill_claim", "disbursement"]), billsReader, async (req, res) => {
     try {
       const policy = await loadPolicy(queryDB);
       if (!policy.approver_signature) return res.json({ enabled: false, approvers: [] });
@@ -914,7 +931,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
     });
   });
 
-  app.put("/api/conveyance-bills/:id", authenticateToken, requireAdmin, requireModule("bill_claim"), async (req: any, res) => {
+  app.put("/api/conveyance-bills/:id", authenticateToken, requireAdmin, requireModuleLayer("bill_claim", "bill_edit"), async (req: any, res) => {
     try {
       const { id } = req.params;
       if (!(await loadBillForChange(id, req, res))) return;
@@ -936,7 +953,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   // disbursed (money actually paid out — see .../disburse below) can't be
   // deleted from here; it has to be undone first (POST .../undisburse), so a
   // paid-out Bill never just vanishes from the record without a trace.
-  app.delete("/api/conveyance-bills/:id", authenticateToken, requireAdmin, requireModule("bill_claim"), async (req: any, res) => {
+  app.delete("/api/conveyance-bills/:id", authenticateToken, requireAdmin, requireModuleLayer("bill_claim", "bill_delete"), async (req: any, res) => {
     try {
       const { id } = req.params;
       const bills = await queryDB("SELECT is_disbursed, user_id FROM conveyance_bills WHERE id = ?", [id]);
@@ -964,7 +981,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   // bills (the "bill_claim" module above) without also being trusted to
   // authorize payouts, and vice versa.
 
-  app.post("/api/conveyance-bills/:id/disburse", authenticateToken, requireAdmin, requireModule("disbursement"), async (req: any, res) => {
+  app.post("/api/conveyance-bills/:id/disburse", authenticateToken, requireAdmin, requireModuleLayer("disbursement", "read"), async (req: any, res) => {
     try {
       const voucher_no = await disburseConveyanceBill(queryDB, createAlert, todayInDhaka, Number(req.params.id), req.user.id, req.body?.voucher_no);
       res.json({ success: true, voucher_no });
@@ -977,7 +994,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   // re-doing) — clears voucher_no/disbursed_at/disbursed_by so it reads as never
   // having been paid out, and can be re-disbursed (getting a fresh voucher_no)
   // once corrected.
-  app.post("/api/conveyance-bills/:id/undisburse", authenticateToken, requireAdmin, requireModule("disbursement"), async (req, res) => {
+  app.post("/api/conveyance-bills/:id/undisburse", authenticateToken, requireAdmin, requireModuleLayer("disbursement", "read"), async (req, res) => {
     try {
       const { id } = req.params;
       const bills = await queryDB("SELECT is_disbursed FROM conveyance_bills WHERE id = ?", [id]);
@@ -999,7 +1016,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   // any Bill yet (a Claim can only ever be billed once — see the UNIQUE claim_id
   // constraint on conveyance_bill_items) — powers the "Add from Check In/Out"
   // picker inside a Bill.
-  app.get("/api/conveyance-bills/available-claims/:userId", authenticateToken, requireAdmin, requireModule("bill_claim"), async (req, res) => {
+  app.get("/api/conveyance-bills/available-claims/:userId", authenticateToken, requireAdmin, requireModuleLayer("bill_claim", "bill_edit"), async (req, res) => {
     try {
       const { userId } = req.params;
       const rows = await queryDB(
@@ -1022,7 +1039,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   // given Rate/KM unless an explicit Amount override is sent) or
   // `source: "manual"` (every field typed in directly; Distance/Rate are optional
   // there since not every conveyance expense is KM-based).
-  app.post("/api/conveyance-bills/:id/items", authenticateToken, requireAdmin, requireModule("bill_claim"), async (req: any, res) => {
+  app.post("/api/conveyance-bills/:id/items", authenticateToken, requireAdmin, requireModuleLayer("bill_claim", "bill_edit"), async (req: any, res) => {
     try {
       const { id } = req.params;
       const bill = await loadBillForChange(id, req, res);
@@ -1078,7 +1095,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
     }
   });
 
-  app.put("/api/conveyance-bills/:billId/items/:itemId", authenticateToken, requireAdmin, requireModule("bill_claim"), async (req: any, res) => {
+  app.put("/api/conveyance-bills/:billId/items/:itemId", authenticateToken, requireAdmin, requireModuleLayer("bill_claim", "bill_edit"), async (req: any, res) => {
     try {
       const { billId, itemId } = req.params;
       if (!(await loadBillForChange(billId, req, res))) return;
@@ -1122,7 +1139,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
     }
   });
 
-  app.delete("/api/conveyance-bills/:billId/items/:itemId", authenticateToken, requireAdmin, requireModule("bill_claim"), async (req: any, res) => {
+  app.delete("/api/conveyance-bills/:billId/items/:itemId", authenticateToken, requireAdmin, requireModuleLayer("bill_claim", "bill_delete"), async (req: any, res) => {
     try {
       const { billId, itemId } = req.params;
       if (!(await loadBillForChange(billId, req, res))) return;
@@ -1778,7 +1795,11 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   };
 
   app.get("/api/bill-claims/on-behalf/access", authenticateToken, requireAdmin, requireModule("bill_claim"), async (req: any, res) => {
-    res.json({ on_behalf: await hasModuleLayer(req.user, "bill_claim", "on_behalf") });
+    res.json({
+      on_behalf: await hasModuleLayer(req.user, "bill_claim", "on_behalf"),
+      edit: await hasModuleLayer(req.user, "bill_claim", "bill_edit"),
+      delete: await hasModuleLayer(req.user, "bill_claim", "bill_delete")
+    });
   });
 
   // The employee's Bill Claim Policy (date window, categories, dates already
@@ -2067,7 +2088,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
   // Approved and attached to a Conveyance Bill line item, that item's
   // date/particulars/amount are updated too, so the issued Bill never drifts
   // out of sync with the claim it came from.
-  app.put("/api/bill-claims/:id", authenticateToken, requireAdmin, requireModule("bill_claim"), async (req: any, res) => {
+  app.put("/api/bill-claims/:id", authenticateToken, requireAdmin, requireModuleLayer("bill_claim", "bill_edit"), async (req: any, res) => {
     try {
       const rows = await queryDB("SELECT * FROM bill_claims WHERE id = ?", [req.params.id]);
       if (rows.length === 0) return res.status(404).json({ error: "Claim not found" });
@@ -2164,9 +2185,13 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
       if (!isOwner) {
         if (req.user.role === "superadmin") {
           isAdmin = true;
-        } else if (req.user.role === "admin") {
+        } else if (req.user.role === "admin" || (req.user.role === "user" && !req.user.onb)) {
           const modules = await getAdminModules(req.user.id);
           isAdmin = modules.includes("bill_claim");
+        }
+        // Deleting someone else's claim needs Bill Claim -> Delete.
+        if (isAdmin && !(await hasModuleLayer(req.user, "bill_claim", "bill_delete"))) {
+          return res.status(403).json({ error: "You don't have permission to delete claims. Ask your Superadmin to grant it." });
         }
       }
 

@@ -3593,6 +3593,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     const saved = user.module_permission_layers?.exit_offboarding;
     return saved && saved.length > 0 ? saved.includes('exit_report') : !EXPLICIT_ONLY_LAYERS.includes('exit_report');
   };
+  // Bill Disbursement -> "Disbursement — pay / undo" ('read'). Without it
+  // the page shows only Claim Report (an auditor's view).
+  const canDisburse = (() => {
+    if (user.role === 'superadmin') return true;
+    const saved = user.module_permission_layers?.disbursement;
+    return saved && saved.length > 0 ? saved.includes('read') : true;
+  })();
   // Attendance Reports layers (Module Access -> Monthly Attendance Report).
   const attendanceReportsLayer = (key: PermissionLayerKey) => {
     if (user.role === 'superadmin') return true;
@@ -8147,7 +8154,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
           as its own module (separate from 'bill_claim' above) so an Admin can be
           allowed to BUILD bills without also being able to authorize payouts. */}
       {activeTab === 'disbursement' && (
-        <DisbursementPanel token={token} users={people} />
+        <DisbursementPanel token={token} users={people} canDisburse={canDisburse} />
       )}
 
       {/* TAB: APPROVALS — the OLD single global chain (Queue) sits alongside the

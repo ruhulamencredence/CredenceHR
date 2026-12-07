@@ -47,7 +47,7 @@ interface ApprovalRouteDeps {
   // reassigning Templates); Template CRUD itself is Superadmin-only already
   // (see requireSuperAdmin further down), so it never needs this. See
   // requireModuleLayer() in server.ts for the exact semantics.
-  requireModuleLayer: (moduleKey: any, layer: "read" | "edit_add" | "entry_upload" | "delete_trash" | "permanent_delete") => any;
+  requireModuleLayer: (moduleKey: any, layer: string) => any;
   queryDB: (sql: string, params?: any[]) => Promise<any>;
   getApprovalChain: () => Promise<any[]>;
   performApprovalAction: (...args: any[]) => Promise<any>;
@@ -1522,7 +1522,7 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
   // Layer's people (or the Superadmin) — they pay it out from here or from
   // Approve Application (POST /api/my-approvals/:id/act); everyone else
   // with Disbursement sees who it waits on.
-  app.get("/api/disbursement/awaiting-claims", authenticateToken, requireAdmin, requireModule("disbursement"), async (req: any, res) => {
+  app.get("/api/disbursement/awaiting-claims", authenticateToken, requireAdmin, requireModuleLayer("disbursement", "read"), async (req: any, res) => {
     try {
       const requests: any[] = (await queryDB("SELECT * FROM approval_requests WHERE source_type = 'bill_claim' AND status = 'pending'")) || [];
       const out: any[] = [];

@@ -2708,6 +2708,30 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   // what gives departments and Module Access layers their company_id. On an
   // existing one every step is already done and is skipped.
   await ensureCompanySchema(dbPool);
+
+  // Bill Claim -> Edit / Delete became their own ticks (explicit only, Dec
+  // 2026, so an auditor can be given Bill Claim to look without changing
+  // anything). Once, when it ships, every account that already has Bill Claim
+  // gets both, so nobody loses what they could do the day before; one with no
+  // ticked layers also keeps its defaults (server.ts hasModuleLayer). After
+  // this they are given only when ticked. Per company, like Module Access.
+  try {
+    if (!(await getStartupMarker(dbPool, "bill_claim_edit_delete_grant"))) {
+      const [holders]: any = await dbPool.query("SELECT DISTINCT user_id, company_id FROM admin_module_permissions WHERE module_key = 'bill_claim'");
+      for (const h of holders || []) {
+        const uid = Number(h.user_id);
+        const cid = Number(h.company_id ?? 1);
+        const [had]: any = await dbPool.query("SELECT layer_key FROM admin_module_permission_layers WHERE user_id = ? AND module_key = 'bill_claim' AND company_id = ?", [uid, cid]);
+        const layers = (had || []).length > 0 ? ["bill_edit", "bill_delete"] : ["read", "rules_readers", "bill_edit", "bill_delete"];
+        for (const l of layers) {
+          await dbPool.query("INSERT IGNORE INTO admin_module_permission_layers (user_id, module_key, layer_key, company_id) VALUES (?, 'bill_claim', ?, ?)", [uid, l, cid]);
+        }
+      }
+      await setStartupMarker(dbPool, "bill_claim_edit_delete_grant", String((holders || []).length));
+    }
+  } catch (err: any) {
+    console.warn("⚠️ Could not give existing Bill Claim accounts the new Edit / Delete layers: " + err.message);
+  }
 }
 
 // Templates / assignments whose request_type was blanked by the old ENUM

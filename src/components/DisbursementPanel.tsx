@@ -1226,14 +1226,24 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
 // account with the "Claim Report" layer (the API answers 403 to anyone else,
 // which hides the tab).
 const ClaimReportPanel = React.lazy(() => import('./ClaimReportPanel').then((m) => ({ default: m.ClaimReportPanel })));
-export const BillDisbursementPage: React.FC<DisbursementPanelProps> = (props) => {
-  const [tab, setTab] = useState<'disburse' | 'report'>('disburse');
-  const [canReport, setCanReport] = useState(false);
+export const BillDisbursementPage: React.FC<DisbursementPanelProps & { canDisburse?: boolean }> = ({ canDisburse = true, ...props }) => {
+  const [tab, setTab] = useState<'disburse' | 'report'>(canDisburse ? 'disburse' : 'report');
+  const [canReport, setCanReport] = useState<boolean | null>(null);
   useEffect(() => {
     fetch(apiUrl('/api/claim-report/options'), { headers: { Authorization: `Bearer ${props.token}` } })
       .then((r) => setCanReport(r.ok))
       .catch(() => setCanReport(false));
   }, [props.token]);
+  // Claim Report only (no pay / undo tick): just the report, no Disbursement tab.
+  if (!canDisburse) {
+    if (canReport === null) return <div className="p-6 text-sm text-slate-400">Loading…</div>;
+    if (!canReport) return <div className="p-6 text-sm text-slate-500">You don't have access to this section. Ask your Superadmin to grant it.</div>;
+    return (
+      <React.Suspense fallback={<div className="p-6 text-sm text-slate-400">Loading…</div>}>
+        <ClaimReportPanel token={props.token} />
+      </React.Suspense>
+    );
+  }
   if (!canReport) return <DisbursementPanel {...props} />;
   return (
     <div className="space-y-3">

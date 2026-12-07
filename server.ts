@@ -518,7 +518,7 @@ const NOTICE_LAYER_KEYS = ["read", "notice_create", "notice_edit", "notice_publi
 // employee's approval chain like their own would) — explicit-only.
 // "rules_readers" = Bill Claim Policy -> Who has read the rules (and its
 // reminder), a page of its own; reading, so on by default.
-const BILL_CLAIM_LAYER_KEYS = ["read", "on_behalf", "rules_readers"] as const;
+const BILL_CLAIM_LAYER_KEYS = ["read", "on_behalf", "rules_readers", "bill_edit", "bill_delete"] as const;
 // Bill Disbursement: "read" = the Disbursement page (as before); "claim_report"
 // = its Claim Report tab (BillClaimReport.ts), explicit-only.
 const DISBURSEMENT_LAYER_KEYS = ["read", "claim_report"] as const;
@@ -3279,7 +3279,7 @@ async function startServer() {
   // on for a module is never a silent regression; a Superadmin only actually
   // restricts anything once they explicitly save a narrower set in the
   // Module Access modal.
-  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report") =>
+  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete") =>
     async (req: any, res: any, next: any) => {
       if (!req.user) return res.status(401).json({ error: "Access token required" });
       if (req.user.onb) return res.status(403).json({ error: "Admin access required" });
@@ -3310,6 +3310,8 @@ async function startServer() {
             ? [...PERMISSION_LAYER_KEYS.filter((k) => k !== "permanent_delete"), "emp_headcount"]
             : moduleKey === "bill_claim"
               ? ["read", "rules_readers"]
+            : moduleKey === "disbursement"
+              ? ["read"]
             : moduleKey === "notices"
               ? ["read"]
             : moduleKey === "exit_offboarding"
@@ -3887,7 +3889,7 @@ async function startServer() {
   // Admin Dashboard figures with no screen of their own (AdminDashboardRoutes.ts).
   // Admin Panel -> Timesheet Corrections (TimesheetCorrectionRoutes.ts), apart from Remote Attendance.
   registerTimesheetCorrectionRoutes(app, { authenticateToken, requireAdmin, queryDB, getAdminModules, getCurrentStepApprovers });
-  registerAdminDashboardRoutes(app, { authenticateToken, queryDB, getAdminModules, todayInDhaka, getCurrentStepApprovers });
+  registerAdminDashboardRoutes(app, { authenticateToken, queryDB, getAdminModules, todayInDhaka, getCurrentStepApprovers, hasModuleLayer });
   // Sidebar: what is waiting per menu item, only items this account can open (SidebarCounts.ts).
   registerSidebarCountRoutes(app, { authenticateToken, queryDB, hasModuleLayer, getBillClaimDeptScope });
   // AI Assistant — floating chat helper for every account (AiAssistantRoutes.ts).

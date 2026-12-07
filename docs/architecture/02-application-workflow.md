@@ -1688,3 +1688,9 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 - **সবার তালিকা (directory):** chat list আগে, তালিকা ১.২ সেকেন্ড পরে; server-এ employee-দের একবার পড়ে বিভাগ / পদ / Employee ID বসানো হয় (sub-query নয়)।
 - মাপা হয়েছে (local): ১২টা ২ MB ছবির chat খুললে আগে ~২৪ MB নামত, এখন পর্দার ৪টার ছোট কপি — ৩১৬ KB।
 
+
+## Bill Claim / Bill Disbursement — শুধু দেখার অনুমতি (audit) (৭ ডিসেম্বর)
+
+- **Bill Disbursement:** Module Access-এ আগের "Bill Disbursement" (`read`) টিকের নাম এখন **"Disbursement — pay / undo"**। এটা না দিয়ে শুধু "Claim Report (PDF / Excel)" দিলে পাতায় শুধু Claim Report খোলে। Disbursement tab, Disburse / Undo, বাকি বিলের তালিকা, sidebar-এর সংখ্যা আর Admin Dashboard-এর "Bills to disburse" কিছুই দেখায় না।
+- **Bill Claim:** দুটো নতুন টিক, **"Edit bills / items / claims"** (`bill_edit`) আর **"Delete bills / items / claims"** (`bill_delete`)। দুটোই explicit-only। শুধু "Bill Claim" থাকলে সব দেখা ও PDF নেওয়া যায়, কিন্তু বিল / item / claim বদলানো বা মোছার বোতাম দেখায় না।
+- **আগের account:** release-এর পর প্রথম চালুতে যাঁদের Bill Claim আছে তাঁরা একবার নিজে থেকেই Edit + Delete পান। Marker `bill_claim_edit_delete_grant`, company ধরে। যাঁর কোনো টিক save করা ছিল না, তিনি default টিকগুলোও পান। তাই কারও কাজ বন্ধ হয় না। Audit-এর লোকের জন্য টিক তুলে দিতে হয়।
