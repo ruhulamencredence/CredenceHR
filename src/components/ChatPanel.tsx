@@ -153,7 +153,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // A row of the info panel to bring into view when it opens (⋮ -> Disappearing messages / Chat wallpaper).
   const [infoFocus, setInfoFocus] = useState<'disappear' | 'wallpaper' | null>(null);
   // Contact / Group info: the round Audio / Video / Search / Add buttons under the photo.
-  const infoActionBtn = 'flex flex-col items-center gap-1 w-[72px] py-2 rounded-2xl border border-slate-200 text-violet-600 hover:bg-violet-50 text-xs font-medium';
+  const infoActionBtn = 'flex flex-col items-center gap-1 w-[76px] py-2.5 rounded-2xl border border-slate-200 text-violet-600 hover:bg-violet-50 text-xs font-medium';
   const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean; x: number; y: number }>({ timer: null, fired: false, x: 0, y: 0 });
   useBackButtonClose(showArchived && !rowMenu, () => setShowArchived(false));
   const [newMenuOpen, setNewMenuOpen] = useState(false);
@@ -310,6 +310,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   jumpToMessageRef.current = jumpToMessage;
   const [showInfoPanel, setShowInfoPanel] = useState(false);
   const [members, setMembers] = useState<ChatRoomMember[]>([]);
+  // Which room `members` belongs to — the header's member names wait for the right list.
+  const [membersRoomId, setMembersRoomId] = useState<number | null>(null);
   // Group Info -> Members: type to search (name, Employee ID, designation, department); 50 at a time.
   const [memberSearch, setMemberSearch] = useState('');
   const [memberLimit, setMemberLimit] = useState(MEMBERS_PAGE);
@@ -653,7 +655,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     async (roomId: number) => {
       try {
         const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/members`), { headers: { Authorization: `Bearer ${token}` } });
-        if (res.ok) setMembers(await res.json());
+        if (res.ok) {
+          setMembers(await res.json());
+          setMembersRoomId(roomId);
+        }
       } catch {
         // Offline — info panel just shows the last-known list.
       }
@@ -1549,6 +1554,20 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
 
   const isRoomAdmin = activeRoom?.my_role === 'admin';
   // "Only admins can send messages" (group setting) — the server refuses it too.
+  // Start a group call, or join the one already running in this group (header and Group info).
+  const groupCallAction = (room: ChatRoom, k: 'audio' | 'video') =>
+    window.dispatchEvent(
+      groupCall?.callId
+        ? new CustomEvent('credence:join-group-call', { detail: { callId: groupCall.callId, roomId: room.id, title: roomDisplayName(room, user.id), kind: groupCall.kind } })
+        : new CustomEvent('credence:start-group-call', { detail: { roomId: room.id, title: roomDisplayName(room, user.id), kind: k } })
+    );
+  // Group header line under the name (like WhatsApp): the members' names, A–Z, "You" last.
+  const memberNames = useMemo(() => {
+    if (!activeRoom || activeRoom.type === 'direct' || membersRoomId !== activeRoom.id || !members.length) return '';
+    const others = members.filter((m) => m.user_id !== user.id).map((m) => m.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    const mine = members.some((m) => m.user_id === user.id);
+    return [...others, ...(mine ? ['You'] : [])].join(', ');
+  }, [activeRoom, members, membersRoomId, user.id]);
   const cannotSend = !!activeRoom && activeRoom.type !== 'direct' && !!Number(activeRoom.send_admins_only) && !isRoomAdmin && user.role !== 'superadmin';
 
   // Files waiting in the attach preview belong to the chat they were picked in.
@@ -1611,7 +1630,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         </nav>
       )}
       {/* Sidebar: room list */}
-      <div className={`relative w-full md:w-[360px] border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'}`}>
+      <div className={`relative w-full md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px] shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'}`}>
         <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
           {/* Phones always; on a computer only in the installed app (no
               browser Back there) — a browser tab has its own. */}
@@ -2284,14 +2303,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 )}
                 <div className="min-w-0">
                   <h3 className="font-semibold text-sm text-slate-900 truncate">{roomDisplayName(activeRoom, user.id)}</h3>
-                  <span className="text-xs text-slate-500">
+                  <span className="block text-xs text-slate-500 truncate" title={!isTypingInActiveRoom && activeRoom.type !== 'direct' ? memberNames : undefined}>
                     {isTypingInActiveRoom
                       ? 'typing...'
                       : activeRoom.type === 'direct'
                       ? activeRoom.other_participant && onlineUserIds.has(activeRoom.other_participant.id)
                         ? 'Online'
                         : lastSeenText || 'Tap for contact info'
-                      : 'Tap for group info'}
+                      : memberNames || 'Tap for group info'}
                   </span>
                 </div>
               </button>
@@ -2317,13 +2336,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     <button
                       key={k}
                       type="button"
-                      onClick={() =>
-                        window.dispatchEvent(
-                          groupCall?.callId
-                            ? new CustomEvent('credence:join-group-call', { detail: { callId: groupCall.callId, roomId: activeRoom.id, title: roomDisplayName(activeRoom, user.id), kind: groupCall.kind } })
-                            : new CustomEvent('credence:start-group-call', { detail: { roomId: activeRoom.id, title: roomDisplayName(activeRoom, user.id), kind: k } })
-                        )
-                      }
+                      onClick={() => groupCallAction(activeRoom, k)}
                       className="p-2 rounded-full text-violet-600 hover:bg-violet-50"
                       aria-label={k === 'audio' ? 'Group audio call' : 'Group video call'}
                       title={k === 'audio' ? 'Group audio call' : 'Group video call'}
@@ -3226,7 +3239,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         // padding — `inset-0` would put its header under the status bar.
         // solid-pop: in Liquid glass a white box inside another is 55%
         // see-through, so the messages showed through the info (index.css).
-        <div className="w-full md:w-[340px] border-l border-slate-200 bg-white solid-pop flex flex-col absolute md:relative inset-x-0 top-[var(--native-safe-area-inset-top,env(safe-area-inset-top,0px))] bottom-[var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px))] md:inset-auto z-10">
+        <div className="w-full md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[540px] shrink-0 border-l border-slate-200 bg-white solid-pop flex flex-col absolute md:relative inset-x-0 top-[var(--native-safe-area-inset-top,env(safe-area-inset-top,0px))] bottom-[var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px))] md:inset-auto z-10">
           <div className="p-4 border-b border-slate-200 flex items-center gap-2">
             {/* Phone: ← back to the chat; computer: × closes the side panel (WhatsApp's way). */}
             <button type="button" onClick={() => setShowInfoPanel(false)} aria-label="Close info" title="Close" className="p-1.5 -ml-1.5 text-slate-500 hover:bg-slate-100 rounded-lg">
@@ -3248,21 +3261,34 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 createdBy={profile?.room.created_by_name}
                 createdAt={profile?.room.created_at}
                 confirm={(m) => confirmDialog(m, { tone: 'danger' })}
-                onChanged={() => {
-                  fetchRooms();
-                  setProfileTick((t) => t + 1);
-                }}
-              />
-              <div className="pb-4 flex justify-center gap-3">
-                <button type="button" onClick={() => openChatSearch()} className={infoActionBtn} data-testid="info-search">
-                  <Search className="w-5 h-5" /> Search
-                </button>
+                onMembers={() => document.getElementById('chat-info-members')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                actions={
+                  <>
+              {/* Like WhatsApp: Voice · Video · Add · Search right under the name. Calls only with Calls access where
+                  this account may send; Add only for the group's admins (same rules as before). */}
+              <div className="pt-4 flex justify-center gap-2 flex-wrap" data-testid="group-info-actions">
+                {canCall && !cannotSend &&
+                  (['audio', 'video'] as const).map((k) => (
+                    <button key={k} type="button" onClick={() => groupCallAction(activeRoom, k)} className={infoActionBtn}>
+                      {k === 'audio' ? <Phone className="w-5 h-5" /> : <Video className="w-5 h-5" />} {k === 'audio' ? 'Voice' : 'Video'}
+                    </button>
+                  ))}
                 {isRoomAdmin && (
                   <button type="button" onClick={() => setShowAddMembers(true)} className={infoActionBtn}>
                     <UserPlus className="w-5 h-5" /> Add
                   </button>
                 )}
+                <button type="button" onClick={() => openChatSearch()} className={infoActionBtn} data-testid="info-search">
+                  <Search className="w-5 h-5" /> Search
+                </button>
               </div>
+                  </>
+                }
+                onChanged={() => {
+                  fetchRooms();
+                  setProfileTick((t) => t + 1);
+                }}
+              />
               </div>
             ) : (
             <div className="p-5 text-center">
@@ -3389,7 +3415,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             {activeRoom.type !== 'direct' && (
               <div>
                 <div className="px-4 py-2 flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase text-slate-400">Members ({members.length})</span>
+                  <span id="chat-info-members" className="text-xs font-semibold uppercase text-slate-400 scroll-mt-4">Members ({members.length})</span>
                   {isRoomAdmin && (
                     <button type="button" onClick={() => setShowAddMembers(true)} className="text-xs font-semibold text-blue-600 flex items-center gap-1">
                       <UserPlus className="w-3.5 h-3.5" /> Add
