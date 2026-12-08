@@ -59,7 +59,9 @@ export const AttachMenu: React.FC<{
   );
   return (
     <div ref={ref} className="absolute bottom-full left-2 mb-2 z-20 w-60 max-w-[calc(100%-1rem)]" data-testid="attach-menu">
-      <div className="liquid-glass liquid-glass-in rounded-[24px] p-2">
+      {/* solid-pop: near solid, so the messages behind don't show through the
+          words (inside the dashboard's chat window the glass blur doesn't take). */}
+      <div className="liquid-glass liquid-glass-in solid-pop rounded-[24px] p-2">
         {item('files', <Paperclip className="w-4 h-4" />, 'Photos & files', onFiles)}
         {canPoll && item('poll', <BarChart3 className="w-4 h-4" />, 'Poll', () => onPick('poll'))}
         {canLocation && item('location', <MapPin className="w-4 h-4" />, 'Location', () => onPick('location'))}

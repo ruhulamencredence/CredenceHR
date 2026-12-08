@@ -1596,6 +1596,10 @@ html[data-dark][data-dark][data-glass][data-glass][data-glass] [class*="z-[1000]
   -webkit-backdrop-filter: blur(calc(18px * var(--glass-k, 1))) saturate(160%); backdrop-filter: blur(calc(18px * var(--glass-k, 1))) saturate(160%);
   border-color: rgba(255, 255, 255, 0.14) !important;
 }
+/* A glass menu marked solid-pop (Chat's attach menu): near solid in the
+   light and dark looks too, not only in the glass ones. */
+.liquid-glass.solid-pop { background: rgba(255, 255, 255, 0.97); }
+html[data-dark] .liquid-glass.solid-pop { background: rgba(47, 50, 55, 0.98); }
 /* Pickers that float over a form (the leave calendar…, class "solid-pop"):
    clear glass would show the fields underneath through the dates, so they
    are near-solid dark glass. */
