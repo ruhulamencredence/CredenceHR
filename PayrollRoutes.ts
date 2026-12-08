@@ -2001,7 +2001,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         const pinPlaceholders = pins.map(() => "?").join(",");
         const officeRows = await queryDB(
           `SELECT device_user_pin, DATE(punch_time) AS attendance_date, MIN(punch_time) AS first_punch
-           FROM zk_attendance_logs WHERE DATE(punch_time) BETWEEN ? AND ? AND device_user_pin IN (${pinPlaceholders})
+           FROM zk_attendance_logs WHERE punch_time >= ? AND punch_time < DATE_ADD(?, INTERVAL 1 DAY) AND device_user_pin IN (${pinPlaceholders})
            GROUP BY device_user_pin, DATE(punch_time)`,
           [monthStart, monthEnd, ...pins]
         );
@@ -2029,7 +2029,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         if (nightPins.length) {
           const punchRows = await queryDB(
             `SELECT device_user_pin, punch_time FROM zk_attendance_logs
-             WHERE DATE(punch_time) BETWEEN ? AND ? AND device_user_pin IN (${nightPins.map(() => "?").join(",")})`,
+             WHERE punch_time >= ? AND punch_time < DATE_ADD(?, INTERVAL 1 DAY) AND device_user_pin IN (${nightPins.map(() => "?").join(",")})`,
             [monthStart, monthEnd, ...nightPins]
           );
           const punchesByUserDate = new Map<string, Date[]>();
@@ -2343,7 +2343,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       if (employee.zk_device_pin) {
         const officeRows = await queryDB(
           `SELECT DATE(punch_time) AS attendance_date FROM zk_attendance_logs
-           WHERE device_user_pin = ? AND DATE(punch_time) BETWEEN ? AND ?
+           WHERE device_user_pin = ? AND punch_time >= ? AND punch_time < DATE_ADD(?, INTERVAL 1 DAY)
            GROUP BY DATE(punch_time)`,
           [employee.zk_device_pin, monthStart, monthEnd]
         );
@@ -3320,7 +3320,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         const pinPlaceholders = pins.map(() => "?").join(",");
         const officeRows = await queryDB(
           `SELECT device_user_pin, DATE(punch_time) AS attendance_date
-           FROM zk_attendance_logs WHERE DATE(punch_time) BETWEEN ? AND ? AND device_user_pin IN (${pinPlaceholders})
+           FROM zk_attendance_logs WHERE punch_time >= ? AND punch_time < DATE_ADD(?, INTERVAL 1 DAY) AND device_user_pin IN (${pinPlaceholders})
            GROUP BY device_user_pin, DATE(punch_time)`,
           [monthStart, monthEnd, ...pins]
         );

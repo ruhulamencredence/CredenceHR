@@ -26,6 +26,7 @@ import { apiUrl } from '../lib/api';
 import { Spinner } from './Spinner';
 import { LoadingBlock } from './LoadingBlock';
 import { SearchSelect } from './Combobox';
+import { PagerBar } from './PagerBar';
 import { DeptHeaderRow, GroupByBar, NO_DEPARTMENT, statsText, useDeptGrouping } from './DeptGroupRows';
 import { downloadAttendanceExcel, downloadAttendancePdf, PAY_BASIS, SHEETS, type SheetKey, type SheetRow } from '../lib/attendanceSheetExport';
 
@@ -485,6 +486,36 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
   const allAttDeptsFolded = attDeptKeys.length > 0 && attDeptKeys.every((k) => attGrouping.folded.has(k));
   const showOther = attShown.some((r) => r.other_leave_days > 0);
   const attCols = (attSheet === 'head_office' ? 13 : 12) + (showOther ? 1 : 0);
+  // Steps 2–4 show one page of people at a time (8 Dec 2026): with a few
+  // hundred employees every keystroke in a day cell redrew the whole sheet.
+  // Only the screen is paged — search, Select all, the checks, the PDF /
+  // Excel and Submit still cover everyone. A folded Department keeps just
+  // its header row, so folding still shortens the pages.
+  const [listPage, setListPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  useEffect(() => setListPage(1), [step, search, deptFilter, attSheet]);
+  const attVisible = attGrouping.grouped
+    ? attRows.filter((r, i) => !attGrouping.folded.has(`${attSheet}:${groupKey(r)}`) || i === 0 || groupKey(attRows[i - 1]) !== groupKey(r))
+    : attRows;
+  const pageOf = <T,>(list: T[]) => {
+    const n = Math.min(listPage, Math.max(1, Math.ceil(list.length / pageSize)));
+    return list.slice((n - 1) * pageSize, n * pageSize);
+  };
+  const attPageRows = pageOf(attVisible);
+  const pagedIncluded = pageOf(shownIncluded);
+  const pager = (total: number) =>
+    total > pageSize ? (
+      <PagerBar
+        page={Math.min(listPage, Math.ceil(total / pageSize))}
+        pageSize={pageSize}
+        total={total}
+        onPage={setListPage}
+        onPageSize={(n) => {
+          setPageSize(n);
+          setListPage(1);
+        }}
+      />
+    ) : null;
   // A day cell on the sheet. Holidays move the working days with them, leave
   // kinds add up to Leave; on Project / Security (no Present column) Present
   // is what is left, and LWP stands for every unpaid day.
@@ -1019,9 +1050,9 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                           </td>
                         </tr>
                       )}
-                      {attRows.map((r, i) => {
+                      {attPageRows.map((r, i) => {
                         const dk = groupKey(r);
-                        const head = attGrouping.grouped && (i === 0 || groupKey(attRows[i - 1]) !== dk);
+                        const head = attGrouping.grouped && (i === 0 || groupKey(attPageRows[i - 1]) !== dk);
                         const fk = `${attSheet}:${dk}`;
                         const folded = attGrouping.grouped && attGrouping.folded.has(fk);
                         const members = head ? attRows.filter((x) => groupKey(x) === dk) : [];
@@ -1148,6 +1179,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                       })}
                     </tbody>
                   </table>
+                  {pager(attVisible.length)}
                 </div>
               )}
             </div>
@@ -1188,7 +1220,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {shownIncluded.map((r) => (
+                    {pagedIncluded.map((r) => (
                       <tr key={r.employee_id}>
                         <td className="px-3 py-2 whitespace-nowrap">
                           <p className="font-medium text-slate-800">{r.employee_name}</p>
@@ -1254,6 +1286,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                     )}
                   </tbody>
                 </table>
+                {pager(shownIncluded.length)}
               </div>
             </div>
           )}
@@ -1295,7 +1328,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                             </td>
                           </tr>
                         )}
-                        {shownIncluded.map((r) => {
+                        {pagedIncluded.map((r) => {
                           const p = previewResults.get(r.employee_id);
                           return (
                             <tr key={r.employee_id}>
@@ -1360,6 +1393,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                         </tr>
                       </tfoot>
                     </table>
+                    {pager(shownIncluded.length)}
                   </div>
                   <div className="flex items-center gap-2 mt-3">
                     <label className="text-[11px] text-slate-500">Payment Method (for employees with no Bank/MFS split set up)</label>

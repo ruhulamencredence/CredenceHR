@@ -39,6 +39,7 @@ import { Spinner } from './Spinner';
 import { finalizePdfPageNumbers } from '../lib/pdfLetterhead';
 import { savePdfCrossPlatform } from '../lib/saveFile';
 import { LoadingBlock } from './LoadingBlock';
+import { PagerBar } from './PagerBar';
 import { confirmDialog } from '../lib/confirmDialog';
 
 interface PayslipManagementPanelProps {
@@ -66,6 +67,12 @@ export const PayslipManagementPanel: React.FC<PayslipManagementPanelProps> = ({ 
     if (!q) return records;
     return records.filter((r) => [r.employee_name, r.employee_code, r.department].some((v) => String(v || '').toLowerCase().includes(q)));
   }, [records, query]);
+  // One page on screen at a time (8 Dec 2026); select / PDF / email still use every match.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  useEffect(() => setPage(1), [query, monthYear]);
+  const pageNo = Math.min(page, Math.max(1, Math.ceil(shown.length / pageSize)));
+  const pageRows = shown.slice((pageNo - 1) * pageSize, pageNo * pageSize);
   const picked = useMemo(() => records.filter((r) => selected.has(r.id)), [records, selected]);
   const targets = picked.length ? picked : records;
   const allShownPicked = shown.length > 0 && shown.every((r) => selected.has(r.id));
@@ -338,7 +345,7 @@ export const PayslipManagementPanel: React.FC<PayslipManagementPanelProps> = ({ 
           </div>
           {shown.length === 0 && <p className="text-xs text-slate-400 text-center py-10">No one matches "{query.trim()}".</p>}
           <ul className="divide-y divide-slate-100">
-            {shown.map((r) => (
+            {pageRows.map((r) => (
               <li key={r.id} className={`flex items-center justify-between px-4 py-2.5 gap-3 ${selected.has(r.id) ? 'bg-blue-50/50' : ''}`}>
                 <label className="flex items-center gap-3 min-w-0 cursor-pointer">
                   <input
@@ -383,6 +390,9 @@ export const PayslipManagementPanel: React.FC<PayslipManagementPanelProps> = ({ 
               </li>
             ))}
           </ul>
+          {shown.length > pageSize && (
+            <PagerBar page={pageNo} pageSize={pageSize} total={shown.length} onPage={setPage} onPageSize={(n) => { setPageSize(n); setPage(1); }} />
+          )}
           </>
         )}
       </div>
