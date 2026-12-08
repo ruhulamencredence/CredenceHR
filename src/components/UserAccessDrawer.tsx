@@ -250,6 +250,8 @@ interface UserAccessDrawerProps {
   projects: { id: number; project_name: string }[];
   lastLogin: React.ReactNode;
   onClose: () => void;
+  // Where Back goes ("Users", or "Employees" when opened from an Employees row).
+  backTo?: string;
   onToggleFeature: (field: UserFeatureField, value: boolean) => Promise<void>;
   onToggleLoginLocation: (value: boolean) => Promise<void>;
   onAttendanceProject: (projectId: number | null) => Promise<void>;
@@ -276,6 +278,7 @@ export function UserAccessDrawer({
   projects,
   lastLogin,
   onClose,
+  backTo = 'Users',
   onToggleFeature,
   onToggleLoginLocation,
   onAttendanceProject,
@@ -480,8 +483,8 @@ export function UserAccessDrawer({
             type="button"
             onClick={onClose}
             className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-            aria-label="Back to Users"
-            title="Back to Users"
+            aria-label={`Back to ${backTo}`}
+            title={`Back to ${backTo}`}
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
