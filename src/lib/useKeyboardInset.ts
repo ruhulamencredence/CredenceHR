@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 
 // The on-screen keyboard's height in the mobile app (0 on the web and while
@@ -11,10 +11,18 @@ import { Capacitor } from '@capacitor/core';
 // opens, so a focused field near the bottom of a popup stays hidden under it;
 // reserving this much space at the bottom (padding) gives the popup room to
 // scroll the field up. Same approach as AuthScreen.tsx / ChatPanel.tsx.
+//
+// Inside a box that already ends above the keyboard (the dashboard's chat
+// window, ChatHead.tsx) a popup must not lift itself again: that squeezed
+// New Chat into a strip at the top of the window. Such a box wraps its
+// content in <KeyboardAvoided>; inside it this returns 0.
+const KeyboardAvoidedContext = createContext(false);
+export const KeyboardAvoided = KeyboardAvoidedContext.Provider;
 export function useKeyboardInset(): number {
+  const avoided = useContext(KeyboardAvoidedContext);
   const [height, setHeight] = useState(0);
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
+    if (avoided || !Capacitor.isNativePlatform()) return;
     let show: { remove: () => void } | undefined;
     let hide: { remove: () => void } | undefined;
     (async () => {
@@ -30,8 +38,8 @@ export function useKeyboardInset(): number {
       show?.remove();
       hide?.remove();
     };
-  }, []);
-  return height;
+  }, [avoided]);
+  return avoided ? 0 : height;
 }
 
 // How much of the screen's bottom the on-screen keyboard covers that the page
@@ -39,6 +47,7 @@ export function useKeyboardInset(): number {
 // minus whatever the WebView shrank by itself (some Android WebViews shrink,
 // some don't). A phone browser: what the visual viewport lost at the bottom.
 export function useKeyboardGap(): { gap: number; open: boolean } {
+  const avoided = useContext(KeyboardAvoidedContext);
   const kb = useKeyboardInset();
   const [, redraw] = useState(0);
   const base = useRef(typeof window !== 'undefined' ? window.innerHeight : 0);
@@ -61,6 +70,7 @@ export function useKeyboardGap(): { gap: number; open: boolean } {
   // Never take so much that a popup has no room left: at least 240px of the
   // screen stays for it (a wrong measure must not squeeze it to one line).
   const room = (g: number) => Math.min(g, Math.max(0, window.innerHeight - 240));
+  if (avoided) return { gap: 0, open: false };
   if (Capacitor.isNativePlatform()) {
     if (!kb) {
       // The full height with the keyboard closed. The largest seen, so a

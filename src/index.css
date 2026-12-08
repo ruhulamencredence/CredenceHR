@@ -1156,6 +1156,13 @@ html.kb-open .fixed.bottom-0:not([data-kb-self]):has(input:not([type="checkbox"]
 html.kb-open .fixed.inset-0:not([data-kb-self]) > * {
   max-height: 100% !important;
 }
+/* Inside a window that already ends above the keyboard (the dashboard's chat
+   head, ChatHead.tsx): its popups fill the window as they are. Lifting them
+   again by the keyboard's height left a strip at the top (attach sheet). */
+html.kb-open [data-kb-window] .fixed.inset-0:not([data-kb-self]),
+html.kb-open [data-kb-window] .fixed.bottom-0:not([data-kb-self]) {
+  bottom: 0 !important;
+}
 
 /*
   The phone's own navigation bar (3 buttons / gesture line) or the iPhone's
