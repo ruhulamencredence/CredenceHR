@@ -24,6 +24,7 @@ import { apiUrl } from '../lib/api';
 import { appDeviceInfo } from '../lib/device';
 import { clearScreenCache } from '../lib/screenCache';
 import { setActiveCompanyId } from '../lib/company';
+import { loginPosition } from '../lib/loginLocation';
 
 const TOKEN_RE = /^\/sso\/consume\/([0-9a-fA-F]{64})\/?$/;
 export const ssoTokenFromPath = (pathname: string): string | null => TOKEN_RE.exec(pathname)?.[1]?.toLowerCase() || null;
@@ -44,12 +45,7 @@ async function appLocation(): Promise<{ latitude: number; longitude: number }> {
     }
   }
   if (status !== 'granted') throw new Error('Location permission is required to sign in. Please allow location access and try again.');
-  try {
-    const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 15000 });
-    return { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
-  } catch {
-    throw new Error("Couldn't get your location. Please check that GPS/Location is turned on and try again.");
-  }
+  return loginPosition(Geolocation);
 }
 
 const SsoConsume: React.FC<{ token: string }> = ({ token }) => {

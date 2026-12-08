@@ -1485,4 +1485,10 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <li><strong>বাইরে click:</strong> ছবির বাইরের কালো জায়গায় mouse দিয়ে click করলে viewer বন্ধ হয়। ছবি, বোতাম, টেনে সরানোর শেষ বা double-click-এ বন্ধ হয় না। ফোনে tap করলে বন্ধ হয় না, কারণ ফোনে সেই জায়গা swipe করার জন্য।</li>
 <li><strong>Mouse wheel:</strong> ঘোরালে mouse যেখানে আছে সেখানেই zoom in / out হয়, ১× থেকে ৪× পর্যন্ত। ১×-এ ফিরলে ছবি আবার মাঝখানে বসে। পেছনের পাতা scroll হয় না।</li>
 <li><strong>Double-click:</strong> এখন শুধু ছবির উপর করলে zoom হয়।</li>
-</ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+</ul>
+<h2 id="app-sign-in-location">App-এ Sign in-এর location (৮ ডিসেম্বর)</h2>
+<p>Android app-এ Sign in করতে location লাগে (শুধু শেষ login-এর জায়গা রাখা হয়)। আগে শুধু ১৫ সেকেন্ডের মধ্যে নতুন high-accuracy GPS fix চাওয়া হতো; ঘরের ভেতরে ফোন সময়মতো GPS না পেলে Location চালু আর permission দেওয়া থাকলেও "Couldn't get your location" এসে login আটকাত। এখন (<code>src/lib/loginLocation.ts</code>, <code>AuthScreen.tsx</code> ও <code>SsoConsume.tsx</code>):
+1. প্রথমে GPS (১২ সেকেন্ড; ১ মিনিটের মধ্যে নেওয়া fix চলে)।
+2. না পেলে ফোনের network / শেষ জানা location (১০ সেকেন্ড; ১০ মিনিটের মধ্যে নেওয়া fix চলে)।
+3. দুটোই না হলে বার্তা: ফোনের Location বন্ধ থাকলে "Your phone's Location is turned off…", নইলে Location আর Google Location Accuracy চালু করে জানালার কাছে বা বাইরে গিয়ে আবার চেষ্টা করতে বলে।</p>
+<p>Permission না দিলে আগের মতো login আটকায়। Check In / Out-এর নিয়ম (নতুন fix, ভুয়া GPS আটকানো) বদলায়নি।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

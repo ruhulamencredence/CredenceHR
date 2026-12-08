@@ -502,3 +502,7 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - Group-এ লেখার অনুমতি, internal-only mailbox-এর নিয়ম ইত্যাদি প্রতিটা চেষ্টায় আবার যাচাই হয় (`sendRouted`); পাসওয়ার্ড আগের মতোই AES-256-GCM-এ, queue-তে আলাদা কোনো গোপন তথ্য রাখা হয় না।
 - একসাথে সর্বোচ্চ ৩টা mailbox থেকে পাঠানো, প্রতিটা mailbox একটার পর একটা — মেইল সার্ভার যাতে block না করে।
 
+৮ ডিসেম্বর — **App-এ Sign in-এর location কম কড়া:**
+- Sign in-এ এখন GPS না পেলে ফোনের network / শেষ জানা location (১০ মিনিট পর্যন্ত পুরনো) নেওয়া হয় (`src/lib/loginLocation.ts`)। এটা শুধু শেষ login-এর জায়গা হিসেবে রাখা হয়, কোনো অনুমতি এর উপর নির্ভর করে না।
+- Location permission না দিলে login আগের মতোই আটকায়।
+- Check In / Out-এর location (নতুন fix, ভুয়া GPS হলে server আটকায়) বদলায়নি।

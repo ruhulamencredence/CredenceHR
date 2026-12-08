@@ -18,6 +18,7 @@ import { PrivacyPolicy } from './PrivacyPolicy';
 import { ForgotPasswordPopup, type ForgotOptions } from './ForgotPasswordPopup';
 import { PasswordInput } from './PasswordInput';
 import { saveTrustedDevice, trustedDeviceTokens } from '../lib/trustedDevices';
+import { loginPosition } from '../lib/loginLocation';
 
 // Lazy-loaded: keeps lottie-react (a fairly heavy animation library) out of
 // the very first JS chunk the app has to download+parse before anything
@@ -273,12 +274,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
     if (status !== 'granted') {
       throw new Error('Location permission is required to sign in. Please allow location access and try again.');
     }
-    try {
-      const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 15000 });
-      return { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
-    } catch {
-      throw new Error("Couldn't get your location. Please check that GPS/Location is turned on and try again.");
-    }
+    return loginPosition(Geolocation);
   };
 
   // Sign in with fingerprint — offered when it was turned on for this device
