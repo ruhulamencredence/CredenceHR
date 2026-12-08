@@ -60,7 +60,10 @@ const KB = 330;
   await pg.getByText('New Chat', { exact: true }).first().click(); await pg.waitForTimeout(1200);
   await kb(true);
   const w = await win();
-  ok(w.h - w.bottom <= 16, `window reaches the keyboard (gap ${Math.round(w.h - w.bottom)}px)`);
+  // App: flush on the keyboard. Browser here: the whole page shrinks, which
+  // looks like a smaller screen, so the window keeps its usual 12px edge.
+  if (mode === 'app') ok(Math.abs(w.h - w.bottom) <= 1, `window sits on the keyboard (gap ${Math.round(w.h - w.bottom)}px)`);
+  else ok(w.h - w.bottom <= 16, `window reaches the keyboard (gap ${Math.round(w.h - w.bottom)}px)`);
   const nc = await pg.evaluate(() => { const s = [...document.querySelectorAll('input')].find((i) => /Search name, ID/.test(i.placeholder)); const sheet = s.closest('.liquid-glass'); const b = sheet.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, h: b.height, s: s.getBoundingClientRect().top }; });
   ok(nc.h >= (w.bottom - w.top) * 0.8, `New Chat fills the window (${Math.round(nc.h)} of ${Math.round(w.bottom - w.top)}px)`);
   ok(nc.s >= w.top && nc.bottom <= w.bottom + 1, 'New Chat search box and sheet inside the window');
