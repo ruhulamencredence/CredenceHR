@@ -60,7 +60,9 @@ const DAYS_WRITES: [string, RegExp][] = [
   ["POST", /^\/api\/payroll\/late-waivers$/],
   ["DELETE", /^\/api\/payroll\/late-waivers\/\d+$/],
   ["PUT", /^\/api\/payroll\/\d+$/],
-  ["POST", /^\/api\/payroll\/approval\/\d{4}-\d{2}\/(submit|recalc|hrd-done|md-back|files|printed|to-accounts)$/]
+  ["POST", /^\/api\/payroll\/approval\/\d{4}-\d{2}\/(submit|recalc|hrd-done|md-back|files|printed|to-accounts)$/],
+  // Days-first order: the days with the HR Director / MD (PayrollDaysReview.ts).
+  ["POST", /^\/api\/payroll\/days-review\/\d{4}-\d{2}\/(hrd-done|md-back|return)$/]
 ];
 const daysWrite = (method: string, path: string) => DAYS_WRITES.some(([m, re]) => m === method && re.test(path));
 // Payroll answers that are files (not JSON), so they cannot be masked: the

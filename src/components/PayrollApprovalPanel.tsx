@@ -11,6 +11,12 @@
 // optional, never holds pay up). Shows where the month is, its totals, the
 // signed copies, the corrections, the history, the print / payment sheets
 // and — once with Accounts — Bank / MFS wise payment vouchers.
+//
+// Days-first order (8 Dec 2026, data.flow === 'days'): HR's days go to the
+// HR Director and the MD (on paper) before Accounts calculates; Accounts then
+// sends the salaries to the MD, who approves them with amounts in the app
+// (layer "md_approve") or on paper (Accounts attaches the signed sheet), and
+// Accounts pays. Months begun the old way finish the old way.
 
 import { maskMoney } from '../lib/payrollAmounts';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -28,12 +34,13 @@ import { PayrollSalarySheet } from './PayrollSalarySheet';
 import { PayrollDaysSheet } from './PayrollDaysSheet';
 import { PayrollMonthCompare } from './PayrollMonthCompare';
 import { PayrollTopSheet } from './PayrollTopSheet';
+import { PayrollDraftDays } from './PayrollDraftDays';
 import { saveWorkbookCrossPlatform } from '../lib/saveFile';
 
-type Status = 'draft' | 'submitted' | 'hrd_review' | 'md_review' | 'corrections' | 'approved' | 'returned' | 'paid' | 'accounts_check';
+type Status = 'draft' | 'submitted' | 'hrd_review' | 'md_review' | 'corrections' | 'approved' | 'returned' | 'paid' | 'accounts_check' | 'days_hrd' | 'days_md' | 'days_fix' | 'calc' | 'md_final';
 interface ReviewFile {
   id: number;
-  stage: 'hrd' | 'md';
+  stage: 'hrd' | 'md' | 'md_final';
   name: string;
   mimetype: string;
   size: number;
@@ -98,7 +105,17 @@ interface ApprovalState {
     post_audit_by: string | null;
     post_audit_at: string | null;
     post_audit_note: string | null;
+    md_final_sent_by?: string | null;
+    md_final_sent_at?: string | null;
+    md_final_by?: string | null;
+    md_final_at?: string | null;
+    md_final_mode?: 'app' | 'paper' | null;
+    md_final_note?: string | null;
   };
+  // Days-first order (8 Dec 2026) or the old one.
+  flow?: 'days' | 'old';
+  run_draft?: { status: 'submitted' | 'returned' | 'done' | 'review'; return_note: string | null } | null;
+  md_final_files?: number;
   files: ReviewFile[];
   corrections: Correction[];
   people: Person[];
@@ -124,6 +141,16 @@ interface ApprovalState {
     return_: boolean;
     pay: boolean;
     audit: boolean;
+    days_hrd_review?: boolean;
+    days_hrd_paper?: boolean;
+    days_md_back?: boolean;
+    days_recall?: boolean;
+    days_return?: boolean;
+    to_md_final?: boolean;
+    md_final_approve?: boolean;
+    md_final_paper?: boolean;
+    attach_md_final?: boolean;
+    back_to_calc?: boolean;
   };
   md_files: number;
   hrd_files: number;
@@ -158,8 +185,32 @@ const ACTION_LABEL: Record<string, string> = {
   returned: 'Returned to HR',
   paid: 'Disbursed by Accounts',
   audited_ok: 'Audited — OK',
-  audit_note: 'Audit note'
+  audit_note: 'Audit note',
+  days_sent: 'Days sent to the HR Director',
+  days_hrd_reviewed: 'Days reviewed by the HR Director — sent to the MD',
+  days_hrd_paper: "HR Director's signed copy of the days recorded — sent to the MD",
+  days_md_ok: "MD's copy of the days back — no changes, sent to Accounts",
+  days_md_changes: "MD's copy of the days back — HR fixes the days",
+  md_days_fixed: "Days fixed as the MD asked — sent to Accounts",
+  days_returned: 'Days returned to HR',
+  to_md_final: 'Calculated — sent to the MD for approval',
+  md_final_approved: 'Approved by the MD — with Accounts to pay',
+  md_final_paper: "MD's signed salary sheet recorded — with Accounts to pay",
+  md_final_corrections: "MD's signed salary sheet recorded — with changes",
+  md_final_returned: 'Returned by the MD to Accounts',
+  back_to_calc: 'Back with Accounts'
 };
+// Days-first order.
+const DAYS_STEPS = [
+  { key: 'draft', label: 'HR: days' },
+  { key: 'days_hrd', label: 'HR Director' },
+  { key: 'days_md', label: 'MD: days (paper)' },
+  { key: 'calc', label: 'Accounts: calculate' },
+  { key: 'md_final', label: 'MD approval' },
+  { key: 'approved', label: 'Disburse' }
+];
+const daysStepOf = (st: Status) =>
+  st === 'draft' || st === 'returned' ? 0 : st === 'days_hrd' ? 1 : st === 'days_md' || st === 'days_fix' ? 2 : st === 'calc' ? 3 : st === 'md_final' || st === 'corrections' ? 4 : 5;
 const STEPS = [
   { key: 'draft', label: 'HR prepares' },
   { key: 'hrd_review', label: 'HR Director' },
@@ -186,7 +237,18 @@ const NEXT: Record<Status, string> = {
   md_review: "Print the sheet for the MD. When it comes back, attach the scan / photo and record whether he changed anything.",
   corrections: "Enter each change the MD wrote on the paper, apply it, then send the sheet to Accounts.",
   approved: 'With Accounts to pay.',
-  paid: 'Disbursed. Audit may check it afterwards (optional).'
+  paid: 'Disbursed. Audit may check it afterwards (optional).',
+  days_hrd: 'The days (no amounts) are with the HR Director — reviewed here, or HR prints the Attendance Sheet, gets it signed and attaches it.',
+  days_md: "HR prints the Attendance Sheet for the MD (below). When his copy comes back, attach it and record whether he changed any days.",
+  days_fix: 'The MD changed some days — HR fixes them in Run Payroll and sends them to Accounts.',
+  calc: 'With Accounts: add OT, Bonus and Fine in Run Payroll, calculate and submit, then send it to the MD for approval.',
+  md_final: 'With the MD to approve the salaries (with amounts) — in the app, or Accounts prints the salary sheet and attaches his signed copy.'
+};
+const DAYS_NEXT: Partial<Record<Status, string>> = {
+  draft: 'HR prepares the days in Run Payroll and sends them to the HR Director.',
+  returned: 'HR fixes the days in Run Payroll and sends them again.',
+  corrections: "Accounts enters each change the MD wrote on the salary sheet, applies it, then sends it on to pay.",
+  approved: 'Approved by the MD — with Accounts to pay.'
 };
 
 async function call<T>(token: string, path: string, body?: any, method?: string): Promise<T> {
@@ -200,7 +262,26 @@ async function call<T>(token: string, path: string, body?: any, method?: string)
   return d as T;
 }
 
-type DialogKind = null | 'submit' | 'hrd' | 'hrd_paper' | 'md_back' | 'return' | 'recall' | 'pay' | 'audit' | 'print' | 'correction';
+type DialogKind =
+  | null
+  | 'submit'
+  | 'hrd'
+  | 'hrd_paper'
+  | 'md_back'
+  | 'return'
+  | 'recall'
+  | 'pay'
+  | 'audit'
+  | 'print'
+  | 'correction'
+  | 'days_hrd'
+  | 'days_hrd_paper'
+  | 'days_md_back'
+  | 'days_return'
+  | 'md_final'
+  | 'md_final_return'
+  | 'md_final_paper'
+  | 'back_to_calc';
 
 export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string }> = ({ token, monthYear }) => {
   // Follows the Payroll page's own month picker when given.
@@ -244,7 +325,8 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
     setBusy(true);
     setError('');
     try {
-      await call(token, `/api/payroll/approval/${month}/${path}`, body, method);
+      // A path starting with "/api/" is used as it is (the days review routes).
+      await call(token, path.startsWith('/api/') ? path : `/api/payroll/approval/${month}/${path}`, body, method);
       setMsg(done);
       setDialog(null);
       load();
@@ -272,7 +354,9 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
     }
   };
 
-  const stepIndex = data ? stepOf(data.status) : 0;
+  const daysFlow = data?.flow === 'days';
+  const steps = daysFlow ? DAYS_STEPS : STEPS;
+  const stepIndex = data ? (daysFlow ? daysStepOf(data.status) : stepOf(data.status)) : 0;
   const s = data?.summary;
   const b = data?.batch;
   const btn = 'inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50';
@@ -310,7 +394,7 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
           {/* Where the month is */}
           <div className="bg-white rounded-2xl border border-slate-200 p-4">
             <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto pb-1">
-              {STEPS.map((st, i) => {
+              {steps.map((st, i) => {
                 const done = i < stepIndex || data.status === 'paid';
                 const current = i === stepIndex && data.status !== 'paid';
                 return (
@@ -335,7 +419,18 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
                 Audit (optional){b?.post_audit_status === 'ok' ? ' ✓' : b?.post_audit_status === 'note' ? ' — note' : ''}
               </span>
             </div>
-            <p className="text-xs text-slate-600 mt-3">{NEXT[data.status]}</p>
+            <p className="text-xs text-slate-600 mt-3">{(daysFlow && DAYS_NEXT[data.status]) || NEXT[data.status]}</p>
+            {daysFlow && b?.audit_note && ['draft', 'days_fix', 'calc'].includes(data.status) && (
+              <div className="mt-3 text-xs px-3 py-2 rounded-xl bg-amber-50 text-amber-800">
+                <b>{data.status === 'days_fix' ? "MD's changes:" : 'Returned:'}</b> {b.audit_note}
+              </div>
+            )}
+            {b?.md_final_at && (
+              <div className="mt-1 text-[11px] text-slate-500">
+                MD approval: {b.md_final_mode === 'paper' ? 'signed salary sheet recorded' : 'in the app'} by {b.md_final_by} · {when(b.md_final_at)}
+                {b.md_final_note ? ` — ${b.md_final_note}` : ''}
+              </div>
+            )}
             {data.status === 'returned' && b?.audit_note && (
               <div className="mt-3 text-xs px-3 py-2 rounded-xl bg-amber-50 text-amber-800">
                 <b>Returned:</b> {b.audit_note}
@@ -366,6 +461,8 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
               </div>
             )}
 
+            {/* Days-first order: nothing calculated yet — no salary totals to show. */}
+            {!(daysFlow && s!.runs === 0) && (
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-4">
               {(data.amounts === false
                 ? [
@@ -386,7 +483,9 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
                 </div>
               ))}
             </div>
-            {s!.runs === 0 && <p className="text-xs text-slate-500 mt-3">No salary for this month yet — Run Payroll first.</p>}
+            )}
+            {s!.runs === 0 && !daysFlow && <p className="text-xs text-slate-500 mt-3">No salary for this month yet — Run Payroll first.</p>}
+            {s!.runs === 0 && daysFlow && data.status === 'calc' && <p className="text-xs text-slate-500 mt-3">Not calculated yet — Accounts opens Run Payroll.</p>}
             {data.held.length > 0 && (
               <div className="mt-3 text-[11px] text-slate-600">
                 <b>On hold (left out, {data.held.length}):</b> {data.held.map((h) => `${h.name}${h.code ? ` (${h.code})` : ''}`).join(', ')}
@@ -468,6 +567,59 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
                   <Undo2 className="w-3.5 h-3.5" /> Take back to edit
                 </button>
               )}
+              {data.can.days_hrd_review && (
+                <button type="button" onClick={() => setDialog('days_hrd')} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}>
+                  <ClipboardCheck className="w-3.5 h-3.5" /> Days reviewed — send to MD
+                </button>
+              )}
+              {data.can.days_hrd_paper && (
+                <button type="button" onClick={() => setDialog('days_hrd_paper')} className={`${btn} bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50`}>
+                  <FileCheck2 className="w-3.5 h-3.5" /> HR Director signed on paper
+                </button>
+              )}
+              {data.can.days_md_back && (
+                <button type="button" onClick={() => setDialog('days_md_back')} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}>
+                  <FileCheck2 className="w-3.5 h-3.5" /> MD's copy came back
+                </button>
+              )}
+              {(data.can.days_return || data.can.days_recall) && (
+                <button type="button" onClick={() => setDialog('days_return')} className={`${btn} bg-white border border-amber-300 text-amber-700 hover:bg-amber-50`}>
+                  <Undo2 className="w-3.5 h-3.5" /> {data.can.days_return ? 'Return to HR' : 'Take back to edit'}
+                </button>
+              )}
+              {data.can.to_md_final && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (await confirmDialog(`Send the ${month} salary (${s!.runs} employees, ${tk(s!.payable_net)}) to the MD for approval?`, { confirmLabel: 'Send to MD' }))
+                      void act('to-md-final', {}, 'Sent to the MD for approval. He has been told.');
+                  }}
+                  className={`${btn} bg-violet-600 text-white hover:bg-violet-700`}
+                >
+                  <Send className="w-3.5 h-3.5" /> Send to MD for approval
+                </button>
+              )}
+              {data.can.md_final_approve && (
+                <>
+                  <button type="button" onClick={() => setDialog('md_final')} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}>
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Approve — send to Accounts for payment
+                  </button>
+                  <button type="button" onClick={() => setDialog('md_final_return')} className={`${btn} bg-white border border-amber-300 text-amber-700 hover:bg-amber-50`}>
+                    <Undo2 className="w-3.5 h-3.5" /> Return to Accounts
+                  </button>
+                </>
+              )}
+              {data.can.md_final_paper && (
+                <button type="button" onClick={() => setDialog('md_final_paper')} className={`${btn} bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50`}>
+                  <FileCheck2 className="w-3.5 h-3.5" /> MD approved on paper
+                </button>
+              )}
+              {data.can.back_to_calc && (
+                <button type="button" onClick={() => setDialog('back_to_calc')} className={`${btn} bg-white border border-slate-200 text-slate-600 hover:bg-slate-50`}>
+                  <Undo2 className="w-3.5 h-3.5" /> Back to Accounts
+                </button>
+              )}
               {data.can.pay && (
                 <button type="button" onClick={() => setDialog('pay')} className={`${btn} bg-violet-600 text-white hover:bg-violet-700`}>
                   <Landmark className="w-3.5 h-3.5" /> Disburse (Accounts)
@@ -480,13 +632,13 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
               )}
               {data.conflict && <span className="text-[11px] text-slate-500 self-center">{data.conflict}</span>}
             </div>
-            {['hrd_review', 'md_review', 'corrections', 'approved', 'submitted'].includes(data.status) && (
+            {['hrd_review', 'md_review', 'corrections', 'approved', 'submitted', 'md_final'].includes(data.status) && (
               <p className="text-[11px] text-slate-400 mt-2">While it is under review, this month's salaries can't be generated, edited or deleted — corrections are made here.</p>
             )}
           </div>
 
           {/* The signed paper copies (scan / photo) */}
-          {(data.files.length > 0 || data.can.attach) && (
+          {(data.files.length > 0 || data.can.attach || data.can.attach_md_final) && (
             <ReviewFiles token={token} month={month} data={data} onChange={load} onError={setError} />
           )}
 
@@ -494,6 +646,10 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
           {(data.corrections.length > 0 || data.status === 'corrections') && (
             <CorrectionsPanel token={token} month={month} data={data} busy={busy} act={act} />
           )}
+
+          {/* Days-first order: the days HR sent (no amounts), with the Attendance Sheet PDF / Excel for the MD. */}
+          {daysFlow && data.run_draft && s!.runs === 0 && <PayrollDraftDays token={token} month={month} />}
+          {daysFlow && data.run_draft && s!.runs > 0 && ['days_hrd', 'days_md', 'days_fix', 'draft'].includes(data.status) && <PayrollDraftDays token={token} month={month} />}
 
           {/* Every employee's salary on screen, to check before reviewing / paying. */}
           {/* HR without amounts: the month's days only, with Edit while it is HR's. */}
@@ -573,6 +729,17 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
               return void act('md-back', { changes: v.changes, signed: v.signed, received_date: v.date, note: v.note }, v.changes ? 'Recorded. Enter each correction the MD made.' : 'Recorded. Sent to Accounts, who have been notified.');
             if (dialog === 'return' || dialog === 'recall') return void act('return', { note: v.note }, 'Returned to HR.');
             if (dialog === 'audit') return void act('audit', { result: v.auditResult, note: v.note }, 'Audit recorded. HR and Accounts have been told.');
+            const dr = `/api/payroll/days-review/${month}`;
+            if (dialog === 'days_hrd') return void act(`${dr}/hrd-done`, { note: v.note }, 'Days reviewed. HR prints the Attendance Sheet for the MD next.');
+            if (dialog === 'days_hrd_paper') return void act(`${dr}/hrd-done`, { mode: 'paper', note: v.note }, "HR Director's signed copy recorded. Print the Attendance Sheet for the MD next.");
+            if (dialog === 'days_md_back')
+              return void act(`${dr}/md-back`, { changes: v.changes, signed: v.signed, received_date: v.date, note: v.note }, v.changes ? 'Recorded. Fix the days in Run Payroll and send them to Accounts.' : 'Recorded. Sent to Accounts to calculate — they have been told.');
+            if (dialog === 'days_return') return void act(`${dr}/return`, { note: v.note }, 'The days are back with HR.');
+            if (dialog === 'md_final') return void act('md-final', { action: 'approve', note: v.note }, 'Approved. Accounts has been told to pay.');
+            if (dialog === 'md_final_return') return void act('md-final', { action: 'return', note: v.note }, 'Returned to Accounts.');
+            if (dialog === 'md_final_paper')
+              return void act('md-final', { mode: 'paper', changes: v.changes, note: v.note }, v.changes ? 'Recorded. Enter each change the MD made.' : 'Recorded. Ready to pay.');
+            if (dialog === 'back_to_calc') return void act('back-to-calc', { note: v.note }, 'Back with Accounts.');
             if (!(await confirmDialog(`Pay ${data.summary.processed} salaries (${tk(data.summary.payable_net)}) for ${month}? This can't be undone.`))) return;
             return void act('pay', { payment_date: v.date, payment_method: v.method, payment_reference: v.reference }, 'Disbursed. Employees have been notified.');
           }}
@@ -584,12 +751,17 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
 
 // ---- the signed copies -----------------------------------------------------
 const ReviewFiles: React.FC<{ token: string; month: string; data: ApprovalState; onChange: () => void; onError: (m: string) => void }> = ({ token, month, data, onChange, onError }) => {
-  const [uploading, setUploading] = useState<'' | 'hrd' | 'md'>('');
+  const [uploading, setUploading] = useState<'' | 'hrd' | 'md' | 'md_final'>('');
   const hrdInput = useRef<HTMLInputElement>(null);
   const mdInput = useRef<HTMLInputElement>(null);
-  const canHrd = data.can.attach && data.status === 'hrd_review';
-  const canMd = data.can.attach && (data.status === 'md_review' || data.status === 'corrections');
-  const upload = async (stage: 'hrd' | 'md', files: FileList | null) => {
+  const mdFinalInput = useRef<HTMLInputElement>(null);
+  const days = data.flow === 'days';
+  const canHrd = data.can.attach && (data.status === 'hrd_review' || data.status === 'days_hrd');
+  const canMd = data.can.attach && (data.status === 'md_review' || (data.status === 'corrections' && !days) || data.status === 'days_md' || data.status === 'days_fix');
+  const canMdFinal = !!data.can.attach_md_final;
+  // The MD's signed salary sheet only once the salaries went to him.
+  const showMdFinal = days && (canMdFinal || ['md_final', 'corrections', 'approved', 'paid'].includes(data.status) || data.files.some((f) => f.stage === 'md_final'));
+  const upload = async (stage: 'hrd' | 'md' | 'md_final', files: FileList | null) => {
     if (!files?.length) return;
     setUploading(stage);
     onError('');
@@ -631,7 +803,7 @@ const ReviewFiles: React.FC<{ token: string; month: string; data: ApprovalState;
       onError(e.message);
     }
   };
-  const list = (stage: 'hrd' | 'md') => {
+  const list = (stage: 'hrd' | 'md' | 'md_final') => {
     const fs = data.files.filter((f) => f.stage === stage);
     return fs.length === 0 ? (
       <p className="text-[11px] text-slate-400">Nothing attached.</p>
@@ -646,7 +818,7 @@ const ReviewFiles: React.FC<{ token: string; month: string; data: ApprovalState;
             <span className="text-[10px] text-slate-400 shrink-0">
               {Math.max(1, Math.round(f.size / 1024))} KB · {f.by} · {when(f.at)}
             </span>
-            {(stage === 'hrd' ? canHrd : canMd) && (
+            {(stage === 'hrd' ? canHrd : stage === 'md_final' ? canMdFinal : canMd) && (
               <button type="button" onClick={() => void remove(f)} className="ml-auto text-slate-400 hover:text-rose-600 shrink-0" aria-label={`Remove ${f.name}`}>
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -656,7 +828,7 @@ const ReviewFiles: React.FC<{ token: string; month: string; data: ApprovalState;
       </ul>
     );
   };
-  const box = (stage: 'hrd' | 'md', title: string, can: boolean, ref: React.RefObject<HTMLInputElement | null>) => (
+  const box = (stage: 'hrd' | 'md' | 'md_final', title: string, can: boolean, ref: React.RefObject<HTMLInputElement | null>) => (
     <div className="rounded-xl border border-slate-200 p-3">
       <div className="flex items-center justify-between gap-2 mb-2">
         <span className="text-xs font-bold text-slate-700">{title}</span>
@@ -679,9 +851,10 @@ const ReviewFiles: React.FC<{ token: string; month: string; data: ApprovalState;
     <div className="bg-white rounded-2xl border border-slate-200 p-4">
       <div className="text-xs font-bold text-slate-700 mb-1">Signed copies</div>
       <p className="text-[11px] text-slate-500 mb-3">The printed sheet as it came back — PDF, JPG, PNG or WebP, up to 20 MB each.</p>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {box('hrd', "HR Director's copy", canHrd, hrdInput)}
-        {box('md', "MD's copy", canMd, mdInput)}
+      <div className={`grid grid-cols-1 gap-3 ${showMdFinal ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+        {box('hrd', days ? "HR Director's copy (days)" : "HR Director's copy", canHrd, hrdInput)}
+        {box('md', days ? "MD's copy (days)" : "MD's copy", canMd, mdInput)}
+        {showMdFinal && box('md_final', "MD's signed salary sheet", canMdFinal, mdFinalInput)}
       </div>
     </div>
   );
@@ -913,7 +1086,7 @@ const CorrectionDialog: React.FC<{ people: Person[]; busy: boolean; onClose: () 
 };
 
 const PrintDialog: React.FC<{ token: string; month: string; data: ApprovalState; onClose: () => void; onDone: (version: number) => void }> = ({ token, month, data, onClose, onDone }) => {
-  const suggested: PrintFor = data.status === 'hrd_review' || data.status === 'draft' || data.status === 'returned' ? 'hrd' : data.status === 'md_review' ? 'md' : 'final';
+  const suggested: PrintFor = data.status === 'hrd_review' || data.status === 'draft' || data.status === 'returned' ? 'hrd' : data.status === 'md_review' || data.status === 'md_final' ? 'md' : 'final';
   // HR without amounts prints only the MD's copy (the amounts are on the paper).
   const mdOnly = data.amounts === false;
   const [forWho, setFor] = useState<PrintFor>(mdOnly ? 'md' : suggested);
@@ -960,7 +1133,7 @@ const PrintDialog: React.FC<{ token: string; month: string; data: ApprovalState;
 };
 
 const ApprovalDialog: React.FC<{
-  kind: 'submit' | 'hrd' | 'hrd_paper' | 'md_back' | 'return' | 'recall' | 'pay' | 'audit';
+  kind: 'submit' | 'hrd' | 'hrd_paper' | 'md_back' | 'return' | 'recall' | 'pay' | 'audit' | 'days_hrd' | 'days_hrd_paper' | 'days_md_back' | 'days_return' | 'md_final' | 'md_final_return' | 'md_final_paper' | 'back_to_calc';
   month: string;
   data: ApprovalState;
   busy: boolean;
@@ -983,15 +1156,26 @@ const ApprovalDialog: React.FC<{
     return: 'Return to HR',
     recall: 'Take back to edit',
     pay: 'Disburse salary',
-    audit: 'Audit this month'
+    audit: 'Audit this month',
+    days_hrd: 'Days reviewed — send to MD',
+    days_hrd_paper: 'HR Director signed on paper',
+    days_md_back: "MD's copy came back",
+    days_return: data.can.days_return ? 'Return to HR' : 'Take back to edit',
+    md_final: 'Approve — send to Accounts for payment',
+    md_final_return: 'Return to Accounts',
+    md_final_paper: 'MD approved on paper',
+    back_to_calc: 'Back to Accounts'
   }[kind];
-  const noteRequired = kind === 'return' || kind === 'recall' || (kind === 'audit' && auditResult === 'note');
-  const missingFile = (kind === 'hrd_paper' && data.hrd_files === 0) || (kind === 'md_back' && data.md_files === 0);
+  const daysKind = kind.startsWith('days_');
+  const noteRequired =
+    kind === 'return' || kind === 'recall' || kind === 'days_return' || kind === 'md_final_return' || kind === 'back_to_calc' || (kind === 'days_md_back' && changes) || (kind === 'audit' && auditResult === 'note');
+  const missingFile =
+    ((kind === 'hrd_paper' || kind === 'days_hrd_paper') && data.hrd_files === 0) || ((kind === 'md_back' || kind === 'days_md_back') && data.md_files === 0) || (kind === 'md_final_paper' && !data.md_final_files);
   const blocked = busy || missingFile || (noteRequired && !note.trim()) || (kind === 'pay' && !date);
   return (
     <Glass
       title={title}
-      subtitle={`${month} · ${summary.runs} employees · ${tk(summary.payable_net)} to pay${summary.held ? ` · ${summary.held} on hold left out` : ''}`}
+      subtitle={daysKind ? `${month} · the days only, no amounts` : `${month} · ${summary.runs} employees · ${tk(summary.payable_net)} to pay${summary.held ? ` · ${summary.held} on hold left out` : ''}`}
       onClose={onClose}
       footer={
         <>
@@ -1004,7 +1188,7 @@ const ApprovalDialog: React.FC<{
     >
       {missingFile && (
         <div className="mt-4 text-xs px-3 py-2 rounded-xl bg-amber-50 text-amber-800">
-          Attach the scan / photo of the {kind === 'hrd_paper' ? "HR Director's signed copy" : "MD's copy"} first (Signed copies, below).
+          Attach the scan / photo of the {kind === 'hrd_paper' || kind === 'days_hrd_paper' ? "HR Director's signed copy" : kind === 'md_final_paper' ? "MD's signed salary sheet" : "MD's copy"} first (Signed copies, below).
         </div>
       )}
       {kind === 'pay' ? (
@@ -1030,13 +1214,24 @@ const ApprovalDialog: React.FC<{
         </div>
       ) : (
         <>
-          {kind === 'md_back' && (
+          {kind === 'md_final_paper' && (
+            <div className="liquid-glass-inset rounded-2xl p-3 mt-4 space-y-2.5">
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="radio" name="mdf-changes" checked={!changes} onChange={() => setChanges(false)} /> Signed with no changes — ready to pay
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="radio" name="mdf-changes" checked={changes} onChange={() => setChanges(true)} /> He changed amounts — I'll enter the corrections
+              </label>
+            </div>
+          )}
+          {(kind === 'md_back' || kind === 'days_md_back') && (
             <div className="liquid-glass-inset rounded-2xl p-3 mt-4 space-y-2.5">
               <label className="flex items-center gap-2 text-sm text-slate-700">
                 <input type="radio" name="md-changes" checked={!changes} onChange={() => setChanges(false)} /> No changes — send to Accounts
               </label>
               <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input type="radio" name="md-changes" checked={changes} onChange={() => setChanges(true)} /> He made changes — I'll enter the corrections
+                <input type="radio" name="md-changes" checked={changes} onChange={() => setChanges(true)} />{' '}
+                {kind === 'days_md_back' ? "He changed some days — I'll fix them in Run Payroll" : "He made changes — I'll enter the corrections"}
               </label>
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>
@@ -1060,7 +1255,9 @@ const ApprovalDialog: React.FC<{
             </div>
           )}
           <div className="mt-4">
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">{noteRequired ? (kind === 'audit' ? 'Audit note *' : 'What needs correcting? *') : 'Note (optional)'}</label>
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+              {noteRequired ? (kind === 'audit' ? 'Audit note *' : kind === 'days_md_back' ? 'What did the MD change? *' : 'What needs correcting? *') : 'Note (optional)'}
+            </label>
             <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} className={`${inputCls} resize-none`} />
           </div>
         </>

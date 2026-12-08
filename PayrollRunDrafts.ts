@@ -67,7 +67,7 @@ export async function ensurePayrollRunDraftsSchema(queryDB: QueryDB) {
       id INT AUTO_INCREMENT PRIMARY KEY,
       company_id INT NOT NULL DEFAULT 1,
       month_year VARCHAR(7) NOT NULL,
-      status ENUM('submitted','returned','done') NOT NULL DEFAULT 'submitted',
+      status ENUM('submitted','returned','done','review') NOT NULL DEFAULT 'submitted',
       rows_json MEDIUMTEXT NOT NULL,
       employee_count INT NOT NULL DEFAULT 0,
       submitted_by INT NULL,
@@ -81,6 +81,10 @@ export async function ensurePayrollRunDraftsSchema(queryDB: QueryDB) {
       UNIQUE KEY uq_payroll_run_draft (company_id, month_year)
     )
   `);
+  // review = the days are with the HR Director / MD (days-first order).
+  await queryDB("ALTER TABLE payroll_run_drafts MODIFY COLUMN status ENUM('submitted','returned','done','review') NOT NULL DEFAULT 'submitted'").catch((e: any) =>
+    console.warn("⚠️ payroll_run_drafts.status: " + e.message)
+  );
 }
 
 // Payroll -> Salary Setup -> "Fixed / No late cut": how attendance counts
@@ -177,9 +181,20 @@ export async function applySubmittedDays(
 ): Promise<{ employees: any[] } | { error: string }> {
   const rules = await loadAttendanceRules(queryDB);
   const withRules = (list: any[]) => list.map((r) => applyAttendanceRule(r, rules.get(Number(r?.employee_id))));
-  if (await hasModuleLayer(user, "payroll", "read").catch(() => false)) return { employees: withRules(employees || []) };
+  // Days-first order: nobody calculates until the HR Director and the MD have
+  // seen the days (the month is "calc"), and then only with those days.
+  const daysOrder = (await monthFlow(queryDB, monthYear)) === "days";
+  if (daysOrder) {
+    const b: any = ((await queryDB("SELECT status FROM payroll_batches WHERE month_year = ? LIMIT 1", [monthYear]).catch(() => [])) || [])[0];
+    const st = String(b?.status || "draft");
+    if (st !== "calc") {
+      if (st === "md_final" || st === "approved" || st === "paid" || st === "corrections") return { error: `${monthName(monthYear)}'s salaries are already with the MD / Accounts — ask for them back first.` };
+      return { error: `${monthName(monthYear)}'s days are ${DAYS_STAGE_TEXT[st] || "being fixed by HR"} — Accounts calculates once the MD has seen them.` };
+    }
+  } else if (await hasModuleLayer(user, "payroll", "read").catch(() => false)) return { employees: withRules(employees || []) };
   const d = await draftOf(queryDB, monthYear);
-  if (!d || d.status !== "submitted") return { error: `HR hasn't submitted ${monthName(monthYear)}'s attendance yet.` };
+  // Days-first order: Accounts may calculate again (after the MD sent it back) with the same days.
+  if (!d || !(d.status === "submitted" || (daysOrder && d.status === "done"))) return { error: `HR hasn't submitted ${monthName(monthYear)}'s attendance yet.` };
   const byId = new Map<number, any>();
   try {
     for (const r of JSON.parse(d.rows_json || "[]")) byId.set(Number(r.employee_id), r);
@@ -205,9 +220,40 @@ export async function applySubmittedDays(
   return { employees: withRules(out) };
 }
 
+// Which order a salary month follows (8 Dec 2026). 'days' = the days go to
+// the HR Director and the MD before Accounts calculates, and the MD approves
+// the salaries with amounts before payment (payroll_batches.flow). A month
+// already under way the old way (salaries made, or days already with
+// Accounts) keeps the old order to the end.
+export async function monthFlow(queryDB: QueryDB, monthYear: string): Promise<"days" | "old"> {
+  const b: any = ((await queryDB("SELECT status, flow FROM payroll_batches WHERE month_year = ? LIMIT 1", [monthYear]).catch(() => [])) || [])[0];
+  if (b?.flow === "days") return "days";
+  if (b?.flow === "old") return "old";
+  if (b && b.status !== "draft") return "old";
+  const runs: any = ((await queryDB("SELECT COUNT(*) AS n FROM payrolls WHERE month_year = ?", [monthYear]).catch(() => [])) || [])[0];
+  if (Number(runs?.n) > 0) return "old";
+  const d: any = ((await queryDB("SELECT status FROM payroll_run_drafts WHERE month_year = ? LIMIT 1", [monthYear]).catch(() => [])) || [])[0];
+  if (d && d.status !== "review") return "old";
+  return "days";
+}
+const DAYS_STAGE_TEXT: Record<string, string> = {
+  days_hrd: "with the HR Director",
+  days_md: "with the MD",
+  draft: "with HR"
+};
+
 // The month's payrolls were made: the submitted month is done.
 export async function markRunDraftDone(queryDB: QueryDB, monthYear: string, userId: number) {
   await queryDB("UPDATE payroll_run_drafts SET status = 'done', done_by = ?, done_at = NOW() WHERE month_year = ? AND status = 'submitted'", [userId, monthYear]).catch(() => {});
+}
+
+// Who holds a Payroll layer (Superadmins when nobody does).
+export async function payrollLayerHolders(queryDB: QueryDB, layer: string): Promise<number[]> {
+  const rows: any[] = (await queryDB("SELECT DISTINCT user_id FROM admin_module_permission_layers WHERE module_key = 'payroll' AND layer_key = ?", [layer]).catch(() => [])) || [];
+  const ids = rows.map((r) => Number(r.user_id)).filter(Boolean);
+  if (ids.length) return ids;
+  const supers: any[] = (await queryDB("SELECT id FROM users WHERE role = 'superadmin'").catch(() => [])) || [];
+  return supers.map((r) => Number(r.id)).filter(Boolean);
 }
 
 async function calculatorIds(queryDB: QueryDB): Promise<number[]> {
@@ -334,19 +380,65 @@ export function registerPayrollRunDraftRoutes(app: Express, deps: Deps) {
       if (rows.length > 20000) return res.status(400).json({ error: "Too many employees in one month." });
       const existing = await draftOf(queryDB, month);
       if (existing?.status === "done") return res.status(400).json({ error: `${monthName(month)} has already been calculated and submitted by Accounts.` });
+      // Days-first order: the days go to the HR Director (then the MD) before
+      // Accounts — or, once the MD changed some, straight on to Accounts.
+      const daysOrder = (await monthFlow(queryDB, month)) === "days";
+      let batch: any = ((await queryDB("SELECT * FROM payroll_batches WHERE month_year = ? LIMIT 1", [month]).catch(() => [])) || [])[0] || null;
+      let nextDraft = "submitted";
+      if (daysOrder) {
+        const st = String(batch?.status || "draft");
+        if (st !== "draft" && st !== "days_fix") {
+          const where = st === "days_hrd" ? "with the HR Director" : st === "days_md" ? "with the MD" : "with Accounts";
+          return res.status(400).json({ error: `${monthName(month)}'s days are ${where} — take them back first (Payroll → Approval).` });
+        }
+        nextDraft = st === "days_fix" ? "submitted" : "review";
+      }
       const json = JSON.stringify(rows);
       if (existing) {
         await queryDB(
-          "UPDATE payroll_run_drafts SET status = 'submitted', rows_json = ?, employee_count = ?, submitted_by = ?, submitted_at = NOW(), returned_by = NULL, returned_at = NULL, return_note = NULL WHERE id = ?",
-          [json, rows.length, req.user.id, existing.id]
+          "UPDATE payroll_run_drafts SET status = ?, rows_json = ?, employee_count = ?, submitted_by = ?, submitted_at = NOW(), returned_by = NULL, returned_at = NULL, return_note = NULL WHERE id = ?",
+          [nextDraft, json, rows.length, req.user.id, existing.id]
         );
       } else {
-        await queryDB("INSERT INTO payroll_run_drafts (month_year, status, rows_json, employee_count, submitted_by, submitted_at) VALUES (?, 'submitted', ?, ?, ?, NOW())", [
+        await queryDB("INSERT INTO payroll_run_drafts (month_year, status, rows_json, employee_count, submitted_by, submitted_at) VALUES (?, ?, ?, ?, ?, NOW())", [
           month,
+          nextDraft,
           json,
           rows.length,
           req.user.id
         ]);
+      }
+      if (daysOrder) {
+        if (!batch) {
+          await queryDB("INSERT INTO payroll_batches (month_year, status, flow) VALUES (?, 'draft', 'days')", [month]);
+          batch = ((await queryDB("SELECT * FROM payroll_batches WHERE month_year = ? LIMIT 1", [month])) || [])[0];
+        }
+        const toCalc = batch.status === "days_fix";
+        await queryDB(
+          toCalc
+            ? "UPDATE payroll_batches SET status = 'calc', flow = 'days', audit_note = NULL WHERE id = ?"
+            : "UPDATE payroll_batches SET status = 'days_hrd', flow = 'days', submitted_by = ?, submitted_at = CURRENT_TIMESTAMP, audit_note = NULL, hrd_by = NULL, hrd_at = NULL, hrd_note = NULL, hrd_mode = NULL, md_sent_at = NULL, md_back_at = NULL, md_signed = NULL WHERE id = ?",
+          toCalc ? [batch.id] : [req.user.id, batch.id]
+        );
+        await queryDB("INSERT INTO payroll_batch_events (batch_id, action, user_id, note) VALUES (?, ?, ?, ?)", [
+          batch.id,
+          toCalc ? "md_days_fixed" : "days_sent",
+          req.user.id,
+          `${rows.length} employees`
+        ]).catch(() => {});
+        const to = toCalc ? await calculatorIds(queryDB) : await payrollLayerHolders(queryDB, "hrd_review");
+        for (const id of to) {
+          if (id === Number(req.user.id)) continue;
+          await createAlert(queryDB, {
+            userId: id,
+            type: "payroll_approval",
+            title: toCalc ? "Payroll ready to calculate" : "Attendance for HR Director Review",
+            message: toCalc
+              ? `${req.user.name || "HR"} fixed ${monthName(month)}'s days as the MD asked (${rows.length} employees). Open Payroll → Run Payroll to add OT, Bonus and Fine, calculate and send it to the MD.`
+              : `${req.user.name || "HR"} sent ${monthName(month)}'s attendance (${rows.length} employees, days only) for review. Open Payroll → Approval.`
+          }).catch(() => {});
+        }
+        return res.json({ success: true, status: toCalc ? "calc" : "days_hrd", draft: publicDraft(await draftOf(queryDB, month)) });
       }
       for (const id of await calculatorIds(queryDB)) {
         if (id === Number(req.user.id)) continue;
@@ -371,12 +463,22 @@ export function registerPayrollRunDraftRoutes(app: Express, deps: Deps) {
       const note = String(req.body?.note || "").trim().slice(0, 1000);
       if (note.length < 3) return res.status(400).json({ error: "Write what HR should check (at least 3 characters)." });
       const d = await draftOf(queryDB, month);
-      if (!d || d.status !== "submitted") return res.status(400).json({ error: "This month isn't waiting on Accounts." });
+      const daysOrder = (await monthFlow(queryDB, month)) === "days";
+      const batch: any = daysOrder ? ((await queryDB("SELECT id, status FROM payroll_batches WHERE month_year = ? LIMIT 1", [month]).catch(() => [])) || [])[0] : null;
+      // Days-first order: Accounts may send the days back while the month is
+      // with it (before or after calculating; nothing paid) — HR fixes them
+      // and they go through the HR Director and the MD again.
+      const okDays = daysOrder && batch?.status === "calc" && d && (d.status === "submitted" || d.status === "done");
+      if (!d || (!okDays && d.status !== "submitted")) return res.status(400).json({ error: "This month isn't waiting on Accounts." });
       const done: any = await queryDB(
-        "UPDATE payroll_run_drafts SET status = 'returned', returned_by = ?, returned_at = NOW(), return_note = ? WHERE id = ? AND status = 'submitted'",
-        [req.user.id, note, d.id]
+        "UPDATE payroll_run_drafts SET status = 'returned', returned_by = ?, returned_at = NOW(), return_note = ? WHERE id = ? AND status = ?",
+        [req.user.id, note, d.id, d.status]
       );
       if (!Number(done?.affectedRows)) return res.status(409).json({ error: "This month changed meanwhile — open it again." });
+      if (okDays) {
+        await queryDB("UPDATE payroll_batches SET status = 'draft', audit_note = ? WHERE id = ? AND status = 'calc'", [note, batch.id]);
+        await queryDB("INSERT INTO payroll_batch_events (batch_id, action, user_id, note) VALUES (?, 'days_returned', ?, ?)", [batch.id, req.user.id, note]).catch(() => {});
+      }
       if (d.submitted_by && Number(d.submitted_by) !== Number(req.user.id)) {
         await createAlert(queryDB, {
           userId: Number(d.submitted_by),

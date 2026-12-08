@@ -45,7 +45,8 @@ interface RunPayrollWizardProps {
 // The month as HR submitted it (GET /api/payroll/run-drafts/:month).
 interface RunDraft {
   month_year: string;
-  status: 'submitted' | 'returned' | 'done';
+  // review = with the HR Director / MD (days-first order).
+  status: 'submitted' | 'returned' | 'done' | 'review';
   employee_count: number;
   submitted_by_name: string | null;
   submitted_at: string | null;
@@ -208,6 +209,10 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
   const [showReturn, setShowReturn] = useState(false);
   const [returnNote, setReturnNote] = useState('');
   const [returned, setReturned] = useState(false);
+  // Days-first order (8 Dec 2026): where the month is in Payroll → Approval —
+  // HR's days go to the HR Director (or, after the MD's changes, to Accounts).
+  const [stage, setStage] = useState<{ flow: 'days' | 'old'; status: string } | null>(null);
+  const [sentTo, setSentTo] = useState<'accounts' | 'hrd'>('accounts');
 
   const [step, setStep] = useState(1);
   const [monthYear, setMonthYear] = useState(initialMonthYear);
@@ -241,6 +246,16 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
   const [submitResults, setSubmitResults] = useState<SubmitResult[] | null>(null);
   const [submitError, setSubmitError] = useState('');
 
+  useEffect(() => {
+    let alive = true;
+    fetch(apiUrl(`/api/payroll/approval/${monthYear}`), { headers: authHeaders })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => alive && setStage(d ? { flow: d.flow === 'days' ? 'days' : 'old', status: String(d.status || 'draft') } : null))
+      .catch(() => alive && setStage(null));
+    return () => {
+      alive = false;
+    };
+  }, [monthYear, authHeaders, draftSent]);
   const loadDraft = async (month: string): Promise<RunDraft | null> => {
     try {
       const res = await fetch(apiUrl(`/api/payroll/run-drafts/${month}`), { headers: authHeaders });
@@ -389,6 +404,7 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
         setDraftError(data.error || 'Could not submit to Accounts.');
         return;
       }
+      setSentTo(data.status === 'days_hrd' ? 'hrd' : 'accounts');
       setDraftSent(true);
       onCompleted();
     } catch {
@@ -759,11 +775,15 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
             <div className="max-w-md mx-auto py-14 text-center space-y-3">
               <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
               <p className="text-sm font-semibold text-slate-800">
-                {draftSent ? `${monthLabel(monthYear)} was submitted to Accounts` : `${monthLabel(monthYear)} was returned to HR`}
+                {draftSent ? (sentTo === 'hrd' ? `${monthLabel(monthYear)} was sent to the HR Director` : `${monthLabel(monthYear)} was submitted to Accounts`) : `${monthLabel(monthYear)} was returned to HR`}
               </p>
               <p className="text-xs text-slate-500">
                 {draftSent
-                  ? `Accounts was told. They add OT, Bonus and Fine, calculate and submit it. You can still change the days and submit again until they do.`
+                  ? sentTo === 'hrd'
+                    ? 'The HR Director was told. After the HR Director and the MD have seen the days, Accounts calculates. Follow it in Payroll → Approval.'
+                    : stage?.flow === 'days'
+                      ? 'Accounts was told. They add OT, Bonus and Fine, calculate and send it to the MD for approval.'
+                      : `Accounts was told. They add OT, Bonus and Fine, calculate and submit it. You can still change the days and submit again until they do.`
                   : 'HR was told, with your note. When they submit it again it comes back to you.'}
               </p>
               <button type="button" onClick={onClose} className="mt-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg">
@@ -790,13 +810,19 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                 <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
                   {draft?.status === 'done'
                     ? `${monthLabel(monthYear)} has already been calculated and submitted.`
+                    : draft?.status === 'review'
+                      ? `${monthLabel(monthYear)}'s days are with the HR Director / MD — Accounts calculates once the MD has seen them.`
                     : draft?.status === 'returned'
                       ? `${monthLabel(monthYear)} was returned to HR — it comes back when HR submits it again.`
                       : `HR hasn't submitted ${monthLabel(monthYear)}'s attendance & leave yet.`}
                 </p>
               )}
               {prepOnly && (
-                <p className="text-[11px] text-slate-500">You check the attendance & leave days and submit them to Accounts; Accounts adds OT, Bonus and Fine, calculates and submits.</p>
+                <p className="text-[11px] text-slate-500">
+                  {stage?.flow === 'days'
+                    ? 'You check the attendance & leave days and send them to the HR Director; then the MD sees them on paper, and Accounts calculates.'
+                    : 'You check the attendance & leave days and submit them to Accounts; Accounts adds OT, Bonus and Fine, calculates and submits.'}
+                </p>
               )}
             </div>
           )}
@@ -811,6 +837,8 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
                     <>
                       <b>Returned by {draft.returned_by_name || 'Accounts'}:</b> {draft.return_note} — fix it below and submit again.
                     </>
+                  ) : draft.status === 'review' ? (
+                    <>These days are with the HR Director / MD. To change them, take them back in Payroll → Approval first.</>
                   ) : (
                     <>Already submitted to Accounts by {draft.submitted_by_name || 'HR'}. These are the days you sent; submitting again replaces them.</>
                   )}
@@ -1436,13 +1464,14 @@ export const RunPayrollWizard: React.FC<RunPayrollWizardProps> = ({ token, initi
               )}
             </div>
             {draftError && <span className="text-[11px] text-rose-600 flex-1 text-right">{draftError}</span>}
-            {prepOnly && step === 2 ? (
+            {(prepOnly || (canPrepare && stage?.flow === 'days' && stage.status !== 'calc')) && step === 2 ? (
               <button
                 onClick={sendToAccounts}
-                disabled={sendingDraft || loadingSummary || includedRows.length === 0 || badRows.length > 0 || draft?.status === 'done'}
+                disabled={sendingDraft || loadingSummary || includedRows.length === 0 || badRows.length > 0 || draft?.status === 'done' || draft?.status === 'review'}
                 className="flex items-center gap-1.5 px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg disabled:opacity-50"
               >
-                {sendingDraft ? <Spinner size={14} /> : <CheckCircle2 className="w-3.5 h-3.5" />} Submit to Accounts
+                {sendingDraft ? <Spinner size={14} /> : <CheckCircle2 className="w-3.5 h-3.5" />}{' '}
+                {stage?.flow === 'days' ? (stage.status === 'days_fix' ? 'Send to Accounts' : 'Send to HR Director') : 'Submit to Accounts'}
               </button>
             ) : calcOnly && step === 1 ? (
               <button

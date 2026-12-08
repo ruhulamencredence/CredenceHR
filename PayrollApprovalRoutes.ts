@@ -6,6 +6,21 @@
 // Payroll -> Approval: a salary month goes HR -> HR Director -> MD (on
 // paper) -> HR (corrections) -> Accounts, and Audit may look at it after.
 //
+// The days-first order (8 Dec 2026, payroll_batches.flow = 'days'; months
+// begun before keep the order below):
+//   draft      HR prepares the days (Run Payroll steps 1–2)
+//   days_hrd   "Send to HR Director": the days (no amounts) with the HR
+//              Director — in the app, or on paper with the signed copy
+//   days_md    the days on paper with the MD; HR attaches his copy back
+//   days_fix   the MD changed days: HR fixes them in Run Payroll and sends
+//              them on to Accounts
+//   calc       with Accounts: Adjustments, Calculate & Submit, then "Send to
+//              MD for approval" (PayrollDaysReview.ts holds the day steps)
+//   md_final   the MD approves the salaries with amounts — in the app (layer
+//              "md_approve") or on paper, Accounts attaching the signed copy;
+//              changes on paper -> corrections (Accounts) -> approved
+//   approved -> paid as before
+//
 //   draft        HR generates and checks the month's runs
 //   hrd_review   HR "Send to HR Director" — runs locked. The HR Director
 //                reviews it in the app (layer "hrd_review"), or on paper and
@@ -39,6 +54,7 @@ import express, { type Express } from "express";
 import fs from "fs";
 import type { AlertType } from "./Alerts";
 import { refreshRunItems, finesByRun } from "./PayrollItemsRoutes";
+import { monthFlow } from "./PayrollRunDrafts";
 import { PAYROLL_FILE_MAX_BYTES, looksLikeType, payrollFileExtension, removePayrollFile, resolvePayrollPath, savePayrollFile } from "./payrollFiles";
 
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
@@ -46,7 +62,7 @@ type CreateAlert = (
   queryDB: QueryDB,
   params: { userId: number; type: AlertType; title: string; message: string; relatedType?: string; relatedId?: number }
 ) => Promise<void>;
-type PayrollLayer = "read" | "payroll_view" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "approval_sheet" | "month_compare" | "top_sheet" | "hrd_review" | "salary_amounts" | "ot_rules" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup";
+type PayrollLayer = "read" | "payroll_view" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "approval_sheet" | "month_compare" | "top_sheet" | "hrd_review" | "salary_amounts" | "ot_rules" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "md_approve";
 
 interface PayrollApprovalDeps {
   authenticateToken: any;
@@ -60,7 +76,7 @@ interface PayrollApprovalDeps {
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-export const LOCKED_BATCH = new Set(["submitted", "hrd_review", "md_review", "approved", "paid"]);
+export const LOCKED_BATCH = new Set(["submitted", "hrd_review", "md_review", "approved", "paid", "md_final"]);
 const money = (v: any) => Math.round((Number(v) || 0) * 100) / 100;
 const tk = (v: any) => `৳${money(v).toLocaleString("en-BD", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const monthText = (m: string) => {
@@ -122,7 +138,7 @@ export async function ensurePayrollApprovalSchema(dbPool: any) {
   // The review steps (HR Director, MD on paper, corrections) and the
   // optional audit after payment.
   await dbPool
-    .query("ALTER TABLE payroll_batches MODIFY COLUMN status ENUM('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid','accounts_check') NOT NULL DEFAULT 'draft'")
+    .query("ALTER TABLE payroll_batches MODIFY COLUMN status ENUM('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid','accounts_check','days_hrd','days_md','days_fix','calc','md_final') NOT NULL DEFAULT 'draft'")
     .catch((e: any) => console.warn("⚠️ payroll_batches.status: " + e.message));
   for (const [col, def] of [
     ["hrd_by", "INT NULL"],
@@ -141,7 +157,15 @@ export async function ensurePayrollApprovalSchema(dbPool: any) {
     ["post_audit_status", "VARCHAR(10) NULL"],
     ["post_audit_by", "INT NULL"],
     ["post_audit_at", "TIMESTAMP NULL DEFAULT NULL"],
-    ["post_audit_note", "VARCHAR(1000) NULL"]
+    ["post_audit_note", "VARCHAR(1000) NULL"],
+    // The days-first order (flow = 'days') and the MD's approval with amounts.
+    ["flow", "VARCHAR(10) NULL"],
+    ["md_final_sent_by", "INT NULL"],
+    ["md_final_sent_at", "TIMESTAMP NULL DEFAULT NULL"],
+    ["md_final_by", "INT NULL"],
+    ["md_final_at", "TIMESTAMP NULL DEFAULT NULL"],
+    ["md_final_mode", "VARCHAR(10) NULL"],
+    ["md_final_note", "VARCHAR(1000) NULL"]
   ]) {
     await dbPool.query(`ALTER TABLE payroll_batches ADD COLUMN ${col} ${def}`).catch((err: any) => {
       if (err?.code !== "ER_DUP_FIELDNAME") console.warn(`⚠️ payroll_batches.${col}: ${err.message}`);
@@ -165,6 +189,10 @@ export async function ensurePayrollApprovalSchema(dbPool: any) {
       INDEX idx_prf_batch (batch_id)
     )
   `);
+  // md_final: the MD's signed copy of the salaries with amounts (Accounts attaches it).
+  await dbPool
+    .query("ALTER TABLE payroll_review_files MODIFY COLUMN stage ENUM('hrd','md','md_final') NOT NULL")
+    .catch((e: any) => console.warn("⚠️ payroll_review_files.stage: " + e.message));
   await dbPool.query(`
     CREATE TABLE IF NOT EXISTS payroll_corrections (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -221,6 +249,8 @@ export const lockedMessage = (status: string) =>
     ? "This month's salary is with Accounts — ask Accounts to return it before changing anything."
     : status === "md_review"
     ? "This month's salary sheet is with the MD — wait for his copy (or recall it) before changing anything."
+    : status === "md_final"
+    ? "This month's salary is with the MD for approval — ask for it back before changing anything."
     : "This month's salary is with the HR Director — ask for it back before changing anything.";
 
 // Marks one run Paid and recovers its advance installment — the same thing
@@ -322,6 +352,12 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
     [/^\/approval\/[^/]+\/audit$/, "Audit (after payment)"],
     [/^\/approval\/[^/]+\/return$/, "Return to HR"],
     [/^\/approval\/[^/]+\/pay$/, "Accounts Pay"],
+    [/^\/approval\/[^/]+\/to-md-final$/, "Send to MD for approval"],
+    [/^\/approval\/[^/]+\/md-final$/, "MD approval"],
+    [/^\/approval\/[^/]+\/back-to-calc$/, "Back to Accounts"],
+    [/^\/days-review\/[^/]+\/hrd-done$/, "HR Director reviewed the days"],
+    [/^\/days-review\/[^/]+\/md-back$/, "MD's copy of the days back"],
+    [/^\/days-review\/[^/]+\/return$/, "Days back to HR"],
     [/^\/generate-bulk$/, "Run Payroll (bulk)"],
     [/^\/generate$/, "Run Payroll"],
     [/^\/generate-preview$/, "Run Payroll preview"],
@@ -414,7 +450,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
 
   // ---- what this account may do -----------------------------------------
   app.get("/api/payroll/approval-access", ...gate, async (req: any, res: any) => {
-    const [audit, pay, log, edit, sheet, compare, top, hrd, amounts, otRules, adjust, loans, bonus, calc, setup] = await Promise.all([
+    const [audit, pay, log, edit, sheet, compare, top, hrd, amounts, otRules, adjust, loans, bonus, calc, setup, mdApprove] = await Promise.all([
       hasModuleLayer(req.user, "payroll", "audit_approve"),
       hasModuleLayer(req.user, "payroll", "accounts_pay"),
       hasModuleLayer(req.user, "payroll", "access_log"),
@@ -429,7 +465,8 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       hasModuleLayer(req.user, "payroll", "loans_manage"),
       hasModuleLayer(req.user, "payroll", "bonus_manage"),
       hasModuleLayer(req.user, "payroll", "payroll_calculate"),
-      hasModuleLayer(req.user, "payroll", "salary_setup")
+      hasModuleLayer(req.user, "payroll", "salary_setup"),
+      hasModuleLayer(req.user, "payroll", "md_approve")
     ]);
     // edit = HR's "Payroll" layer; without it the account only views.
     // approval_sheet = the Salary sheet table in Approval.
@@ -456,7 +493,10 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       salary_setup: setup && amounts,
       loans_manage: loans && amounts,
       bonus_manage: bonus && amounts,
-      payroll_calculate: calc && amounts
+      payroll_calculate: calc && amounts,
+      // The MD's approval with amounts (days-first order).
+      md_approve: mdApprove && amounts,
+      hrd_review_days: hrd
     });
   });
 
@@ -531,7 +571,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
           ])
         : [[], []];
       const names = await userNames([
-        b?.submitted_by, b?.audited_by, b?.paid_by, b?.hrd_by, b?.md_sent_by, b?.md_back_by, b?.sent_accounts_by, b?.post_audit_by,
+        b?.submitted_by, b?.audited_by, b?.paid_by, b?.hrd_by, b?.md_sent_by, b?.md_back_by, b?.sent_accounts_by, b?.post_audit_by, b?.md_final_by, b?.md_final_sent_by,
         ...events.map((e) => e.user_id), ...(files || []).map((f: any) => f.uploaded_by), ...(corrs || []).flatMap((c: any) => [c.created_by, c.done_by])
       ]);
       const count = (s: string) => runs.filter((r) => r.payment_status === s).length;
@@ -543,8 +583,17 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       ]);
       // HR / Accounts split: HR may work without seeing amounts; Accounts'
       // Run Payroll layer recalculates a month HR sent back after fixing days.
-      const [amounts, calc] = await Promise.all([hasModuleLayer(req.user, "payroll", "salary_amounts"), hasModuleLayer(req.user, "payroll", "payroll_calculate")]);
+      const [amounts, calc, mdApprove] = await Promise.all([
+        hasModuleLayer(req.user, "payroll", "salary_amounts"),
+        hasModuleLayer(req.user, "payroll", "payroll_calculate"),
+        hasModuleLayer(req.user, "payroll", "md_approve")
+      ]);
       const status = b?.status || "draft";
+      // Days-first order: a month nobody has started yet takes it too.
+      const runDraft: any = ((await queryDB("SELECT status, return_note FROM payroll_run_drafts WHERE month_year = ? LIMIT 1", [month]).catch(() => [])) || [])[0] || null;
+      const flow = await monthFlow(queryDB, month);
+      const daysFlow = flow === "days";
+      const mdFinalFiles = (files || []).filter((f: any) => f.stage === "md_final").length;
       const runById = new Map(runs.map((r) => [Number(r.id), r]));
       const fines = await finesByRun(queryDB, runs.map((r) => Number(r.id)));
       const openCorr = (corrs || []).filter((c: any) => c.status === "open").length;
@@ -579,7 +628,13 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
               post_audit_status: b.post_audit_status || null,
               post_audit_by: names.get(Number(b.post_audit_by)) || null,
               post_audit_at: b.post_audit_at,
-              post_audit_note: b.post_audit_note
+              post_audit_note: b.post_audit_note,
+              md_final_sent_by: names.get(Number(b.md_final_sent_by)) || null,
+              md_final_sent_at: b.md_final_sent_at,
+              md_final_by: names.get(Number(b.md_final_by)) || null,
+              md_final_at: b.md_final_at,
+              md_final_mode: b.md_final_mode,
+              md_final_note: b.md_final_note
             }
           : null,
         files: (files || []).map((f: any) => ({ id: Number(f.id), stage: f.stage, name: f.original_name, mimetype: f.mimetype, size: Number(f.size_bytes), by: names.get(Number(f.uploaded_by)) || null, at: f.created_at })),
@@ -606,25 +661,40 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
         held: runs.filter((r) => Number(r.is_held)).map((r) => ({ name: r.employee_name, code: r.employee_code, reason: r.hold_reason })),
         events: events.map((e) => ({ action: e.action, by: names.get(Number(e.user_id)) || null, note: e.note, at: e.created_at })),
         open_corrections: openCorr,
+        flow,
+        run_draft: runDraft ? { status: runDraft.status, return_note: runDraft.return_note || null } : null,
+        md_final_files: mdFinalFiles,
         can: {
           // A returned month goes back through Accounts (recalc) unless the
-          // account sees the amounts itself.
-          submit: edit && (status === "draft" || (status === "returned" && amounts)) && runs.length > 0,
+          // account sees the amounts itself. (Old order only — the days-first
+          // order sends the days from Run Payroll.)
+          submit: !daysFlow && edit && (status === "draft" || (status === "returned" && amounts)) && runs.length > 0,
+          // Days-first order (PayrollDaysReview.ts / below).
+          days_hrd_review: daysFlow && hrd && status === "days_hrd" && !hrdConflict(req.user, b, []),
+          days_hrd_paper: daysFlow && edit && status === "days_hrd",
+          days_md_back: daysFlow && edit && status === "days_md",
+          days_recall: daysFlow && edit && ["days_hrd", "days_md", "days_fix"].includes(status),
+          days_return: daysFlow && hrd && status === "days_hrd",
+          to_md_final: daysFlow && calc && amounts && status === "calc" && runs.length > 0 && runDraft?.status === "done",
+          md_final_approve: daysFlow && mdApprove && amounts && status === "md_final" && Number(b?.md_final_sent_by) !== Number(req.user.id),
+          md_final_paper: daysFlow && calc && amounts && status === "md_final",
+          attach_md_final: daysFlow && calc && (status === "md_final" || status === "corrections"),
+          back_to_calc: daysFlow && ((calc && (status === "md_final" || status === "corrections")) || (pay && status === "approved")),
           recalc: edit && status === "returned" && runs.length > 0,
           recalc_done: calc && status === "accounts_check",
           days_edit: edit && (status === "draft" || status === "returned"),
           // HR Director in the app, or HR recording the HR Director's signed copy.
           hrd_review: hrd && status === "hrd_review" && !hrdConflict(req.user, b, runs),
-          hrd_paper: edit && status === "hrd_review",
-          md_back: edit && status === "md_review",
+          hrd_paper: !daysFlow && edit && status === "hrd_review",
+          md_back: !daysFlow && edit && status === "md_review",
           // Money corrections are Accounts' (or HR that sees the amounts).
           corrections: ((edit && amounts) || calc) && status === "corrections",
           to_accounts: (edit || calc) && status === "corrections" && openCorr === 0,
-          attach: edit && (status === "hrd_review" || status === "md_review" || status === "corrections"),
+          attach: edit && (status === "hrd_review" || status === "md_review" || (status === "corrections" && !daysFlow) || status === "days_hrd" || status === "days_md" || status === "days_fix"),
           // HR without amounts prints only the MD's copy (the amounts are on the paper).
-          print: hrd || calc || (edit && (amounts || status === "md_review")),
-          recall: edit && (status === "hrd_review" || status === "md_review" || status === "corrections"),
-          return_: (hrd && status === "hrd_review") || (pay && status === "approved") || (calc && status === "accounts_check"),
+          print: hrd || calc || mdApprove || (edit && (amounts || status === "md_review")),
+          recall: !daysFlow && edit && (status === "hrd_review" || status === "md_review" || status === "corrections"),
+          return_: !daysFlow && ((hrd && status === "hrd_review") || (pay && status === "approved") || (calc && status === "accounts_check")),
           pay: pay && status === "approved" && !payConflict(req.user, b, runs),
           audit: audit && status === "paid" && !b?.post_audit_status && !auditConflict(req.user, b, runs)
         },
@@ -647,6 +717,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       if (!MONTH_RE.test(month)) return bad(res, "Choose a month.");
       const runs = await monthRuns(month);
       if (!runs.length) return bad(res, "Run Payroll for this month first.");
+      if ((await monthFlow(queryDB, month)) === "days") return bad(res, "This month follows the new order — send the days from Run Payroll; Accounts sends the salaries to the MD.");
       const b = await ensureBatch(month);
       if (b.status !== "draft" && b.status !== "returned") return bad(res, `This month is already ${b.status}.`);
       // HR without amounts: a returned month goes back through Accounts (recalc).
@@ -679,6 +750,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       const month = String(req.params.month);
       const b = await batchFor(queryDB, month);
       if (!b) return bad(res, "Nothing to return.");
+      if (b.flow === "days") return bad(res, "Use Back to Accounts (salaries) or Run Payroll's Return to HR (days).");
       const [hrd, pay, edit, calc] = await Promise.all([
         hasModuleLayer(req.user, "payroll", "hrd_review"),
         hasModuleLayer(req.user, "payroll", "accounts_pay"),
@@ -837,6 +909,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
     const month = String(req.params.month);
     const b = await batchFor(queryDB, month);
     if (!b || b.status !== "corrections") return void bad(res, "Corrections are entered after the MD's copy came back with changes.");
+    if (b.flow === "days" && !calc) return void bad(res, "Accounts enters the MD's changes to the salaries.", 403);
     return b;
   };
 
@@ -976,12 +1049,16 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
   const rawFile = express.raw({ type: () => true, limit: PAYROLL_FILE_MAX_BYTES });
   app.post("/api/payroll/approval/:month/files", ...gate, rawFile, async (req: any, res: any) => {
     try {
-      if (!(await hasModuleLayer(req.user, "payroll", "read"))) return bad(res, "Only HR attaches the reviewed copy.", 403);
       const month = String(req.params.month);
       const b = await batchFor(queryDB, month);
-      const stage = req.query.stage === "hrd" ? "hrd" : "md";
-      const okStatus = stage === "hrd" ? ["hrd_review"] : ["md_review", "corrections"];
-      if (!b || !okStatus.includes(b.status)) return bad(res, stage === "hrd" ? "Attach the HR Director's copy while the sheet is with the HR Director." : "Attach the MD's copy while the sheet is with the MD or in corrections.");
+      const stage = req.query.stage === "hrd" ? "hrd" : req.query.stage === "md_final" ? "md_final" : "md";
+      // HR attaches the HR Director's / MD's copies of the days (and the old
+      // order's sheets); Accounts the MD's signed copy of the salaries.
+      if (stage === "md_final" ? !(await hasModuleLayer(req.user, "payroll", "payroll_calculate")) : !(await hasModuleLayer(req.user, "payroll", "read")))
+        return bad(res, stage === "md_final" ? "Accounts attaches the MD's signed salary sheet." : "Only HR attaches the reviewed copy.", 403);
+      const okStatus = stage === "hrd" ? ["hrd_review", "days_hrd"] : stage === "md_final" ? ["md_final", "corrections"] : ["md_review", "corrections", "days_md", "days_fix"];
+      if (!b || !okStatus.includes(b.status) || (stage === "md_final" && b.flow !== "days") || (stage === "md" && b.status === "corrections" && b.flow === "days"))
+        return bad(res, stage === "hrd" ? "Attach the HR Director's copy while it is with the HR Director." : stage === "md_final" ? "Attach the MD's signed salary sheet while it is with the MD." : "Attach the MD's copy while it is with the MD or in corrections.");
       const mimetype = String(req.query.type || req.headers["content-type"] || "").toLowerCase().split(";")[0].trim();
       const ext = payrollFileExtension(mimetype);
       if (!ext) return bad(res, "Attach a PDF, JPG, PNG or WebP.");
@@ -994,7 +1071,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
         "INSERT INTO payroll_review_files (batch_id, stage, original_name, mimetype, size_bytes, file_path, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
         [b.id, stage, name, mimetype, buf.length, stored, req.user.id]
       );
-      await event(b.id, "file", req.user.id, `${stage === "hrd" ? "HR Director's" : "MD's"} copy: ${name}`);
+      await event(b.id, "file", req.user.id, `${stage === "hrd" ? "HR Director's" : stage === "md_final" ? "MD's signed salary sheet" : "MD's"} copy: ${name}`);
       res.status(201).json({ id: r.insertId, name, size: buf.length, mimetype, stage });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1004,7 +1081,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
   app.get("/api/payroll/approval/files/:id(\\d+)", ...gate, async (req: any, res: any) => {
     try {
       // Only the people in this approval chain see the signed copies.
-      const may = await Promise.all(["read", "hrd_review", "accounts_pay", "audit_approve", "payroll_view"].map((l) => hasModuleLayer(req.user, "payroll", l as any)));
+      const may = await Promise.all(["read", "hrd_review", "accounts_pay", "audit_approve", "payroll_view", "payroll_calculate", "md_approve"].map((l) => hasModuleLayer(req.user, "payroll", l as any)));
       if (!may.some(Boolean)) return bad(res, "You can't open this copy.", 403);
       const f: any = ((await queryDB("SELECT * FROM payroll_review_files WHERE id = ?", [Number(req.params.id)])) || [])[0];
       if (!f) return bad(res, "File not found.", 404);
@@ -1022,10 +1099,10 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
 
   app.delete("/api/payroll/approval/files/:id(\\d+)", ...gate, async (req: any, res: any) => {
     try {
-      if (!(await hasModuleLayer(req.user, "payroll", "read"))) return bad(res, "Only HR removes a copy.", 403);
       const f: any = ((await queryDB("SELECT f.*, b.status FROM payroll_review_files f JOIN payroll_batches b ON b.id = f.batch_id WHERE f.id = ?", [Number(req.params.id)])) || [])[0];
       if (!f) return bad(res, "File not found.", 404);
-      const okNow = f.stage === "hrd" ? ["hrd_review"] : ["md_review", "corrections"];
+      if (!(await hasModuleLayer(req.user, "payroll", f.stage === "md_final" ? "payroll_calculate" : "read"))) return bad(res, "You can't remove this copy.", 403);
+      const okNow = f.stage === "hrd" ? ["hrd_review", "days_hrd"] : f.stage === "md_final" ? ["md_final", "corrections"] : ["md_review", "corrections", "days_md", "days_fix"];
       if (!okNow.includes(f.status)) return bad(res, "This month has moved on — that copy stays as it is.");
       await queryDB("DELETE FROM payroll_review_files WHERE id = ?", [f.id]);
       await removePayrollFile(f.file_path);
@@ -1046,6 +1123,102 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       const v = Number(((await queryDB("SELECT print_version FROM payroll_batches WHERE id = ?", [b.id])) || [])[0]?.print_version) || 1;
       await event(b.id, "printed", req.user.id, `v${v} for ${forWho === "hrd" ? "HR Director" : forWho === "md" ? "MD" : "file / Accounts"}`);
       res.json({ success: true, version: v });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ---- days-first order: Accounts -> MD approval (with amounts) -> Pay ----
+  // Accounts calculated the month (Run Payroll submitted) and sends it to the MD.
+  app.post("/api/payroll/approval/:month/to-md-final", authenticateToken, requireAdmin, requireModuleLayer("payroll", "payroll_calculate"), async (req: any, res: any) => {
+    try {
+      const month = String(req.params.month);
+      const b = await batchFor(queryDB, month);
+      if (!b || b.flow !== "days" || b.status !== "calc") return bad(res, "This month isn't with Accounts to calculate.");
+      const d: any = ((await queryDB("SELECT status FROM payroll_run_drafts WHERE month_year = ? LIMIT 1", [month])) || [])[0];
+      if (d?.status !== "done") return bad(res, "Calculate and submit the month in Run Payroll first.");
+      const runs = await monthRuns(month);
+      if (!runs.length) return bad(res, "Calculate and submit the month in Run Payroll first.");
+      const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 1000) || null : null;
+      const got: any = await queryDB(
+        "UPDATE payroll_batches SET status = 'md_final', md_final_sent_by = ?, md_final_sent_at = CURRENT_TIMESTAMP, md_final_by = NULL, md_final_at = NULL, md_final_mode = NULL, md_final_note = NULL, audit_note = NULL WHERE id = ? AND status = 'calc'",
+        [req.user.id, b.id]
+      );
+      if (!Number(got?.affectedRows)) return bad(res, "This month was just changed by someone else — reload it.", 409);
+      await event(b.id, "to_md_final", req.user.id, note);
+      const total = runs.filter((r) => !Number(r.is_held)).reduce((s, r) => s + Number(r.net_salary || 0), 0);
+      await notify(await layerHolders(queryDB, "md_approve"), "Salary for MD Approval", `${req.user.name || "Accounts"} sent the ${monthText(month)} salary (${runs.length} employees, ${tk(total)}) for your approval. Open Payroll → Approval.`, req.user.id);
+      res.json({ success: true, status: "md_final" });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The MD: approve or send back (in the app, layer md_approve), or — on
+  // paper — Accounts records his signed sheet (with changes -> corrections).
+  app.post("/api/payroll/approval/:month/md-final", authenticateToken, requireAdmin, async (req: any, res: any) => {
+    try {
+      const month = String(req.params.month);
+      const b = await batchFor(queryDB, month);
+      if (!b || b.flow !== "days" || b.status !== "md_final") return bad(res, "This salary isn't with the MD for approval.");
+      const paper = req.body?.mode === "paper";
+      const action = req.body?.action === "return" ? "return" : "approve";
+      const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 1000) || null : null;
+      const [md, calc, amounts] = await Promise.all([
+        hasModuleLayer(req.user, "payroll", "md_approve"),
+        hasModuleLayer(req.user, "payroll", "payroll_calculate"),
+        hasModuleLayer(req.user, "payroll", "salary_amounts")
+      ]);
+      if (paper) {
+        if (!calc) return bad(res, "Accounts records the MD's signed salary sheet.", 403);
+        const f: any[] = await queryDB("SELECT id FROM payroll_review_files WHERE batch_id = ? AND stage = 'md_final'", [b.id]);
+        if (!f.length) return bad(res, "Attach the MD's signed salary sheet first.");
+      } else {
+        if (!md || !amounts) return bad(res, "You don't have the MD approval permission (with salary amounts).", 403);
+        if (req.user.role !== "superadmin" && Number(b.md_final_sent_by) === Number(req.user.id)) return bad(res, "You sent this salary for approval — the MD has to approve it.", 403);
+        if (action === "return" && !note) return bad(res, "Write why it goes back to Accounts.");
+      }
+      const changes = paper && !!req.body?.changes;
+      const next = action === "return" ? "calc" : changes ? "corrections" : "approved";
+      const got: any = await queryDB(
+        `UPDATE payroll_batches SET status = ?, md_final_by = ?, md_final_at = CURRENT_TIMESTAMP, md_final_mode = ?, md_final_note = ?${next === "approved" ? ", sent_accounts_by = md_final_sent_by, sent_accounts_at = CURRENT_TIMESTAMP" : ""}${action === "return" ? ", audit_note = ?" : ""} WHERE id = ? AND status = 'md_final'`,
+        action === "return" ? [next, req.user.id, paper ? "paper" : "app", note, note, b.id] : [next, req.user.id, paper ? "paper" : "app", note, b.id]
+      );
+      if (!Number(got?.affectedRows)) return bad(res, "This salary was just changed by someone else — reload it.", 409);
+      if (next === "approved") await processMonth(month);
+      await event(b.id, action === "return" ? "md_final_returned" : changes ? "md_final_corrections" : paper ? "md_final_paper" : "md_final_approved", req.user.id, note);
+      if (next === "approved") await notifyAccounts(month, req.user);
+      else
+        await notify(
+          [Number(b.md_final_sent_by), ...(await layerHolders(queryDB, "payroll_calculate"))],
+          action === "return" ? "Salary Returned by the MD" : "MD's Changes to the Salary",
+          action === "return" ? `The MD returned the ${monthText(month)} salary: ${note}` : `The MD changed the ${monthText(month)} salary on paper — enter each change in Payroll → Approval.`,
+          req.user.id
+        );
+      res.json({ success: true, status: next });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Back to Accounts (days-first order): Accounts takes it back from the MD
+  // or out of corrections, or Accounts Pay sends an approved month back.
+  app.post("/api/payroll/approval/:month/back-to-calc", authenticateToken, requireAdmin, async (req: any, res: any) => {
+    try {
+      const month = String(req.params.month);
+      const b = await batchFor(queryDB, month);
+      if (!b || b.flow !== "days") return bad(res, "This month follows the old order.");
+      const [calc, pay] = await Promise.all([hasModuleLayer(req.user, "payroll", "payroll_calculate"), hasModuleLayer(req.user, "payroll", "accounts_pay")]);
+      if (!((calc && (b.status === "md_final" || b.status === "corrections")) || (pay && b.status === "approved"))) return bad(res, "You can't send this back now.", 403);
+      const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 1000) : "";
+      if (note.length < 3) return bad(res, "Write why it goes back to Accounts.");
+      const got: any = await queryDB("UPDATE payroll_batches SET status = 'calc', audit_note = ? WHERE id = ? AND status = ?", [note, b.id, b.status]);
+      if (!Number(got?.affectedRows)) return bad(res, "This salary was just changed by someone else — reload it.", 409);
+      const ids = (await monthRuns(month)).filter((r) => r.payment_status === "processed").map((r) => Number(r.id));
+      if (ids.length) await queryDB(`UPDATE payrolls SET payment_status = 'unpaid' WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
+      await event(b.id, "back_to_calc", req.user.id, note);
+      await notify([Number(b.md_final_sent_by), ...(await layerHolders(queryDB, "payroll_calculate"))], "Salary Back with Accounts", `${req.user.name || "Someone"} sent the ${monthText(month)} salary back to Accounts: ${note}`, req.user.id);
+      res.json({ success: true, status: "calc" });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1085,7 +1258,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
     try {
       const month = String(req.params.month);
       const b = await batchFor(queryDB, month);
-      if (!b || b.status !== "approved") return bad(res, "The salary sheet comes to Accounts after the MD's review.");
+      if (!b || b.status !== "approved") return bad(res, b?.flow === "days" ? "Accounts pays once the MD has approved the salary." : "The salary sheet comes to Accounts after the MD's review.");
       const monthList = await monthRuns(month);
       const conflict = payConflict(req.user, b, monthList);
       if (conflict) return bad(res, conflict, 403);

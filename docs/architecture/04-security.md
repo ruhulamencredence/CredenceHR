@@ -464,3 +464,28 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - পাঠানো কপি সাধারণ ছবির পথেই যায় (`POST /api/chat/rooms/:id/messages`), তাই সদস্যপদ, admin-only group আর আকারের সীমা আগের মতো server-এ যাচাই হয়।
 - Download-ও আগের Download-এর মতো।
 - পরীক্ষা: ছবি ঘুরিয়ে দাগ দিয়ে Send করলে নতুন `image` message `reply_to_id` = আসল ছবি; আসল message অপরিবর্তিত।
+
+৮ ডিসেম্বর — **Payroll নতুন ক্রম (আগে দিন, পরে টাকা) আর "MD approval (with amounts)"**
+
+- **নতুন layer `md_approve`:** explicit-only। Payroll-এর no-saved-layers default-এ নেই, তাই নিজে থেকে কেউ পান না।
+- **MD-র অনুমোদন (app থেকে):**
+  - `md_approve` আর `salary_amounts` দুটোই লাগে।
+  - যিনি MD-র কাছে পাঠিয়েছেন তিনি নিজে অনুমোদন দিতে পারেন না (Superadmin ছাড়া)।
+  - Pay হয় শুধু মাস `approved` হলে, তাই MD-র অনুমোদন ছাড়া টাকা দেওয়া যায় না। পুরনো payConflict নিয়মও আগের মতো খাটে।
+- **দিনের ধাপের route** (`/api/payroll/days-review/*`):
+  - প্রতিটা route নিজের layer দেখে: HR = `read`, HR Director = `hrd_review`।
+  - এগুলো টাকা ছাড়া চলে (`payrollAmountMask` DAYS_WRITES)।
+  - দিনের তালিকায় কোনো টাকা থাকে না।
+- **হিসাব আটকানো:** দিন HR Director বা MD-র কাছে থাকা অবস্থায় কেউ হিসাব করতে পারে না, Superadmin-ও না (`applySubmittedDays`)। Accounts সবসময় HR-এর পাঠানো দিন দিয়েই হিসাব করে।
+- **সই করা কপি:**
+  - দিনের ধাপের HR Director বা MD-র কপি অঙ্ক ছাড়া HR খুলতে পারেন (`unmaskRead`), কারণ সেগুলোতে টাকা নেই।
+  - MD-র সই করা salary sheet (`md_final` stage) attach বা মুছতে পারেন শুধু Accounts (`payroll_calculate`)।
+- **কে পড়তে পারেন:** `requirePayroll` এখন `hrd_review` বা `md_approve` থাকলে পড়তে দেয়, কিন্তু বদলাতে দেয় না।
+- **পরীক্ষা:**
+  - দিন HR Director-এর কাছে থাকা অবস্থায় হিসাব: 400।
+  - যিনি পাঠিয়েছেন তিনি HR Director review দিলে: 403।
+  - MD-র কপি ছাড়া md-back: 400।
+  - Accounts নিজে MD অনুমোদন দিতে চাইলে: 403।
+  - MD অনুমোদনের আগে Pay: 400।
+  - Accounts browser থেকে অন্য দিন পাঠালেও server HR-এর দিনই নেয়।
+  - পুরনো ক্রমের মাস আগের মতো চলে।
