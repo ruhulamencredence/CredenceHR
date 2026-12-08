@@ -1491,4 +1491,43 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 1. প্রথমে GPS (১২ সেকেন্ড; ১ মিনিটের মধ্যে নেওয়া fix চলে)।
 2. না পেলে ফোনের network / শেষ জানা location (১০ সেকেন্ড; ১০ মিনিটের মধ্যে নেওয়া fix চলে)।
 3. দুটোই না হলে বার্তা: ফোনের Location বন্ধ থাকলে "Your phone's Location is turned off…", নইলে Location আর Google Location Accuracy চালু করে জানালার কাছে বা বাইরে গিয়ে আবার চেষ্টা করতে বলে।</p>
-<p>Permission না দিলে আগের মতো login আটকায়। Check In / Out-এর নিয়ম (নতুন fix, ভুয়া GPS আটকানো) বদলায়নি।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+<p>Permission না দিলে আগের মতো login আটকায়। Check In / Out-এর নিয়ম (নতুন fix, ভুয়া GPS আটকানো) বদলায়নি।</p>
+<h2 id="partner-app-service-api">Partner app-কে Service API (৮ ডিসেম্বর)</h2>
+<p>যে partner application-কে আগে থেকে SSO-র App ID / App Secret দেওয়া আছে, তার server এখন একই key দিয়ে CredenceHR থেকে চারটা তালিকা পড়তে পারে (<code>ServiceApiRoutes.ts</code>; partner-এর জন্য guide <code>docs/CredenceHR-SSO-API.md</code> §11):</p>
+<table>
+<thead>
+<tr>
+<th>API</th>
+<th>Permission নাম</th>
+<th>কী দেয়</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/v1/service/users</code></td>
+<td><code>service.users.list</code></td>
+<td>কর্মী (Employee record): id, Employee ID, নাম, অফিসের email, Contact No., status, joining date, department / branch / designation (id + নাম); page ভাগ (<code>per_page</code> ১–১০০) আর filter</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/service/departments</code></td>
+<td><code>service.departments.list</code></td>
+<td>Department (code সবসময় null)</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/service/designations</code></td>
+<td><code>service.designations.list</code></td>
+<td>Designation (পুরো group-এর একটাই তালিকা)</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/service/branches</code></td>
+<td><code>service.branches.list</code></td>
+<td>Branch (archived = status 0)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>কোথায় চালু করা হয়:</strong> Admin Panel → Active Users → "Partner apps — sign-in (SSO) &amp; Service API" (শুধু Superadmin)। প্রতিটা application-এর "May use"-এ পাঁচটা tick (SSO আর চারটা তালিকা) আর "Company"। নতুন application-এ শুধু SSO চালু থাকে; তালিকা হাতে tick দিতে হয়।</li>
+<li><strong>Company:</strong> <code>api_clients.company_id</code> (খালি = মূল company ১)। শুধু সেই company-র কর্মী, department আর branch যায়।</li>
+<li><strong>একই যাচাই সব call-এ</strong> (<code>makeServiceGate</code>, <code>Erp360InboundSsoRoutes.ts</code>): HTTPS → key আছে → app চালু ও secret ঠিক → IP তালিকা → প্রতি মিনিটের সীমা → permission tick। উত্তরের বার্তা partner API guide-এর মতো (<code>Missing API credentials header.</code>, <code>Unauthorized / Invalid API key.</code>, <code>HTTPS required.</code>, <code>IP Address not allowed.</code> + <code>your_ip</code>, <code>This API client has no permission for this route.</code>, <code>Rate limit exceeded for this API client.</code> + <code>Retry-After</code>)। সফল উত্তরে <code>X-RateLimit-Limit</code> / <code>X-RateLimit-Remaining</code>। প্রতিটা call <code>api_access_logs</code>-এ।</li>
+<li>SSO-র নিয়ম বদলায়নি: email আর Employee ID দুটোই লাগে, একই মানুষের হতে হয়। শুধু বাধা পড়ার বার্তাগুলোর লেখা নতুন (status code একই)।</li>
+</ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

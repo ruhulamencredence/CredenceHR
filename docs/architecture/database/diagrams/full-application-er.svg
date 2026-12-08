@@ -3530,7 +3530,7 @@
 <text xml:space="preserve" text-anchor="start" x="3636.48" y="-3652.68" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#111827">allowed_routes</text>
 <text xml:space="preserve" text-anchor="start" x="3709.74" y="-3652.68" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#6b7280">varchar</text>
 <text xml:space="preserve" text-anchor="start" x="3752.98" y="-3652.68" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#6b7280"> </text>
-<text xml:space="preserve" text-anchor="start" x="3636.48" y="-3635.68" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#9ca3af">… +7 কলাম</text>
+<text xml:space="preserve" text-anchor="start" x="3636.48" y="-3635.68" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#9ca3af">… +8 কলাম</text>
 </g>
 <!-- app_access_settings -->
 <g id="node124" class="node">

@@ -9,9 +9,9 @@
 | বিষয় | সংখ্যা |
 |---|---|
 | টেবিল | **২৯৫** |
-| কলাম | **৩,২০৮** |
+| কলাম | **৩,২০৯** |
 | ঘোষিত Foreign Key | **২৯৭** (ON DELETE: CASCADE ১৫৪, SET NULL ৯৫, RESTRICT ৪৮) |
-| `company_id` আছে এমন টেবিল (multi-company) | ৬৮ |
+| `company_id` আছে এমন টেবিল (multi-company) | ৬৯ |
 | ফাইল/ছবি ডাটাবেসেই রাখা হয় (BLOB কলাম) | ৩১টি কলাম (ডকুমেন্ট, ছবি, স্বাক্ষর, মেইল সংযুক্তি, সার্টিফিকেট) |
 | সবচেয়ে বেশি কলামের টেবিল | `users` (১০৪), `vehicle_requisitions` (৬২), `all_employees` (৫১) |
 <!-- /AUTO:stats -->
