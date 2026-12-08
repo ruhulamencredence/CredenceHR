@@ -464,3 +464,10 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - পাঠানো কপি সাধারণ ছবির পথেই যায় (`POST /api/chat/rooms/:id/messages`), তাই সদস্যপদ, admin-only group আর আকারের সীমা আগের মতো server-এ যাচাই হয়।
 - Download-ও আগের Download-এর মতো।
 - পরীক্ষা: ছবি ঘুরিয়ে দাগ দিয়ে Send করলে নতুন `image` message `reply_to_id` = আসল ছবি; আসল message অপরিবর্তিত।
+
+## Credence Mail — Outbox (send queue) (৮ ডিসেম্বর)
+- Send এখন আগে mail-টা Outbox-এ রাখে (`mail_messages.send_state`, `send_attempts`, `next_attempt_at`, `send_claimed_at`, `external_sent_at`), তারপর পাঠায়; সাময়িক error-এ ৬ বার পর্যন্ত আবার চেষ্টা, স্থায়ী error (৫xx, login / certificate ভুল, নিজেদের নিয়ম) বা শেষ চেষ্টার পরে Drafts।
+- নতুন API `POST /api/mail/messages/:id/send-now` ও `/cancel-send` Mail-এর একই gate (`requireMail`) আর `messageOf(user_id)` দিয়ে — শুধু নিজের mail; অন্যের id দিলে 404, Mail না থাকলে 403।
+- এক mail দু'বার না যাওয়া: পাঠানোর আগে শর্তসহ `UPDATE … SET send_state='sending' WHERE send_state='queued'` (যে আগে নেয় সে-ই পাঠায়); মেইল সার্ভার নিলে `external_sent_at`, তাই পরের ধাপে (ভেতরের delivery) ব্যর্থ হয়ে আবার চেষ্টায় বাইরে দ্বিতীয়বার যায় না। ঝুঁকি যা থাকে: ঠিক SMTP-তে দেওয়ার মুহূর্তে server বন্ধ হলে ১০ মিনিট পর আবার যেতে পারে (একই Message-ID)।
+- Group-এ লেখার অনুমতি, internal-only mailbox-এর নিয়ম ইত্যাদি প্রতিটা চেষ্টায় আবার যাচাই হয় (`sendRouted`); পাসওয়ার্ড আগের মতোই AES-256-GCM-এ, queue-তে আলাদা কোনো গোপন তথ্য রাখা হয় না।
+- একসাথে সর্বোচ্চ ৩টা mailbox থেকে পাঠানো, প্রতিটা mailbox একটার পর একটা — মেইল সার্ভার যাতে block না করে।

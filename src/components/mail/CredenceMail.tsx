@@ -13,7 +13,7 @@ import { Capacitor } from '@capacitor/core';
 import {
   ArrowLeft, Mail, Inbox, Star, Send, FileText, Clock, Archive, ShieldAlert, Trash2, AlertCircle, Pencil, RefreshCw, Search, X, Menu, Paperclip,
   CheckSquare, Square, MailOpen, Plus, Loader2, Server, ChevronDown, Bookmark, LogOut, Check,
-  Users, UsersRound, ListChecks, Filter, BarChart3, Settings, Tag, Eye, Copy, FolderInput
+  Users, UsersRound, ListChecks, Filter, BarChart3, Settings, Tag, Eye, Copy, FolderInput, Hourglass
 } from 'lucide-react';
 import { FolderTree, FolderFormPopup, MoveToFolderPopup, folderIdOfLabel, folderPath, isFolderLabel, isUnderSent, MAIL_DRAG_TYPE } from './MailFolders';
 import { ModulePath } from '../ModulePath';
@@ -28,7 +28,7 @@ import {
   MAIL_CATEGORIES, MAIL_FOLDERS, MailAccount, MailFolder, MailContact, MailCounts, MailFilter, MailList, MailMessage, MailSettings, MailStatus, MailTemplate, SYSTEM_LABELS, mailFetch,
   forgetMailGroups, setMailPhotoToken, setMailTimeZone, setMailViewAs, shortMailDate, fullMailDate
 } from '../../lib/mailApi';
-import { MailReader, ReaderAction, MailAvatar } from './MailReader';
+import { MailReader, ReaderAction, MailAvatar, outboxStatus } from './MailReader';
 import { MailCompose, ComposeInit } from './MailCompose';
 import { sanitizeMailHtml } from './MailBody';
 import { MailSettingsPopup } from './MailSettings';
@@ -47,7 +47,7 @@ type Tool =
   | { kind: 'groups' };
 
 const FOLDER_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
-  Inbox, Starred: Star, Important: Bookmark, Sent: Send, Drafts: FileText, Scheduled: Clock, Archive, Spam: ShieldAlert, Trash: Trash2
+  Inbox, Starred: Star, Important: Bookmark, Sent: Send, Drafts: FileText, Scheduled: Clock, Outbox: Hourglass, Archive, Spam: ShieldAlert, Trash: Trash2
 };
 const PAGE = 50;
 
@@ -520,14 +520,14 @@ const Row: React.FC<{
   // A folder inside Sent: who it went to, like Sent.
   sentFolder?: boolean;
 }> = ({ m, folder, selected, checked, checking, compact, readOnly, onOpen, onCheck, onStar, onDragStart, sentFolder }) => {
-  const outgoing = folder === 'Sent' || folder === 'Drafts' || folder === 'Scheduled' || !!sentFolder;
+  const outgoing = folder === 'Sent' || folder === 'Drafts' || folder === 'Scheduled' || folder === 'Outbox' || !!sentFolder;
   const who = outgoing ? `To: ${m.to.concat(m.cc).join(', ') || '(no one yet)'}` : m.from.name || m.from.email;
   const ownLabels = m.labels.filter((l) => !SYSTEM_LABELS.has(l) && !isFolderLabel(l)).slice(0, 2);
   const trailing = (
     <>
       {ownLabels.map((l) => <span key={l} className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 shrink-0">{l}</span>)}
       {m.hasAttachments && <Paperclip className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
-      {folder !== 'Drafts' && folder !== 'Scheduled' && !readOnly && (
+      {folder !== 'Drafts' && folder !== 'Scheduled' && folder !== 'Outbox' && !readOnly && (
         <button
           type="button"
           onClick={(e) => {
@@ -577,6 +577,9 @@ const Row: React.FC<{
             {folder === 'Scheduled' ? shortMailDate(m.scheduledSendTime) : shortMailDate(m.date)}
           </span>
         </div>
+        {folder === 'Outbox' && (
+          <div data-testid="outbox-row-status" className="text-[11px] text-amber-700 truncate">{outboxStatus(m)}</div>
+        )}
         <div className="flex items-center gap-1.5 min-w-0">
           {m.isDraft && <span className="text-[11px] font-semibold text-rose-600 shrink-0">Draft</span>}
           {m.sendError && <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />}
@@ -903,7 +906,7 @@ export const CredenceMail: React.FC<{
         const m = here || (await mailFetch<MailMessage>(token, `/messages/${selectedId}`));
         const t = await mailFetch<MailMessage[]>(token, `/threads/${encodeURIComponent(m.threadId)}`);
         // Trash / Spam / Drafts open just the one mail.
-        const shown = folder === 'Trash' || folder === 'Spam' || folder === 'Drafts' || folder === 'Scheduled' || !t.some((x) => x.id === m.id) ? [await mailFetch<MailMessage>(token, `/messages/${m.id}`)] : t;
+        const shown = folder === 'Trash' || folder === 'Spam' || folder === 'Drafts' || folder === 'Scheduled' || folder === 'Outbox' || !t.some((x) => x.id === m.id) ? [await mailFetch<MailMessage>(token, `/messages/${m.id}`)] : t;
         if (cancelled) return;
         const fresh = withPending(shown);
         // The rest of the conversation that is still unread.
@@ -1084,6 +1087,21 @@ export const CredenceMail: React.FC<{
         say(`${addr} is blocked.`);
         return;
       }
+      // The Outbox: try a waiting mail now, or stop it and put it back in Drafts.
+      if (action === 'sendNow') {
+        const r = await mailFetch<{ queued?: boolean }>(token, `/messages/${m.id}/send-now`, { method: 'POST' });
+        say(r?.queued ? 'Still waiting — the mail server could not be reached. It stays in the Outbox.' : 'Sent.');
+        if (!r?.queued) setSelectedId(null);
+        refreshRef.current();
+        return;
+      }
+      if (action === 'cancelSend') {
+        await mailFetch(token, `/messages/${m.id}/cancel-send`, { method: 'POST' });
+        say('Sending cancelled — it is in Drafts now.');
+        setSelectedId(null);
+        refreshRef.current();
+        return;
+      }
       if (action === 'unschedule') {
         await mailFetch(token, `/messages/${m.id}/unschedule`, { method: 'POST' });
         say('Sending cancelled — it is in Drafts now.');
@@ -1092,7 +1110,7 @@ export const CredenceMail: React.FC<{
         return;
       }
       if (action === 'trash') {
-        const forGood = m.labels.includes('Trash') || m.labels.includes('Scheduled') || m.labels.includes('Drafts');
+        const forGood = m.labels.includes('Trash') || m.labels.includes('Scheduled') || m.labels.includes('Drafts') || m.labels.includes('Outbox');
         if (forGood && !(await confirmDialog('Delete this mail for good? This cannot be undone.', { tone: 'danger', confirmLabel: 'Delete' }))) return;
         // The whole conversation goes, like in other mail apps.
         const ids = forGood ? [m.id] : (thread || [m]).filter((x) => !x.labels.includes('Trash')).map((x) => x.id);
@@ -1126,7 +1144,7 @@ export const CredenceMail: React.FC<{
   const bulk = async (kind: 'read' | 'unread' | 'trash' | 'spam' | 'inbox' | 'archive') => {
     const ids = checkedItems.map((m) => m.id);
     if (!ids.length) return;
-    const forGood = kind === 'trash' && (folder === 'Trash' || folder === 'Drafts' || folder === 'Scheduled');
+    const forGood = kind === 'trash' && (folder === 'Trash' || folder === 'Drafts' || folder === 'Scheduled' || folder === 'Outbox');
     if (forGood && !(await confirmDialog(`Delete ${ids.length} mail${ids.length > 1 ? 's' : ''} for good? This cannot be undone.`, { tone: 'danger', confirmLabel: 'Delete' }))) return;
     // The list changes at once; the mail server catches up behind it (one
     // request for the whole selection — see /messages/batch).
@@ -1255,7 +1273,7 @@ export const CredenceMail: React.FC<{
     </div>
   ) : null;
   // Unread filter (not where everything is your own or not yet sent).
-  const unreadChip = ['Sent', 'Drafts', 'Scheduled'].includes(folder) ? null : (
+  const unreadChip = ['Sent', 'Drafts', 'Scheduled', 'Outbox'].includes(folder) ? null : (
     <button
       type="button"
       aria-pressed={unreadOnly}
@@ -1350,11 +1368,12 @@ export const CredenceMail: React.FC<{
   }
 
   const countFor = (label: string) =>
-    !counts ? 0 : label === 'Inbox' ? counts.inboxUnread : label === 'Drafts' ? counts.drafts : label === 'Scheduled' ? counts.scheduled : label === 'Spam' ? counts.spamUnread : 0;
+    !counts ? 0 : label === 'Inbox' ? counts.inboxUnread : label === 'Drafts' ? counts.drafts : label === 'Scheduled' ? counts.scheduled : label === 'Outbox' ? counts.outbox || 0 : label === 'Spam' ? counts.spamUnread : 0;
 
   const folderNav = (
     <nav className="space-y-0.5">
-      {MAIL_FOLDERS.map((f) => {
+      {/* The Outbox only while something waits in it (or it is open). */}
+      {MAIL_FOLDERS.filter((f) => f.label !== 'Outbox' || folder === 'Outbox' || (counts?.outbox || 0) > 0).map((f) => {
         const Icon = FOLDER_ICONS[f.label] || Inbox;
         const n = countFor(f.label);
         const active = folder === f.label;
@@ -1483,7 +1502,7 @@ export const CredenceMail: React.FC<{
             <span className="text-xs text-slate-600 mr-1">{checked.size} selected</span>
             <button type="button" onClick={() => void bulk('read')} className="p-1.5 rounded-lg hover:bg-black/5" title="Mark as read"><MailOpen className="w-4 h-4 text-slate-600" /></button>
             <button type="button" onClick={() => void bulk('unread')} className="p-1.5 rounded-lg hover:bg-black/5" title="Mark as unread"><Mail className="w-4 h-4 text-slate-600" /></button>
-            {canFolders && !ro && folder !== 'Drafts' && folder !== 'Scheduled' && (
+            {canFolders && !ro && folder !== 'Drafts' && folder !== 'Scheduled' && folder !== 'Outbox' && (
               <button
                 type="button"
                 onClick={() => {
@@ -1500,7 +1519,7 @@ export const CredenceMail: React.FC<{
             )}
             {folder === 'Spam' || folder === 'Trash' || folder === 'Archive' || isFolderLabel(folder) ? (
               <button type="button" onClick={() => void bulk('inbox')} className="p-1.5 rounded-lg hover:bg-black/5" title="Move to Inbox"><Inbox className="w-4 h-4 text-slate-600" /></button>
-            ) : folder !== 'Drafts' && folder !== 'Scheduled' && folder !== 'Sent' ? (
+            ) : folder !== 'Drafts' && folder !== 'Scheduled' && folder !== 'Outbox' && folder !== 'Sent' ? (
               <>
                 <button type="button" onClick={() => void bulk('archive')} className="p-1.5 rounded-lg hover:bg-black/5" title="Archive"><Archive className="w-4 h-4 text-slate-600" /></button>
                 <button type="button" onClick={() => void bulk('spam')} className="p-1.5 rounded-lg hover:bg-black/5" title="Report spam"><ShieldAlert className="w-4 h-4 text-slate-600" /></button>

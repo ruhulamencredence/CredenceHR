@@ -341,6 +341,17 @@ export async function ensureMailSchema(dbPool: any): Promise<void> {
   // the background; until it has surely caught up, a sync must not put back
   // what the server still says (see the flag reconcile in the sync).
   await run("mail_messages.flags_changed_at", "ALTER TABLE mail_messages ADD COLUMN flags_changed_at DATETIME NULL", ["ER_DUP_FIELDNAME"]);
+  // The send queue (Outbox): a mail sent from Credence Mail waits here until it has gone, and is tried
+  // again when the mail server is briefly unreachable. send_state: 'queued' (waiting / will retry at
+  // next_attempt_at) or 'sending' (taken by a worker at send_claimed_at); NULL once sent or given up.
+  // external_sent_at: the mail server already took it, so a retry after a later step failed never sends
+  // it to the outside people twice.
+  await run("mail_messages.send_state", "ALTER TABLE mail_messages ADD COLUMN send_state VARCHAR(12) NULL", ["ER_DUP_FIELDNAME"]);
+  await run("mail_messages.send_attempts", "ALTER TABLE mail_messages ADD COLUMN send_attempts INT NOT NULL DEFAULT 0", ["ER_DUP_FIELDNAME"]);
+  await run("mail_messages.next_attempt_at", "ALTER TABLE mail_messages ADD COLUMN next_attempt_at DATETIME NULL", ["ER_DUP_FIELDNAME"]);
+  await run("mail_messages.send_claimed_at", "ALTER TABLE mail_messages ADD COLUMN send_claimed_at DATETIME NULL", ["ER_DUP_FIELDNAME"]);
+  await run("mail_messages.external_sent_at", "ALTER TABLE mail_messages ADD COLUMN external_sent_at DATETIME NULL", ["ER_DUP_FIELDNAME"]);
+  await run("mail_messages.idx_mail_send_queue", "ALTER TABLE mail_messages ADD KEY idx_mail_send_queue (send_state, next_attempt_at)", ["ER_DUP_KEYNAME"]);
   // Groups (see "Groups" below). Central: one address on our domain that
   // reaches every member, set up in Mail Administration. Personal: a named
   // list of addresses in someone's own Credence Mail (users.can_use_mail_groups).
@@ -1553,7 +1564,13 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
   // Sends one built message: inside CredenceHR to the internal recipients,
   // by SMTP to the rest. SMTP goes first — if it fails, nobody got it yet
   // and the mail can simply be sent again.
-  async function sendRouted(a: any, recipients: string[], raw: Buffer, m: Outgoing, opts: { auto?: boolean; viaServer?: boolean } = {}) {
+  async function sendRouted(
+    a: any,
+    recipients: string[],
+    raw: Buffer,
+    m: Outgoing,
+    opts: { auto?: boolean; viaServer?: boolean; externalDone?: boolean; onExternalSent?: () => Promise<void> } = {}
+  ) {
     // Group addresses are opened into their members (the To / Cc lines still
     // show the group, so a Reply all goes back to it).
     const g = await expandGroups(a, recipients);
@@ -1562,7 +1579,11 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
     const all = [...new Set([...g.rest, ...g.members])];
     const internal = await internalTargets(a, all, { create: true, viaServer: !!opts.viaServer });
     const external = all.filter((x) => !internal.has(x));
-    if (external.length) await sendRaw(a, { from: a.email, to: external }, raw);
+    // externalDone: a retry from the send queue after the mail server already took it.
+    if (external.length && !opts.externalDone) {
+      await sendRaw(a, { from: a.email, to: external }, raw);
+      if (opts.onExternalSent) await opts.onExternalSent();
+    }
     const blobs = internal.size ? await deliverInside(a, internal, m, opts) : [];
     return { internal: [...internal.keys()], external, blobs };
   }
@@ -1661,6 +1682,10 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
     hasAttachments: !!Number(r.has_attachments),
     scheduledSendTime: fromDb(r.scheduled_at),
     sendError: r.send_error || null,
+    // The Outbox: 'queued' (waiting / will try again at nextAttemptAt) or 'sending'.
+    sendState: r.send_state || null,
+    sendAttempts: Number(r.send_attempts || 0),
+    nextAttemptAt: fromDb(r.next_attempt_at),
     messageId: r.message_id || null,
     // Came / went inside CredenceHR, not through the mail server.
     internal: !!Number(r.via_internal),
@@ -1668,7 +1693,7 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
     viaServer: !!Number(r.via_server)
   });
   const LIST_COLS =
-    "id, account_id, thread_id, from_name, from_email, to_json, cc_json, bcc_json, subject, snippet, mail_date, is_read, is_starred, is_important, labels_json, category, attachments_json, has_attachments, scheduled_at, send_error, message_id, via_internal, via_server";
+    "id, account_id, thread_id, from_name, from_email, to_json, cc_json, bcc_json, subject, snippet, mail_date, is_read, is_starred, is_important, labels_json, category, attachments_json, has_attachments, scheduled_at, send_error, message_id, via_internal, via_server, send_state, send_attempts, next_attempt_at, external_sent_at";
   async function messageOf(userId: number, id: any, withBody = true): Promise<any> {
     const rows: any[] = await queryDB(`SELECT ${withBody ? "*" : LIST_COLS + ", folder_role, uid"} FROM mail_messages WHERE id = ? AND user_id = ?`, [Number(id), userId]);
     if (!rows[0]) throw bad("Message not found.", 404);
@@ -2561,7 +2586,7 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
       };
       if (label === "Starred") where.push("is_starred = 1", `NOT ${has("Trash")}`, `NOT ${has("Spam")}`);
       else if (label === "Important") where.push("is_important = 1", `NOT ${has("Trash")}`, `NOT ${has("Spam")}`);
-      else if (label === "All") where.push(`NOT ${has("Trash")}`, `NOT ${has("Spam")}`, `NOT ${has("Drafts")}`, `NOT ${has("Scheduled")}`);
+      else if (label === "All") where.push(`NOT ${has("Trash")}`, `NOT ${has("Spam")}`, `NOT ${has("Drafts")}`, `NOT ${has("Scheduled")}`, `NOT ${has("Outbox")}`);
       else if (label === "Unread") where.push("is_read = 0", has("Inbox"));
       else {
         where.push(has(label));
@@ -2732,12 +2757,13 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
            SUM(labels_json LIKE '%"Spam"%' AND labels_json NOT LIKE '%"Trash"%' AND is_read = 0) AS spam_unread,
            SUM(labels_json LIKE '%"Drafts"%' AND labels_json NOT LIKE '%"Trash"%') AS drafts,
            SUM(labels_json LIKE '%"Scheduled"%') AS scheduled,
+           SUM(labels_json LIKE '%"Outbox"%' AND labels_json NOT LIKE '%"Trash"%') AS outbox,
            SUM(is_starred = 1 AND labels_json NOT LIKE '%"Trash"%') AS starred
          FROM mail_messages WHERE user_id = ?${acc}`,
         params
       );
       const r = rows[0] || {};
-      res.json({ inboxUnread: Number(r.inbox_unread || 0), spamUnread: Number(r.spam_unread || 0), drafts: Number(r.drafts || 0), scheduled: Number(r.scheduled || 0), starred: Number(r.starred || 0) });
+      res.json({ inboxUnread: Number(r.inbox_unread || 0), spamUnread: Number(r.spam_unread || 0), drafts: Number(r.drafts || 0), scheduled: Number(r.scheduled || 0), outbox: Number(r.outbox || 0), starred: Number(r.starred || 0) });
     })
   );
 
@@ -2869,10 +2895,11 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
   // In Trash already (or a draft / scheduled mail that only lives here): gone for good.
   const deletesForGood = (row: any) => {
     const labels = parseJson<string[]>(row.labels_json, []);
-    return labels.includes("Trash") || (!row.uid && (labels.includes("Drafts") || labels.includes("Scheduled")));
+    return labels.includes("Trash") || (!row.uid && (labels.includes("Drafts") || labels.includes("Scheduled") || labels.includes("Outbox")));
   };
   const toTrashLabels = (row: any) => [...parseJson<string[]>(row.labels_json, []).filter((l) => l !== "Inbox" && l !== "Spam" && l !== "Archive" && !/^Folder:\d+$/.test(l)), "Trash"];
   async function deleteOne(userId: number, row: any) {
+    if (row.send_state === "sending") throw bad("This mail is being sent right now — try again in a moment.", 409);
     const labels = parseJson<string[]>(row.labels_json, []);
     if (deletesForGood(row)) {
       if (row.uid) {
@@ -2949,6 +2976,8 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
   }
 
   async function deleteMany(userId: number, rows: any[]) {
+    // A mail the Outbox is sending right now stays (it lands in Sent in a moment).
+    rows = rows.filter((r) => r.send_state !== "sending");
     const gone = rows.filter(deletesForGood);
     for (const g of byServerFolder(gone.map((r) => ({ r })))) {
       await onServerFolder(userId, Number(g[0].r.account_id), g[0].r.folder_role, async (c) => {
@@ -3119,7 +3148,13 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
       subject: row.subject || "",
       html: row.body || "",
       files
-    }, { viaServer: !!Number(row.via_server) });
+    }, {
+      viaServer: !!Number(row.via_server),
+      externalDone: !!row.external_sent_at,
+      onExternalSent: async () => {
+        await queryDB("UPDATE mail_messages SET external_sent_at = UTC_TIMESTAMP() WHERE id = ?", [Number(row.id)]);
+      }
+    });
     // A copy in the server's Sent folder (other mail apps see it too) — only
     // when it went out through the server; mail that stayed inside
     // CredenceHR is kept here only.
@@ -3137,7 +3172,8 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
       }
     }
     await queryDB(
-      `UPDATE mail_messages SET labels_json = ?, folder_role = 'sent', uid = ?, message_id = ?, mail_date = UTC_TIMESTAMP(), scheduled_at = NULL, send_error = NULL, is_read = 1, via_internal = ? WHERE id = ?`,
+      `UPDATE mail_messages SET labels_json = ?, folder_role = 'sent', uid = ?, message_id = ?, mail_date = UTC_TIMESTAMP(), scheduled_at = NULL, send_error = NULL, is_read = 1, via_internal = ?,
+         send_state = NULL, next_attempt_at = NULL, send_claimed_at = NULL WHERE id = ?`,
       [JSON.stringify(["Sent"]), sentUid, messageId, routed.external.length ? 0 : 1, Number(row.id)]
     );
     // The server has the attachments now (Sent copy); keep ours only if it doesn't.
@@ -3256,16 +3292,48 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
         res.status(201).json(toApi(await messageOf(uid(req), id), false));
         return;
       }
-      let delivery: { internal: number; external: number } | undefined;
-      try {
-        delivery = await deliver(a, await messageOf(uid(req), id));
-      } catch (e: any) {
-        const msg = `Not sent: ${e?.response || e?.message || e}`;
-        await queryDB("UPDATE mail_messages SET labels_json = ?, send_error = ? WHERE id = ?", [JSON.stringify(["Drafts"]), msg.slice(0, 500), id]);
-        throw bad(`${msg}. It was kept in Drafts.`, 502);
-      }
+      // Into the Outbox (the send queue), then tried at once.
+      await enqueueSend(id);
       io.to(`user:${uid(req)}`).emit("mail:changed", { accountId: Number(a.id) });
-      res.status(201).json({ ...toApi(await messageOf(uid(req), id), false), delivery });
+      await answerSend(req, res, id);
+    })
+  );
+  // How a Send / Send now went: sent (201), still in the Outbox — the mail server is slow or will be tried
+  // again (202, queued), or refused for good (502, back in Drafts — as before the queue).
+  async function answerSend(req: any, res: any, id: number) {
+    const r = await sendAndAnswer(id);
+    if (r.status === "failed") throw bad(`${r.error}. It was kept in Drafts.`, 502);
+    const row = toApi(await messageOf(uid(req), id), false);
+    if (r.status === "sent") return void res.status(201).json({ ...row, delivery: r.delivery });
+    res.status(202).json({ ...row, queued: true });
+  }
+
+  // Outbox: try a waiting mail now instead of at its next retry time.
+  app.post(
+    "/api/mail/messages/:id/send-now",
+    ...gate,
+    handler(async (req, res) => {
+      const row = await messageOf(uid(req), req.params.id, false);
+      const r: any = await queryDB("UPDATE mail_messages SET next_attempt_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ? AND send_state = 'queued'", [Number(row.id), uid(req)]);
+      if (!Number(r?.affectedRows)) throw bad(row.send_state === "sending" ? "This mail is being sent right now." : "This mail isn't waiting to be sent.", 409);
+      await answerSend(req, res, Number(row.id));
+    })
+  );
+  // Outbox: stop a waiting mail and put it back in Drafts to change it. Not once the mail server has
+  // taken it (only the copies inside CredenceHR were still waiting) or while it is being sent.
+  app.post(
+    "/api/mail/messages/:id/cancel-send",
+    ...gate,
+    handler(async (req, res) => {
+      const row = await messageOf(uid(req), req.params.id, false);
+      if (row.external_sent_at) throw bad("The mail server already took this mail, so it can't be stopped now.", 409);
+      const r: any = await queryDB(
+        "UPDATE mail_messages SET labels_json = ?, send_state = NULL, next_attempt_at = NULL, send_claimed_at = NULL, scheduled_at = NULL WHERE id = ? AND user_id = ? AND send_state = 'queued' AND external_sent_at IS NULL",
+        [JSON.stringify(["Drafts"]), Number(row.id), uid(req)]
+      );
+      if (!Number(r?.affectedRows)) throw bad(row.send_state === "sending" ? "This mail is being sent right now — try again in a moment." : "This mail isn't waiting to be sent.", 409);
+      io.to(`user:${uid(req)}`).emit("mail:changed", { accountId: Number(row.account_id) });
+      res.json(toApi(await messageOf(uid(req), Number(row.id)), false));
     })
   );
 
@@ -3787,32 +3855,158 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
     if (changed.length) await syncAndNotify(a, changed);
   }
 
-  // Scheduled mail whose time has come.
+  // ---- The send queue (Outbox) -------------------------------------------
+  // A mail sent from Credence Mail waits in the Outbox (label "Outbox", send_state 'queued') until it has
+  // gone. Whoever takes it first (the Send request itself, or the queue worker) marks it 'sending', so it
+  // is never sent twice at once. If the mail server can't be reached it is tried again later; if the
+  // server refuses it for good, or after the last try, it goes back to Drafts with the reason.
+  const SEND_RETRY_MINUTES = [1, 5, 15, 60, 180]; // the wait after failed try 1..5
+  const MAX_SEND_ATTEMPTS = SEND_RETRY_MINUTES.length + 1; // the 6th failure gives up
+  const SEND_LEASE_MINUTES = 10; // a 'sending' mail older than this was left by a stopped server
+  const SEND_INLINE_WAIT_MS = Number(process.env.MAIL_SEND_INLINE_WAIT_MS || 25_000);
+  // Not worth trying again: our own rule (a 4xx from bad()), the server said no for good (5xx), or the
+  // login / certificate is wrong — trying again would only fail the same way.
+  const permanentSendError = (e: any): boolean => {
+    if (e?.status && Number(e.status) < 500) return true;
+    // The server's own answer decides when there is one: 5xx = no for good, 4xx = try later (nodemailer
+    // marks a refusal at any step EENVELOPE / EMESSAGE, a temporary one too).
+    const code = Number(e?.responseCode || 0);
+    if (code >= 400 && code < 600) return code >= 500;
+    if (["EAUTH", "EENVELOPE"].includes(String(e?.code || ""))) return true;
+    return isCertError(e);
+  };
+  const sendErrorText = (e: any) => String(e?.response || e?.message || e).replace(/\s+/g, " ").slice(0, 400);
+  type SendOutcome =
+    | { status: "sent"; delivery: { internal: number; external: number } }
+    | { status: "retry"; nextAttemptAt: string | null; error: string }
+    | { status: "failed"; error: string }
+    | { status: "skipped" };
+  // Back to Drafts with the reason; the owner is told through Alerts unless they are looking at the answer.
+  async function giveUpSend(row: any, error: string, tellOwner: boolean) {
+    await queryDB(
+      "UPDATE mail_messages SET labels_json = ?, send_error = ?, send_state = NULL, next_attempt_at = NULL, send_claimed_at = NULL, scheduled_at = NULL WHERE id = ?",
+      [JSON.stringify(["Drafts"]), error.slice(0, 500), Number(row.id)]
+    ).catch(() => undefined);
+    io.to(`user:${Number(row.user_id)}`).emit("mail:send-failed", { id: String(row.id), subject: row.subject, error });
+    if (!tellOwner) return;
+    void createAlert(queryDB, {
+      userId: Number(row.user_id),
+      type: "mail",
+      title: row.scheduled_at ? "Scheduled mail not sent" : "Mail not sent",
+      message: `${row.subject || "(no subject)"} — kept in Drafts. ${error}`.slice(0, 900),
+      relatedType: "mail_message",
+      relatedId: Number(row.id)
+    });
+  }
+  // One try at one queued mail. watch.userWaiting: the Send request is still waiting for this answer.
+  async function sendQueued(id: number, watch: { userWaiting: boolean } = { userWaiting: false }): Promise<SendOutcome> {
+    const claim: any = await queryDB(
+      `UPDATE mail_messages SET send_state = 'sending', send_claimed_at = UTC_TIMESTAMP(), send_attempts = send_attempts + 1
+        WHERE id = ? AND send_state = 'queued' AND next_attempt_at <= UTC_TIMESTAMP()
+          AND labels_json LIKE '%"Outbox"%' AND labels_json NOT LIKE '%"Trash"%'`,
+      [id]
+    );
+    if (!Number(claim?.affectedRows)) return { status: "skipped" };
+    const row: any = ((await queryDB("SELECT * FROM mail_messages WHERE id = ?", [id])) || [])[0];
+    if (!row) return { status: "skipped" };
+    const changed = () => io.to(`user:${Number(row.user_id)}`).emit("mail:changed", { accountId: Number(row.account_id) });
+    try {
+      const a = await accountOf(Number(row.user_id), row.account_id);
+      const delivery = await deliver(a, row);
+      changed();
+      return { status: "sent", delivery };
+    } catch (e: any) {
+      const text = sendErrorText(e);
+      const tries = Number(row.send_attempts || 1);
+      if (!permanentSendError(e) && tries < MAX_SEND_ATTEMPTS) {
+        const wait = SEND_RETRY_MINUTES[tries - 1];
+        const error = `Try ${tries} of ${MAX_SEND_ATTEMPTS} didn't go through: ${text}`;
+        await queryDB(
+          "UPDATE mail_messages SET send_state = 'queued', send_claimed_at = NULL, next_attempt_at = UTC_TIMESTAMP() + INTERVAL ? MINUTE, send_error = ? WHERE id = ? AND send_state = 'sending'",
+          [wait, error.slice(0, 500), id]
+        );
+        changed();
+        const r: any = ((await queryDB("SELECT next_attempt_at FROM mail_messages WHERE id = ?", [id])) || [])[0];
+        return { status: "retry", nextAttemptAt: fromDb(r?.next_attempt_at), error };
+      }
+      const error = `Not sent: ${text}`;
+      await giveUpSend(row, error, !watch.userWaiting);
+      return { status: "failed", error };
+    }
+  }
+  // Puts a saved mail in the queue, due now.
+  async function enqueueSend(id: number) {
+    await queryDB(
+      `UPDATE mail_messages SET labels_json = ?, send_state = 'queued', send_attempts = 0, next_attempt_at = UTC_TIMESTAMP(),
+              send_claimed_at = NULL, external_sent_at = NULL, send_error = NULL WHERE id = ?`,
+      [JSON.stringify(["Outbox"]), id]
+    );
+  }
+  // The Send / Send now request: tries at once and answers with how it went, but never waits longer than
+  // SEND_INLINE_WAIT_MS — a slow mail server keeps going in the background and the mail stays in the Outbox.
+  async function sendAndAnswer(id: number): Promise<SendOutcome | { status: "slow" }> {
+    const watch = { userWaiting: true };
+    let timer: any;
+    const slow = new Promise<{ status: "slow" }>((resolve) => {
+      timer = setTimeout(() => {
+        watch.userWaiting = false;
+        resolve({ status: "slow" });
+      }, SEND_INLINE_WAIT_MS);
+    });
+    try {
+      return await Promise.race([sendQueued(id, watch), slow]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // The worker: mail whose time has come, one at a time per mailbox (keeps the order, spares the mail
+  // server), up to 3 mailboxes at once.
+  let sendQueueBusy = false;
+  async function runSendQueue() {
+    if (sendQueueBusy || !isMySQL() || !mailKey()) return;
+    sendQueueBusy = true;
+    try {
+      // Taken by a server that stopped part-way (restart): back in line.
+      await queryDB(
+        "UPDATE mail_messages SET send_state = 'queued', send_claimed_at = NULL, next_attempt_at = UTC_TIMESTAMP() WHERE send_state = 'sending' AND send_claimed_at < UTC_TIMESTAMP() - INTERVAL ? MINUTE",
+        [SEND_LEASE_MINUTES]
+      ).catch(() => undefined);
+      for (let round = 0; round < 10; round++) {
+        const due: any[] =
+          (await queryDB("SELECT id, account_id FROM mail_messages WHERE send_state = 'queued' AND next_attempt_at <= UTC_TIMESTAMP() ORDER BY next_attempt_at, id LIMIT 30").catch(() => [])) || [];
+        if (!due.length) break;
+        const lanes = new Map<number, number[]>();
+        for (const d of due) lanes.set(Number(d.account_id), [...(lanes.get(Number(d.account_id)) || []), Number(d.id)]);
+        const queue = [...lanes.values()];
+        let next = 0;
+        await Promise.all(
+          Array.from({ length: Math.min(3, queue.length) }, async () => {
+            while (next < queue.length) {
+              const lane = queue[next++];
+              for (const id of lane) await sendQueued(id).catch((e) => console.warn("⚠️ Credence Mail send queue:", e?.message));
+            }
+          })
+        );
+      }
+    } finally {
+      sendQueueBusy = false;
+    }
+  }
+
+  // Scheduled mail whose time has come joins the queue (and so is tried again like any other).
   async function sendScheduled() {
     if (!isMySQL() || !mailKey()) return;
-    const due: any[] = (await queryDB("SELECT * FROM mail_messages WHERE scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP() AND labels_json LIKE '%\"Scheduled\"%' LIMIT 50").catch(() => [])) || [];
+    const due: any[] = (await queryDB("SELECT id FROM mail_messages WHERE scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP() AND labels_json LIKE '%\"Scheduled\"%' LIMIT 50").catch(() => [])) || [];
     for (const row of due) {
-      // Claim it, so nothing sends it twice.
-      const claim: any = await queryDB("UPDATE mail_messages SET labels_json = ? WHERE id = ? AND labels_json LIKE '%\"Scheduled\"%'", [JSON.stringify(["Outbox"]), Number(row.id)]);
-      if (!Number(claim?.affectedRows)) continue;
-      try {
-        const a = await accountOf(Number(row.user_id), row.account_id);
-        await deliver(a, row);
-        io.to(`user:${Number(row.user_id)}`).emit("mail:changed", { accountId: Number(row.account_id) });
-      } catch (e: any) {
-        const msg = `Scheduled mail not sent: ${e?.response || e?.message || e}`;
-        await queryDB("UPDATE mail_messages SET labels_json = ?, send_error = ?, scheduled_at = NULL WHERE id = ?", [JSON.stringify(["Drafts"]), msg.slice(0, 500), Number(row.id)]).catch(() => undefined);
-        io.to(`user:${Number(row.user_id)}`).emit("mail:send-failed", { id: String(row.id), subject: row.subject, error: msg });
-        void createAlert(queryDB, {
-          userId: Number(row.user_id),
-          type: "mail",
-          title: "Scheduled mail not sent",
-          message: `${row.subject || "(no subject)"} — kept in Drafts. ${msg}`.slice(0, 900),
-          relatedType: "mail_message",
-          relatedId: Number(row.id)
-        });
-      }
+      await queryDB(
+        `UPDATE mail_messages SET labels_json = ?, send_state = 'queued', send_attempts = 0, next_attempt_at = UTC_TIMESTAMP(),
+                send_claimed_at = NULL, external_sent_at = NULL, send_error = NULL
+          WHERE id = ? AND labels_json LIKE '%"Scheduled"%'`,
+        [JSON.stringify(["Outbox"]), Number(row.id)]
+      ).catch(() => undefined);
     }
+    if (due.length) await runSendQueue();
   }
 
   if (runsBackgroundJobs()) {
@@ -3824,6 +4018,11 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
       void sendScheduled();
       setInterval(() => void sendScheduled(), 60_000);
     }, 25_000);
+    // The Outbox: what is due now (a retry's time has come, or a mail left by a restart).
+    setTimeout(() => {
+      void runSendQueue();
+      setInterval(() => void runSendQueue(), Number(process.env.MAIL_SEND_QUEUE_TICK_MS || 15_000));
+    }, 15_000);
     // Shared attachments of internal mail that no mail points at any more.
     const sweepBlobs = () =>
       void queryDB(

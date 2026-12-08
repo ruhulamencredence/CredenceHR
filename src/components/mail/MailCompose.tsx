@@ -643,11 +643,17 @@ export const MailCompose: React.FC<{
     setBusy(later ? 'schedule' : 'send');
     closing.current = true;
     try {
-      const sent = await mailFetch<{ delivery?: { internal: number; external: number } }>(token, '/send', { method: 'POST', body: { ...payload(), draftId, scheduledAt } });
+      const sent = await mailFetch<{ delivery?: { internal: number; external: number }; queued?: boolean; sendState?: string | null }>(token, '/send', { method: 'POST', body: { ...payload(), draftId, scheduledAt } });
       // How it went: inside CredenceHR (our own mailboxes) and / or through the mail server.
       const d = sent?.delivery;
       const how = d && d.internal ? (d.external ? ` ${d.internal} inside CredenceHR, ${d.external} through the mail server.` : ' Delivered inside CredenceHR.') : '';
-      onDone(later ? `Will be sent ${new Date(scheduledAt!).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.` : `Sent.${how}`);
+      // Still in the Outbox: the mail server is slow, or could not be reached and it will be tried again.
+      const queuedNote = sent?.queued
+        ? sent.sendState === 'queued'
+          ? "Couldn't reach the mail server — it is in the Outbox and will be tried again."
+          : 'Sending… it is in the Outbox.'
+        : '';
+      onDone(later ? `Will be sent ${new Date(scheduledAt!).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.` : queuedNote || `Sent.${how}`);
       onClose();
     } catch (e: any) {
       closing.current = false;
