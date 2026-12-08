@@ -136,8 +136,8 @@ export const ChatAttachPreview: React.FC<{
         add(e.dataTransfer?.files);
       }}
     >
-      <div role="dialog" aria-label="Send files" className="liquid-glass liquid-glass-in rounded-[32px] w-full max-w-2xl max-h-[94vh] flex flex-col overflow-hidden">
-        <div className="flex items-center gap-3 px-5 pt-4 pb-2">
+      <div role="dialog" aria-label="Send files" className="liquid-glass liquid-glass-in rounded-[32px] w-full max-w-2xl max-h-full flex flex-col overflow-hidden">
+        <div className="shrink-0 flex items-center gap-3 px-5 pt-4 pb-2">
           <div className="min-w-0 flex-1">
             <p className="text-[11px] text-slate-500">Send to</p>
             <p className="font-semibold text-slate-900 truncate">{roomName}</p>
@@ -147,9 +147,11 @@ export const ChatAttachPreview: React.FC<{
           </button>
         </div>
 
-        {/* The file being captioned */}
-        <div className="px-4">
-          <div className="liquid-glass-inset rounded-[24px] h-[38vh] sm:h-[46vh] flex items-center justify-center overflow-hidden">
+        {/* The file being captioned. It gives up height first when the space is
+            short (keyboard open, or the small chat window on the dashboard), so
+            the caption, the files and Send always stay in view. */}
+        <div className="px-4 min-h-0 flex flex-col">
+          <div className="liquid-glass-inset rounded-[24px] h-[38vh] sm:h-[46vh] min-h-[72px] flex items-center justify-center overflow-hidden">
             {url ? (
               <img src={url} alt={active.file.name} className="max-w-full max-h-full object-contain" />
             ) : (
@@ -163,14 +165,14 @@ export const ChatAttachPreview: React.FC<{
               </div>
             )}
           </div>
-          <p className="mt-1.5 text-[11px] text-slate-500 truncate text-center">
+          <p className="shrink-0 mt-1.5 text-[11px] text-slate-500 truncate text-center">
             {url ? `${active.file.name} · ${sizeText(active.file.size)}` : ' '}
           </p>
-          {active.file.size > MAX_BYTES && <p className="text-xs text-red-600 text-center">This file is over 50 MB — remove it to send the rest.</p>}
+          {active.file.size > MAX_BYTES && <p className="shrink-0 text-xs text-red-600 text-center">This file is over 50 MB — remove it to send the rest.</p>}
         </div>
 
         {/* Caption for this file */}
-        <div className="px-4 pt-2">
+        <div className="shrink-0 px-4 pt-2">
           <textarea
             ref={captionRef}
             rows={1}
@@ -189,7 +191,7 @@ export const ChatAttachPreview: React.FC<{
         </div>
 
         {/* Every file in this batch, + to add more, Send */}
-        <div className="flex items-center gap-3 px-4 pt-2 pb-4">
+        <div className="shrink-0 flex items-center gap-3 px-4 pt-2 pb-4">
           <div className="flex-1 min-w-0 flex gap-2 overflow-x-auto py-1">
             {drafts.map((d) => {
               const u = urls.get(d.key);

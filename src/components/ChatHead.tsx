@@ -18,6 +18,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import { createPortal } from 'react-dom';
 import type { User } from '../types';
 import { useScrolling } from '../lib/useScrolling';
+import { useKeyboardInset, KeyboardAvoided } from '../lib/useKeyboardInset';
 import { useChatUnread } from '../lib/useChatUnread';
 import { retryImport } from '../lib/chunkReload';
 import { ChatBubbleLogo } from './FloatingChatButton';
@@ -82,6 +83,10 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
   // for the keyboard, so the window used to run under it and the browser
   // scrolled its insides out of view to show the field.
   const [kbView, setKbView] = useState<{ top: number; height: number } | null>(null);
+  // The app: the WebView shrinks by itself above the keyboard, so the window
+  // only has to drop the gap it keeps for the phone's own bottom bar (hidden
+  // under the keyboard) — that gap stood empty between the window and the keyboard.
+  const nativeKb = useKeyboardInset() > 0;
   useEffect(() => {
     const v = window.visualViewport;
     if (!open || !v) {
@@ -159,7 +164,7 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
                 ? { top: kbView.top + 60, height: Math.max(160, kbView.height - 68) }
                 : {
                     top: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 66px)',
-                    bottom: `calc(12px + ${safeBottom})`
+                    bottom: nativeKb ? '8px' : `calc(12px + ${safeBottom})`
                   }
             }
           >
@@ -177,10 +182,16 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
               }}
             >
               <div className="liquid-glass rounded-[28px] pointer-events-none" style={{ position: 'absolute', inset: 0 }} aria-hidden="true" />
-              <div className="relative flex-1 min-h-0 flex">
-                <Suspense fallback={<div className="m-auto text-xs text-slate-500">Loading…</div>}>
-                  <ChatPanel user={user} token={token} onBack={() => setOpen(false)} variant="modal" />
-                </Suspense>
+              {/* This window already ends above the keyboard, so Chat's own popups
+                  (New Chat, the attach / caption sheet…) must not lift themselves
+                  again: data-kb-window turns off the app-wide lift (index.css,
+                  html.kb-open) and <KeyboardAvoided> the popups' own. */}
+              <div className="relative flex-1 min-h-0 flex" data-kb-window="">
+                <KeyboardAvoided value={true}>
+                  <Suspense fallback={<div className="m-auto text-xs text-slate-500">Loading…</div>}>
+                    <ChatPanel user={user} token={token} onBack={() => setOpen(false)} variant="modal" />
+                  </Suspense>
+                </KeyboardAvoided>
               </div>
             </div>
           </div>
