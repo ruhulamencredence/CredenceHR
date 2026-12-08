@@ -62,6 +62,8 @@ export async function ensureZkMachinesSchema(dbPool: Pool | null): Promise<void>
   await add("ALTER TABLE zk_devices ADD COLUMN offline_alerted_at TIMESTAMP NULL DEFAULT NULL");
   await add("ALTER TABLE zk_attendance_logs ADD COLUMN raw_pin VARCHAR(20) NULL");
   await add("ALTER TABLE zk_attendance_logs ADD INDEX idx_zk_logs_device_raw (device_id, raw_pin)");
+  // Reports and payroll ask for one date range across every pin (8 Dec 2026).
+  await add("ALTER TABLE zk_attendance_logs ADD INDEX idx_zk_logs_time (punch_time)");
   try {
     await dbPool.query(`CREATE TABLE IF NOT EXISTS zk_device_pins (
       id INT AUTO_INCREMENT PRIMARY KEY,

@@ -167,13 +167,22 @@ export function registerSidebarCountRoutes(app: Express, deps: Deps) {
       // month HR submitted (Accounts' Run Payroll layer) and a month Accounts
       // returned (HR's "Payroll").
       tasks.payroll = (async () => {
-        const [prep, loans, calc] = await Promise.all([may("payroll", "read"), may("payroll", "loans_manage"), may("payroll", "payroll_calculate")]);
-        const [adv, sub, ret] = await Promise.all([
+        const [prep, loans, calc, hrd, md] = await Promise.all([
+          may("payroll", "read"),
+          may("payroll", "loans_manage"),
+          may("payroll", "payroll_calculate"),
+          may("payroll", "hrd_review"),
+          may("payroll", "md_approve")
+        ]);
+        // Days-first order: days with the HR Director, salaries with the MD.
+        const [adv, sub, ret, hrdDays, mdFinal] = await Promise.all([
           prep || loans ? num("SELECT COUNT(*) AS n FROM advance_requests WHERE status = 'pending'") : Promise.resolve(0),
           calc ? num("SELECT COUNT(*) AS n FROM payroll_run_drafts WHERE status = 'submitted'") : Promise.resolve(0),
-          prep ? num("SELECT COUNT(*) AS n FROM payroll_run_drafts WHERE status = 'returned'") : Promise.resolve(0)
+          prep ? num("SELECT COUNT(*) AS n FROM payroll_run_drafts WHERE status = 'returned'") : Promise.resolve(0),
+          hrd ? num("SELECT COUNT(*) AS n FROM payroll_batches WHERE status = 'days_hrd'") : Promise.resolve(0),
+          md ? num("SELECT COUNT(*) AS n FROM payroll_batches WHERE status = 'md_final'") : Promise.resolve(0)
         ]);
-        return adv + sub + ret;
+        return adv + sub + ret + hrdDays + mdFinal;
       })();
       // Users: password requests (layer) + photo approvals (Superadmin only).
       tasks.users = (async () => {

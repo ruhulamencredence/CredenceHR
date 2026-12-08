@@ -471,3 +471,33 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - এক mail দু'বার না যাওয়া: পাঠানোর আগে শর্তসহ `UPDATE … SET send_state='sending' WHERE send_state='queued'` (যে আগে নেয় সে-ই পাঠায়); মেইল সার্ভার নিলে `external_sent_at`, তাই পরের ধাপে (ভেতরের delivery) ব্যর্থ হয়ে আবার চেষ্টায় বাইরে দ্বিতীয়বার যায় না। ঝুঁকি যা থাকে: ঠিক SMTP-তে দেওয়ার মুহূর্তে server বন্ধ হলে ১০ মিনিট পর আবার যেতে পারে (একই Message-ID)।
 - Group-এ লেখার অনুমতি, internal-only mailbox-এর নিয়ম ইত্যাদি প্রতিটা চেষ্টায় আবার যাচাই হয় (`sendRouted`); পাসওয়ার্ড আগের মতোই AES-256-GCM-এ, queue-তে আলাদা কোনো গোপন তথ্য রাখা হয় না।
 - একসাথে সর্বোচ্চ ৩টা mailbox থেকে পাঠানো, প্রতিটা mailbox একটার পর একটা — মেইল সার্ভার যাতে block না করে।
+
+৮ ডিসেম্বর — **Payroll নতুন ক্রম (আগে দিন, পরে টাকা) আর "MD approval (with amounts)"**
+
+- **নতুন layer `md_approve`:** explicit-only। Payroll-এর no-saved-layers default-এ নেই, তাই নিজে থেকে কেউ পান না।
+- **MD-র অনুমোদন (app থেকে):**
+  - `md_approve` আর `salary_amounts` দুটোই লাগে।
+  - যিনি MD-র কাছে পাঠিয়েছেন তিনি নিজে অনুমোদন দিতে পারেন না (Superadmin ছাড়া)।
+  - Pay হয় শুধু মাস `approved` হলে, তাই MD-র অনুমোদন ছাড়া টাকা দেওয়া যায় না। পুরনো payConflict নিয়মও আগের মতো খাটে।
+- **দিনের ধাপের route** (`/api/payroll/days-review/*`):
+  - প্রতিটা route নিজের layer দেখে: HR = `read`, HR Director = `hrd_review`।
+  - এগুলো টাকা ছাড়া চলে (`payrollAmountMask` DAYS_WRITES)।
+  - দিনের তালিকায় কোনো টাকা থাকে না।
+- **হিসাব আটকানো:** দিন HR Director বা MD-র কাছে থাকা অবস্থায় কেউ হিসাব করতে পারে না, Superadmin-ও না (`applySubmittedDays`)। Accounts সবসময় HR-এর পাঠানো দিন দিয়েই হিসাব করে।
+- **সই করা কপি:**
+  - দিনের ধাপের HR Director বা MD-র কপি অঙ্ক ছাড়া HR খুলতে পারেন (`unmaskRead`), কারণ সেগুলোতে টাকা নেই।
+  - MD-র সই করা salary sheet (`md_final` stage) attach বা মুছতে পারেন শুধু Accounts (`payroll_calculate`)।
+- **কে পড়তে পারেন:** `requirePayroll` এখন `hrd_review` বা `md_approve` থাকলে পড়তে দেয়, কিন্তু বদলাতে দেয় না।
+- **পরীক্ষা:**
+  - দিন HR Director-এর কাছে থাকা অবস্থায় হিসাব: 400।
+  - যিনি পাঠিয়েছেন তিনি HR Director review দিলে: 403।
+  - MD-র কপি ছাড়া md-back: 400।
+  - Accounts নিজে MD অনুমোদন দিতে চাইলে: 403।
+  - MD অনুমোদনের আগে Pay: 400।
+  - Accounts browser থেকে অন্য দিন পাঠালেও server HR-এর দিনই নেয়।
+  - পুরনো ক্রমের মাস আগের মতো চলে।
+
+৮ ডিসেম্বর (পরে) — **MD-র টাকার কাগজের কপি:**
+- `/approval/:month/printed`, `/approval/:month/files` আর file মোছা এখন HR-এর `read` অথবা Accounts-এর `payroll_calculate` layer-এ চলে, আগে শুধু `read`-এ চলত।
+- Stage-এর নিয়ম আগের মতো: দিনের কপি (hrd / md stage) শুধু HR, MD-র salary sheet (`md_final` stage) শুধু Accounts।
+- পরীক্ষা: Accounts ছাপল, কপি attach করল, "MD's copy came back" দিল বদলসহ, তারপর corrections হয়ে pay হল।
