@@ -745,8 +745,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     window.scrollTo({ top: 0 });
   };
 
-  // Employees -> a row's "Module Access" button: go to Users and open that
-  // account's Module Access page. Offered only to someone who can see Users
+  // Employees -> a row's key button: go to Users and open that account's
+  // page (Account / Access / Features / Activity), from where Module Access opens. Offered only to someone who can see Users
   // and grant module access (same gate as the button on the Users page).
   const [pendingModuleAccessUser, setPendingModuleAccessUser] = useState<number | null>(null);
   const canOpenModuleAccessFromEmployees = canSee('users') && canGrantModuleAccess;
@@ -787,7 +787,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   // Account open on the "Manage" page (UserAccessDrawer), by id so it
   // always shows the latest copy from `users`.
   const [managingUserId, setManagingUserId] = useState<number | null>(null);
-  const openManageUser = (id: number) => {
+  // Where Back on that page goes: Users, or Employees when an Employees row's key button opened it.
+  const [manageFrom, setManageFrom] = useState<'users' | 'employees'>('users');
+  const openManageUser = (id: number, from: 'users' | 'employees' = 'users') => {
+    setManageFrom(from);
     setManagingUserId(id);
     // Opens as a page: start at its top.
     window.scrollTo({ top: 0 });
@@ -832,7 +835,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     const u = users.find((x) => x.id === pendingModuleAccessUser);
     if (!u) return;
     setPendingModuleAccessUser(null);
-    openManageModules(u, 'employees');
+    // The account's own page first (Account / Access / Features / Activity);
+    // its Module Access button goes on from there.
+    openManageUser(u.id, 'employees');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingModuleAccessUser, activeTab, users]);
   // Department by Department (DeptGroupRows.tsx), like the Monthly Attendance Report.
@@ -8587,7 +8592,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   <span className="text-slate-400">No login yet</span>
                 )
               }
-              onClose={() => setManagingUserId(null)}
+              backTo={manageFrom === 'employees' && canSee('employees') ? 'Employees' : 'Users'}
+              onClose={() => {
+                setManagingUserId(null);
+                if (manageFrom === 'employees' && canSee('employees')) setActiveTab('employees');
+              }}
               onToggleFeature={(field, value) => handleFeaturePermissionToggle(mu.id, field, value)}
               onToggleLoginLocation={(value) => handleLoginLocationAccessToggle(mu.id, value)}
               onAttendanceProject={(projectId) => handleAttendanceProjectChange(mu.id, projectId)}

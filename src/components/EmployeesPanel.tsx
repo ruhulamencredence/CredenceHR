@@ -1597,8 +1597,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                                 onOpenModuleAccess(emp.user_id!);
                               }}
                               className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                              title="Open this account's Module Access"
-                              aria-label="Open Module Access"
+                              title="Open this account (Account, Access, Features, Activity)"
+                              aria-label="Open login account"
                             >
                               <KeyRound className="w-3.5 h-3.5" />
                             </button>
