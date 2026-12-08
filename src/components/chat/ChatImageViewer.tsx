@@ -8,8 +8,11 @@
 // Android / iPhone app and couldn't go to the next picture).
 //   - swipe left / right (phone), the arrows or ← → keys (computer), or a
 //     thumbnail in the strip below to move between photos;
-//   - double-tap / double-click or pinch to zoom, drag to look around while
-//     zoomed (swiping to the next photo waits until it is back to normal size);
+//   - double-tap / double-click or pinch to zoom, the mouse wheel zooms in / out
+//     where the pointer is (8 Dec 2026), drag to look around while zoomed
+//     (swiping to the next photo waits until it is back to normal size);
+//   - a mouse click on the dark space around the photo closes it (like
+//     WhatsApp; not a tap on a phone, where that space is for swiping);
 //   - Download (the Share sheet on the apps, saveBlobCrossPlatform);
 //   - ⟳ Rotate (90° a tap, only on screen; back to normal on the next photo)
 //     and ✎ Mark (ChatPhotoMarkup.tsx: draw on it, then send the marked copy
@@ -168,7 +171,8 @@ const Slide: React.FC<{
           src={url}
           alt=""
           draggable={false}
-          className={`object-contain select-none ${side ? '' : 'max-w-full max-h-full'}`}
+          data-viewer-photo
+          className={`object-contain select-none ${side ? '' : 'max-w-full max-h-full'} ${scale > 1 ? '' : 'cursor-zoom-in'}`}
           style={{
             ...(side ? { maxWidth: box.h, maxHeight: box.w } : {}),
             transform: active ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale}) rotate(${rot}deg)` : 'none',
@@ -296,8 +300,39 @@ export const ChatImageViewer: React.FC<{
     } else setScale(2.5);
   };
 
-  // Mouse drag to look around while zoomed (computer).
-  const mouse = useRef<{ x: number; y: number; pan: { x: number; y: number } } | null>(null);
+  // Mouse drag to look around while zoomed (computer). `moved`: it was a drag, not a click.
+  const mouse = useRef<{ x: number; y: number; pan: { x: number; y: number }; moved?: boolean } | null>(null);
+  const dragged = useRef(false);
+  const pointerKind = useRef('');
+
+  // Mouse wheel: zoom in / out around the pointer (a native listener, so the page behind doesn't scroll).
+  const stageRef = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef({ scale, pan });
+  zoomRef.current = { scale, pan };
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || marking) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const { scale: s1, pan: p1 } = zoomRef.current;
+      const s2 = Math.min(4, Math.max(1, s1 * Math.exp(-e.deltaY * 0.0015)));
+      if (s2 === s1) return;
+      if (s2 <= 1.01) {
+        setScale(1);
+        setPan({ x: 0, y: 0 });
+        return;
+      }
+      // Keep the point under the pointer where it is.
+      const r = el.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2) - p1.x;
+      const dy = e.clientY - (r.top + r.height / 2) - p1.y;
+      const k = 1 - s2 / s1;
+      setScale(s2);
+      setPan({ x: p1.x + dx * k, y: p1.y + dy * k });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [marking]);
 
   const download = async () => {
     if (!cur) return;
@@ -364,17 +399,32 @@ export const ChatImageViewer: React.FC<{
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
-        onDoubleClick={toggleZoom}
+        ref={stageRef}
+        onPointerDown={(e) => (pointerKind.current = e.pointerType)}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('[data-viewer-photo]')) toggleZoom();
+        }}
         onMouseDown={(e) => {
-          if (scale > 1) mouse.current = { x: e.clientX, y: e.clientY, pan };
+          dragged.current = false;
+          mouse.current = { x: e.clientX, y: e.clientY, pan };
         }}
         onMouseMove={(e) => {
           const m = mouse.current;
-          if (m) setPan({ x: m.pan.x + e.clientX - m.x, y: m.pan.y + e.clientY - m.y });
+          if (!m) return;
+          if (Math.abs(e.clientX - m.x) + Math.abs(e.clientY - m.y) > 4) m.moved = dragged.current = true;
+          if (scale > 1) setPan({ x: m.pan.x + e.clientX - m.x, y: m.pan.y + e.clientY - m.y });
         }}
         onMouseUp={() => (mouse.current = null)}
         onMouseLeave={() => (mouse.current = null)}
-        style={{ touchAction: 'none', cursor: scale > 1 ? 'grab' : 'zoom-in' }}
+        // A mouse click on the dark space (not the photo, a button, or the end of a drag) closes the viewer.
+        onClick={(e) => {
+          if (dragged.current) return;
+          if (pointerKind.current !== 'mouse') return;
+          if ((e.target as HTMLElement).closest('[data-viewer-photo], button')) return;
+          if (e.detail > 1) return;
+          onClose();
+        }}
+        style={{ touchAction: 'none', cursor: scale > 1 ? 'grab' : 'default' }}
       >
         <div className="flex h-full" style={trackStyle} data-testid="chat-viewer-track">
           {images.map((im, i) => (
