@@ -920,4 +920,33 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 - আসল ছবি বা তার ফাইল বদলায় না। Rotate শুধু CSS, দাগ শুধু canvas-এ।
 - পাঠানো কপি সাধারণ ছবির পথেই যায় (<code>POST /api/chat/rooms/:id/messages</code>), তাই সদস্যপদ, admin-only group আর আকারের সীমা আগের মতো server-এ যাচাই হয়।
 - Download-ও আগের Download-এর মতো।
-- পরীক্ষা: ছবি ঘুরিয়ে দাগ দিয়ে Send করলে নতুন <code>image</code> message <code>reply_to_id</code> = আসল ছবি; আসল message অপরিবর্তিত।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+- পরীক্ষা: ছবি ঘুরিয়ে দাগ দিয়ে Send করলে নতুন <code>image</code> message <code>reply_to_id</code> = আসল ছবি; আসল message অপরিবর্তিত।</p>
+<p>৮ ডিসেম্বর — <strong>Payroll নতুন ক্রম (আগে দিন, পরে টাকা) আর "MD approval (with amounts)"</strong></p>
+<ul>
+<li><strong>নতুন layer <code>md_approve</code>:</strong> explicit-only। Payroll-এর no-saved-layers default-এ নেই, তাই নিজে থেকে কেউ পান না।</li>
+<li><strong>MD-র অনুমোদন (app থেকে):</strong></li>
+<li><code>md_approve</code> আর <code>salary_amounts</code> দুটোই লাগে।</li>
+<li>যিনি MD-র কাছে পাঠিয়েছেন তিনি নিজে অনুমোদন দিতে পারেন না (Superadmin ছাড়া)।</li>
+<li>Pay হয় শুধু মাস <code>approved</code> হলে, তাই MD-র অনুমোদন ছাড়া টাকা দেওয়া যায় না। পুরনো payConflict নিয়মও আগের মতো খাটে।</li>
+<li><strong>দিনের ধাপের route</strong> (<code>/api/payroll/days-review/*</code>):</li>
+<li>প্রতিটা route নিজের layer দেখে: HR = <code>read</code>, HR Director = <code>hrd_review</code>।</li>
+<li>এগুলো টাকা ছাড়া চলে (<code>payrollAmountMask</code> DAYS_WRITES)।</li>
+<li>দিনের তালিকায় কোনো টাকা থাকে না।</li>
+<li><strong>হিসাব আটকানো:</strong> দিন HR Director বা MD-র কাছে থাকা অবস্থায় কেউ হিসাব করতে পারে না, Superadmin-ও না (<code>applySubmittedDays</code>)। Accounts সবসময় HR-এর পাঠানো দিন দিয়েই হিসাব করে।</li>
+<li><strong>সই করা কপি:</strong></li>
+<li>দিনের ধাপের HR Director বা MD-র কপি অঙ্ক ছাড়া HR খুলতে পারেন (<code>unmaskRead</code>), কারণ সেগুলোতে টাকা নেই।</li>
+<li>MD-র সই করা salary sheet (<code>md_final</code> stage) attach বা মুছতে পারেন শুধু Accounts (<code>payroll_calculate</code>)।</li>
+<li><strong>কে পড়তে পারেন:</strong> <code>requirePayroll</code> এখন <code>hrd_review</code> বা <code>md_approve</code> থাকলে পড়তে দেয়, কিন্তু বদলাতে দেয় না।</li>
+<li><strong>পরীক্ষা:</strong></li>
+<li>দিন HR Director-এর কাছে থাকা অবস্থায় হিসাব: 400।</li>
+<li>যিনি পাঠিয়েছেন তিনি HR Director review দিলে: 403।</li>
+<li>MD-র কপি ছাড়া md-back: 400।</li>
+<li>Accounts নিজে MD অনুমোদন দিতে চাইলে: 403।</li>
+<li>MD অনুমোদনের আগে Pay: 400।</li>
+<li>Accounts browser থেকে অন্য দিন পাঠালেও server HR-এর দিনই নেয়।</li>
+<li>পুরনো ক্রমের মাস আগের মতো চলে।</li>
+</ul>
+<p>৮ ডিসেম্বর (পরে) — <strong>MD-র টাকার কাগজের কপি:</strong>
+- <code>/approval/:month/printed</code>, <code>/approval/:month/files</code> আর file মোছা এখন HR-এর <code>read</code> অথবা Accounts-এর <code>payroll_calculate</code> layer-এ চলে, আগে শুধু <code>read</code>-এ চলত।
+- Stage-এর নিয়ম আগের মতো: দিনের কপি (hrd / md stage) শুধু HR, MD-র salary sheet (<code>md_final</code> stage) শুধু Accounts।
+- পরীক্ষা: Accounts ছাপল, কপি attach করল, "MD's copy came back" দিল বদলসহ, তারপর corrections হয়ে pay হল।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

@@ -308,6 +308,59 @@ PiHR-এর Claim Report-এর মতো: Bill Disbursement-এ নতুন ta
 
 ## ৯. Payroll workflow (HR → HR Director → MD (কাগজে) → HR correction → Accounts → Audit ঐচ্ছিক)
 
+### নতুন ক্রম: আগে দিন, পরে টাকা (৮ ডিসেম্বর, `payroll_batches.flow = 'days'`)
+
+নতুন মাস এই ক্রমে চলে। যে মাস আগের নিয়মে শুরু হয়েছিল, সেটা নিচের পুরনো ক্রমেই শেষ হয় (`monthFlow`, `PayrollRunDrafts.ts`)। কোনো মাস পুরনো ধরা হয় যদি:
+- তার বেতন আগেই বানানো হয়ে গেছে, অথবা
+- দিন আগেই Accounts-এ পৌঁছে গেছে।
+
+```mermaid
+flowchart TD
+  HR["HR: Run Payroll ধাপ ১–২<br/>Send to HR Director<br/>(শুধু দিন, টাকা নয়)"] --> HRD{"HR Director<br/>app-এ (hrd_review) অথবা<br/>কাগজে, HR কপি attach করে"}
+  HRD -- ফেরত --> HR
+  HRD -- reviewed --> MDD["MD: দিন (কাগজে)<br/>HR Attendance Sheet PDF ছাপে"]
+  MDD -- বদল নেই --> CALC
+  MDD -- দিন বদলেছেন --> FIX["HR Run Payroll-এ দিন ঠিক করে<br/>Send to Accounts"] --> CALC
+  CALC["Accounts: OT, Bonus, Fine, Calculate & Submit<br/>Send to MD for approval"] -- দিনে ভুল --> HR
+  CALC --> MDF{"MD: টাকাসহ অনুমোদন<br/>app-এ (md_approve) অথবা<br/>কাগজে, Accounts কপি attach করে"}
+  MDF -- ফেরত --> CALC
+  MDF -- কাগজে টাকা বদল --> COR["Accounts: Corrections"] --> PAYOK
+  MDF -- অনুমোদিত --> PAYOK["Accounts Pay"]
+  PAYOK --> PAID["Paid, Payslip"]
+```
+
+**অবস্থাগুলো:** `payroll_batches.status` এই ক্রমে বদলায়: draft → days_hrd → days_md → (days_fix) → calc → md_final → (corrections) → approved → paid।
+
+**HR পাঠালে:**
+- `POST /api/payroll/run-drafts` দিন রেখে দেয় `review` অবস্থায়।
+- এই অবস্থায় Accounts হিসাব করতে পারে না। `applySubmittedDays` বলে দেয় "days are with the HR Director / MD"।
+
+**দিনের ধাপ** (`PayrollDaysReview.ts`):
+- `GET /api/payroll/days-review/:month/sheet`: নাম, ID, পদ, বিভাগ সহ দিন। টাকা থাকে না।
+- `POST …/hrd-done`: app থেকে পাঠালে যিনি দিন পাঠিয়েছেন তিনি নিজে review দিতে পারেন না। কাগজে হলে আগে HR Director-এর সই করা কপি attach লাগে।
+- `POST …/md-back`: MD-র কপি attach না থাকলে হয় না। MD দিন বদলালে কী বদলেছেন লিখতে হয়।
+- `POST …/return`: HR Director ফেরত দিতে পারেন, অথবা HR নিজে দিন ফেরত নিতে পারেন।
+- Approval পাতায় `PayrollDraftDays.tsx` দিনের তালিকা দেখায়, সাথে Attendance Sheet PDF / Excel (MD-র সইয়ের ঘর সহ)।
+
+**টাকার ধাপ** (`PayrollApprovalRoutes.ts`):
+- `to-md-final`: Accounts-এর Run Payroll layer লাগে, আর মাসটা আগে হিসাব হয়ে submit হতে হবে।
+- `md-final`, app থেকে: নতুন explicit-only layer **"MD approval (with amounts)"** (`md_approve`) আর "See salary amounts" দুটোই লাগে। যিনি MD-র কাছে পাঠিয়েছেন তিনি নিজে অনুমোদন দিতে পারেন না। Return করলে কারণ লিখতে হয়।
+- `md-final`, কাগজে: HR-এর MD review-এর মতোই।
+  - Accounts "Print sheet (PDF)" দিয়ে MD-র কপি ছাপে। প্রতি print-এ নতুন version পড়ে (`/printed`)।
+  - কপি ফিরলে scan বা ছবি attach করে (`md_final` stage), তারপর "MD's copy came back"। সেখানে লেখে কবে ফিরল (`md_final_received_date`), MD সই করেছেন কি না (`md_final_signed`), আর কিছু বদলেছেন কি না।
+  - বদল না থাকলে Pay-এর জন্য তৈরি। বদল থাকলে মাস Corrections-এ যায়, শুধু Accounts সেগুলো লেখে।
+  - ছাপা আর কপি attach এখন Accounts-এর Run Payroll layer দিয়েও করা যায়।
+- `back-to-calc`: মাস আবার Accounts-এর কাছে ফেরত যায়।
+
+**টাকা দেওয়া:** Pay আগের মতোই, শুধু MD-র অনুমোদন (`approved`) হলে তবেই।
+
+**Accounts দিন ফেরত দিলে:** মাস `calc`-এ থাকা অবস্থায় Accounts দিন HR-কে ফেরত দিতে পারে, হিসাবের আগে বা পরে। তখন দিন আবার HR Director আর MD হয়ে আসে।
+
+**কে কী দেখেন:**
+- HR Director আর MD শুধু "HR Director review" বা "MD approval" layer দিয়েই Payroll-এর পাতাগুলো পড়তে পারেন (`requirePayroll`)।
+- Sidebar-এ HR Director দেখেন দিন তাঁর কাছে অপেক্ষায় আছে, MD দেখেন অনুমোদন বাকি।
+
+
 ```mermaid
 flowchart TD
   SS["বেতন কাঠামো<br/>salary_structures<br/>(তারিখ ধরে, পুরোনো রেকর্ড বদলায় না)"] --> WZ
