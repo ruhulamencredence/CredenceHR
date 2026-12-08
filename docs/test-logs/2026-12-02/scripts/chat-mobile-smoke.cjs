@@ -74,7 +74,7 @@ async function person(SA, tag, name) {
     await tappable(p.getByTestId('thread-send'), 'thread send button');
     await p.screenshot({ path: `${OUT}/mobile-${tag2}-thread.png` });
     await p.getByRole('button', { name: 'Close' }).tap(); await p.waitForTimeout(500);
-    await p.getByText('Tap for group info').first().tap(); await p.waitForTimeout(1500);
+    await p.getByTestId('chat-header-info').first().tap(); await p.waitForTimeout(1500);
     await noSideScroll('group info');
     const search = p.getByTestId('member-search');
     ok(await search.count() === 1, 'Members search box is there (12 members)');

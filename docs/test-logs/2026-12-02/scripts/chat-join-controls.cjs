@@ -102,7 +102,7 @@ async function person(SA, tag, n) {
     return { ctx, p };
   };
   const A = await open(a, '/chat'); await A.p.getByText('Jn Grp2 ' + tag).first().click(); await A.p.waitForTimeout(1800);
-  await A.p.getByText('Tap for group info').first().click(); await A.p.waitForTimeout(1200);
+  await A.p.getByTestId('chat-header-info').first().click(); await A.p.waitForTimeout(1200);
   await A.p.getByText('Invite via link').click(); await A.p.waitForTimeout(1200);
   ok(await A.p.getByTestId('join-controls').count() === 1 && await A.p.getByTestId('join-expiry').count() === 1, 'the admin with the switch sees the expiry and approval controls');
   ok((await A.p.getByTestId('join-expiry-label').textContent()).includes('Never'), 'the expiry reads "Never" for a new link');
@@ -119,7 +119,7 @@ async function person(SA, tag, n) {
   ok(Number(sql(`SELECT COUNT(*) FROM chat_room_members WHERE room_id=${grp2} AND user_id=${d.uid}`)) === 0, 'and the joiner is not in the group');
   await A.p.keyboard.press('Escape'); await A.p.reload(); await A.p.waitForTimeout(2800);
   await A.p.getByText('Jn Grp2 ' + tag).first().click(); await A.p.waitForTimeout(1800);
-  await A.p.getByText('Tap for group info').first().click(); await A.p.waitForTimeout(1500);
+  await A.p.getByTestId('chat-header-info').first().click(); await A.p.waitForTimeout(1500);
   ok(await A.p.getByTestId('join-requests-row').count() === 1, 'the admin sees a "Join requests" row');
   await A.p.getByTestId('join-requests-row').click(); await A.p.waitForTimeout(1200);
   ok((await A.p.getByTestId('join-requests-list').textContent()).includes(d.name), 'it lists the person waiting');

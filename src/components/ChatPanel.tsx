@@ -2283,6 +2283,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </button>
               <button
                 type="button"
+                data-testid="chat-header-info"
                 onClick={() => {
                   setShowInfoPanel((v) => !v);
                   setProfileTick((t) => t + 1);

@@ -96,7 +96,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 
   console.log('--- 3 contact info');
   await W.getByText(`Li Beta ${tag}`, { exact: true }).first().click(); await W.waitForTimeout(1500);
-  await W.getByText('Tap for contact info').click(); await W.waitForTimeout(1500);
+  await W.getByTestId('chat-header-info').first().click(); await W.waitForTimeout(1500);
   const panel = W.locator('.chat-info-sections');
   ok(await W.getByLabel('Close info').locator('svg:visible').count() === 1, 'computer: one close icon (×)');
   const order = await panel.evaluate((el) => {
@@ -113,7 +113,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
   await panel.getByTestId('info-search').click(); await W.waitForTimeout(400);
   ok(await W.getByLabel('Search messages in this chat').isVisible() && await panel.count() === 0, 'Search closes the info and opens the search box');
   await W.getByLabel('Close search').click();
-  await W.getByText('Tap for contact info').click(); await W.waitForTimeout(1200);
+  await W.getByTestId('chat-header-info').first().click(); await W.waitForTimeout(1200);
   await panel.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await panel.getByRole('button', { name: 'Delete chat' }).click(); await W.waitForTimeout(400);
   await W.getByRole('button', { name: 'Delete chat' }).last().click(); await W.waitForTimeout(1200);
@@ -122,7 +122,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 
   console.log('--- 4 group info');
   await W.getByText(`Li Group ${tag}`, { exact: true }).first().click(); await W.waitForTimeout(1500);
-  await W.getByText('Tap for group info').click(); await W.waitForTimeout(1500);
+  await W.getByTestId('chat-header-info').first().click(); await W.waitForTimeout(1500);
   ok(await panel.getByTestId('info-search').count() === 1 && await panel.locator(':scope > div').first().getByRole('button', { name: 'Add', exact: true }).count() === 1, 'group: Search and (admin) Add under the photo');
   const gd = (await panel.getByTestId('info-danger').getByRole('button').allInnerTexts()).map((t) => t.trim());
   ok(gd.includes('Clear chat') && gd.some((t) => t.startsWith('Leave')) && gd.some((t) => t.startsWith('Delete Group')), `group: ${JSON.stringify(gd)} at the end`);
@@ -133,7 +133,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
   const M = await open(A, { width: 375, height: 760 });
   await M.screenshot({ path: OUT + '/chat-list-light-phone.png' });
   await M.getByText(`Li Gamma ${tag}`, { exact: true }).first().click(); await M.waitForTimeout(1500);
-  await M.getByText('Tap for contact info').click(); await M.waitForTimeout(1200);
+  await M.getByTestId('chat-header-info').first().click(); await M.waitForTimeout(1200);
   ok(await M.getByLabel('Close info').locator('svg:visible').count() === 1, 'phone: one back icon (←)');
   const over = await M.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   ok(over <= 0, `phone: no sideways scroll (${over}px)`);

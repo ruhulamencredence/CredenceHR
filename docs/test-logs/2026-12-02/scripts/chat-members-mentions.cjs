@@ -81,7 +81,7 @@ async function person(SA, tag, name, designation) {
   ok((await box.inputValue()).startsWith('@রহিম উদ্দিন'), 'and is put into the message');
   await box.fill('');
   // Members
-  await p.getByText('Tap for group info').first().click(); await p.waitForTimeout(1500);
+  await p.getByTestId('chat-header-info').first().click(); await p.waitForTimeout(1500);
   const rows = p.getByTestId('member-row');
   ok(await rows.count() === 50, 'Members shows 50 of 64 at first (' + await rows.count() + ')');
   await p.getByTestId('member-more').click(); await p.waitForTimeout(300);

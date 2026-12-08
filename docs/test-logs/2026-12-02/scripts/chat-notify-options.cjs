@@ -71,7 +71,7 @@ async function person(SA, tag, n) {
     await p.addLocatorHandler(p.getByText('How do you like the app?'), async () => { await p.getByRole('button', { name: 'Later' }).click(); });
     await p.goto(B + '/chat'); await p.waitForTimeout(2500);
     await p.getByText(roomTitle, { exact: false }).first().click(); await p.waitForTimeout(1800);
-    await p.getByText('Tap for group info').first().click(); await p.waitForTimeout(1200);
+    await p.getByTestId('chat-header-info').first().click(); await p.waitForTimeout(1200);
     return { ctx, p };
   };
   const Cp = await open(c, 'Not Grp ' + tag);

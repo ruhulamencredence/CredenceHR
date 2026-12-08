@@ -104,7 +104,7 @@ const members = (grp) => sql(`SELECT user_id FROM chat_room_members WHERE room_i
   await page.addLocatorHandler(page.getByText('How do you like the app?'), async () => { await page.getByRole('button', { name: 'Later' }).click(); });
   await page.goto(B + '/chat'); await page.waitForTimeout(2800);
   await page.getByText('Lk Ui ' + tag).first().click(); await page.waitForTimeout(1800);
-  await page.getByText('Tap for group info').first().click(); await page.waitForTimeout(1200);
+  await page.getByTestId('chat-header-info').first().click(); await page.waitForTimeout(1200);
   const row = page.getByTestId('linked-group-row');
   await row.waitFor({ timeout: 8000 });
   ok(/Link to a department/.test(await row.innerText()), 'UI: the row offers linking');
