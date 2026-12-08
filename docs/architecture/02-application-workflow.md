@@ -1810,3 +1810,19 @@ Android app-এ Sign in করতে location লাগে (শুধু শে�
 3. দুটোই না হলে বার্তা: ফোনের Location বন্ধ থাকলে "Your phone's Location is turned off…", নইলে Location আর Google Location Accuracy চালু করে জানালার কাছে বা বাইরে গিয়ে আবার চেষ্টা করতে বলে।
 
 Permission না দিলে আগের মতো login আটকায়। Check In / Out-এর নিয়ম (নতুন fix, ভুয়া GPS আটকানো) বদলায়নি।
+
+## Partner app-কে Service API (৮ ডিসেম্বর)
+
+যে partner application-কে আগে থেকে SSO-র App ID / App Secret দেওয়া আছে, তার server এখন একই key দিয়ে CredenceHR থেকে চারটা তালিকা পড়তে পারে (`ServiceApiRoutes.ts`; partner-এর জন্য guide `docs/CredenceHR-SSO-API.md` §11):
+
+| API | Permission নাম | কী দেয় |
+|---|---|---|
+| `GET /api/v1/service/users` | `service.users.list` | কর্মী (Employee record): id, Employee ID, নাম, অফিসের email, Contact No., status, joining date, department / branch / designation (id + নাম); page ভাগ (`per_page` ১–১০০) আর filter |
+| `GET /api/v1/service/departments` | `service.departments.list` | Department (code সবসময় null) |
+| `GET /api/v1/service/designations` | `service.designations.list` | Designation (পুরো group-এর একটাই তালিকা) |
+| `GET /api/v1/service/branches` | `service.branches.list` | Branch (archived = status 0) |
+
+- **কোথায় চালু করা হয়:** Admin Panel → Active Users → "Partner apps — sign-in (SSO) & Service API" (শুধু Superadmin)। প্রতিটা application-এর "May use"-এ পাঁচটা tick (SSO আর চারটা তালিকা) আর "Company"। নতুন application-এ শুধু SSO চালু থাকে; তালিকা হাতে tick দিতে হয়।
+- **Company:** `api_clients.company_id` (খালি = মূল company ১)। শুধু সেই company-র কর্মী, department আর branch যায়।
+- **একই যাচাই সব call-এ** (`makeServiceGate`, `Erp360InboundSsoRoutes.ts`): HTTPS → key আছে → app চালু ও secret ঠিক → IP তালিকা → প্রতি মিনিটের সীমা → permission tick। উত্তরের বার্তা partner API guide-এর মতো (`Missing API credentials header.`, `Unauthorized / Invalid API key.`, `HTTPS required.`, `IP Address not allowed.` + `your_ip`, `This API client has no permission for this route.`, `Rate limit exceeded for this API client.` + `Retry-After`)। সফল উত্তরে `X-RateLimit-Limit` / `X-RateLimit-Remaining`। প্রতিটা call `api_access_logs`-এ।
+- SSO-র নিয়ম বদলায়নি: email আর Employee ID দুটোই লাগে, একই মানুষের হতে হয়। শুধু বাধা পড়ার বার্তাগুলোর লেখা নতুন (status code একই)।

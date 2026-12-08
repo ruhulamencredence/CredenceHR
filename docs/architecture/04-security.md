@@ -506,3 +506,11 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - Sign in-এ এখন GPS না পেলে ফোনের network / শেষ জানা location (১০ মিনিট পর্যন্ত পুরনো) নেওয়া হয় (`src/lib/loginLocation.ts`)। এটা শুধু শেষ login-এর জায়গা হিসেবে রাখা হয়, কোনো অনুমতি এর উপর নির্ভর করে না।
 - Location permission না দিলে login আগের মতোই আটকায়।
 - Check In / Out-এর location (নতুন fix, ভুয়া GPS হলে server আটকায়) বদলায়নি।
+
+৮ ডিসেম্বর — **Partner app-এর Service API (কর্মী ও তালিকা পড়া):**
+- নতুন read-only route `GET /api/v1/service/users|departments|designations|branches` (`ServiceApiRoutes.ts`)। Login token নয়, partner-এর App ID / App Secret দিয়ে; SSO-র একই gate (`makeServiceGate`): HTTPS, secret-এর hash মিলানো (timing-safe), app চালু, IP allow-list, প্রতি মিনিটের সীমা, আর route-এর permission নাম সেই app-এ tick করা। প্রতিটা call, বাধা পাওয়াগুলোও, `api_access_logs`-এ।
+- Permission explicit: নতুন app-এ শুধু `sso.initiate`; তালিকার ticks Superadmin হাতে দেন (`PUT /api/system/sso-clients/:id` শুধু জানা নাম নেয়)।
+- Company আলাদা: app-এর `company_id`-র বাইরের কর্মী, department বা branch যায় না।
+- যা বাইরে যায়: নাম, Employee ID, অফিসের email, Contact No., status, joining date, department / branch / designation। বেতন, NID, ঠিকানা, ব্যক্তিগত মোবাইল / email, ব্যাংক বা পরিবারের তথ্য যায় না।
+- পরীক্ষা: header নেই 401, ভুল secret 401, app বন্ধ 401, tick নেই 403, অন্য IP 403 (`your_ip` সহ), সীমা পার 429 + `Retry-After`, `per_page=500` 422, অন্য company-তে বদলালে ০ জন, SSO আগের মতো (Employee ID ছাড়া 422)।
+- জানা সীমা: প্রতি মিনিটের গোনা প্রতিটা server worker-এ আলাদা (PM2 cluster-এ কয়েকটা worker থাকলে মোট সীমা ততগুণ)। আগের SSO-তেও তাই ছিল।

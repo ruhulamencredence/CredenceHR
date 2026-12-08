@@ -137,6 +137,7 @@ import { registerManagementDashboardRoutes } from "./ManagementDashboardRoutes";
 import { registerDocumentVaultRoutes, ensureDocumentVaultSchema } from "./DocumentVaultRoutes";
 import { registerErp360SsoRoutes } from "./Erp360SsoRoutes";
 import { ensureErp360InboundSsoSchema, registerErp360InboundSsoRoutes } from "./Erp360InboundSsoRoutes";
+import { registerServiceApiRoutes } from "./ServiceApiRoutes";
 import { ensureWelcomeSlidesSchema, registerWelcomeSlidesRoutes } from "./WelcomeSlidesRoutes";
 import { ensureMaterialConditionsSchema, registerMaterialConditionsRoutes } from "./MaterialConditionsRoutes";
 import { Server as SocketIOServer } from "socket.io";
@@ -3797,6 +3798,8 @@ async function startServer() {
   });
   // ...and the other way: 360 ERP -> CredenceHR (Erp360InboundSsoRoutes.ts).
   registerErp360InboundSsoRoutes(app, { JWT_SECRET, authenticateToken, requireSuperAdmin, getAdminModules, getAllModulePermissionLayers, pepmEnabled, queryDB });
+  // Partner apps' read-only lists (same App ID / Secret and gate as partner SSO).
+  registerServiceApiRoutes(app, { queryDB });
   // Welcome slides shown once per account (WelcomeSlidesRoutes.ts).
   registerWelcomeSlidesRoutes(app, { authenticateToken, requireSuperAdmin, queryDB });
 

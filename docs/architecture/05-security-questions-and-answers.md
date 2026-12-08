@@ -439,3 +439,5 @@
 **প্রশ্ন: HR Director আর MD কি আগে উপস্থিতির দিন দেখেন?** হ্যাঁ। নতুন ক্রমে HR দিন পাঠায় HR Director-এর কাছে, তারপর কাগজে MD-র কাছে। এই সময় কোনো টাকা দেখানো হয় না, আর Accounts তখন হিসাব করতে পারে না। MD দিন বদলালে HR তা ঠিক করে Accounts-এ পাঠায়।
 
 **প্রশ্ন: Sign in-এর location কি এখন কম নির্ভুল?** হতে পারে। ঘরের ভেতরে GPS না পেলে ফোনের network বা শেষ জানা location (১০ মিনিট পর্যন্ত পুরনো) নেওয়া হয়, যাতে Location চালু থাকা কর্মী আটকে না যান। এটা শুধু শেষ login-এর জায়গা দেখানোর জন্য; হাজিরার Check In / Out-এর location-এর নিয়ম আগের মতোই কড়া।
+
+**প্রশ্ন: অন্য application কি CredenceHR-এর কর্মীদের তথ্য নিতে পারে?** শুধু Superadmin যে application-কে App ID / Secret দিয়েছেন আর Admin Panel → Active Users-এ যে তালিকার tick দিয়েছেন, শুধু সেটুকু, শুধু সেই application-এর company-র, আর শুধু তার server-এর IP থেকে (IP তালিকা বসানো থাকলে)। যায় নাম, Employee ID, অফিসের email, Contact No., status, joining date, department / branch / designation — বেতন, NID, ঠিকানা, ব্যক্তিগত নম্বর কখনো নয়। প্রতিটা call log-এ থাকে; Secret ফাঁস হলে "New secret" চাপলেই পুরনোটা সাথে সাথে বন্ধ।

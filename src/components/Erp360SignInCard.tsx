@@ -11,12 +11,17 @@
 // once, when made or replaced — only its hash is kept. Below: what happened
 // lately (sign-ins and API calls), per application.
 // Guide for a partner's developers: docs/CredenceHR-SSO-API.md.
+// Service API (8 Dec 2026): the same App ID / Secret can also read lists
+// (users, departments, designations, branches — ServiceApiRoutes.ts). Each
+// permission name is its own tick per application, nothing ticked by itself,
+// and the application belongs to one company (only its lists are given).
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, Copy, KeyRound, Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useCardOpen } from '../lib/useCardOpen';
 import { useHrApi, inputCls } from './HrOpsShared';
 import { confirmDialog } from '../lib/confirmDialog';
+import { SearchSelect } from './Combobox';
 
 type Msg = { type: 'success' | 'error'; text: string } | null;
 interface Client {
@@ -27,6 +32,8 @@ interface Client {
   allowed_ips: string;
   rate_per_minute: number;
   token_ttl_seconds: number;
+  company_id: number;
+  allowed_routes: string[];
   secret_rotated_at: string | null;
   last_used_at: string | null;
 }
@@ -51,7 +58,16 @@ interface CallRow {
   message: string | null;
   created_at: string;
 }
-type Form = { name: string; is_active: boolean; allowed_ips: string; rate_per_minute: string; token_ttl_seconds: string };
+type Form = { name: string; is_active: boolean; allowed_ips: string; rate_per_minute: string; token_ttl_seconds: string; company_id: string; routes: string[] };
+type Company = { id: number; name: string };
+// The permission names partners see in the guide, in the guide's order.
+const ROUTE_LABELS: [string, string][] = [
+  ['sso.initiate', 'Sign-in (SSO)'],
+  ['service.users.list', 'Users list'],
+  ['service.departments.list', 'Departments'],
+  ['service.designations.list', 'Designations'],
+  ['service.branches.list', 'Branches']
+];
 
 const when = (s: string | null) => (s ? new Date(s).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 const toForm = (c: Client): Form => ({
@@ -59,17 +75,20 @@ const toForm = (c: Client): Form => ({
   is_active: c.is_active,
   allowed_ips: c.allowed_ips,
   rate_per_minute: String(c.rate_per_minute),
-  token_ttl_seconds: String(c.token_ttl_seconds)
+  token_ttl_seconds: String(c.token_ttl_seconds),
+  company_id: String(c.company_id || 1),
+  routes: ROUTE_LABELS.map(([k]) => k).filter((k) => (c.allowed_routes || []).includes(k))
 });
 
 // One application: its settings, New secret, Remove.
 const AppRow: React.FC<{
   client: Client;
+  companies: Company[];
   api: ReturnType<typeof useHrApi>;
   onMsg: (m: Msg) => void;
   onSecret: (s: { name: string; app_id: string; secret: string }) => void;
   onChanged: () => void;
-}> = ({ client, api, onMsg, onSecret, onChanged }) => {
+}> = ({ client, companies, api, onMsg, onSecret, onChanged }) => {
   const [form, setForm] = useState<Form>(() => toForm(client));
   const [busy, setBusy] = useState(false);
   useEffect(() => setForm(toForm(client)), [client]);
@@ -91,7 +110,9 @@ const AppRow: React.FC<{
         is_active: form.is_active,
         allowed_ips: form.allowed_ips,
         rate_per_minute: Number(form.rate_per_minute),
-        token_ttl_seconds: Number(form.token_ttl_seconds)
+        token_ttl_seconds: Number(form.token_ttl_seconds),
+        company_id: Number(form.company_id),
+        allowed_routes: form.routes
       });
       onMsg({ type: 'success', text: `${form.name} saved.` });
       onChanged();
@@ -147,6 +168,35 @@ const AppRow: React.FC<{
           <input type="number" min={30} max={600} value={form.token_ttl_seconds} onChange={(e) => setForm({ ...form, token_ttl_seconds: e.target.value })} className={`${inputCls} mt-1 w-28`} />
         </label>
       </div>
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+        {companies.length > 1 && (
+          <label className="block">
+            <span className="text-[11px] font-semibold text-slate-600">Company (only its lists are given)</span>
+            <SearchSelect value={form.company_id} onChange={(e) => setForm({ ...form, company_id: e.target.value })} aria-label="Company" className={`${inputCls} mt-1 !w-56`}>
+              {companies.map((c) => (
+                <option key={c.id} value={String(c.id)}>
+                  {c.name}
+                </option>
+              ))}
+            </SearchSelect>
+          </label>
+        )}
+        <div>
+          <span className="text-[11px] font-semibold text-slate-600">May use</span>
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+            {ROUTE_LABELS.map(([k, label]) => (
+              <label key={k} className="inline-flex items-center gap-1.5 text-xs text-slate-700" title={k}>
+                <input
+                  type="checkbox"
+                  checked={form.routes.includes(k)}
+                  onChange={(e) => setForm({ ...form, routes: e.target.checked ? [...form.routes, k] : form.routes.filter((r) => r !== k) })}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+      </div>
       <div className="flex flex-wrap gap-2">
         {changed && (
           <button type="button" disabled={busy || !form.name.trim()} onClick={save} className="text-xs font-semibold px-3 py-2 rounded-lg bg-violet-600 text-white disabled:opacity-50">
@@ -165,7 +215,7 @@ const AppRow: React.FC<{
 };
 
 export const Erp360SignInCard: React.FC<{ api: ReturnType<typeof useHrApi>; onMsg: (m: Msg) => void }> = ({ api, onMsg }) => {
-  const [data, setData] = useState<{ clients: Client[]; logins: LoginRow[]; calls: CallRow[]; initiate_url: string } | null>(null);
+  const [data, setData] = useState<{ clients: Client[]; logins: LoginRow[]; calls: CallRow[]; companies?: Company[]; initiate_url: string; base_url?: string } | null>(null);
   const [open, toggle, setOpen] = useCardOpen('active-users-partner-sso');
   const [secret, setSecret] = useState<{ name: string; app_id: string; secret: string } | null>(null);
   const [newName, setNewName] = useState<string | null>(null);
@@ -215,13 +265,14 @@ export const Erp360SignInCard: React.FC<{ api: ReturnType<typeof useHrApi>; onMs
           <ChevronDown className={`w-4 h-4 mt-0.5 shrink-0 text-slate-500 transition-transform ${open ? '' : '-rotate-90'}`} />
           <span className="min-w-0">
           <span className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-            <Link2 className="w-4 h-4 text-violet-600" /> Partner app sign-in (SSO)
+            <Link2 className="w-4 h-4 text-violet-600" /> Partner apps — sign-in (SSO) &amp; Service API
           </span>
           {open ? (
           <span className="block text-[11px] text-slate-500 mt-0.5 max-w-3xl">
             Lets someone signed in to another application (360 ERP or any other) open CredenceHR without a password. That application's server asks for a
             one-time link with its own App ID and Secret; the person is matched by <b>email and Employee ID</b>, and the sign-in passes the same checks as a
-            password sign-in. Each application below has its own keys and settings.
+            password sign-in. With the same keys its server can also read lists (users, departments, designations, branches) of its own company — only
+            what is ticked under "May use". Each application below has its own keys and settings.
           </span>
           ) : (
           <span className="block text-[11px] text-slate-500 mt-0.5">
@@ -244,6 +295,11 @@ export const Erp360SignInCard: React.FC<{ api: ReturnType<typeof useHrApi>; onMs
         <button type="button" onClick={() => copy(data.initiate_url)} className="inline-flex items-center gap-0.5 text-violet-700 font-semibold">
           <Copy className="w-3 h-3" /> Copy
         </button>
+        {data.base_url && (
+          <span className="block mt-0.5">
+            Service API base URL: <span className="font-mono break-all">{data.base_url}</span> (e.g. <span className="font-mono">GET /v1/service/users</span>)
+          </span>
+        )}
       </div>
 
       {newName !== null && (
@@ -290,7 +346,7 @@ export const Erp360SignInCard: React.FC<{ api: ReturnType<typeof useHrApi>; onMs
       {data.clients.length === 0 && newName === null && <p className="text-xs text-slate-400">No application yet. Add one to give it its keys.</p>}
       <div className="space-y-2.5">
         {data.clients.map((c) => (
-          <AppRow key={c.id} client={c} api={api} onMsg={onMsg} onSecret={setSecret} onChanged={load} />
+          <AppRow key={c.id} client={c} companies={data.companies || []} api={api} onMsg={onMsg} onSecret={setSecret} onChanged={load} />
         ))}
       </div>
 
