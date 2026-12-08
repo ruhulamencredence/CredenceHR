@@ -489,3 +489,8 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
   - MD অনুমোদনের আগে Pay: 400।
   - Accounts browser থেকে অন্য দিন পাঠালেও server HR-এর দিনই নেয়।
   - পুরনো ক্রমের মাস আগের মতো চলে।
+
+৮ ডিসেম্বর (পরে) — **MD-র টাকার কাগজের কপি:**
+- `/approval/:month/printed`, `/approval/:month/files` আর file মোছা এখন HR-এর `read` অথবা Accounts-এর `payroll_calculate` layer-এ চলে, আগে শুধু `read`-এ চলত।
+- Stage-এর নিয়ম আগের মতো: দিনের কপি (hrd / md stage) শুধু HR, MD-র salary sheet (`md_final` stage) শুধু Accounts।
+- পরীক্ষা: Accounts ছাপল, কপি attach করল, "MD's copy came back" দিল বদলসহ, তারপর corrections হয়ে pay হল।

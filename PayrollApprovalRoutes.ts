@@ -165,7 +165,10 @@ export async function ensurePayrollApprovalSchema(dbPool: any) {
     ["md_final_by", "INT NULL"],
     ["md_final_at", "TIMESTAMP NULL DEFAULT NULL"],
     ["md_final_mode", "VARCHAR(10) NULL"],
-    ["md_final_note", "VARCHAR(1000) NULL"]
+    ["md_final_note", "VARCHAR(1000) NULL"],
+    // The MD's printed salary sheet back on paper (like HR's MD copy).
+    ["md_final_received_date", "DATE NULL"],
+    ["md_final_signed", "TINYINT(1) NULL"]
   ]) {
     await dbPool.query(`ALTER TABLE payroll_batches ADD COLUMN ${col} ${def}`).catch((err: any) => {
       if (err?.code !== "ER_DUP_FIELDNAME") console.warn(`⚠️ payroll_batches.${col}: ${err.message}`);
@@ -634,7 +637,9 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
               md_final_by: names.get(Number(b.md_final_by)) || null,
               md_final_at: b.md_final_at,
               md_final_mode: b.md_final_mode,
-              md_final_note: b.md_final_note
+              md_final_note: b.md_final_note,
+              md_final_received_date: b.md_final_received_date || null,
+              md_final_signed: b.md_final_signed == null ? null : !!Number(b.md_final_signed)
             }
           : null,
         files: (files || []).map((f: any) => ({ id: Number(f.id), stage: f.stage, name: f.original_name, mimetype: f.mimetype, size: Number(f.size_bytes), by: names.get(Number(f.uploaded_by)) || null, at: f.created_at })),
@@ -1047,7 +1052,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
 
   // ---- the returned paper copies (scan / photo) -------------------------
   const rawFile = express.raw({ type: () => true, limit: PAYROLL_FILE_MAX_BYTES });
-  app.post("/api/payroll/approval/:month/files", ...gate, rawFile, async (req: any, res: any) => {
+  app.post("/api/payroll/approval/:month/files", ...workGate, rawFile, async (req: any, res: any) => {
     try {
       const month = String(req.params.month);
       const b = await batchFor(queryDB, month);
@@ -1097,7 +1102,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
     }
   });
 
-  app.delete("/api/payroll/approval/files/:id(\\d+)", ...gate, async (req: any, res: any) => {
+  app.delete("/api/payroll/approval/files/:id(\\d+)", ...workGate, async (req: any, res: any) => {
     try {
       const f: any = ((await queryDB("SELECT f.*, b.status FROM payroll_review_files f JOIN payroll_batches b ON b.id = f.batch_id WHERE f.id = ?", [Number(req.params.id)])) || [])[0];
       if (!f) return bad(res, "File not found.", 404);
@@ -1114,7 +1119,8 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
 
   // Printed (for the HR Director / MD / final): each print is a new version
   // number, printed on the paper so an old copy is told apart.
-  app.post("/api/payroll/approval/:month/printed", ...gate, async (req: any, res: any) => {
+  // HR prints for the HR Director / MD; Accounts prints the MD's salary sheet (days-first order).
+  app.post("/api/payroll/approval/:month/printed", ...workGate, async (req: any, res: any) => {
     try {
       const month = String(req.params.month);
       const b = await ensureBatch(month);
@@ -1180,9 +1186,14 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       }
       const changes = paper && !!req.body?.changes;
       const next = action === "return" ? "calc" : changes ? "corrections" : "approved";
+      // On paper, as HR records the MD's copy: when it came back and whether he signed it.
+      const received = paper && DATE_RE.test(String(req.body?.received_date || "")) ? String(req.body.received_date) : null;
+      const signed = paper ? (req.body?.signed === false ? 0 : 1) : null;
       const got: any = await queryDB(
-        `UPDATE payroll_batches SET status = ?, md_final_by = ?, md_final_at = CURRENT_TIMESTAMP, md_final_mode = ?, md_final_note = ?${next === "approved" ? ", sent_accounts_by = md_final_sent_by, sent_accounts_at = CURRENT_TIMESTAMP" : ""}${action === "return" ? ", audit_note = ?" : ""} WHERE id = ? AND status = 'md_final'`,
-        action === "return" ? [next, req.user.id, paper ? "paper" : "app", note, note, b.id] : [next, req.user.id, paper ? "paper" : "app", note, b.id]
+        `UPDATE payroll_batches SET status = ?, md_final_by = ?, md_final_at = CURRENT_TIMESTAMP, md_final_mode = ?, md_final_note = ?, md_final_received_date = ?, md_final_signed = ?${next === "approved" ? ", sent_accounts_by = md_final_sent_by, sent_accounts_at = CURRENT_TIMESTAMP" : ""}${action === "return" ? ", audit_note = ?" : ""} WHERE id = ? AND status = 'md_final'`,
+        action === "return"
+          ? [next, req.user.id, paper ? "paper" : "app", note, received, signed, note, b.id]
+          : [next, req.user.id, paper ? "paper" : "app", note, received, signed, b.id]
       );
       if (!Number(got?.affectedRows)) return bad(res, "This salary was just changed by someone else — reload it.", 409);
       if (next === "approved") await processMonth(month);

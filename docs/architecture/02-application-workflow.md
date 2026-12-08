@@ -345,7 +345,11 @@ flowchart TD
 **টাকার ধাপ** (`PayrollApprovalRoutes.ts`):
 - `to-md-final`: Accounts-এর Run Payroll layer লাগে, আর মাসটা আগে হিসাব হয়ে submit হতে হবে।
 - `md-final`, app থেকে: নতুন explicit-only layer **"MD approval (with amounts)"** (`md_approve`) আর "See salary amounts" দুটোই লাগে। যিনি MD-র কাছে পাঠিয়েছেন তিনি নিজে অনুমোদন দিতে পারেন না। Return করলে কারণ লিখতে হয়।
-- `md-final`, কাগজে: Accounts সই করা কপি (`md_final` stage) attach করে। MD টাকা বদলালে মাস Corrections-এ যায়, শুধু Accounts সেগুলো লেখে।
+- `md-final`, কাগজে: HR-এর MD review-এর মতোই।
+  - Accounts "Print sheet (PDF)" দিয়ে MD-র কপি ছাপে। প্রতি print-এ নতুন version পড়ে (`/printed`)।
+  - কপি ফিরলে scan বা ছবি attach করে (`md_final` stage), তারপর "MD's copy came back"। সেখানে লেখে কবে ফিরল (`md_final_received_date`), MD সই করেছেন কি না (`md_final_signed`), আর কিছু বদলেছেন কি না।
+  - বদল না থাকলে Pay-এর জন্য তৈরি। বদল থাকলে মাস Corrections-এ যায়, শুধু Accounts সেগুলো লেখে।
+  - ছাপা আর কপি attach এখন Accounts-এর Run Payroll layer দিয়েও করা যায়।
 - `back-to-calc`: মাস আবার Accounts-এর কাছে ফেরত যায়।
 
 **টাকা দেওয়া:** Pay আগের মতোই, শুধু MD-র অনুমোদন (`approved`) হলে তবেই।

@@ -111,6 +111,8 @@ interface ApprovalState {
     md_final_at?: string | null;
     md_final_mode?: 'app' | 'paper' | null;
     md_final_note?: string | null;
+    md_final_received_date?: string | null;
+    md_final_signed?: boolean | null;
   };
   // Days-first order (8 Dec 2026) or the old one.
   flow?: 'days' | 'old';
@@ -242,7 +244,7 @@ const NEXT: Record<Status, string> = {
   days_md: "HR prints the Attendance Sheet for the MD (below). When his copy comes back, attach it and record whether he changed any days.",
   days_fix: 'The MD changed some days — HR fixes them in Run Payroll and sends them to Accounts.',
   calc: 'With Accounts: add OT, Bonus and Fine in Run Payroll, calculate and submit, then send it to the MD for approval.',
-  md_final: 'With the MD to approve the salaries (with amounts) — in the app, or Accounts prints the salary sheet and attaches his signed copy.'
+  md_final: "With the MD to approve the salaries (with amounts) — in the app, or Accounts prints the salary sheet for the MD. When his copy comes back, attach the scan / photo and record whether he changed anything."
 };
 const DAYS_NEXT: Partial<Record<Status, string>> = {
   draft: 'HR prepares the days in Run Payroll and sends them to the HR Director.',
@@ -427,7 +429,7 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
             )}
             {b?.md_final_at && (
               <div className="mt-1 text-[11px] text-slate-500">
-                MD approval: {b.md_final_mode === 'paper' ? 'signed salary sheet recorded' : 'in the app'} by {b.md_final_by} · {when(b.md_final_at)}
+                MD approval: {b.md_final_mode === 'paper' ? `copy back${b.md_final_received_date ? ` on ${b.md_final_received_date}` : ''}${b.md_final_signed === false ? ' (not signed)' : ' (signed)'}, recorded` : 'in the app'} by {b.md_final_by} · {when(b.md_final_at)}
                 {b.md_final_note ? ` — ${b.md_final_note}` : ''}
               </div>
             )}
@@ -612,7 +614,7 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
               )}
               {data.can.md_final_paper && (
                 <button type="button" onClick={() => setDialog('md_final_paper')} className={`${btn} bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50`}>
-                  <FileCheck2 className="w-3.5 h-3.5" /> MD approved on paper
+                  <FileCheck2 className="w-3.5 h-3.5" /> MD's copy came back
                 </button>
               )}
               {data.can.back_to_calc && (
@@ -738,7 +740,7 @@ export const PayrollApprovalPanel: React.FC<{ token: string; monthYear?: string 
             if (dialog === 'md_final') return void act('md-final', { action: 'approve', note: v.note }, 'Approved. Accounts has been told to pay.');
             if (dialog === 'md_final_return') return void act('md-final', { action: 'return', note: v.note }, 'Returned to Accounts.');
             if (dialog === 'md_final_paper')
-              return void act('md-final', { mode: 'paper', changes: v.changes, note: v.note }, v.changes ? 'Recorded. Enter each change the MD made.' : 'Recorded. Ready to pay.');
+              return void act('md-final', { mode: 'paper', changes: v.changes, signed: v.signed, received_date: v.date, note: v.note }, v.changes ? 'Recorded. Enter each correction the MD made.' : 'Recorded. Accounts can pay it now.');
             if (dialog === 'back_to_calc') return void act('back-to-calc', { note: v.note }, 'Back with Accounts.');
             if (!(await confirmDialog(`Pay ${data.summary.processed} salaries (${tk(data.summary.payable_net)}) for ${month}? This can't be undone.`))) return;
             return void act('pay', { payment_date: v.date, payment_method: v.method, payment_reference: v.reference }, 'Disbursed. Employees have been notified.');
@@ -1163,7 +1165,7 @@ const ApprovalDialog: React.FC<{
     days_return: data.can.days_return ? 'Return to HR' : 'Take back to edit',
     md_final: 'Approve — send to Accounts for payment',
     md_final_return: 'Return to Accounts',
-    md_final_paper: 'MD approved on paper',
+    md_final_paper: "MD's copy came back",
     back_to_calc: 'Back to Accounts'
   }[kind];
   const daysKind = kind.startsWith('days_');
@@ -1214,20 +1216,10 @@ const ApprovalDialog: React.FC<{
         </div>
       ) : (
         <>
-          {kind === 'md_final_paper' && (
+          {(kind === 'md_back' || kind === 'days_md_back' || kind === 'md_final_paper') && (
             <div className="liquid-glass-inset rounded-2xl p-3 mt-4 space-y-2.5">
               <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input type="radio" name="mdf-changes" checked={!changes} onChange={() => setChanges(false)} /> Signed with no changes — ready to pay
-              </label>
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input type="radio" name="mdf-changes" checked={changes} onChange={() => setChanges(true)} /> He changed amounts — I'll enter the corrections
-              </label>
-            </div>
-          )}
-          {(kind === 'md_back' || kind === 'days_md_back') && (
-            <div className="liquid-glass-inset rounded-2xl p-3 mt-4 space-y-2.5">
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input type="radio" name="md-changes" checked={!changes} onChange={() => setChanges(false)} /> No changes — send to Accounts
+                <input type="radio" name="md-changes" checked={!changes} onChange={() => setChanges(false)} /> {kind === 'md_final_paper' ? 'No changes — ready to pay' : 'No changes — send to Accounts'}
               </label>
               <label className="flex items-center gap-2 text-sm text-slate-700">
                 <input type="radio" name="md-changes" checked={changes} onChange={() => setChanges(true)} />{' '}
