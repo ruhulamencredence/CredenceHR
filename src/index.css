@@ -1550,6 +1550,10 @@ html[data-dark][data-glass] :is(.bg-white, [class*="bg-white/"]):not(.gsidebar *
   box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 -1px 0 rgba(255,255,255,.04), 0 18px 40px -18px rgba(0,0,0,.7) !important;
 }
 html[data-dark][data-glass] .bg-white .bg-white, html[data-dark][data-glass] .bg-white [class*="bg-white/"] { background: rgba(255,255,255,.05) !important; border-color: rgba(255,255,255,.10) !important; }
+html[data-dark][data-glass] .bg-white :is(.sticky, [class*="md:sticky"], [class*="lg:sticky"]):is(.bg-white, [class*="bg-white/"]) {
+  background: #202227 !important;
+  -webkit-backdrop-filter: blur(calc(24px * var(--glass-k, 1))) saturate(170%); backdrop-filter: blur(calc(24px * var(--glass-k, 1))) saturate(170%);
+}
 html[data-dark][data-glass] .gsidebar {
   background: linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.03)) !important;
   -webkit-backdrop-filter: blur(calc(30px * var(--glass-k, 1))) saturate(170%); backdrop-filter: blur(calc(30px * var(--glass-k, 1))) saturate(170%);
@@ -1707,6 +1711,12 @@ html[data-lglass] :is(.bg-white, [class*="bg-white/"]):not(.gsidebar *):not(butt
   box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 18px 40px -22px rgba(30,41,59,.35) !important;
 }
 html[data-lglass] .bg-white .bg-white, html[data-lglass] .bg-white [class*="bg-white/"] { background: rgba(255,255,255,.55) !important; border-color: rgba(15,23,42,.06) !important; }
+/* A sticky bar inside a card (Module Access header / Save bar…): the rows
+   scroll under it, so it is frosted almost solid, not see-through. */
+html[data-lglass] .bg-white :is(.sticky, [class*="md:sticky"], [class*="lg:sticky"]):is(.bg-white, [class*="bg-white/"]) {
+  background: rgba(250,251,253,.94) !important;
+  -webkit-backdrop-filter: blur(calc(24px * var(--glass-k, 1))) saturate(180%); backdrop-filter: blur(calc(24px * var(--glass-k, 1))) saturate(180%);
+}
 /* Sidebar: frosted white instead of the accent colour; its white text turns
    slate, the open item an accent tint. */
 html[data-lglass] .gsidebar {
