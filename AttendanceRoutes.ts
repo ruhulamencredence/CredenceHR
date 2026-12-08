@@ -1587,7 +1587,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
                   CASE WHEN COUNT(*) > 1 THEN MAX(punch_time) ELSE NULL END AS check_out_at,
                   MAX(punch_time) AS last_punch
            FROM zk_attendance_logs
-           WHERE DATE(punch_time) BETWEEN ? AND ?
+           WHERE punch_time >= ? AND punch_time < DATE_ADD(?, INTERVAL 1 DAY)
            GROUP BY device_user_pin, DATE(punch_time)`,
           [monthStart, monthEnd]
         );

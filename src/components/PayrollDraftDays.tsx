@@ -13,6 +13,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, FileText, Search } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { Spinner } from './Spinner';
+import { useClientPage } from './PagerBar';
 import { downloadAttendanceExcel, downloadAttendancePdf, PAY_BASIS, SHEETS, type SheetKey, type SheetRow } from '../lib/attendanceSheetExport';
 
 interface DayRow {
@@ -73,11 +74,23 @@ export const PayrollDraftDays: React.FC<{ token: string; month: string }> = ({ t
     const t = q.trim().toLowerCase();
     return (rows || []).filter((r) => !t || [r.employee_name, r.employee_code, r.designation, r.department, r.site].some((x) => (x || '').toLowerCase().includes(t)));
   }, [rows, q]);
+  // Department order, then one page of people at a time; a Department that
+  // runs over two pages gets its header again on the next one.
+  const sorted = useMemo(() => {
+    const rank = (g: string) => (g === NO_DEPT ? 1 : 0);
+    return [...shown].sort((a, b) => rank(groupOf(a)) - rank(groupOf(b)) || groupOf(a).localeCompare(groupOf(b)));
+  }, [shown]);
+  const counts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of shown) m.set(groupOf(r), (m.get(groupOf(r)) || 0) + 1);
+    return m;
+  }, [shown]);
+  const paged = useClientPage(sorted, `${month}|${q}`);
   const groups = useMemo(() => {
     const m = new Map<string, DayRow[]>();
-    for (const r of shown) m.set(groupOf(r), [...(m.get(groupOf(r)) || []), r]);
-    return [...m.entries()].sort((a, b) => (a[0] === NO_DEPT ? 1 : b[0] === NO_DEPT ? -1 : a[0].localeCompare(b[0])));
-  }, [shown]);
+    for (const r of paged.rows) m.set(groupOf(r), [...(m.get(groupOf(r)) || []), r]);
+    return [...m.entries()];
+  }, [paged.rows]);
 
   const monthText = (() => {
     const [y, m] = month.split('-').map(Number);
@@ -169,7 +182,7 @@ export const PayrollDraftDays: React.FC<{ token: string; month: string }> = ({ t
                 <React.Fragment key={g}>
                   <tr className="bg-orange-50 text-orange-800 font-semibold">
                     <td colSpan={11} className="px-2.5 py-1.5">
-                      {g} · {list.length}
+                      {g} · {counts.get(g) || list.length}
                     </td>
                   </tr>
                   {list.map((r) => (
@@ -197,6 +210,7 @@ export const PayrollDraftDays: React.FC<{ token: string; month: string }> = ({ t
               ))}
             </tbody>
           </table>
+          {paged.bar}
         </div>
       )}
     </div>

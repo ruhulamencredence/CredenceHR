@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 // "1–50 of 9,326 · [50 / page] Prev  Page 2 / 187  Next" — for lists the server pages.
 export const PagerBar: React.FC<{
@@ -37,3 +37,30 @@ export const PagerBar: React.FC<{
     </div>
   );
 };
+
+// A list that is all in the browser, shown one page at a time (8 Dec 2026 —
+// big payroll lists drew every row at once). `resetKey` (the search text,
+// the month…) sends it back to page 1. Only the screen is paged: callers
+// keep using the whole list for totals, selection and exports.
+export function useClientPage<T>(list: T[], resetKey: unknown, initialSize = 50): { rows: T[]; bar: React.ReactNode } {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(initialSize);
+  useEffect(() => setPage(1), [resetKey]);
+  const pageNo = Math.min(page, Math.max(1, Math.ceil(list.length / pageSize)));
+  return {
+    rows: list.slice((pageNo - 1) * pageSize, pageNo * pageSize),
+    bar:
+      list.length > pageSize ? (
+        <PagerBar
+          page={pageNo}
+          pageSize={pageSize}
+          total={list.length}
+          onPage={setPage}
+          onPageSize={(n) => {
+            setPageSize(n);
+            setPage(1);
+          }}
+        />
+      ) : null
+  };
+}

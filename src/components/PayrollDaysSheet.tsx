@@ -15,6 +15,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pencil, Search, X } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { LoadingBlock } from './LoadingBlock';
+import { useClientPage } from './PagerBar';
 
 interface Run {
   id: number;
@@ -68,6 +69,7 @@ export const PayrollDaysSheet: React.FC<{ token: string; month: string; canEdit:
     const t = q.trim().toLowerCase();
     return !t || [r.employee_name, r.employee_code, r.designation, r.department].some((x) => String(x || '').toLowerCase().includes(t));
   });
+  const paged = useClientPage(shown, `${month}|${q}`);
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-4">
@@ -121,7 +123,7 @@ export const PayrollDaysSheet: React.FC<{ token: string; month: string; canEdit:
                   </td>
                 </tr>
               )}
-              {shown.map((r) => (
+              {paged.rows.map((r) => (
                 <tr key={r.id}>
                   <td className="px-3 py-2">
                     <p className="font-medium text-slate-800">{r.employee_name}</p>
@@ -150,6 +152,7 @@ export const PayrollDaysSheet: React.FC<{ token: string; month: string; canEdit:
               ))}
             </tbody>
           </table>
+          {paged.bar}
         </div>
       )}
       {editing && (

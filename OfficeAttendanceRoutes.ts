@@ -315,7 +315,7 @@ export function registerOfficeAttendanceRoutes(app: Express, deps: RegisterOffic
         queryDB(
           `SELECT device_user_pin AS pin, device_id, COUNT(*) AS punches, MIN(punch_time) AS first_punch, MAX(punch_time) AS last_punch,
                   COUNT(DISTINCT DATE(punch_time)) AS days
-           FROM zk_attendance_logs WHERE DATE(punch_time) >= ? GROUP BY device_user_pin, device_id`,
+           FROM zk_attendance_logs WHERE punch_time >= ? GROUP BY device_user_pin, device_id`,
           [since]
         ),
         queryDB("SELECT id, name FROM zk_devices"),
