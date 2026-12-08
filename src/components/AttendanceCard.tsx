@@ -9,7 +9,7 @@ import { useCachedState } from '../lib/screenCache';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import { nativeAttendanceFix, MOCK_LOCATION_MESSAGE, warmUpGps, stopWarmGps, type AttendanceFix } from '../lib/attendanceFix';
-import { UserCheck, Play, CheckCircle2, AlertTriangle, MapPin, ShieldCheck } from 'lucide-react';
+import { UserCheck, Play, CheckCircle2, AlertTriangle, MapPin, ShieldCheck, Moon } from 'lucide-react';
 import { Project } from '../types';
 import { apiUrl, dedupedFetchJson } from '../lib/api';
 import { retryImport } from '../lib/chunkReload';
@@ -134,6 +134,9 @@ function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number):
 // day's first, Out the last punch after it (Remote at any Project, or the
 // office device), each with where it was given.
 interface DayStatus {
+  // The duty day these belong to: today, or — after midnight on a rostered
+  // night shift — the night's own date (the server's dutyDate).
+  attendance_date?: string | null;
   check_in_at: string | null;
   // 'offsite': an approved off-site punch — the place is where it was really given.
   check_in_source: 'remote' | 'office' | 'offsite' | null;
@@ -688,6 +691,12 @@ export const AttendanceCard: React.FC<AttendanceCardProps> = ({ token, projects:
 
       {!loadingStatus && (
         <div className="mt-2 pt-2 border-t border-white/50 space-y-1 text-[11px] text-slate-500">
+          {status?.attendance_date && status.attendance_date < new Date(Date.now() + 6 * 3600e3).toISOString().slice(0, 10) && (
+            <div className="flex items-center gap-1.5 font-semibold text-indigo-600" data-testid="night-shift-day">
+              <Moon className="w-3 h-3" />
+              Night shift of {new Date(`${status.attendance_date}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} — Out goes on this night
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <MapPin className="w-3 h-3" />
             {status?.check_in_at ? (
