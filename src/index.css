@@ -192,6 +192,13 @@ html, body {
   overflow-x: clip;
 }
 
+/* The page's own scroll bar (the grey bar down the right edge on Windows) is
+   hidden: the page still scrolls with the wheel, touchpad, keyboard and touch.
+   Only the page's — tables, popups and other boxes keep theirs. */
+html { scrollbar-width: none; }
+html::-webkit-scrollbar,
+body::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
 body {
   font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
   /* Keeps content clear of the Android gesture nav bar / iOS home indicator, since
