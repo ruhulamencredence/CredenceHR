@@ -1411,4 +1411,22 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <li><strong>কারা পারেন:</strong></li>
 <li>Chat-এ যাঁরা ছবিটা দেখতে পারেন, তাঁরা সবাই (owner-এর সিদ্ধান্ত, আলাদা অনুমতি নেই)।</li>
 <li>"Send" বোতাম দেখায় শুধু যেখানে এই account পাঠাতে পারে। শুধু admin পাঠাতে পারে এমন group-এ সাধারণ সদস্য শুধু Download পান।</li>
+</ul>
+<h2 id="chat-whatsapp-">Chat — WhatsApp-এর মতো চেহারা (৮ ডিসেম্বর)</h2>
+<ul>
+<li><strong>Filter chip:</strong></li>
+<li>All · Unread N · Favorites · Groups N, তারপর <strong>▾</strong>। N মানে কতগুলো chat-এ না-পড়া message আছে।</li>
+<li>নিজের list আর "+ New list" থাকে ▾-এর menu-তে। নতুন list-এর নাম চাওয়া হয় <code>promptDialog</code> দিয়ে।</li>
+<li>বেছে নেওয়া list একটা chip হয়ে ▾-এর আগে বসে, ✕ দিয়ে list মোছা যায়।</li>
+<li>সারি আর কাটা পড়ে না (<code>ChatListChips</code>)।</li>
+<li><strong>Group-এর উপরের লাইন:</strong> "Tap for group info"-এর জায়গায় সদস্যদের নাম দেখায় (A–Z, "You" শেষে)। জায়গা না হলে "…"। কেউ লিখতে থাকলে "typing...", আগের মতো।</li>
+<li><strong>Group info:</strong></li>
+<li>নামের নিচে "N members"। চাপলে নিচের সদস্য তালিকায় যায়।</li>
+<li>তার নিচে Voice · Video · Add · Search বোতাম। Call দেখায় Calls access থাকলে আর যেখানে message পাঠানো যায়। Add দেখায় শুধু group admin-কে, আগের নিয়মে।</li>
+<li><strong>Group-এর ছবি:</strong></li>
+<li>ক্যামেরা আর লাল "Remove photo" আর সবসময় দেখায় না।</li>
+<li>যিনি group info বদলাতে পারেন, ছবিতে চাপলে তাঁর জন্য menu খোলে: View · Change (ছবি না থাকলে Add) · Remove। Remove-এর আগে নিশ্চিত করতে বলে।</li>
+<li>বাকিরা ছবিতে চাপলে শুধু বড় করে দেখেন (liquid-glass card)।</li>
+<li><strong>চওড়া:</strong> বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।</li>
+<li>কোনো অনুমতি বা API বদলায়নি।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
