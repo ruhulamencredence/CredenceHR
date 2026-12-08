@@ -9,7 +9,8 @@
 // Every change is checked again by the server (ChatRoutes.ts roomRules).
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, BellOff, Music, Camera, Check, Copy, Link as LinkIcon, Loader2, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Bell, BellOff, Music, Camera, Check, Eye, X, Copy, Link as LinkIcon, Loader2, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
 import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn, Toggle } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { SearchSelect } from '../Combobox';
@@ -103,7 +104,16 @@ export const GroupHeader: React.FC<{
   createdAt?: string;
   onChanged: () => void;
   confirm: (m: string) => Promise<boolean>;
-}> = ({ token, room, color, memberCount, canEditInfo, description, createdBy, createdAt, onChanged, confirm }) => {
+  // "N members" -> the members list further down the panel.
+  onMembers?: () => void;
+  // Voice · Video · Add · Search, right under the name (like WhatsApp).
+  actions?: React.ReactNode;
+}> = ({ token, room, color, memberCount, canEditInfo, description, createdBy, createdAt, onChanged, confirm, onMembers, actions }) => {
+  // Tap the photo (like WhatsApp, 8 Dec 2026): View · Change · Remove for whoever may change the group's info;
+  // everyone else just sees it large. No camera badge or "Remove photo" link on show any more.
+  const [photoMenu, setPhotoMenu] = useState(false);
+  const [viewing, setViewing] = useState(false);
+  const hasPhoto = !!Number(room.has_avatar);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -127,18 +137,52 @@ export const GroupHeader: React.FC<{
   return (
     <div className="p-5 text-center">
       <div className="relative w-24 h-24 mx-auto mb-3">
-        <GroupAvatar token={token} room={room} color={color} className="w-24 h-24" iconClass="w-9 h-9" />
-        {canEditInfo && (
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            disabled={!!busy}
-            className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full bg-violet-600 text-white flex items-center justify-center border-2 border-white shadow disabled:opacity-60"
-            title="Change group photo"
-            aria-label="Change group photo"
-          >
-            {busy === 'photo' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
-          </button>
+        <button
+          type="button"
+          onClick={() => (canEditInfo ? setPhotoMenu((v) => !v) : hasPhoto && setViewing(true))}
+          disabled={!!busy || (!canEditInfo && !hasPhoto)}
+          aria-haspopup={canEditInfo ? 'menu' : undefined}
+          aria-label={canEditInfo ? `${kind} photo options` : `View ${kind.toLowerCase()} photo`}
+          title={canEditInfo ? `${kind} photo` : undefined}
+          className="block rounded-full disabled:cursor-default"
+          data-testid="group-photo"
+        >
+          <GroupAvatar token={token} room={room} color={color} className="w-24 h-24" iconClass="w-9 h-9" />
+          {busy === 'photo' && (
+            <span className="absolute inset-0 rounded-full bg-black/35 flex items-center justify-center">
+              <Loader2 className="w-6 h-6 text-white animate-spin" />
+            </span>
+          )}
+        </button>
+        {photoMenu && (
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setPhotoMenu(false)} />
+            <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-50">
+              <div role="menu" aria-label={`${kind} photo`} className="liquid-glass liquid-glass-in rounded-[22px] p-1.5 min-w-[190px] text-left">
+                {hasPhoto && (
+                  <button type="button" role="menuitem" onClick={() => { setPhotoMenu(false); setViewing(true); }} className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm text-slate-800 hover:bg-white/60">
+                    <Eye className="w-4 h-4" /> View photo
+                  </button>
+                )}
+                <button type="button" role="menuitem" onClick={() => { setPhotoMenu(false); fileRef.current?.click(); }} className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm text-slate-800 hover:bg-white/60">
+                  <Camera className="w-4 h-4" /> {hasPhoto ? 'Change photo' : 'Add photo'}
+                </button>
+                {hasPhoto && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={async () => {
+                      setPhotoMenu(false);
+                      if (await confirm(`Remove the ${kind.toLowerCase()} photo?`)) void run('photo', () => send(token, `/api/chat/rooms/${room.id}/avatar`, 'DELETE'));
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm text-rose-600 hover:bg-white/60"
+                  >
+                    <Trash2 className="w-4 h-4" /> Remove photo
+                  </button>
+                )}
+              </div>
+            </div>
+          </>
         )}
         <input
           ref={fileRef}
@@ -152,18 +196,25 @@ export const GroupHeader: React.FC<{
           }}
         />
       </div>
-      {canEditInfo && !!Number(room.has_avatar) && (
-        <button
-          type="button"
-          disabled={!!busy}
-          onClick={async () => {
-            if (await confirm(`Remove the ${kind.toLowerCase()} photo?`)) void run('photo', () => send(token, `/api/chat/rooms/${room.id}/avatar`, 'DELETE'));
-          }}
-          className="text-[11px] text-rose-600 hover:underline mb-2 inline-flex items-center gap-1"
-        >
-          <Trash2 className="w-3 h-3" /> Remove photo
-        </button>
-      )}
+      {viewing &&
+        createPortal(
+          <div className="liquid-glass-backdrop fixed inset-0 z-[300] flex items-center justify-center p-4" onClick={() => setViewing(false)} role="presentation">
+            <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`${kind} photo`}>
+              <div className="liquid-glass liquid-glass-in rounded-[32px] p-3">
+                <div className="flex items-center justify-between gap-3 px-2 pb-2">
+                  <span className="text-sm font-semibold text-slate-900 truncate">{room.title || kind}</span>
+                  <button type="button" onClick={() => setViewing(false)} aria-label="Close" className="liquid-glass-chip w-8 h-8 rounded-full flex items-center justify-center">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="liquid-glass-inset rounded-[24px] p-2">
+                  <GroupAvatar token={token} room={room} color={color} className="w-[min(78vw,420px)] h-[min(78vw,420px)]" iconClass="w-16 h-16" />
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {editing === 'title' ? (
         <div className="flex items-center gap-2 max-w-xs mx-auto">
@@ -191,8 +242,16 @@ export const GroupHeader: React.FC<{
         </div>
       )}
       <div className="text-xs text-slate-400">
-        {kind} · {memberCount} members
+        {kind} ·{' '}
+        {onMembers ? (
+          <button type="button" onClick={onMembers} className="font-semibold text-violet-600 hover:underline" data-testid="group-members-link">
+            {memberCount} members
+          </button>
+        ) : (
+          `${memberCount} members`
+        )}
       </div>
+      {actions}
 
       <div className="mt-3 text-left">
         {editing === 'description' ? (

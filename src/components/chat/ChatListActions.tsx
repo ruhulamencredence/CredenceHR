@@ -13,9 +13,9 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArchiveRestore, Pin, PinOff, MailOpen, Mail, Heart, HeartOff, ListPlus, Eraser, Trash2, LogOut, ChevronRight, Check, Plus, X, Info, Search, CheckSquare, Bell, BellOff, Timer, Palette, XCircle } from 'lucide-react';
+import { Archive, ArchiveRestore, Pin, PinOff, MailOpen, Mail, Heart, HeartOff, ListPlus, Eraser, Trash2, LogOut, ChevronRight, ChevronDown, Check, Plus, X, Info, Search, CheckSquare, Bell, BellOff, Timer, Palette, XCircle } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
-import { confirmDialog } from '../../lib/confirmDialog';
+import { confirmDialog, promptDialog } from '../../lib/confirmDialog';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import type { ChatRoom } from '../../types';
 
@@ -80,8 +80,9 @@ export const chipMatches = (r: ChatRoom, chip: ChatChip) =>
           ? r.type !== 'direct'
           : (r.list_ids || []).includes(Number(chip.slice(5)));
 
-// Filter chips above the list: All · Unread · Favorites · Groups (Module Access -> Chat: Groups filter: groups and
-// communities only) · own lists · + List.
+// Filter chips above the list (like WhatsApp, 8 Dec 2026): All · Unread N · Favorites · Groups N (Module Access ->
+// Chat: Groups filter: groups and communities only), then ▾ — own lists and "+ New list" in a small menu, so the row
+// never runs off the edge. N = chats with unread messages. A list that is chosen shows as a chip before the ▾.
 export const ChatListChips: React.FC<{
   chip: ChatChip;
   setChip: (c: ChatChip) => void;
@@ -91,80 +92,113 @@ export const ChatListChips: React.FC<{
   onRemove: (id: number) => Promise<void>;
   showGroups?: boolean;
 }> = ({ chip, setChip, rooms, lists, onCreate, onRemove, showGroups }) => {
-  const [adding, setAdding] = useState<string | null>(null);
   const [err, setErr] = useState('');
+  const [menuAt, setMenuAt] = useState<{ top: number; right: number } | null>(null);
+  const moreRef = useRef<HTMLButtonElement | null>(null);
   const unread = rooms.filter((r) => !r.archived && isUnread(r)).length;
+  const unreadGroups = rooms.filter((r) => !r.archived && r.type !== 'direct' && isUnread(r)).length;
   const base = 'shrink-0 px-3 py-1 rounded-full text-xs font-semibold border transition-colors';
   const on = (x: boolean) => (x ? 'border-transparent text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50');
   const accent = (x: boolean) => (x ? { background: 'var(--g-accent, #7f00ff)' } : undefined);
-  const save = async () => {
-    const name = (adding || '').trim();
-    if (!name) return setAdding(null);
+  const count = (n: number, x: boolean) => (n ? <span className={`ml-1 ${x ? '' : 'text-violet-600'}`}>{n}</span> : null);
+  useBackButtonClose(!!menuAt, () => setMenuAt(null));
+  useEffect(() => {
+    if (!menuAt) return;
+    const close = () => setMenuAt(null);
+    window.addEventListener('resize', close);
+    return () => window.removeEventListener('resize', close);
+  }, [menuAt]);
+  const openMenu = () => {
+    const r = moreRef.current?.getBoundingClientRect();
+    if (r) setMenuAt({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
+  };
+  const newList = async () => {
+    setMenuAt(null);
+    const name = (await promptDialog('Name the new list (for example "Site team").', { title: 'New list', placeholder: 'List name', confirmLabel: 'Create' }))?.trim();
+    if (!name) return;
     try {
-      const l = await onCreate(name);
-      setAdding(null);
+      const l = await onCreate(name.slice(0, 40));
       setErr('');
       setChip(`list:${l.id}`);
     } catch (e: any) {
       setErr(e.message);
     }
   };
+  const chosenList = chip.startsWith('list:') ? lists.find((l) => `list:${l.id}` === chip) : undefined;
   return (
     <div className="mt-2">
-      {/* One row that scrolls sideways (like WhatsApp), not several rows of chips. */}
       <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-3 px-3" data-testid="chat-chips">
-        {([['all', 'All'], ['unread', unread ? `Unread ${unread}` : 'Unread'], ['favorites', 'Favorites'], ...(showGroups ? [['groups', 'Groups']] : [])] as [ChatChip, string][]).map(([k, label]) => (
+        {([['all', 'All', 0], ['unread', 'Unread', unread], ['favorites', 'Favorites', 0], ...(showGroups ? [['groups', 'Groups', unreadGroups]] : [])] as [ChatChip, string, number][]).map(([k, label, n]) => (
           <button key={k} type="button" onClick={() => setChip(k)} aria-pressed={chip === k} className={`${base} ${on(chip === k)}`} style={accent(chip === k)}>
             {label}
+            {count(n, chip === k)}
           </button>
         ))}
-        {lists.map((l) => {
-          const k = `list:${l.id}` as ChatChip;
-          const x = chip === k;
-          return (
-            <span key={l.id} className={`${base} ${on(x)} inline-flex items-center gap-1`} style={accent(x)}>
-              <button type="button" onClick={() => setChip(k)} aria-pressed={x}>
-                {l.name}
-              </button>
-              {x && (
-                <button
-                  type="button"
-                  aria-label={`Delete the list ${l.name}`}
-                  onClick={async () => {
-                    if (!(await confirmDialog(`Delete the list "${l.name}"? The chats stay; only the list goes.`, { confirmLabel: 'Delete', tone: 'danger' }))) return;
-                    await onRemove(l.id).catch(() => {});
-                    setChip('all');
-                  }}
-                  className="-mr-1 p-0.5 rounded-full hover:bg-white/20"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </span>
-          );
-        })}
-        {adding === null ? (
-          <button type="button" onClick={() => { setAdding(''); setErr(''); }} className={`${base} border-dashed bg-white border-slate-300 text-slate-500 inline-flex items-center gap-1`}>
-            <Plus className="w-3 h-3" /> List
-          </button>
-        ) : (
-          <input
-            autoFocus
-            value={adding}
-            maxLength={40}
-            onChange={(e) => setAdding(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void save();
-              if (e.key === 'Escape') setAdding(null);
-            }}
-            onBlur={() => void save()}
-            placeholder="List name"
-            aria-label="New list name"
-            className="shrink-0 w-28 px-2.5 py-1 rounded-full text-xs border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600"
-          />
+        {chosenList && (
+          <span className={`${base} ${on(true)} inline-flex items-center gap-1`} style={accent(true)}>
+            <span>{chosenList.name}</span>
+            <button
+              type="button"
+              aria-label={`Delete the list ${chosenList.name}`}
+              onClick={async () => {
+                if (!(await confirmDialog(`Delete the list "${chosenList.name}"? The chats stay; only the list goes.`, { confirmLabel: 'Delete', tone: 'danger' }))) return;
+                await onRemove(chosenList.id).catch(() => {});
+                setChip('all');
+              }}
+              className="-mr-1 p-0.5 rounded-full hover:bg-white/20"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </span>
         )}
+        <button
+          ref={moreRef}
+          type="button"
+          onClick={() => (menuAt ? setMenuAt(null) : openMenu())}
+          aria-haspopup="menu"
+          aria-expanded={!!menuAt}
+          aria-label="Your lists"
+          title="Your lists"
+          data-testid="chat-chips-more"
+          className={`${base} bg-white border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center px-2`}
+        >
+          <ChevronDown className="w-3.5 h-3.5" />
+        </button>
       </div>
       {err && <p className="mt-1 text-[11px] text-rose-600">{err}</p>}
+      {menuAt &&
+        createPortal(
+          <div className="fixed inset-0 z-[200]" onClick={() => setMenuAt(null)}>
+            <div className="fixed" style={{ top: menuAt.top, right: menuAt.right }} onClick={(e) => e.stopPropagation()}>
+              <div role="menu" aria-label="Your lists" className="liquid-glass liquid-glass-in rounded-[22px] p-1.5 min-w-[200px] max-h-[60dvh] overflow-y-auto">
+                {lists.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">No lists yet.</p>}
+                {lists.map((l) => {
+                  const k = `list:${l.id}` as ChatChip;
+                  return (
+                    <button
+                      key={l.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setChip(k);
+                        setMenuAt(null);
+                      }}
+                      className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-sm text-slate-800 hover:bg-white/60 text-left"
+                    >
+                      <span className="truncate">{l.name}</span>
+                      {chip === k && <Check className="w-4 h-4 text-violet-600 shrink-0" />}
+                    </button>
+                  );
+                })}
+                <div className="my-1 border-t border-slate-200/70" />
+                <button type="button" role="menuitem" onClick={() => void newList()} className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-semibold text-violet-700 hover:bg-white/60 text-left">
+                  <Plus className="w-4 h-4" /> New list
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
