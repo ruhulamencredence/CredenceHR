@@ -945,4 +945,8 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <li>MD অনুমোদনের আগে Pay: 400।</li>
 <li>Accounts browser থেকে অন্য দিন পাঠালেও server HR-এর দিনই নেয়।</li>
 <li>পুরনো ক্রমের মাস আগের মতো চলে।</li>
-</ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+</ul>
+<p>৮ ডিসেম্বর (পরে) — <strong>MD-র টাকার কাগজের কপি:</strong>
+- <code>/approval/:month/printed</code>, <code>/approval/:month/files</code> আর file মোছা এখন HR-এর <code>read</code> অথবা Accounts-এর <code>payroll_calculate</code> layer-এ চলে, আগে শুধু <code>read</code>-এ চলত।
+- Stage-এর নিয়ম আগের মতো: দিনের কপি (hrd / md stage) শুধু HR, MD-র salary sheet (<code>md_final</code> stage) শুধু Accounts।
+- পরীক্ষা: Accounts ছাপল, কপি attach করল, "MD's copy came back" দিল বদলসহ, তারপর corrections হয়ে pay হল।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

@@ -294,7 +294,11 @@ Recruitment (ATS)-এ interview: HR তারিখ-সময়, দৈর্�
 <p><strong>টাকার ধাপ</strong> (<code>PayrollApprovalRoutes.ts</code>):
 - <code>to-md-final</code>: Accounts-এর Run Payroll layer লাগে, আর মাসটা আগে হিসাব হয়ে submit হতে হবে।
 - <code>md-final</code>, app থেকে: নতুন explicit-only layer <strong>"MD approval (with amounts)"</strong> (<code>md_approve</code>) আর "See salary amounts" দুটোই লাগে। যিনি MD-র কাছে পাঠিয়েছেন তিনি নিজে অনুমোদন দিতে পারেন না। Return করলে কারণ লিখতে হয়।
-- <code>md-final</code>, কাগজে: Accounts সই করা কপি (<code>md_final</code> stage) attach করে। MD টাকা বদলালে মাস Corrections-এ যায়, শুধু Accounts সেগুলো লেখে।
+- <code>md-final</code>, কাগজে: HR-এর MD review-এর মতোই।
+  - Accounts "Print sheet (PDF)" দিয়ে MD-র কপি ছাপে। প্রতি print-এ নতুন version পড়ে (<code>/printed</code>)।
+  - কপি ফিরলে scan বা ছবি attach করে (<code>md_final</code> stage), তারপর "MD's copy came back"। সেখানে লেখে কবে ফিরল (<code>md_final_received_date</code>), MD সই করেছেন কি না (<code>md_final_signed</code>), আর কিছু বদলেছেন কি না।
+  - বদল না থাকলে Pay-এর জন্য তৈরি। বদল থাকলে মাস Corrections-এ যায়, শুধু Accounts সেগুলো লেখে।
+  - ছাপা আর কপি attach এখন Accounts-এর Run Payroll layer দিয়েও করা যায়।
 - <code>back-to-calc</code>: মাস আবার Accounts-এর কাছে ফেরত যায়।</p>
 <p><strong>টাকা দেওয়া:</strong> Pay আগের মতোই, শুধু MD-র অনুমোদন (<code>approved</code>) হলে তবেই।</p>
 <p><strong>Accounts দিন ফেরত দিলে:</strong> মাস <code>calc</code>-এ থাকা অবস্থায় Accounts দিন HR-কে ফেরত দিতে পারে, হিসাবের আগে বা পরে। তখন দিন আবার HR Director আর MD হয়ে আসে।</p>
