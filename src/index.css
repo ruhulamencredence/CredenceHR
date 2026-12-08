@@ -1904,3 +1904,13 @@ html[data-boot-intro] .boot-intro * { visibility: visible; }
   --il-6: color-mix(in srgb, var(--il-a), #fff 55%);
   --il-7: color-mix(in srgb, var(--il-a), #fff 75%);
 }
+
+/* Chat head popping out on a new message (ChatHead.tsx). */
+@keyframes chat-head-pop {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+.chat-head-pop { animation: chat-head-pop 0.22s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-head-pop { animation: none; }
+}
