@@ -264,6 +264,43 @@ Recruitment (ATS)-এ interview: HR তারিখ-সময়, দৈর্�
 - PiHR-এর Advance Date / Advance Amount নেই — আমাদের Bill Claim-এ claim-এর সাথে advance নেই।
 - API: <code>GET /api/claim-report/options</code>, <code>GET /api/claim-report?from&amp;to&amp;date_by&amp;statuses&amp;categories&amp;branch&amp;department&amp;user_id&amp;details</code>।</p>
 <h2 id="payroll-workflow-hr-hr-director-md-hr-correction-accounts-audit">৯. Payroll workflow (HR → HR Director → MD (কাগজে) → HR correction → Accounts → Audit ঐচ্ছিক)</h2>
+<h3 id="payroll_batchesflow-days">নতুন ক্রম: আগে দিন, পরে টাকা (৮ ডিসেম্বর, <code>payroll_batches.flow = 'days'</code>)</h3>
+<p>নতুন মাস এই ক্রমে চলে। যে মাস আগের নিয়মে শুরু হয়েছিল, সেটা নিচের পুরনো ক্রমেই শেষ হয় (<code>monthFlow</code>, <code>PayrollRunDrafts.ts</code>)। কোনো মাস পুরনো ধরা হয় যদি:
+- তার বেতন আগেই বানানো হয়ে গেছে, অথবা
+- দিন আগেই Accounts-এ পৌঁছে গেছে।</p>
+<pre class="mermaid">flowchart TD
+  HR[&quot;HR: Run Payroll ধাপ ১–২&lt;br/&gt;Send to HR Director&lt;br/&gt;(শুধু দিন, টাকা নয়)&quot;] --&gt; HRD{&quot;HR Director&lt;br/&gt;app-এ (hrd_review) অথবা&lt;br/&gt;কাগজে, HR কপি attach করে&quot;}
+  HRD -- ফেরত --&gt; HR
+  HRD -- reviewed --&gt; MDD[&quot;MD: দিন (কাগজে)&lt;br/&gt;HR Attendance Sheet PDF ছাপে&quot;]
+  MDD -- বদল নেই --&gt; CALC
+  MDD -- দিন বদলেছেন --&gt; FIX[&quot;HR Run Payroll-এ দিন ঠিক করে&lt;br/&gt;Send to Accounts&quot;] --&gt; CALC
+  CALC[&quot;Accounts: OT, Bonus, Fine, Calculate &amp; Submit&lt;br/&gt;Send to MD for approval&quot;] -- দিনে ভুল --&gt; HR
+  CALC --&gt; MDF{&quot;MD: টাকাসহ অনুমোদন&lt;br/&gt;app-এ (md_approve) অথবা&lt;br/&gt;কাগজে, Accounts কপি attach করে&quot;}
+  MDF -- ফেরত --&gt; CALC
+  MDF -- কাগজে টাকা বদল --&gt; COR[&quot;Accounts: Corrections&quot;] --&gt; PAYOK
+  MDF -- অনুমোদিত --&gt; PAYOK[&quot;Accounts Pay&quot;]
+  PAYOK --&gt; PAID[&quot;Paid, Payslip&quot;]
+</pre>
+<p><strong>অবস্থাগুলো:</strong> <code>payroll_batches.status</code> এই ক্রমে বদলায়: draft → days_hrd → days_md → (days_fix) → calc → md_final → (corrections) → approved → paid।</p>
+<p><strong>HR পাঠালে:</strong>
+- <code>POST /api/payroll/run-drafts</code> দিন রেখে দেয় <code>review</code> অবস্থায়।
+- এই অবস্থায় Accounts হিসাব করতে পারে না। <code>applySubmittedDays</code> বলে দেয় "days are with the HR Director / MD"।</p>
+<p><strong>দিনের ধাপ</strong> (<code>PayrollDaysReview.ts</code>):
+- <code>GET /api/payroll/days-review/:month/sheet</code>: নাম, ID, পদ, বিভাগ সহ দিন। টাকা থাকে না।
+- <code>POST …/hrd-done</code>: app থেকে পাঠালে যিনি দিন পাঠিয়েছেন তিনি নিজে review দিতে পারেন না। কাগজে হলে আগে HR Director-এর সই করা কপি attach লাগে।
+- <code>POST …/md-back</code>: MD-র কপি attach না থাকলে হয় না। MD দিন বদলালে কী বদলেছেন লিখতে হয়।
+- <code>POST …/return</code>: HR Director ফেরত দিতে পারেন, অথবা HR নিজে দিন ফেরত নিতে পারেন।
+- Approval পাতায় <code>PayrollDraftDays.tsx</code> দিনের তালিকা দেখায়, সাথে Attendance Sheet PDF / Excel (MD-র সইয়ের ঘর সহ)।</p>
+<p><strong>টাকার ধাপ</strong> (<code>PayrollApprovalRoutes.ts</code>):
+- <code>to-md-final</code>: Accounts-এর Run Payroll layer লাগে, আর মাসটা আগে হিসাব হয়ে submit হতে হবে।
+- <code>md-final</code>, app থেকে: নতুন explicit-only layer <strong>"MD approval (with amounts)"</strong> (<code>md_approve</code>) আর "See salary amounts" দুটোই লাগে। যিনি MD-র কাছে পাঠিয়েছেন তিনি নিজে অনুমোদন দিতে পারেন না। Return করলে কারণ লিখতে হয়।
+- <code>md-final</code>, কাগজে: Accounts সই করা কপি (<code>md_final</code> stage) attach করে। MD টাকা বদলালে মাস Corrections-এ যায়, শুধু Accounts সেগুলো লেখে।
+- <code>back-to-calc</code>: মাস আবার Accounts-এর কাছে ফেরত যায়।</p>
+<p><strong>টাকা দেওয়া:</strong> Pay আগের মতোই, শুধু MD-র অনুমোদন (<code>approved</code>) হলে তবেই।</p>
+<p><strong>Accounts দিন ফেরত দিলে:</strong> মাস <code>calc</code>-এ থাকা অবস্থায় Accounts দিন HR-কে ফেরত দিতে পারে, হিসাবের আগে বা পরে। তখন দিন আবার HR Director আর MD হয়ে আসে।</p>
+<p><strong>কে কী দেখেন:</strong>
+- HR Director আর MD শুধু "HR Director review" বা "MD approval" layer দিয়েই Payroll-এর পাতাগুলো পড়তে পারেন (<code>requirePayroll</code>)।
+- Sidebar-এ HR Director দেখেন দিন তাঁর কাছে অপেক্ষায় আছে, MD দেখেন অনুমোদন বাকি।</p>
 <pre class="mermaid">flowchart TD
   SS[&quot;বেতন কাঠামো&lt;br/&gt;salary_structures&lt;br/&gt;(তারিখ ধরে, পুরোনো রেকর্ড বদলায় না)&quot;] --&gt; WZ
   ATW[&quot;উপস্থিতি, ছুটি, দেরি&quot;] --&gt; WZ

@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৫টি টেবিল, ৩১৯৪টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৫টি টেবিল, ৩২০১টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -4319,7 +4319,7 @@ Unique: `uq_payroll_attendance_rule`(company_id,employee_id)
 | `id` | int(11) | না | PK auto_increment | |
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
 | `month_year` | varchar(7) | না |  | |
-| `status` | enum('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid','accounts_check') | না | default 'draft' | |
+| `status` | enum('draft','submitted','hrd_review','md_review','corrections','approved','returned','paid','accounts_check','days_hrd','days_md','days_fix','calc','md_final') | না | default 'draft' | |
 | `submitted_by` | int(11) | হ্যাঁ |  | |
 | `submitted_at` | timestamp | হ্যাঁ |  | |
 | `audited_by` | int(11) | হ্যাঁ |  | |
@@ -4349,6 +4349,13 @@ Unique: `uq_payroll_attendance_rule`(company_id,employee_id)
 | `post_audit_by` | int(11) | হ্যাঁ |  | |
 | `post_audit_at` | timestamp | হ্যাঁ |  | |
 | `post_audit_note` | varchar(1000) | হ্যাঁ |  | |
+| `flow` | varchar(10) | হ্যাঁ |  | |
+| `md_final_sent_by` | int(11) | হ্যাঁ |  | |
+| `md_final_sent_at` | timestamp | হ্যাঁ |  | |
+| `md_final_by` | int(11) | হ্যাঁ |  | |
+| `md_final_at` | timestamp | হ্যাঁ |  | |
+| `md_final_mode` | varchar(10) | হ্যাঁ |  | |
+| `md_final_note` | varchar(1000) | হ্যাঁ |  | |
 
 Unique: `uq_payroll_batch`(company_id,month_year)
 
@@ -4414,7 +4421,7 @@ Unique: `uq_payroll_batch`(company_id,month_year)
 | `id` | int(11) | না | PK auto_increment | |
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
 | `batch_id` | int(11) | না |  | |
-| `stage` | enum('hrd','md') | না |  | |
+| `stage` | enum('hrd','md','md_final') | না |  | |
 | `original_name` | varchar(255) | না |  | |
 | `mimetype` | varchar(100) | না |  | |
 | `size_bytes` | int(11) | না |  | |
@@ -4429,7 +4436,7 @@ Unique: `uq_payroll_batch`(company_id,month_year)
 | `id` | int(11) | না | PK auto_increment | |
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
 | `month_year` | varchar(7) | না |  | |
-| `status` | enum('submitted','returned','done') | না | default 'submitted' | |
+| `status` | enum('submitted','returned','done','review') | না | default 'submitted' | |
 | `rows_json` | mediumtext | না |  | |
 | `employee_count` | int(11) | না | default 0 | |
 | `submitted_by` | int(11) | হ্যাঁ |  | |
