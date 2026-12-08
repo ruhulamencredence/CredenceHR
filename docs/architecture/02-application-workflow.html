@@ -1429,4 +1429,11 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <li>বাকিরা ছবিতে চাপলে শুধু বড় করে দেখেন (liquid-glass card)।</li>
 <li><strong>চওড়া:</strong> বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।</li>
 <li>কোনো অনুমতি বা API বদলায়নি।</li>
+</ul>
+<h2 id="chat-viewer-click-mouse-wheel-zoom">Chat — ছবি viewer: বাইরে click করলে বন্ধ, mouse wheel-এ zoom (৮ ডিসেম্বর)</h2>
+<p>WhatsApp-এর মতো (<code>ChatImageViewer.tsx</code>):</p>
+<ul>
+<li><strong>বাইরে click:</strong> ছবির বাইরের কালো জায়গায় mouse দিয়ে click করলে viewer বন্ধ হয়। ছবি, বোতাম, টেনে সরানোর শেষ বা double-click-এ বন্ধ হয় না। ফোনে tap করলে বন্ধ হয় না, কারণ ফোনে সেই জায়গা swipe করার জন্য।</li>
+<li><strong>Mouse wheel:</strong> ঘোরালে mouse যেখানে আছে সেখানেই zoom in / out হয়, ১× থেকে ৪× পর্যন্ত। ১×-এ ফিরলে ছবি আবার মাঝখানে বসে। পেছনের পাতা scroll হয় না।</li>
+<li><strong>Double-click:</strong> এখন শুধু ছবির উপর করলে zoom হয়।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
