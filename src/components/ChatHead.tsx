@@ -87,6 +87,9 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
   // only has to drop the gap it keeps for the phone's own bottom bar (hidden
   // under the keyboard) — that gap stood empty between the window and the keyboard.
   const nativeKb = useKeyboardInset() > 0;
+  // Keyboard up: the window sits right on it, flat at the bottom, like the
+  // full Chat page — no strip of the page between the window and the keyboard.
+  const kbUp = nativeKb || !!kbView;
   useEffect(() => {
     const v = window.visualViewport;
     if (!open || !v) {
@@ -161,10 +164,10 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
             className="absolute left-2 right-2"
             style={
               kbView
-                ? { top: kbView.top + 60, height: Math.max(160, kbView.height - 68) }
+                ? { top: kbView.top + 60, height: Math.max(160, kbView.height - 60) }
                 : {
                     top: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 66px)',
-                    bottom: nativeKb ? '8px' : `calc(12px + ${safeBottom})`
+                    bottom: nativeKb ? 0 : `calc(12px + ${safeBottom})`
                   }
             }
           >
@@ -176,12 +179,12 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
                 The browser may also scroll a clipped box to show a focused
                 field; that is undone at once (onScroll). */}
             <div
-              className="relative h-full rounded-[28px] overflow-hidden flex flex-col liquid-glass-in"
+              className={`relative h-full rounded-t-[28px] ${kbUp ? 'rounded-b-none' : 'rounded-b-[28px]'} overflow-hidden flex flex-col liquid-glass-in`}
               onScroll={(e) => {
                 if (e.currentTarget.scrollTop) e.currentTarget.scrollTop = 0;
               }}
             >
-              <div className="liquid-glass rounded-[28px] pointer-events-none" style={{ position: 'absolute', inset: 0 }} aria-hidden="true" />
+              <div className={`liquid-glass rounded-t-[28px] ${kbUp ? 'rounded-b-none' : 'rounded-b-[28px]'} pointer-events-none`} style={{ position: 'absolute', inset: 0 }} aria-hidden="true" />
               {/* This window already ends above the keyboard, so Chat's own popups
                   (New Chat, the attach / caption sheet…) must not lift themselves
                   again: data-kb-window turns off the app-wide lift (index.css,

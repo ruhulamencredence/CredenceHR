@@ -375,15 +375,6 @@ export const ChatRoomMenu: React.FC<{
               <button type="button" className={item} onClick={go(header.onSelect)} data-testid="chat-head-select">
                 <CheckSquare className={ic} /> Select messages
               </button>
-              {mutedNow(room) ? (
-                <button type="button" className={item} onClick={() => void mute('off')} data-testid="chat-head-mute">
-                  <Bell className={ic} /> Unmute notifications
-                </button>
-              ) : (
-                <button type="button" className={item} onClick={() => setShowMute(true)} data-testid="chat-head-mute">
-                  <BellOff className={ic} /> <span className="flex-1">Mute notifications</span> <ChevronRight className="w-4 h-4 text-slate-400" />
-                </button>
-              )}
               <button type="button" className={item} onClick={go(header.onDisappearing)} data-testid="chat-head-disappear">
                 <Timer className={ic} /> Disappearing messages
               </button>
@@ -406,6 +397,17 @@ export const ChatRoomMenu: React.FC<{
             {isUnread(room) ? <MailOpen className={ic} /> : <Mail className={ic} />} {isUnread(room) ? 'Mark as read' : 'Mark as unread'}
           </button>
           </>
+          )}
+          {/* Mute / Unmute: in the open chat's ⋮ and on the chat list's row
+              menu alike, so a chat can be muted without opening it. */}
+          {mutedNow(room) ? (
+            <button type="button" className={item} onClick={() => void mute('off')} data-testid="chat-head-mute">
+              <Bell className={ic} /> Unmute notifications
+            </button>
+          ) : (
+            <button type="button" className={item} onClick={() => setShowMute(true)} data-testid="chat-head-mute">
+              <BellOff className={ic} /> <span className="flex-1">Mute notifications</span> <ChevronRight className="w-4 h-4 text-slate-400" />
+            </button>
           )}
           <button type="button" className={item} onClick={() => prefs({ favorite: !room.favorite })}>
             {room.favorite ? <HeartOff className={ic} /> : <Heart className={ic} />} {room.favorite ? 'Remove from Favorites' : 'Add to Favorites'}
