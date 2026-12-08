@@ -949,4 +949,12 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <p>৮ ডিসেম্বর (পরে) — <strong>MD-র টাকার কাগজের কপি:</strong>
 - <code>/approval/:month/printed</code>, <code>/approval/:month/files</code> আর file মোছা এখন HR-এর <code>read</code> অথবা Accounts-এর <code>payroll_calculate</code> layer-এ চলে, আগে শুধু <code>read</code>-এ চলত।
 - Stage-এর নিয়ম আগের মতো: দিনের কপি (hrd / md stage) শুধু HR, MD-র salary sheet (<code>md_final</code> stage) শুধু Accounts।
-- পরীক্ষা: Accounts ছাপল, কপি attach করল, "MD's copy came back" দিল বদলসহ, তারপর corrections হয়ে pay হল।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+- পরীক্ষা: Accounts ছাপল, কপি attach করল, "MD's copy came back" দিল বদলসহ, তারপর corrections হয়ে pay হল।</p>
+<h2 id="credence-mail-outbox-send-queue">Credence Mail — Outbox (send queue) (৮ ডিসেম্বর)</h2>
+<ul>
+<li>Send এখন আগে mail-টা Outbox-এ রাখে (<code>mail_messages.send_state</code>, <code>send_attempts</code>, <code>next_attempt_at</code>, <code>send_claimed_at</code>, <code>external_sent_at</code>), তারপর পাঠায়; সাময়িক error-এ ৬ বার পর্যন্ত আবার চেষ্টা, স্থায়ী error (৫xx, login / certificate ভুল, নিজেদের নিয়ম) বা শেষ চেষ্টার পরে Drafts।</li>
+<li>নতুন API <code>POST /api/mail/messages/:id/send-now</code> ও <code>/cancel-send</code> Mail-এর একই gate (<code>requireMail</code>) আর <code>messageOf(user_id)</code> দিয়ে — শুধু নিজের mail; অন্যের id দিলে 404, Mail না থাকলে 403।</li>
+<li>এক mail দু'বার না যাওয়া: পাঠানোর আগে শর্তসহ <code>UPDATE … SET send_state='sending' WHERE send_state='queued'</code> (যে আগে নেয় সে-ই পাঠায়); মেইল সার্ভার নিলে <code>external_sent_at</code>, তাই পরের ধাপে (ভেতরের delivery) ব্যর্থ হয়ে আবার চেষ্টায় বাইরে দ্বিতীয়বার যায় না। ঝুঁকি যা থাকে: ঠিক SMTP-তে দেওয়ার মুহূর্তে server বন্ধ হলে ১০ মিনিট পর আবার যেতে পারে (একই Message-ID)।</li>
+<li>Group-এ লেখার অনুমতি, internal-only mailbox-এর নিয়ম ইত্যাদি প্রতিটা চেষ্টায় আবার যাচাই হয় (<code>sendRouted</code>); পাসওয়ার্ড আগের মতোই AES-256-GCM-এ, queue-তে আলাদা কোনো গোপন তথ্য রাখা হয় না।</li>
+<li>একসাথে সর্বোচ্চ ৩টা mailbox থেকে পাঠানো, প্রতিটা mailbox একটার পর একটা — মেইল সার্ভার যাতে block না করে।</li>
+</ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

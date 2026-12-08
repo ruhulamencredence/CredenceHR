@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৫টি টেবিল, ৩২০৩টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৫টি টেবিল, ৩২০৮টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -587,6 +587,11 @@ Unique: `uq_mail_group_email`(email)
 | `via_server` | tinyint(1) | না | default 0 | |
 | `via_internal` | tinyint(1) | না | default 0 | |
 | `flags_changed_at` | datetime | হ্যাঁ |  | |
+| `send_state` | varchar(12) | হ্যাঁ |  | |
+| `send_attempts` | int(11) | না | default 0 | |
+| `next_attempt_at` | datetime | হ্যাঁ |  | |
+| `send_claimed_at` | datetime | হ্যাঁ |  | |
+| `external_sent_at` | datetime | হ্যাঁ |  | |
 
 Unique: `uq_mail_uid`(account_id,folder_role,uid)
 

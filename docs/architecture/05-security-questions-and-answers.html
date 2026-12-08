@@ -487,6 +487,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Credence Mail-এর মেইল সার্ভার কিছুক্ষণ বন্ধ থাকলে পাঠানো mail কি হারায় বা দু'বার যায়?</td>
+<td>হারায় না: mail Outbox-এ (database-এ) থাকে আর ৬ বার পর্যন্ত আবার চেষ্টা হয়; না গেলে কারণসহ Drafts-এ ফেরে ও user Alert পান। দু'বার যায় না: পাঠানোর আগে প্রতিটা mail database-এ দখল হয়, মেইল সার্ভার নিলে চিহ্ন রাখা হয়; শুধু SMTP-তে দেওয়ার ঠিক মুহূর্তে server বন্ধ হলে বিরলভাবে আবার যেতে পারে। Send now / Cancel শুধু নিজের mail-এ (৮ ডিসেম্বর)।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>Analytics/ট্র্যাকার?</td>
 <td>তৃতীয় পক্ষের analytics নেই (নিজস্ব <code>platform_visits</code> টেবিল আছে)।</td>
 <td>✅</td>
