@@ -28,7 +28,7 @@ import type { Express } from "express";
 // already does for holidayRoutes.ts's getHolidayMap, since holidayRoutes.ts
 // has no dependency back on this file.
 import { getHolidayMapsByGroup, getEmployeeBranchTypeMap } from "./holidayRoutes";
-import { loadRoster } from "./RosterRoutes";
+import { loadRoster, NIGHT_SHIFT_EARLY_WINDOW_MIN, type RosterShift } from "./RosterRoutes";
 import { loadSiteEntries } from "./SiteAttendanceRoutes";
 import { restrictedAttendanceProjects } from "./AttendanceProjects";
 import { activeReliefDuties } from "./GuardRoutes";
@@ -239,6 +239,69 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
   //         or any office-device punch, whichever came last.
   // Each side says where it came from (Project name / office device), so the
   // My Attendance card shows it without a Project having to be picked.
+  // ---- Night shifts (Duty Roster) ---------------------------------------
+  // A rostered shift that ends the next morning (21:00 -> 09:00) is ONE duty
+  // day: the day it started on. Its In before midnight and its Out next
+  // morning go on that date's row, and the office machine's punches are read
+  // from 4 hours before its start to 4 hours after its end — not by calendar
+  // date — so the morning Out punch is the night's, not the next day's In.
+  const NIGHT_MARGIN_MS = NIGHT_SHIFT_EARLY_WINDOW_MIN * 60e3;
+  const atDhaka = (date: string, time: string) => Date.parse(`${date}T${String(time).slice(0, 8)}+06:00`);
+  const dhakaWall = (ms: number) => new Date(ms + 6 * 3600e3).toISOString().slice(0, 19).replace("T", " ");
+  const plusDays = (date: string, n: number) => {
+    const d = new Date(`${date}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+  async function rosterShiftsOf(userId: number, from: string, to: string): Promise<(date: string) => RosterShift | null> {
+    const emp: any[] = (await queryDB("SELECT id FROM all_employees WHERE user_id = ?", [userId]).catch(() => [])) || [];
+    if (!emp.length) return () => null;
+    const ids = emp.map((e) => Number(e.id));
+    const idx = await loadRoster(queryDB, from, to, ids);
+    return (date) => {
+      for (const id of ids) {
+        const sh = idx.shiftOn(id, date);
+        if (sh) return sh;
+      }
+      return null;
+    };
+  }
+  // The span [from, to] (Dhaka wall clock) a day's office-machine punches are read from.
+  async function punchWindow(userId: number, day: string): Promise<[string, string]> {
+    const shiftOn = await rosterShiftsOf(userId, plusDays(day, -1), day);
+    const cur = shiftOn(day);
+    const prev = shiftOn(plusDays(day, -1));
+    let from = cur?.crosses_midnight ? atDhaka(day, cur.start_time) - NIGHT_MARGIN_MS : atDhaka(day, "00:00:00");
+    // The morning after a night shift: its Out punches are the night's.
+    if (prev?.crosses_midnight) from = Math.max(from, atDhaka(day, prev.end_time) + NIGHT_MARGIN_MS);
+    const to = cur?.crosses_midnight ? atDhaka(plusDays(day, 1), cur.end_time) + NIGHT_MARGIN_MS : atDhaka(plusDays(day, 1), "00:00:00") - 1000;
+    return [dhakaWall(from), dhakaWall(to)];
+  }
+  // The day an In / Out given now belongs to. Normally today; after midnight
+  // on a rostered night shift (until 4 h after it ends), the night's own date:
+  //   - the night's In is there and no Out yet -> that night (no second In);
+  //   - the night is done -> the card still shows it, a new In starts today;
+  //   - no In yet but the shift is still running -> a late In for that night.
+  // An In already given today (here) always means today.
+  async function dutyDate(user: any, purpose: "in" | "out" | "view"): Promise<string> {
+    const today = todayInDhaka();
+    const yesterday = plusDays(today, -1);
+    const shiftOn = await rosterShiftsOf(Number(user.id), yesterday, today);
+    const night = shiftOn(yesterday);
+    if (!night?.crosses_midnight) return today;
+    const now = Date.now();
+    const end = atDhaka(today, night.end_time);
+    if (now > end + NIGHT_MARGIN_MS) return today;
+    const own: any[] = await queryDB("SELECT id FROM attendance WHERE user_id = ? AND attendance_date = ? AND check_in_at IS NOT NULL LIMIT 1", [user.id, today]);
+    if (own.length) return today;
+    const y = await dayPicture(user, yesterday);
+    if (y.inS && !y.outS) return yesterday;
+    if (y.inS) return purpose === "in" ? today : yesterday;
+    const cur = shiftOn(today);
+    const curBegun = !!cur && !cur.crosses_midnight && now >= atDhaka(today, cur.start_time) - NIGHT_MARGIN_MS;
+    return now <= end && !curBegun ? yesterday : today;
+  }
+
   async function dayPicture(user: any, day: string) {
     const rows: any[] = await attachApprovalStatuses(
       "attendance",
@@ -256,8 +319,8 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
     const punches: any[] = emp.length
       ? await queryDB(
           `SELECT l.punch_time, d.name AS device_name FROM zk_attendance_logs l LEFT JOIN zk_devices d ON d.id = l.device_id
-            WHERE l.device_user_pin = ? AND DATE(l.punch_time) = ? ORDER BY l.punch_time`,
-          [emp[0].zk_device_pin, day]
+            WHERE l.device_user_pin = ? AND l.punch_time BETWEEN ? AND ? ORDER BY l.punch_time`,
+          [emp[0].zk_device_pin, ...(await punchWindow(Number(user.id), day))]
         )
       : [];
     const t = (v: any) => (v ? new Date(v).getTime() : NaN);
@@ -365,7 +428,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       : nearestMine
       ? `Outside every project area · ${fmt(nearestMine.d)} from ${nearestMine.p.project_name}`
       : "Outside every project area";
-    const today = todayInDhaka();
+    const today = await dutyDate(req.user, kind);
     const closedMonth = await closedPayMonthFor(Number(req.user.id), today);
     if (closedMonth) {
       res.status(400).json({ error: closedPayMonthMessage(closedMonth) });
@@ -397,7 +460,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       }
       const emp: any[] = await queryDB("SELECT zk_device_pin FROM all_employees WHERE user_id = ? AND zk_device_pin IS NOT NULL LIMIT 1", [req.user.id]);
       if (emp.length) {
-        const office: any[] = await queryDB("SELECT MIN(punch_time) AS t FROM zk_attendance_logs WHERE device_user_pin = ? AND DATE(punch_time) = ?", [emp[0].zk_device_pin, today]);
+        const office: any[] = await queryDB("SELECT MIN(punch_time) AS t FROM zk_attendance_logs WHERE device_user_pin = ? AND punch_time BETWEEN ? AND ?", [emp[0].zk_device_pin, ...(await punchWindow(Number(req.user.id), today))]);
         if (office[0]?.t) {
           res.status(400).json({ error: "You're already marked present today via Office Attendance." });
           return true;
@@ -443,7 +506,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       let projectForOut = inRow.length ? Number(inRow[0].project_id) : null;
       if (!projectForOut) {
         const emp: any[] = await queryDB("SELECT zk_device_pin FROM all_employees WHERE user_id = ? AND zk_device_pin IS NOT NULL LIMIT 1", [req.user.id]);
-        const office: any[] = emp.length ? await queryDB("SELECT MIN(punch_time) AS t FROM zk_attendance_logs WHERE device_user_pin = ? AND DATE(punch_time) = ?", [emp[0].zk_device_pin, today]) : [];
+        const office: any[] = emp.length ? await queryDB("SELECT MIN(punch_time) AS t FROM zk_attendance_logs WHERE device_user_pin = ? AND punch_time BETWEEN ? AND ?", [emp[0].zk_device_pin, ...(await punchWindow(Number(req.user.id), today))]) : [];
         if (!office[0]?.t) {
           res.status(400).json({ error: "You need to Check In before you can Check Out." });
           return true;
@@ -517,13 +580,14 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       if (!ctx) return;
       const { distance, project } = ctx;
 
-      const today = todayInDhaka();
+      const today = await dutyDate(req.user, "in");
+      const nightOf = today !== todayInDhaka() ? " for your night shift" : " today";
       const existing = await queryDB(
         "SELECT * FROM attendance WHERE user_id = ? AND project_id = ? AND attendance_date = ?",
         [req.user.id, project_id, today]
       );
       if (existing.length > 0 && existing[0].check_in_at) {
-        return res.status(400).json({ error: "You've already checked in for this project today." });
+        return res.status(400).json({ error: `You've already checked in${nightOf === " today" ? " for this project today" : nightOf}.` });
       }
       // One In per day: an In already given at another Project is the day's In.
       const otherIn: any[] = await queryDB(
@@ -532,7 +596,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         [req.user.id, today]
       );
       if (otherIn.length) {
-        return res.status(400).json({ error: `You've already checked in today${otherIn[0].project_name ? ` at ${otherIn[0].project_name}` : ""}.` });
+        return res.status(400).json({ error: `You've already checked in${nightOf}${otherIn[0].project_name ? ` at ${otherIn[0].project_name}` : ""}.` });
       }
       // A waiting off-site In does not block an In given inside the circle: this In counts
       // at once, and the waiting request stays only if it is EARLIER (the approver decides;
@@ -549,11 +613,11 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       );
       if (empForCheckIn.length > 0) {
         const officeInRows = await queryDB(
-          "SELECT MIN(punch_time) AS check_in_at FROM zk_attendance_logs WHERE device_user_pin = ? AND DATE(punch_time) = ?",
-          [empForCheckIn[0].zk_device_pin, today]
+          "SELECT MIN(punch_time) AS check_in_at FROM zk_attendance_logs WHERE device_user_pin = ? AND punch_time BETWEEN ? AND ?",
+          [empForCheckIn[0].zk_device_pin, ...(await punchWindow(Number(req.user.id), today))]
         );
         if (officeInRows.length > 0 && officeInRows[0].check_in_at) {
-          return res.status(400).json({ error: "You're already marked present today via Office Attendance." });
+          return res.status(400).json({ error: `You're already marked present${nightOf} via Office Attendance.` });
         }
       }
 
@@ -591,7 +655,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       if (req.body?.offsite === true && (await offsitePunch(req, res, "out"))) return;
       {
         // No In on record yet but an off-site In waiting for approval: this Out joins it.
-        const today0 = todayInDhaka();
+        const today0 = await dutyDate(req.user, "out");
         const [hasIn, waiting] = await Promise.all([
           queryDB("SELECT id FROM attendance WHERE user_id = ? AND attendance_date = ? AND check_in_at IS NOT NULL LIMIT 1", [req.user.id, today0]),
           queryDB("SELECT id FROM attendance_corrections WHERE user_id = ? AND attendance_date = ? AND status = 'pending' AND offsite_in = 1 LIMIT 1", [req.user.id, today0])
@@ -606,7 +670,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       if (!ctx) return;
       const { distance, project } = ctx;
 
-      const today = todayInDhaka();
+      const today = await dutyDate(req.user, "out");
       let existing: any[] = await queryDB(
         "SELECT * FROM attendance WHERE user_id = ? AND project_id = ? AND attendance_date = ?",
         [req.user.id, project_id, today]
@@ -666,8 +730,8 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           // person had already checked out.
           `SELECT MIN(punch_time) AS check_in_at,
                   CASE WHEN COUNT(*) > 1 THEN MAX(punch_time) ELSE NULL END AS check_out_at
-           FROM zk_attendance_logs WHERE device_user_pin = ? AND DATE(punch_time) = ?`,
-          [empForCheckOut[0].zk_device_pin, today]
+           FROM zk_attendance_logs WHERE device_user_pin = ? AND punch_time BETWEEN ? AND ?`,
+          [empForCheckOut[0].zk_device_pin, ...(await punchWindow(Number(req.user.id), today))]
         );
         if (officeRows.length > 0) {
           officeCheckInAt = officeRows[0].check_in_at || null;
@@ -741,7 +805,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
   // greeting's "Checked in at …" chip). Only ever the caller's own times.
   app.get("/api/attendance/today-summary", authenticateToken, async (req: any, res) => {
     try {
-      const today = todayInDhaka();
+      const today = await dutyDate(req.user, "view");
       const { inS, outS } = await dayPicture(req.user, today);
       res.json({ date: today, check_in_at: inS?.at ?? null, check_out_at: outS?.at ?? null });
     } catch (err: any) {
@@ -754,7 +818,8 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
   // where it was given. Only ever the caller's own day.
   app.get("/api/attendance/day-status", authenticateToken, async (req: any, res) => {
     try {
-      const today = todayInDhaka();
+      // A night shift after midnight: still the night's day (dutyDate).
+      const today = await dutyDate(req.user, "view");
       // A waiting off-site In that an earlier valid In (e.g. the office machine) made pointless closes itself.
       await reconcileOffsiteIn(queryDB, createAlert, { userId: Number(req.user.id), sinceDays: 1 }).catch(() => 0);
       const { inS, outS } = await dayPicture(req.user, today);
@@ -810,7 +875,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
     try {
       const project_id = Number(req.query.project_id);
       if (!project_id) return res.status(400).json({ error: "project_id is required" });
-      const today = todayInDhaka();
+      const today = await dutyDate(req.user, "view");
       const rows = await queryDB(
         "SELECT * FROM attendance WHERE user_id = ? AND project_id = ? AND attendance_date = ?",
         [req.user.id, project_id, today]
@@ -831,8 +896,8 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
             // instead of falling back to the same value as check_in_at.
             `SELECT MIN(punch_time) AS check_in_at,
                     CASE WHEN COUNT(*) > 1 THEN MAX(punch_time) ELSE NULL END AS check_out_at
-             FROM zk_attendance_logs WHERE device_user_pin = ? AND DATE(punch_time) = ?`,
-            [emp[0].zk_device_pin, today]
+             FROM zk_attendance_logs WHERE device_user_pin = ? AND punch_time BETWEEN ? AND ?`,
+            [emp[0].zk_device_pin, ...(await punchWindow(Number(req.user.id), today))]
           );
           if (officeRows.length > 0 && officeRows[0].check_in_at) office = officeRows[0];
         }
@@ -2079,7 +2144,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
   // that still waits for approval (today's only), so what they give inside the circle counts.
   app.post("/api/attendance/offsite/withdraw", authenticateToken, requireAttendanceAccess, async (req: any, res) => {
     try {
-      const day = todayInDhaka();
+      const day = await dutyDate(req.user, "view");
       const rows: any[] =
         (await queryDB(
           "SELECT id FROM attendance_corrections WHERE user_id = ? AND attendance_date = ? AND status = 'pending' AND (offsite_in = 1 OR offsite_out = 1)",
