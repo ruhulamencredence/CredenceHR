@@ -10,6 +10,7 @@
 
 import React from 'react';
 import { isChunkLoadError, reloadForNewVersion, serverReachable, waitUntilReachable } from '../lib/chunkReload';
+import { hideBootLoader } from '../lib/bootLoader.tsx';
 
 interface State {
   error: Error | null;
@@ -25,6 +26,8 @@ export class AppErrorBoundary extends React.Component<{ children: React.ReactNod
 
   componentDidCatch(error: Error) {
     console.error('Page error:', error);
+    // The reload loader (index.html) must not hide this error screen.
+    hideBootLoader();
     if (!isChunkLoadError(error)) return;
     // No internet is not a new version: wait for the network, then just try
     // the page again — no app reload.

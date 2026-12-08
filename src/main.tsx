@@ -12,7 +12,7 @@ import { installCompanyHeader } from './lib/company.ts';
 import { applyColorMode, getSavedColorMode } from './lib/colorMode.ts';
 import { installChunkReload, retryImport } from './lib/chunkReload.ts';
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
-import { BootVeil, LoaderHold } from './components/BootVeil.tsx';
+import { BootLoaderDone } from './lib/bootLoader.tsx';
 import { BootIntroAnimation, shouldShowBootIntro } from './components/BootIntroAnimation.tsx';
 import { markBootIntroPlaying } from './lib/bootIntro';
 
@@ -201,20 +201,26 @@ function Root() {
   return (
     <>
       {onb ? (
-        <OnboardingShell token={onb.token} user={onb.user} />
+        <>
+          <OnboardingShell token={onb.token} user={onb.user} />
+          <BootLoaderDone />
+        </>
       ) : signedIn ? (
-        <Suspense fallback={<BootVeil />}>
+        <Suspense fallback={null}>
           <App freshLogin={freshLogin} />
+          <BootLoaderDone />
         </Suspense>
       ) : (
-        <WebSignIn
-          onSignedIn={() => {
-            setFreshLogin(true);
-            setSignedIn(true);
-          }}
-        />
+        <>
+          <WebSignIn
+            onSignedIn={() => {
+              setFreshLogin(true);
+              setSignedIn(true);
+            }}
+          />
+          <BootLoaderDone />
+        </>
       )}
-      {signedIn && !onb && <LoaderHold />}
       {intro && <BootIntroAnimation onDone={endIntro} />}
     </>
   );
@@ -237,9 +243,13 @@ const render = () =>
         {ssoToken ? (
           <Suspense fallback={null}>
             <SsoConsume token={ssoToken} />
+            <BootLoaderDone />
           </Suspense>
         ) : isPrivacyPolicy || isVerify || isStandaloneChat ? (
-          <Suspense fallback={null}>{isPrivacyPolicy ? <PrivacyPolicy /> : isVerify ? <VerifyPage /> : <ChatStandalone />}</Suspense>
+          <Suspense fallback={null}>
+            {isPrivacyPolicy ? <PrivacyPolicy /> : isVerify ? <VerifyPage /> : <ChatStandalone />}
+            <BootLoaderDone />
+          </Suspense>
         ) : (
           <Root />
         )}
