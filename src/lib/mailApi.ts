@@ -57,6 +57,10 @@ export interface MailMessage {
   hasAttachments: boolean;
   scheduledSendTime: string | null;
   sendError: string | null;
+  // The Outbox (send queue): 'queued' = waiting, or will try again at nextAttemptAt; 'sending' = going now.
+  sendState?: 'queued' | 'sending' | null;
+  sendAttempts?: number;
+  nextAttemptAt?: string | null;
   messageId: string | null;
   // Came / went inside CredenceHR, not through the mail server.
   internal?: boolean;
@@ -77,6 +81,8 @@ export interface MailCounts {
   spamUnread: number;
   drafts: number;
   scheduled: number;
+  // Waiting in the Outbox (send queue).
+  outbox?: number;
   starred: number;
 }
 
@@ -449,6 +455,8 @@ export const MAIL_FOLDERS = [
   { label: 'Starred', title: 'Starred' },
   { label: 'Important', title: 'Important' },
   { label: 'Sent', title: 'Sent' },
+  // Shown only while something is waiting in it (CredenceMail.tsx).
+  { label: 'Outbox', title: 'Outbox' },
   { label: 'Drafts', title: 'Drafts' },
   { label: 'Scheduled', title: 'Scheduled' },
   { label: 'Archive', title: 'Archive' },

@@ -15,7 +15,7 @@ import { AttachmentViewer } from '../AttachmentViewer';
 import { MailAttachment, MailMessage, SYSTEM_LABELS, fetchAttachment, formatBytes, fullMailDate, mailPhotoUrl, saveBlob, shortMailDate } from '../../lib/mailApi';
 
 export type ReaderAction =
-  | 'reply' | 'replyAll' | 'forward' | 'star' | 'unread' | 'trash' | 'spam' | 'notSpam' | 'archive' | 'inbox' | 'unschedule'
+  | 'reply' | 'replyAll' | 'forward' | 'star' | 'unread' | 'trash' | 'spam' | 'notSpam' | 'archive' | 'inbox' | 'unschedule' | 'sendNow' | 'cancelSend'
   | 'task' | 'event' | 'contact' | 'rule' | 'block' | 'folder';
 
 const initials = (s: string) =>
@@ -208,6 +208,16 @@ const OneMail: React.FC<{
   );
 };
 
+// What the Outbox says about a waiting mail.
+export const outboxStatus = (m: MailMessage): string =>
+  m.sendState === 'sending'
+    ? 'Sending now…'
+    : m.sendState === 'queued'
+    ? m.sendAttempts
+      ? `Couldn't reach the mail server — will try again ${shortMailDate(m.nextAttemptAt || null)} (try ${m.sendAttempts + 1} of 6).`
+      : 'Waiting to be sent…'
+    : 'Waiting in the Outbox.';
+
 export const ReaderSkeleton: React.FC = () => (
   <div className="p-4 sm:p-6 space-y-4" style={{ animation: 'skeleton-in .2s ease both' }}>
     <div className="h-5 w-2/3 rounded bg-slate-200/80" />
@@ -257,7 +267,9 @@ export const MailReader: React.FC<{
   const ownLabels = [...new Set(thread.flatMap((m) => m.labels))].filter((l) => !SYSTEM_LABELS.has(l) && !/^Folder:\d+$/.test(l));
   const inSpam = last.labels.includes('Spam');
   const inTrash = last.labels.includes('Trash');
-  const scheduled = last.labels.includes('Scheduled');
+  // Waiting in the Outbox: no Reply / Move — only Send now, Cancel, or Delete.
+  const scheduled = last.labels.includes('Scheduled') || last.labels.includes('Outbox');
+  const outbox = last.labels.includes('Outbox');
   const actions = !readOnly;
   const btn = 'p-2 rounded-full text-slate-600 hover:bg-black/5 hover:text-slate-900';
 
@@ -342,7 +354,21 @@ export const MailReader: React.FC<{
             ))}
           </div>
         )}
-        {scheduled && actions && (
+        {outbox && actions && (
+          <div data-testid="outbox-banner" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-amber-50 text-amber-900 text-xs px-3 py-2.5">
+            <span className="flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              {outboxStatus(last)}
+            </span>
+            {last.sendState === 'queued' && (
+              <span className="flex items-center gap-3">
+                <button type="button" data-testid="outbox-send-now" onClick={() => onAction('sendNow', last)} className="font-semibold underline underline-offset-2">Send now</button>
+                <button type="button" data-testid="outbox-cancel" onClick={() => onAction('cancelSend', last)} className="font-semibold underline underline-offset-2">Cancel sending</button>
+              </span>
+            )}
+          </div>
+        )}
+        {scheduled && !outbox && actions && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-sky-50 text-sky-800 text-xs px-3 py-2.5">
             <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" /> Will be sent {fullMailDate(last.scheduledSendTime)}.</span>
             <button type="button" onClick={() => onAction('unschedule', last)} className="font-semibold underline underline-offset-2">Cancel sending</button>
