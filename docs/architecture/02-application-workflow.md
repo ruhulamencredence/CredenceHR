@@ -1801,3 +1801,12 @@ WhatsApp-এর মতো (`ChatImageViewer.tsx`):
 - **বাইরে click:** ছবির বাইরের কালো জায়গায় mouse দিয়ে click করলে viewer বন্ধ হয়। ছবি, বোতাম, টেনে সরানোর শেষ বা double-click-এ বন্ধ হয় না। ফোনে tap করলে বন্ধ হয় না, কারণ ফোনে সেই জায়গা swipe করার জন্য।
 - **Mouse wheel:** ঘোরালে mouse যেখানে আছে সেখানেই zoom in / out হয়, ১× থেকে ৪× পর্যন্ত। ১×-এ ফিরলে ছবি আবার মাঝখানে বসে। পেছনের পাতা scroll হয় না।
 - **Double-click:** এখন শুধু ছবির উপর করলে zoom হয়।
+
+## App-এ Sign in-এর location (৮ ডিসেম্বর)
+
+Android app-এ Sign in করতে location লাগে (শুধু শেষ login-এর জায়গা রাখা হয়)। আগে শুধু ১৫ সেকেন্ডের মধ্যে নতুন high-accuracy GPS fix চাওয়া হতো; ঘরের ভেতরে ফোন সময়মতো GPS না পেলে Location চালু আর permission দেওয়া থাকলেও "Couldn't get your location" এসে login আটকাত। এখন (`src/lib/loginLocation.ts`, `AuthScreen.tsx` ও `SsoConsume.tsx`):
+1. প্রথমে GPS (১২ সেকেন্ড; ১ মিনিটের মধ্যে নেওয়া fix চলে)।
+2. না পেলে ফোনের network / শেষ জানা location (১০ সেকেন্ড; ১০ মিনিটের মধ্যে নেওয়া fix চলে)।
+3. দুটোই না হলে বার্তা: ফোনের Location বন্ধ থাকলে "Your phone's Location is turned off…", নইলে Location আর Google Location Accuracy চালু করে জানালার কাছে বা বাইরে গিয়ে আবার চেষ্টা করতে বলে।
+
+Permission না দিলে আগের মতো login আটকায়। Check In / Out-এর নিয়ম (নতুন fix, ভুয়া GPS আটকানো) বদলায়নি।
