@@ -125,6 +125,23 @@ export async function saveBlobCrossPlatform(blob: Blob, filename: string): Promi
       console.error("Native file save failed, falling back to browser download:", err);
     }
   }
+  // Inside the Android chat head / bubble (plain WebViews, no Capacitor): a
+  // blob download does nothing there, so the file goes to the app, which opens
+  // the phone's Save / Share sheet (ChatShare.java).
+  const bridge = (window as unknown as { ChatHeadBridge?: { saveFile?: (n: string, m: string, b: string) => boolean } }).ChatHeadBridge;
+  if (bridge?.saveFile) {
+    try {
+      const data = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(",")[1] || "");
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(blob);
+      });
+      if (bridge.saveFile(name, blob.type || "application/octet-stream", data)) return;
+    } catch (err) {
+      console.error("Chat head file save failed:", err);
+    }
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

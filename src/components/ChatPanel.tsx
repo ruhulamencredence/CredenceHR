@@ -88,6 +88,13 @@ const memberHay = (m: ChatRoomMember) => [m.name, m.employee_code, m.designation
 const memberSub = (m: ChatRoomMember) => [m.employee_code, m.designation, m.department].filter(Boolean).join(' · ');
 const MEMBERS_PAGE = 50;
 
+// Nobody can see the chat: the tab / app is in the background, or the
+// Android chat head folded its kept page away (ChatHeadService.java).
+function chatPageHidden(): boolean {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return true;
+  return (window as unknown as { __chatHeadHidden?: boolean }).__chatHeadHidden === true;
+}
+
 export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile, inBubble }) => {
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
   const [activeRoomId, setActiveRoomId] = useState<number | null>(null);
@@ -593,6 +600,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // once on mount) always see the CURRENT room without needing to
   // re-subscribe every time the user switches chats.
   const activeRoomIdRef = useRef<number | null>(null);
+  const pendingReadRef = useRef<{ roomId: number; messageId: number } | null>(null);
   useEffect(() => {
     activeRoomIdRef.current = activeRoomId;
   }, [activeRoomId]);
@@ -742,7 +750,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       settleByClientId(msg.client_id);
       if (msg.room_id === activeRoomIdRef.current) {
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
-        if (msg.sender_id !== user.id) socket.emit('mark_read', { roomId: msg.room_id, messageId: msg.id });
+        // Read only if someone can see it: a phone tab in the background, or
+        // the Android chat head's page kept while folded (ChatHeadService
+        // sets __chatHeadHidden), waits until it is shown again (effect below).
+        if (msg.sender_id !== user.id) {
+          if (chatPageHidden()) pendingReadRef.current = { roomId: msg.room_id, messageId: msg.id };
+          else socket.emit('mark_read', { roomId: msg.room_id, messageId: msg.id });
+        }
       }
     };
     const onTyping = ({ roomId, userId, isTyping }: { roomId: number; userId: number; isTyping: boolean }) => {
@@ -1089,6 +1103,40 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       // not in the chat head
     }
   }, [inBubble, activeRoomId, activeRoomTitle, activeRoomFace]);
+  // ← back to the list inside the chat head: tapping that head again then
+  // re-opens the chat instead of leaving the list on screen.
+  const hadActiveRoom = useRef(false);
+  useEffect(() => {
+    if (!inBubble) return;
+    if (activeRoomId) {
+      hadActiveRoom.current = true;
+      return;
+    }
+    if (!hadActiveRoom.current) return;
+    try {
+      (window as unknown as { ChatHeadBridge?: { roomClosed?: () => void } }).ChatHeadBridge?.roomClosed?.();
+    } catch {
+      // not in the chat head
+    }
+  }, [inBubble, activeRoomId]);
+
+  // A message that came in while the page was hidden is marked read once the
+  // page is seen again, if that chat is still the open one.
+  useEffect(() => {
+    const onShown = () => {
+      const p = pendingReadRef.current;
+      if (!p || chatPageHidden()) return;
+      pendingReadRef.current = null;
+      if (p.roomId !== activeRoomIdRef.current) return;
+      getChatSocket()?.emit('mark_read', { roomId: p.roomId, messageId: p.messageId });
+    };
+    document.addEventListener('visibilitychange', onShown);
+    window.addEventListener('chathead-visibility', onShown);
+    return () => {
+      document.removeEventListener('visibilitychange', onShown);
+      window.removeEventListener('chathead-visibility', onShown);
+    };
+  }, []);
 
   // A new message while a chat is open scrolls down smoothly; opening a chat
   // jumps straight to the newest message (no scrolling by hand), and keeps it
