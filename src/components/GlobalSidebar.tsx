@@ -11,7 +11,8 @@ import {
   ChevronsLeft, ChevronsRight, ShieldAlert, Search, PieChart, FileUp,
   Target, UserPlus, Gavel, FolderLock, Sparkles, ExternalLink, Car, HandCoins,
   ClipboardList, BookOpen, ClipboardCheck, TrendingUp, Settings, Pencil, Check, Mail, CalendarRange, Timer, TimerReset, PenLine, ReceiptText,
-  Coffee, MessageSquareHeart, PlayCircle, Flag
+  Coffee, MessageSquareHeart, PlayCircle, Flag,
+  Code2 as DevCodeIcon, Plug as DevPlugIcon
 } from 'lucide-react';
 import { openTutorials, useTutorialsState } from '../lib/tutorials';
 import { User, AdminModuleKey, chatAllowed, REPORTS_INSIGHTS_MODULES } from '../types';
@@ -693,6 +694,30 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
     { key: 'assistant_insights', label: 'Assistant Insights', icon: Sparkles, onClick: () => onGoToAdminModule('assistant_insights'), href: adminHref('assistant_insights') },
   ].filter((i) => canSeeModule(i.key as AdminModuleKey));
 
+  // Developer Options (DeveloperOptions.tsx): one 'developer_options' module,
+  // each part shown only with its own tick (api_service / api_client); the
+  // API checks the same. Each item opens the page on its part.
+  const devLayers: string[] = (user as any).module_permission_layers?.developer_options || [];
+  const openDevOps = (tab: string) => {
+    try {
+      sessionStorage.setItem('dev_ops_tab', tab);
+    } catch {
+      // storage unavailable — the page opens on its first part
+    }
+    onGoToAdminModule('developer_options');
+    setTimeout(() => window.dispatchEvent(new CustomEvent('credence:dev-ops-tab', { detail: tab })), 0);
+  };
+  const developerItems: NavItem[] = canSeeModule('developer_options')
+    ? [
+        ...(isSuperAdmin || devLayers.includes('api_service')
+          ? [{ key: 'developer_api_service', label: 'API Service', icon: DevCodeIcon, onClick: () => openDevOps('service') }]
+          : []),
+        ...(isSuperAdmin || devLayers.includes('api_client')
+          ? [{ key: 'developer_api_client', label: 'API Client', icon: DevPlugIcon, onClick: () => openDevOps('client') }]
+          : [])
+      ]
+    : [];
+
   // Not part of MIS — Superadmin-only, but not "Users management", so kept
   // as its own flat item like before.
   const adminFlatItems: NavItem[] = [];
@@ -743,6 +768,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
     ...hrGroup,
     ...hrSubGroups.flatMap((g) => g.items),
     ...misGroup,
+    ...developerItems,
     ...adminFlatItems
   ];
   const itemByKey = new Map<string, NavItem>(allItems.map((i) => [i.key, i]));
@@ -824,7 +850,8 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
       icon: Server,
       entries: pick('users', 'projects', 'branches', 'mail_admin', 'user_feedback', 'chat_reports', 'assistant_insights', 'companies', 'devices', 'active_users', 'chat_data', 'data_import', 'permanent_delete_log')
     },
-    { key: 'g_pepm', label: 'PEPM Management', icon: BarChart3, entries: pick('reports', 'mprs', 'imports', 'recycle', 'editlog') }
+    { key: 'g_pepm', label: 'PEPM Management', icon: BarChart3, entries: pick('reports', 'mprs', 'imports', 'recycle', 'editlog') },
+    { key: 'g_developer', label: 'Developer Options', icon: DevCodeIcon, entries: pick('developer_api_service', 'developer_api_client') }
   ]);
   const allGroups = [...selfGroups, ...adminGroups];
   // Which group an item lives in (search shows it beside the name).

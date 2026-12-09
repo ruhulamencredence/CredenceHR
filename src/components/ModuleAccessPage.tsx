@@ -233,7 +233,7 @@ const MODULE_SECTION: Partial<Record<AdminModuleKey, SectionKey>> = {
   hr_operations: 'hrops', exit_offboarding: 'hrops', performance_management: 'hrops', recruitment: 'hrops', grievance_disciplinary: 'hrops', hr_analytics: 'hrops', management_dashboard: 'hr', data_import: 'hr', document_vault: 'hrops',
   payroll: 'payroll',
   mail_admin: 'mail',
-  users: 'mis', projects: 'mis', branches: 'mis', user_feedback: 'mis', chat_reports: 'mis', assistant_insights: 'mis'
+  users: 'mis', projects: 'mis', branches: 'mis', user_feedback: 'mis', chat_reports: 'mis', assistant_insights: 'mis', developer_options: 'mis'
 };
 const sectionOfModule = (k: AdminModuleKey): SectionKey => MODULE_SECTION[k] || 'other';
 
@@ -254,6 +254,7 @@ const MODULE_DESC: Partial<Record<AdminModuleKey, string>> = {
   user_feedback: 'Ratings, problems and ideas people send about the app.',
   chat_reports: 'Chat messages that people reported to HR, with the messages around them.',
   assistant_insights: 'What people asked the AI Assistant, what it could not answer, and the Gemini keys.',
+  developer_options: 'API Service (partner apps we serve) and API Client (partner APIs we call). Tick each; the module alone opens nothing.',
   bill_claim: 'Review bill claims and conveyance bills.',
   disbursement: 'Pay out approved conveyance bills.',
   mobile_bill: 'Company SIMs, limits and operator bills.',

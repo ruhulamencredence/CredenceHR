@@ -524,3 +524,11 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 ## Chat — ফাইলের draft (৯ ডিসেম্বর)
 - বাছা কিন্তু না-পাঠানো ফাইল এই ডিভাইসের IndexedDB-তে (`chr_chat_attach_drafts_v1`) থাকে, account-এর id আর chat-এর id দিয়ে আলাদা; সার্ভারে Send-এর আগে কিছু যায় না, তাই সার্ভারের কোনো নতুন পথ বা অনুমতি নেই — পাঠানোর সময় আগের সব যাচাই (chat-এর সদস্য, admin-only group, ভিডিও switch, ৫০ MB) আগের মতোই।
 - ঝুঁকি: ভাগ করা ফোন / কম্পিউটারে ফাইল ৭ দিন পর্যন্ত ডিভাইসে থাকে (অর্ধেক লেখা text-এর মতোই); অন্য account-এ ঢুকলে সে দেখতে পায় না (key-তে account id), কিন্তু ডিভাইসের browser storage যে পড়তে পারে সে পারে। Send বা Discard করলে সাথে সাথে মোছে।
+
+## Developer Options — API Service ও API Client (৯ ডিসেম্বর)
+- নতুন module `developer_options`, দুটো explicit-only layer: `api_service` (partner app-এর App ID / route tick / Access Logs / guide) আর `api_client` (আমরা যে partner API ডাকি তার key ও service)। no-saved-layers default খালি — module দিলেও কিছু খোলে না; Superadmin সবসময়। আগের `/api/system/sso-clients` আগে শুধু Superadmin ছিল, এখন `requireModuleLayer("developer_options","api_service")` (Superadmin আগের মতোই পান)।
+- **API Service secret:** আগের মতোই শুধু SHA-256 hash থাকে, একবারই দেখায়। Register-এ নতুন client-এ কোনো route tick থাকে না (আগে SSO নিজে থেকেই থাকত — শুধু পুরোনো পথে নাম দিয়ে বানালে)।
+- **API Client secret:** partner-এর দেওয়া secret আমাদের ডাকতে লাগে, তাই hash নয় — AES-256-GCM-এ encrypt (`api_client_apps.secret_enc`), key `API_CLIENT_ENCRYPTION_KEY` বা না থাকলে `MAIL_ENCRYPTION_KEY` থেকে আলাদা label মিশিয়ে বানানো (দুই কাজে একই AES key নয়)। তালিকার উত্তরে secret যায় না; 👁-এর আলাদা route (`no-store`), `api_client` tick লাগে। log-এ secret লেখা হয় না।
+- **বাইরে call (SSRF):** শুধু সেই app-এর Base URL (https, বা অফিস network-এ http) + service path; path `/` দিয়ে শুরু, `//`, `..`, `\\`, `://`, `?`/`#` নিষেধ; redirect মানা হয় না; ১৫ সেকেন্ড সীমা; উত্তর ১ MB-র বেশি হলে কেটে দেয়। Base URL নিজে যেকোনো host হতে পারে (LAN-এর 192.168.x-ও) — তাই `api_client` tick শুধু বিশ্বস্ত MIS লোককে দিন। Run Test-এর data সর্বোচ্চ ২০ KB JSON object।
+- **Access Logs:** `api_access_logs`-এ এখন method, path (query সহ — secret header-এ থাকে, path-এ নয়), ms; `sso_login_requests`-এ partner যে email / Employee ID পাঠিয়েছে আর তার IP। পড়তে `api_service` tick লাগে।
+

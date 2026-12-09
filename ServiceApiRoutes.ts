@@ -51,14 +51,14 @@ export function registerServiceApiRoutes(app: Express, deps: { queryDB: Q }) {
       const errors: Errors = {};
       const body = await run(req, client.company_id, errors);
       if (Object.keys(errors).length || !body) {
-        void log(client.id, client.app_id, route, ip, 422, "Validation failed.");
+        void log(client.id, client.app_id, route, ip, 422, "Validation failed.", req);
         return res.status(422).json({ status: "error", message: "Validation failed.", errors });
       }
-      void log(client.id, client.app_id, route, ip, 200, `${body.meta?.total ?? 0} rows`);
+      void log(client.id, client.app_id, route, ip, 200, `${body.meta?.total ?? 0} rows`, req);
       res.json({ status: "success", ...body });
     } catch (err: any) {
       console.error(`Service API ${route} failed:`, err?.message);
-      void log(client?.id ?? null, client?.app_id ?? null, route, ip, 500, "unexpected error");
+      void log(client?.id ?? null, client?.app_id ?? null, route, ip, 500, "unexpected error", req);
       if (!res.headersSent) res.status(500).json({ status: "error", message: "Server error." });
     }
   };

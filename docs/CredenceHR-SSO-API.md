@@ -13,7 +13,7 @@ the application belongs to (see [11. Service API](#11-service-api--lists)). Each
 API has a **permission name** that the Superadmin ticks per application.
 
 > Code: `Erp360InboundSsoRoutes.ts` (server, and the shared API gate), `ServiceApiRoutes.ts` (the lists), `src/components/SsoConsume.tsx`
-> (the sign-in page), `src/components/Erp360SignInCard.tsx` (settings).
+> (the sign-in page), `src/components/DeveloperOptions.tsx` (settings, Access Logs).
 > The opposite direction (CredenceHR → 360 ERP) is `Erp360SsoRoutes.ts` and the
 > `ERP360_*` settings in `.env`.
 
@@ -67,8 +67,9 @@ sequenceDiagram
 
 ## 2. Setup in CredenceHR (Superadmin) — বাংলায়
 
-**কোথায়:** Admin Panel → **Active Users** → **Partner apps — sign-in (SSO) & Service API**
-(শুধু Superadmin দেখেন; API-ও শুধু Superadmin-এর জন্য।)
+**কোথায় (৯ ডিসেম্বর থেকে):** Admin Panel → **Developer Options** → **API Service**
+(Module Access-এ Developer Options আর তার **API Service** tick লাগে; Superadmin সবসময় পান। API-ও একই permission দেখে।)
+উপরে **Register New API Service Client**-এ Company, নাম, Rate limit আর IP দিয়ে Register; তালিকায় প্রতিটা client-এর 🛡 Route permission, 🔑 নতুন secret, ⏻ চালু/বন্ধ, 🗑 মোছা। **Access Logs**-এ সব API call আর SSO sign-in চেষ্টা।
 
 ### নতুন application যোগ করা
 1. **Add application** চাপুন → নাম লিখুন (যেমন `360 ERP`, `Accounts Portal`) →
