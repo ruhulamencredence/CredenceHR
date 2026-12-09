@@ -530,7 +530,23 @@ public class ChatHeadService extends Service {
             panel.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, overlayType(),
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
-            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+            // The keyboard must push the panel up, so the message box stays
+            // above it. On Android 11+ an overlay window is not resized for the
+            // keyboard (adjustResize does nothing there), so the panel's bottom
+            // margin follows the keyboard's height from the window insets.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+                openWin.setOnApplyWindowInsetsListener((v, insets) -> {
+                    int kb = insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+                    if (pl.bottomMargin != kb) {
+                        pl.bottomMargin = kb;
+                        panel.setLayoutParams(pl);
+                    }
+                    return insets;
+                });
+            } else {
+                lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+            }
             try {
                 wm.addView(openWin, lp);
             } catch (Exception e) {
