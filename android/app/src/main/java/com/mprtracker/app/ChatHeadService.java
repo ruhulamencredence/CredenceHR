@@ -490,10 +490,24 @@ public class ChatHeadService extends Service {
     }
 
     // ---- Opened: the row of heads and the chat
+    // Smooth, like a phone's own bubble: the chat page is kept loaded between
+    // opens (no reload, no white flash), the panel slides up and fades back
+    // down, and the keyboard only shrinks the page inside the white panel — the
+    // panel itself never jumps, so nothing behind it shows while the keyboard
+    // slides in.
+    private static final long KEEP_PAGE_MS = 10 * 60 * 1000L;
+    private FrameLayout panelView;
+    private View dimView;
+    private FrameLayout.LayoutParams webLp;
+    private boolean folding;
+    private long foldedAt;
+
     @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     private void openChats(long roomId) {
         if (heads.isEmpty() || appOnScreen) return;
         removeHead();
+        // Tapped again while it was folding away: finish that first.
+        if (folding && openWin != null) closeOpenWindow();
         if (openWin == null) {
             openWin = new FrameLayout(this) {
                 @Override
@@ -505,10 +519,10 @@ public class ChatHeadService extends Service {
                     return super.dispatchKeyEvent(event);
                 }
             };
-            View dim = new View(this);
-            dim.setBackgroundColor(0x99000000);
-            dim.setOnClickListener(v -> foldUp());
-            openWin.addView(dim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            dimView = new View(this);
+            dimView.setBackgroundColor(0x99000000);
+            dimView.setOnClickListener(v -> foldUp());
+            openWin.addView(dimView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             int top = statusBar() + px(8);
             row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -517,30 +531,43 @@ public class ChatHeadService extends Service {
             rl.topMargin = top;
             rl.rightMargin = px(8);
             openWin.addView(row, rl);
-            FrameLayout panel = new FrameLayout(this);
+            panelView = new FrameLayout(this);
             GradientDrawable pb = new GradientDrawable();
             pb.setColor(Color.WHITE);
             pb.setCornerRadii(new float[] {px(22), px(22), px(22), px(22), 0, 0, 0, 0});
-            panel.setBackground(pb);
-            panel.setClipToOutline(true);
+            panelView.setBackground(pb);
+            panelView.setClipToOutline(true);
             FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             pl.topMargin = top + px(76);
-            openWin.addView(panel, pl);
-            web = makeWebView();
-            panel.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            openWin.addView(panelView, pl);
+            // A page kept from the last open is reused; one folded away for a
+            // long time is dropped to give its memory back.
+            if (web != null && System.currentTimeMillis() - foldedAt > KEEP_PAGE_MS) {
+                web.destroy();
+                web = null;
+                openRoom = -1;
+            }
+            if (web == null) {
+                web = makeWebView();
+                openRoom = -1;
+            } else {
+                web.onResume();
+            }
+            webLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            panelView.addView(web, webLp);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, overlayType(),
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
-            // The keyboard must push the panel up, so the message box stays
-            // above it. On Android 11+ an overlay window is not resized for the
-            // keyboard (adjustResize does nothing there), so the panel's bottom
-            // margin follows the keyboard's height from the window insets.
+            // The keyboard must not cover the message box. On Android 11+ an
+            // overlay window is not resized for the keyboard (adjustResize does
+            // nothing there), so the page's bottom margin follows the keyboard's
+            // height from the window insets; the white panel stays where it is.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
                 openWin.setOnApplyWindowInsetsListener((v, insets) -> {
                     int kb = insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;
-                    if (pl.bottomMargin != kb) {
-                        pl.bottomMargin = kb;
-                        panel.setLayoutParams(pl);
+                    if (web != null && webLp != null && webLp.bottomMargin != kb) {
+                        webLp.bottomMargin = kb;
+                        web.setLayoutParams(webLp);
                     }
                     return insets;
                 });
@@ -550,12 +577,25 @@ public class ChatHeadService extends Service {
             try {
                 wm.addView(openWin, lp);
             } catch (Exception e) {
+                if (web != null && web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
                 openWin = null;
                 return;
             }
             openWin.setFocusableInTouchMode(true);
             openWin.requestFocus();
+            // Slide in.
+            int sh = getResources().getDisplayMetrics().heightPixels;
+            dimView.setAlpha(0f);
+            dimView.animate().alpha(1f).setDuration(180).start();
+            row.setAlpha(0f);
+            row.setTranslationY(-px(12));
+            row.animate().alpha(1f).translationY(0f).setDuration(200).start();
+            panelView.setTranslationY(sh * 0.35f);
+            panelView.setAlpha(0f);
+            panelView.animate().translationY(0f).alpha(1f).setDuration(240)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
         }
+        folding = false;
         selectRoom(roomId < 0 ? heads.get(0).roomId : roomId);
     }
 
@@ -624,20 +664,54 @@ public class ChatHeadService extends Service {
     }
 
     private void foldUp() {
+        if (openWin == null) {
+            afterFold();
+            return;
+        }
+        if (folding) return;
+        folding = true;
+        final FrameLayout win = openWin;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        Runnable done = () -> {
+            if (openWin != win) return;
+            closeOpenWindow();
+            afterFold();
+        };
+        if (dimView != null) dimView.animate().alpha(0f).setDuration(160).start();
+        if (row != null) row.animate().alpha(0f).setDuration(140).start();
+        if (panelView != null) {
+            panelView.animate().translationY(sh * 0.35f).alpha(0f).setDuration(170)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
+                .withEndAction(done).start();
+        } else {
+            done.run();
+        }
+    }
+
+    // Takes the chat window off the screen at once; the page is kept for the
+    // next open (paused meanwhile).
+    private void closeOpenWindow() {
+        if (web != null) {
+            if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
+            web.onPause();
+            foldedAt = System.currentTimeMillis();
+        }
         if (openWin != null) {
             try {
                 wm.removeView(openWin);
             } catch (Exception ignored) {
                 // gone
             }
-            openWin = null;
-            row = null;
         }
-        if (web != null) {
-            web.destroy();
-            web = null;
-        }
-        openRoom = -1;
+        openWin = null;
+        row = null;
+        panelView = null;
+        dimView = null;
+        webLp = null;
+        folding = false;
+    }
+
+    private void afterFold() {
         if (heads.isEmpty()) {
             closeAll();
             return;
@@ -649,7 +723,7 @@ public class ChatHeadService extends Service {
         appOnScreen = visible;
         if (visible) {
             // The app has its own chat head; ours steps aside.
-            if (openWin != null) foldUp();
+            if (openWin != null) closeOpenWindow();
             removeBin();
             removeHead();
         } else if (!heads.isEmpty() && openWin == null) {
@@ -671,14 +745,7 @@ public class ChatHeadService extends Service {
     private void removeAllWindows() {
         removeBin();
         removeHead();
-        if (openWin != null) {
-            try {
-                wm.removeView(openWin);
-            } catch (Exception ignored) {
-                // gone
-            }
-            openWin = null;
-        }
+        if (openWin != null) closeOpenWindow();
     }
 
     private int statusBar() {
