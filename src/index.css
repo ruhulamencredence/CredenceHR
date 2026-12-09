@@ -1600,7 +1600,8 @@ html[data-dark][data-dark][data-glass][data-glass][data-glass] [class*="z-[1000]
    light and dark looks too, not only in the glass ones. */
 .liquid-glass.solid-pop { background: rgba(255, 255, 255, 0.97); }
 html[data-dark] .liquid-glass.solid-pop { background: rgba(47, 50, 55, 0.98); }
-/* Pickers that float over a form (the leave calendar…, class "solid-pop"):
+/* Pickers that float over a form (the leave calendar, Mail's recipient
+   suggestions / group picker / reader menu…, class "solid-pop"):
    clear glass would show the fields underneath through the dates, so they
    are near-solid dark glass. */
 html[data-dark][data-dark][data-glass][data-glass] .solid-pop.solid-pop.solid-pop.solid-pop {

@@ -104,7 +104,7 @@ const PeoplePicker: React.FC<{ token: string; value: string[]; onChange: (v: str
         />
       </div>
       {open && (found.length > 0 || typed.length > 0) && (
-        <div className="absolute left-0 right-0 top-full mt-1 z-20 rounded-xl bg-white shadow-xl ring-1 ring-black/10 overflow-y-auto max-h-60" onMouseDown={(e) => e.preventDefault()}>
+        <div className="absolute left-0 right-0 top-full mt-1 z-20 solid-pop rounded-xl bg-white shadow-xl ring-1 ring-black/10 overflow-y-auto max-h-60" onMouseDown={(e) => e.preventDefault()}>
           {typed.length > 0 && (
             <button type="button" onClick={() => add(typed)} className="w-full text-left px-3 py-2 text-xs text-sky-700 hover:bg-sky-50">
               Add {typed.join(', ')}
