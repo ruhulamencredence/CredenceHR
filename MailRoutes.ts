@@ -3292,9 +3292,19 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
         res.status(201).json(toApi(await messageOf(uid(req), id), false));
         return;
       }
-      // Into the Outbox (the send queue), then tried at once.
-      await enqueueSend(id);
+      // Undo send (Credence Mail's Send button, 9 Dec 2026): the mail waits in the Outbox for
+      // undoSeconds, the answer comes at once and the sender carries on; Undo is cancel-send. The mail
+      // then goes in the background, and the sender's screen is told how it went (mail:sent /
+      // mail:send-retry / mail:send-failed). The queue worker also takes it if this server restarts.
+      const undoSeconds = Math.max(0, Math.min(30, Math.floor(Number(b.undoSeconds) || 0)));
+      await enqueueSend(id, undoSeconds);
       io.to(`user:${uid(req)}`).emit("mail:changed", { accountId: Number(a.id) });
+      if (undoSeconds) {
+        setTimeout(() => void sendQueued(id).catch((e) => console.warn("⚠️ Credence Mail undo-send:", e?.message)), undoSeconds * 1000 + 300);
+        res.status(202).json({ ...toApi(await messageOf(uid(req), id), false), queued: true, undoSeconds });
+        return;
+      }
+      // Into the Outbox (the send queue), then tried at once.
       await answerSend(req, res, id);
     })
   );
@@ -3914,6 +3924,7 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
       const a = await accountOf(Number(row.user_id), row.account_id);
       const delivery = await deliver(a, row);
       changed();
+      io.to(`user:${Number(row.user_id)}`).emit("mail:sent", { id: String(id), delivery });
       return { status: "sent", delivery };
     } catch (e: any) {
       const text = sendErrorText(e);
@@ -3927,6 +3938,7 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
         );
         changed();
         const r: any = ((await queryDB("SELECT next_attempt_at FROM mail_messages WHERE id = ?", [id])) || [])[0];
+        io.to(`user:${Number(row.user_id)}`).emit("mail:send-retry", { id: String(id), nextAttemptAt: fromDb(r?.next_attempt_at), error });
         return { status: "retry", nextAttemptAt: fromDb(r?.next_attempt_at), error };
       }
       const error = `Not sent: ${text}`;
@@ -3934,12 +3946,12 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
       return { status: "failed", error };
     }
   }
-  // Puts a saved mail in the queue, due now.
-  async function enqueueSend(id: number) {
+  // Puts a saved mail in the queue, due now (or after the Undo time).
+  async function enqueueSend(id: number, delaySeconds = 0) {
     await queryDB(
-      `UPDATE mail_messages SET labels_json = ?, send_state = 'queued', send_attempts = 0, next_attempt_at = UTC_TIMESTAMP(),
+      `UPDATE mail_messages SET labels_json = ?, send_state = 'queued', send_attempts = 0, next_attempt_at = UTC_TIMESTAMP() + INTERVAL ? SECOND,
               send_claimed_at = NULL, external_sent_at = NULL, send_error = NULL WHERE id = ?`,
-      [JSON.stringify(["Outbox"]), id]
+      [JSON.stringify(["Outbox"]), delaySeconds, id]
     );
   }
   // The Send / Send now request: tries at once and answers with how it went, but never waits longer than

@@ -503,6 +503,11 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - Group-এ লেখার অনুমতি, internal-only mailbox-এর নিয়ম ইত্যাদি প্রতিটা চেষ্টায় আবার যাচাই হয় (`sendRouted`); পাসওয়ার্ড আগের মতোই AES-256-GCM-এ, queue-তে আলাদা কোনো গোপন তথ্য রাখা হয় না।
 - একসাথে সর্বোচ্চ ৩টা mailbox থেকে পাঠানো, প্রতিটা mailbox একটার পর একটা — মেইল সার্ভার যাতে block না করে।
 
+## Credence Mail — Undo send (৯ ডিসেম্বর)
+- Send-এ `undoSeconds` (০–৩০ পর্যন্ত কেটে নেওয়া; app পাঠায় ১০) দিলে mail Outbox-এ ততক্ষণ অপেক্ষা করে, উত্তর সাথে সাথে। Undo = আগের `/cancel-send` — একই gate (`requireMail`) আর `messageOf(user_id)`, শুধু নিজের mail; mail পাঠানোর জন্য দখল হয়ে গেলে বা মেইল সার্ভার নিয়ে ফেললে 409, তাই দেরিতে Undo করে অর্ধেক-পাঠানো অবস্থা হয় না।
+- দু'বার যায় না: ১০ সেকেন্ডের timer আর Outbox worker দু'জনেই একই শর্তসহ দখল (`send_state='queued' → 'sending'`) দিয়ে নেয় — যে আগে নেয় সে-ই পাঠায়।
+- নতুন socket event `mail:sent` / `mail:send-retry` শুধু mail-এর মালিকের নিজের room-এ (`user:<id>`) যায়, তাতে mail-এর id, delivery সংখ্যা বা error লেখা — mail-এর লেখা বা ঠিকানা নয়।
+
 ৮ ডিসেম্বর — **App-এ Sign in-এর location কম কড়া:**
 - Sign in-এ এখন GPS না পেলে ফোনের network / শেষ জানা location (১০ মিনিট পর্যন্ত পুরনো) নেওয়া হয় (`src/lib/loginLocation.ts`)। এটা শুধু শেষ login-এর জায়গা হিসেবে রাখা হয়, কোনো অনুমতি এর উপর নির্ভর করে না।
 - Location permission না দিলে login আগের মতোই আটকায়।
