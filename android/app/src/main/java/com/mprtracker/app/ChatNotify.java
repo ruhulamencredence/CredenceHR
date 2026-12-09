@@ -88,6 +88,7 @@ final class ChatNotify {
 
     static void clearSession(Context c) {
         prefs(c).edit().clear().apply();
+        ChatHeadService.stopAll(c);
         cancelAll(c);
         // The chats' bubble shortcuts and photos go with the sign-in.
         FACES.evictAll();
@@ -206,8 +207,13 @@ final class ChatNotify {
         }
         style.addMessage(text, System.currentTimeMillis(), who);
         String chatName = roomTitle.isEmpty() ? sender : roomTitle;
-        boolean bubble = "1".equals(data.get("bubble")) && prepareBubble(c, roomId, chatName.isEmpty() ? "Chat" : chatName, group);
+        boolean wantsBubble = "1".equals(data.get("bubble"));
+        // Our own Messenger-style chat heads where "Display over other apps" is
+        // allowed (ChatHeadService); the phone's own bubble otherwise.
+        boolean heads = wantsBubble && ChatHeadService.canShow(c);
+        boolean bubble = wantsBubble && !heads && prepareBubble(c, roomId, chatName.isEmpty() ? "Chat" : chatName, group);
         post(c, roomId, messageId, style, chatName, false, bubble);
+        if (heads) ChatHeadService.newMessage(c, roomId, chatName.isEmpty() ? "Chat" : chatName, sender, text, group);
     }
 
     // After Reply: the person's own line is added to the conversation, quietly.
@@ -435,6 +441,34 @@ final class ChatNotify {
         int inset = size / 6;
         cv.drawBitmap(f, null, new Rect(inset, inset, size - inset, size - inset), new Paint(Paint.FILTER_BITMAP_FLAG));
         return IconCompat.createWithAdaptiveBitmap(out);
+    }
+
+    // For the chat heads (ChatHeadService): the chat's photo, if fetched.
+    static Bitmap faceBitmap(long roomId) {
+        return FACES.get(roomId);
+    }
+
+    static Bitmap initialsBitmap(String name, int size) {
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        cv.drawColor(0xFF7C3AED);
+        Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        tp.setColor(0xFFFFFFFF);
+        tp.setTextSize(size * 0.38f);
+        tp.setFakeBoldText(true);
+        tp.setTextAlign(Paint.Align.CENTER);
+        float y = size / 2f - (tp.descent() + tp.ascent()) / 2f;
+        cv.drawText(initials(name), size / 2f, y, tp);
+        return bmp;
+    }
+
+    // Opens the phone's "Display over other apps" page for this app.
+    static boolean openOverlaySettings(Context c) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+        Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + c.getPackageName()))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
+        return true;
     }
 
     // The round head: the chat's initials on the app's purple.

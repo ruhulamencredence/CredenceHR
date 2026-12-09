@@ -255,6 +255,9 @@
 **প্রশ্ন: Chat bubble অন্য app-এর উপরে ভাসে — অন্য app কি bubble-এর chat পড়তে বা খুলতে পারে?**
 উত্তর: না। Bubble-এর জানালা (`ChatBubbleActivity`) app-এর ভেতরের, বাইরে থেকে খোলা যায় না (`exported=false`); Android শুধু আমাদের নিজের notification থেকে সেটা খোলে। জানালায় token পাঠানো হয় না — শুধু chat-এর নম্বর; sign-in app-এর নিজের storage-এ, আর server প্রতিবার দেখে আপনি ওই chat-এর সদস্য কি না। কে bubble পাবেন সেটা Superadmin Module Access-এ "Chat: bubbles" দিয়ে ঠিক করেন (শুরুতে বন্ধ); তারপরও phone-এর settings-এ Bubbles বন্ধ রাখা যায়। Sign-out করলে chat-এর shortcut ও notification মুছে যায়।
 
+**প্রশ্ন: নতুন chat head-এর জন্য app "Display over other apps" চায় — এতে কি app অন্য app-এর পর্দা পড়তে বা ছুঁতে পারে?**
+উত্তর: না। এই অনুমতি শুধু নিজের জানালা অন্যদের উপরে আঁকতে দেয় — অন্য app-এর লেখা পড়া বা তাদের হয়ে চাপ দেওয়া এতে হয় না। app নিজে অনুমতিটা চালু করতে পারে না; person নিজে phone-এর settings-এ দেন, যেকোনো সময় বন্ধ করা যায়, আর account-এ "Chat: bubbles" switch না থাকলে head আসেই না। Head থাকা পর্যন্ত "Chat heads are on" notification দেখা যায়; Close, ✕ বা sign-out-এ সব বন্ধ। Chat panel app-এর নিজের domain ছাড়া কিছু খোলে না।
+
 **প্রশ্ন: "Report to HR" ব্যবহার করে কেউ কাউকে মিথ্যে অভিযোগে ফাঁসাতে বা chat-এর ভেতর দেখতে পারে? কে রিপোর্ট দেখে?**
 উত্তর: শুধু তাঁরাই report দেন যাঁদের Superadmin "Chat: report a message" দিয়েছেন (শুরুতে কারোরই নেই), ঘণ্টায় ১০টার বেশি নয়। Report দেখতে পান শুধু যাঁদের Admin Panel-এ "Chat Reports" মডিউল দেওয়া (আর Superadmin) — গ্রুপ-অ্যাডমিনরা নয়। তাঁরা দেখেন শুধু report-করা মেসেজ আর তার আগে-পরের ৫টা করে — পুরো chat নয়। প্রতিবার খোলা audit log-এ লেখা হয়। কারো মেসেজ পরে মুছে ফেললেও report-এ যা ছিল তা থাকে (প্রমাণ নষ্ট করা যায় না)। Resolve/Dismiss-এর জন্য আলাদা অনুমতি ও নোট লাগে, আর handled report ১ বছর পর মুছে যায়।
 

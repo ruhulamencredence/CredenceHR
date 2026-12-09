@@ -65,6 +65,7 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         onScreen = true;
+        ChatHeadService.appVisible(true);
         // Opened (e.g. from the launcher) while the call screen rings: the
         // page shows and rings the call itself.
         if (IncomingCallService.current() != null) {
@@ -76,6 +77,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         onScreen = false;
+        ChatHeadService.appVisible(false);
         super.onPause();
     }
 

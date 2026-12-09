@@ -22,8 +22,9 @@ interface ChatNotifyNative {
   soundInfo(o: { roomId: number }): Promise<{ supported: boolean; custom: boolean }>;
   openSoundSettings(o: { roomId: number; title: string }): Promise<{ opened: boolean }>;
   resetSound(o: { roomId: number }): Promise<void>;
-  bubbleInfo(): Promise<{ supported: boolean; preference: number }>;
+  bubbleInfo(): Promise<{ supported: boolean; preference: number; overlaySupported?: boolean; overlayAllowed?: boolean }>;
   openBubbleSettings(): Promise<{ opened: boolean }>;
+  openOverlaySettings(): Promise<{ opened: boolean }>;
   addListener(event: 'chatOpen', fn: (d: { roomId: number }) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -108,6 +109,28 @@ export async function openChatBubbleSettings(): Promise<boolean> {
   if (!hasNativeChatNotify()) return false;
   try {
     return (await ChatNotify.openBubbleSettings()).opened;
+  } catch {
+    return false;
+  }
+}
+
+// Messenger-style chat heads over other apps (an APK with ChatHeadService,
+// Android 8+): whether "Display over other apps" is allowed for this app —
+// null on the web, older Android or an older APK (Android's own bubbles then).
+export async function chatHeadsInfo(): Promise<boolean | null> {
+  if (!hasNativeChatNotify()) return null;
+  try {
+    const r = await ChatNotify.bubbleInfo();
+    return r?.overlaySupported ? !!r.overlayAllowed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function openChatHeadsSettings(): Promise<boolean> {
+  if (!hasNativeChatNotify()) return false;
+  try {
+    return (await ChatNotify.openOverlaySettings()).opened;
   } catch {
     return false;
   }
