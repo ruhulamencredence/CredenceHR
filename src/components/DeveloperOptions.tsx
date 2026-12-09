@@ -53,8 +53,10 @@ const when = (s: string | null | undefined) =>
   s ? new Date(s).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 const day = (s: string | null | undefined) => (s ? new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' }) : '—');
 const btn = 'inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border border-slate-200 text-slate-700 bg-white hover:bg-slate-50 disabled:opacity-50';
-const btnMain = 'inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50';
-const iconBtn = 'w-8 h-8 rounded-lg inline-flex items-center justify-center border disabled:opacity-50';
+const btnMain = 'inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-lg liquid-glass-button disabled:opacity-50';
+// Icon buttons (house style): round glass chips, grey icon, theme colour on hover; delete turns red.
+const iconBtn = 'liquid-glass-chip w-8 h-8 rounded-full inline-flex items-center justify-center text-slate-500 hover:text-[color:var(--g-accent)] transition-colors disabled:opacity-50';
+const iconDanger = 'liquid-glass-chip w-8 h-8 rounded-full inline-flex items-center justify-center text-slate-500 hover:text-rose-600 transition-colors disabled:opacity-50';
 const th = 'px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wide text-slate-500 whitespace-nowrap';
 const td = 'px-3 py-2 align-top';
 
@@ -234,10 +236,10 @@ const ApiServiceView: React.FC<{ api: ReturnType<typeof useHrApi>; token: string
           <span>
             Base URL: <span className="font-mono">{data.base_url}</span>
           </span>
-          <button type="button" onClick={() => copyText(data.base_url, onMsg)} className="inline-flex items-center gap-0.5 text-violet-700 font-semibold">
+          <button type="button" onClick={() => copyText(data.base_url, onMsg)} className="inline-flex items-center gap-0.5 text-[color:var(--g-accent)] font-semibold">
             <Copy className="w-3 h-3" /> Copy
           </button>
-          <button type="button" onClick={downloadGuide} disabled={busy} className="inline-flex items-center gap-1 text-violet-700 font-semibold">
+          <button type="button" onClick={downloadGuide} disabled={busy} className="inline-flex items-center gap-1 text-[color:var(--g-accent)] font-semibold">
             <Download className="w-3 h-3" /> Download API guide (for the partner's developers)
           </button>
         </div>
@@ -253,7 +255,7 @@ const ApiServiceView: React.FC<{ api: ReturnType<typeof useHrApi>; token: string
             <div key={k} className="flex items-center gap-2">
               <span className="w-24 shrink-0 font-semibold">{k}</span>
               <span className="font-mono break-all flex-1">{v}</span>
-              <button type="button" onClick={() => copyText(v, onMsg)} className="shrink-0 text-violet-700" aria-label={`Copy ${k}`}>
+              <button type="button" onClick={() => copyText(v, onMsg)} className="shrink-0 text-[color:var(--g-accent)]" aria-label={`Copy ${k}`}>
                 <Copy className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -336,20 +338,20 @@ const ApiServiceView: React.FC<{ api: ReturnType<typeof useHrApi>; token: string
                     </td>
                     <td className={`${td} text-right whitespace-nowrap`}>
                       <span className="inline-flex gap-1">
-                        <button type="button" onClick={() => setEditing(c)} className={`${iconBtn} border-sky-200 bg-sky-500 text-white`} aria-label="Edit" title="Edit">
+                        <button type="button" onClick={() => setEditing(c)} className={`${iconBtn}`} aria-label="Edit" title="Edit">
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
-                        <button type="button" onClick={() => setRoutesFor(c)} className={`${iconBtn} relative border-emerald-200 bg-emerald-600 text-white`} aria-label="Route permission" title="Route permission">
+                        <button type="button" onClick={() => setRoutesFor(c)} className={`${iconBtn} relative`} aria-label="Route permission" title="Route permission">
                           <ShieldCheck className="w-3.5 h-3.5" />
-                          <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-slate-900 text-white text-[9px] font-bold flex items-center justify-center">{c.allowed_routes.length}</span>
+                          <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-[color:var(--g-accent)] text-white text-[9px] font-bold ring-2 ring-white flex items-center justify-center">{c.allowed_routes.length}</span>
                         </button>
-                        <button type="button" disabled={busy} onClick={() => void rotate(c)} className={`${iconBtn} border-amber-200 bg-amber-400 text-slate-900`} aria-label="New secret" title="New secret">
+                        <button type="button" disabled={busy} onClick={() => void rotate(c)} className={`${iconBtn}`} aria-label="New secret" title="New secret">
                           <KeyRound className="w-3.5 h-3.5" />
                         </button>
-                        <button type="button" disabled={busy} onClick={() => void toggle(c)} className={`${iconBtn} border-slate-300 bg-slate-500 text-white`} aria-label={c.is_active ? 'Switch off' : 'Switch on'} title={c.is_active ? 'Switch off' : 'Switch on'}>
+                        <button type="button" disabled={busy} onClick={() => void toggle(c)} className={`${iconBtn}`} aria-label={c.is_active ? 'Switch off' : 'Switch on'} title={c.is_active ? 'Switch off' : 'Switch on'}>
                           <Power className="w-3.5 h-3.5" />
                         </button>
-                        <button type="button" disabled={busy} onClick={() => void remove(c)} className={`${iconBtn} border-rose-200 bg-rose-600 text-white`} aria-label="Delete" title="Delete">
+                        <button type="button" disabled={busy} onClick={() => void remove(c)} className={`${iconDanger}`} aria-label="Delete" title="Delete">
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </span>
@@ -544,7 +546,7 @@ const AccessLogsView: React.FC<{ api: ReturnType<typeof useHrApi>; onMsg: (m: Ms
               ['sso', 'SSO logins']
             ] as const
           ).map(([k, label]) => (
-            <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm font-semibold -mb-px border-b-2 ${tab === k ? 'border-violet-600 text-violet-700' : 'border-transparent text-slate-500'}`}>
+            <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm font-semibold -mb-px border-b-2 ${tab === k ? 'border-[color:var(--g-accent)] text-[color:var(--g-accent)]' : 'border-transparent text-slate-500'}`}>
               {label}
             </button>
           ))}
@@ -905,10 +907,10 @@ const ApiClientView: React.FC<{ api: ReturnType<typeof useHrApi>; onMsg: (m: Msg
                     {a.has_secret ? (
                       <>
                         <span className="font-mono">{shown[a.id] != null ? shown[a.id] : '••••••••••'}</span>
-                        <button type="button" onClick={() => void reveal(a)} className="ml-1 text-sky-600" aria-label={shown[a.id] != null ? 'Hide secret' : 'Show secret'}>
+                        <button type="button" onClick={() => void reveal(a)} className="ml-1 text-slate-500 hover:text-[color:var(--g-accent)]" aria-label={shown[a.id] != null ? 'Hide secret' : 'Show secret'}>
                           {shown[a.id] != null ? <EyeOff className="w-3.5 h-3.5 inline" /> : <Eye className="w-3.5 h-3.5 inline" />}
                         </button>
-                        <button type="button" onClick={() => void copySecret(a)} className="ml-1 text-sky-600" aria-label="Copy secret">
+                        <button type="button" onClick={() => void copySecret(a)} className="ml-1 text-slate-500 hover:text-[color:var(--g-accent)]" aria-label="Copy secret">
                           <Copy className="w-3.5 h-3.5 inline" />
                         </button>
                       </>
@@ -929,14 +931,14 @@ const ApiClientView: React.FC<{ api: ReturnType<typeof useHrApi>; onMsg: (m: Msg
                   </td>
                   <td className={`${td} text-right whitespace-nowrap`}>
                     <span className="inline-flex gap-1">
-                      <button type="button" onClick={() => setServicesOf(a.id)} className={`${iconBtn} relative border-emerald-200 bg-emerald-600 text-white`} aria-label="Services" title="Services" data-testid="dev-client-services">
+                      <button type="button" onClick={() => setServicesOf(a.id)} className={`${iconBtn} relative`} aria-label="Services" title="Services" data-testid="dev-client-services">
                         <Plug className="w-3.5 h-3.5" />
-                        <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-slate-900 text-white text-[9px] font-bold flex items-center justify-center">{a.services.length}</span>
+                        <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-[color:var(--g-accent)] text-white text-[9px] font-bold ring-2 ring-white flex items-center justify-center">{a.services.length}</span>
                       </button>
-                      <button type="button" onClick={() => setForm(a)} className={`${iconBtn} border-sky-200 bg-sky-500 text-white`} aria-label="Edit" title="Edit">
+                      <button type="button" onClick={() => setForm(a)} className={`${iconBtn}`} aria-label="Edit" title="Edit">
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
-                      <button type="button" onClick={() => void remove(a)} className={`${iconBtn} border-rose-200 bg-rose-600 text-white`} aria-label="Delete" title="Delete">
+                      <button type="button" onClick={() => void remove(a)} className={`${iconDanger}`} aria-label="Delete" title="Delete">
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </span>
@@ -1216,7 +1218,7 @@ const ServicesModal: React.FC<{ app: ClientApp; api: ReturnType<typeof useHrApi>
                     <span className="font-semibold text-slate-900">{s.name}</span> <span className="text-slate-500">{s.label}</span>
                     <div className="font-mono text-[11px] text-pink-600">
                       callClientApi('{app.code}', '{s.name}')
-                      <button type="button" onClick={() => copyText(`callClientApi('${app.code}', '${s.name}')`, onMsg)} className="ml-1 text-sky-600" aria-label="Copy call">
+                      <button type="button" onClick={() => copyText(`callClientApi('${app.code}', '${s.name}')`, onMsg)} className="ml-1 text-slate-500 hover:text-[color:var(--g-accent)]" aria-label="Copy call">
                         <Copy className="w-3 h-3 inline" />
                       </button>
                     </div>
@@ -1231,9 +1233,9 @@ const ServicesModal: React.FC<{ app: ClientApp; api: ReturnType<typeof useHrApi>
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold text-white ${s.is_active ? 'bg-emerald-600' : 'bg-slate-400'}`}>{s.is_active ? 'Active' : 'Off'}</span>
                   </td>
                   <td className={`${td} text-right whitespace-nowrap`}>
-                    <span className="inline-flex gap-2 text-slate-600">
-                      <button type="button" onClick={() => setCodeOf(codeOf === s.id ? null : s.id)} aria-label="Example code" title="Example code">
-                        <Code2 className="w-4 h-4" />
+                    <span className="inline-flex gap-1">
+                      <button type="button" onClick={() => setCodeOf(codeOf === s.id ? null : s.id)} className={iconBtn} aria-label="Example code" title="Example code">
+                        <Code2 className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
@@ -1242,18 +1244,18 @@ const ServicesModal: React.FC<{ app: ClientApp; api: ReturnType<typeof useHrApi>
                           setResult(null);
                           setTestData(s.method === 'GET' ? '{\n  "status": "all"\n}' : '{\n}');
                         }}
-                        className="text-emerald-600"
+                        className={iconBtn}
                         aria-label="Run test"
                         title="Run test"
                         data-testid="dev-service-test"
                       >
-                        <Play className="w-4 h-4" />
+                        <Play className="w-3.5 h-3.5" />
                       </button>
-                      <button type="button" onClick={() => setForm({ id: s.id, name: s.name, label: s.label, method: s.method, path: s.path, cache_seconds: String(s.cache_seconds), is_active: s.is_active })} className="text-sky-600" aria-label="Edit" title="Edit">
-                        <Pencil className="w-4 h-4" />
+                      <button type="button" onClick={() => setForm({ id: s.id, name: s.name, label: s.label, method: s.method, path: s.path, cache_seconds: String(s.cache_seconds), is_active: s.is_active })} className={iconBtn} aria-label="Edit" title="Edit">
+                        <Pencil className="w-3.5 h-3.5" />
                       </button>
-                      <button type="button" onClick={() => void remove(s)} className="text-rose-600" aria-label="Delete" title="Delete">
-                        <Trash2 className="w-4 h-4" />
+                      <button type="button" onClick={() => void remove(s)} className={iconDanger} aria-label="Delete" title="Delete">
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </span>
                   </td>
@@ -1290,7 +1292,7 @@ const ServicesModal: React.FC<{ app: ClientApp; api: ReturnType<typeof useHrApi>
             <textarea value={testData} onChange={(e) => setTestData(e.target.value)} rows={5} className={`${inputCls} font-mono text-xs`} />
           </Field>
           <div className="flex gap-2">
-            <button type="button" disabled={busy} onClick={test} className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-lg bg-emerald-600 text-white disabled:opacity-50">
+            <button type="button" disabled={busy} onClick={test} className={btnMain}>
               {busy ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />} Run Test
             </button>
             <button type="button" onClick={() => setTestOf(null)} className={btn}>
@@ -1377,12 +1379,12 @@ export const DeveloperOptions: React.FC<{ token: string; user: User }> = ({ toke
         </div>
         <div className="flex gap-1 rounded-full bg-slate-100 p-1">
           {canService && (
-            <button type="button" onClick={() => setTab('service')} className={`px-3 py-1.5 rounded-full text-xs font-semibold ${tab !== 'client' ? 'bg-white shadow text-violet-700' : 'text-slate-600'}`}>
+            <button type="button" onClick={() => setTab('service')} className={`px-3 py-1.5 rounded-full text-xs font-semibold ${tab !== 'client' ? 'bg-white shadow text-[color:var(--g-accent)]' : 'text-slate-600'}`}>
               API Service
             </button>
           )}
           {canClient && (
-            <button type="button" onClick={() => setTab('client')} className={`px-3 py-1.5 rounded-full text-xs font-semibold ${tab === 'client' ? 'bg-white shadow text-violet-700' : 'text-slate-600'}`}>
+            <button type="button" onClick={() => setTab('client')} className={`px-3 py-1.5 rounded-full text-xs font-semibold ${tab === 'client' ? 'bg-white shadow text-[color:var(--g-accent)]' : 'text-slate-600'}`}>
               API Client
             </button>
           )}
