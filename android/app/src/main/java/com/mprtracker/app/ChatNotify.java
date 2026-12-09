@@ -19,7 +19,17 @@ import androidx.core.content.pm.ShortcutManagerCompat;
 import androidx.core.graphics.drawable.IconCompat;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
 import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.Shader;
+import android.util.LruCache;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.Collections;
 import java.util.Map;
 
@@ -79,7 +89,10 @@ final class ChatNotify {
     static void clearSession(Context c) {
         prefs(c).edit().clear().apply();
         cancelAll(c);
-        // The chats' bubble shortcuts go with the sign-in.
+        // The chats' bubble shortcuts and photos go with the sign-in.
+        FACES.evictAll();
+        File[] kept = new File(c.getCacheDir(), "chat_faces").listFiles();
+        if (kept != null) for (File k : kept) k.delete();
         try {
             ShortcutManagerCompat.removeAllDynamicShortcuts(c);
         } catch (Exception ignored) {
@@ -176,7 +189,15 @@ final class ChatNotify {
         if (text == null || text.isEmpty()) text = nz(data.get("body"));
         if (sender.isEmpty()) sender = nz(data.get("title"));
 
-        Person who = new Person.Builder().setName(sender.isEmpty() ? "Someone" : sender).setKey("u" + nz(data.get("senderId"))).build();
+        // The chat's face: the group's photo, or the person's own profile photo
+        // (one-to-one) — fetched with the app's sign-in, kept for a day.
+        String senderId = nz(data.get("senderId"));
+        Bitmap face = group ? fetchFace(c, "/api/chat/rooms/" + roomId + "/avatar", "room_" + roomId) : fetchFace(c, "/api/profile/photo/" + senderId, "user_" + senderId);
+        if (face != null) FACES.put(roomId, face);
+        Bitmap senderFace = group && !senderId.isEmpty() ? fetchFace(c, "/api/profile/photo/" + senderId, "user_" + senderId) : face;
+        Person.Builder pb = new Person.Builder().setName(sender.isEmpty() ? "Someone" : sender).setKey("u" + senderId);
+        if (senderFace != null) pb.setIcon(IconCompat.createWithBitmap(circle(senderFace)));
+        Person who = pb.build();
         NotificationCompat.MessagingStyle style = existingStyle(c, roomId);
         if (style == null) style = new NotificationCompat.MessagingStyle(me());
         if (group) {
@@ -270,7 +291,7 @@ final class ChatNotify {
                 .putExtra(ChatBubbleActivity.EXTRA_ROOM, roomId);
             int bubbleFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
             PendingIntent bubblePi = PendingIntent.getActivity(c, id + 0x200000, bi, bubbleFlags);
-            NotificationCompat.BubbleMetadata meta = new NotificationCompat.BubbleMetadata.Builder(bubblePi, avatarIcon(title))
+            NotificationCompat.BubbleMetadata meta = new NotificationCompat.BubbleMetadata.Builder(bubblePi, faceIcon(roomId, title))
                 .setDesiredHeight(640)
                 .setAutoExpandBubble(false)
                 .setSuppressNotification(false)
@@ -305,11 +326,16 @@ final class ChatNotify {
             ShortcutInfoCompat.Builder sb = new ShortcutInfoCompat.Builder(c, shortcutId(roomId))
                 .setShortLabel(name)
                 .setLongLived(true)
-                .setIcon(avatarIcon(name))
+                .setIcon(faceIcon(roomId, name))
                 .setIntent(open)
                 .setLocusId(new LocusIdCompat(shortcutId(roomId)))
                 .setCategories(Collections.singleton("com.mprtracker.app.category.CHAT"));
-            if (!group) sb.setPerson(new Person.Builder().setName(name).setKey("room" + roomId).build());
+            if (!group) {
+                Person.Builder pb = new Person.Builder().setName(name).setKey("room" + roomId);
+                Bitmap f = FACES.get(roomId);
+                if (f != null) pb.setIcon(IconCompat.createWithBitmap(circle(f)));
+                sb.setPerson(pb.build());
+            }
             ShortcutManagerCompat.pushDynamicShortcut(c, sb.build());
             return true;
         } catch (Exception e) {
@@ -322,6 +348,93 @@ final class ChatNotify {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
         StatusBarNotification sbn = active(c, idFor(roomId));
         return sbn != null && sbn.getNotification().getBubbleMetadata() != null;
+    }
+
+    // ---- The chat's face (photo) for the bubble / notification
+    private static final LruCache<Long, Bitmap> FACES = new LruCache<>(40);
+    private static final long FACE_FRESH_MS = 24L * 60 * 60 * 1000;
+    private static final int FACE_PX = 192;
+
+    // The photo, else null (no photo / offline / signed out). From this phone's
+    // cache if under a day old, else from the server with the app's sign-in.
+    // Runs on the push's own background thread.
+    private static Bitmap fetchFace(Context c, String path, String key) {
+        File dir = new File(c.getCacheDir(), "chat_faces");
+        File f = new File(dir, key + ".png");
+        File none = new File(dir, key + ".none");
+        long now = System.currentTimeMillis();
+        if (f.exists() && now - f.lastModified() < FACE_FRESH_MS) {
+            Bitmap b = BitmapFactory.decodeFile(f.getAbsolutePath());
+            if (b != null) return b;
+        }
+        if (none.exists() && now - none.lastModified() < FACE_FRESH_MS) return null;
+        String base = baseUrl(c);
+        String token = token(c);
+        if (base == null || token == null) return null;
+        HttpURLConnection con = null;
+        try {
+            con = (HttpURLConnection) new URL(base.replaceAll("/+$", "") + path).openConnection();
+            con.setConnectTimeout(4000);
+            con.setReadTimeout(5000);
+            con.setRequestProperty("Authorization", "Bearer " + token);
+            int code = con.getResponseCode();
+            dir.mkdirs();
+            if (code == 204 || code == 404) {
+                // No photo: initials, and don't ask again for a day.
+                new FileOutputStream(none).close();
+                return null;
+            }
+            if (code != 200) return null;
+            Bitmap raw;
+            try (InputStream in = con.getInputStream()) {
+                raw = BitmapFactory.decodeStream(in);
+            }
+            if (raw == null) return null;
+            Bitmap sq = squareCrop(raw, FACE_PX);
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                sq.compress(Bitmap.CompressFormat.PNG, 100, out);
+            }
+            none.delete();
+            return sq;
+        } catch (Exception e) {
+            // Offline / slow: the last photo kept, else initials.
+            return f.exists() ? BitmapFactory.decodeFile(f.getAbsolutePath()) : null;
+        } finally {
+            if (con != null) con.disconnect();
+        }
+    }
+
+    private static Bitmap squareCrop(Bitmap src, int px) {
+        int side = Math.min(src.getWidth(), src.getHeight());
+        int x = (src.getWidth() - side) / 2;
+        int y = (src.getHeight() - side) / 2;
+        Bitmap out = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        new Canvas(out).drawBitmap(src, new Rect(x, y, x + side, y + side), new Rect(0, 0, px, px), new Paint(Paint.FILTER_BITMAP_FLAG));
+        return out;
+    }
+
+    private static Bitmap circle(Bitmap sq) {
+        int px = sq.getWidth();
+        Bitmap out = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new BitmapShader(sq, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+        new Canvas(out).drawCircle(px / 2f, px / 2f, px / 2f, p);
+        return out;
+    }
+
+    // The bubble's head: the chat's photo, else its initials.
+    private static IconCompat faceIcon(long roomId, String name) {
+        Bitmap f = FACES.get(roomId);
+        if (f == null) return avatarIcon(name);
+        // Adaptive: the launcher / bubble masks it to a circle; the photo is
+        // drawn a little smaller so a face isn't cut at the edges.
+        int size = 288;
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(out);
+        cv.drawColor(0xFF7C3AED);
+        int inset = size / 6;
+        cv.drawBitmap(f, null, new Rect(inset, inset, size - inset, size - inset), new Paint(Paint.FILTER_BITMAP_FLAG));
+        return IconCompat.createWithAdaptiveBitmap(out);
     }
 
     // The round head: the chat's initials on the app's purple.
