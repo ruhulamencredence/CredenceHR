@@ -21,6 +21,7 @@
 //     DeveloperOptionsRoutes.ts.
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity, ArrowLeft, Check, Code2, Copy, Download, Eye, EyeOff, Filter, KeyRound, Pencil, Play, Plug, Plus, Power, RefreshCw, ShieldCheck, Trash2, X
 } from 'lucide-react';
@@ -67,14 +68,16 @@ const copyText = (text: string, onMsg: (m: Msg) => void) =>
   );
 
 // House-style popup (CLAUDE.md): liquid-glass card over a dimmed page.
+// Rendered on <body>: inside the Admin Panel card (blurred / transformed in
+// the glass themes) a fixed popup would be held inside that card.
 const GlassModal: React.FC<{ title: React.ReactNode; sub?: React.ReactNode; onClose: () => void; wide?: boolean; children: React.ReactNode }> = ({ title, sub, onClose, wide, children }) => {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-[90] liquid-glass-backdrop flex items-end sm:items-center justify-center p-2 sm:p-4" onClick={(e) => e.target === e.currentTarget && onClose()}>
+  return createPortal(
+    <div className="fixed inset-0 z-[1100] liquid-glass-backdrop flex items-end sm:items-center justify-center p-2 sm:p-4" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`w-full ${wide ? 'max-w-5xl' : 'max-w-lg'} max-h-full flex`}>
         <div role="dialog" aria-modal="true" className="liquid-glass liquid-glass-in rounded-[32px] w-full flex flex-col overflow-hidden">
           <div className="shrink-0 flex items-start gap-3 px-5 pt-4 pb-3">
@@ -89,7 +92,8 @@ const GlassModal: React.FC<{ title: React.ReactNode; sub?: React.ReactNode; onCl
           <div className="px-5 pb-5 overflow-y-auto min-h-0">{children}</div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
