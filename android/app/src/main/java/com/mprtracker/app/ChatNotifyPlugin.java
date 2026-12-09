@@ -110,6 +110,23 @@ public class ChatNotifyPlugin extends Plugin {
         int pref = ChatNotify.bubblePreference(getContext());
         r.put("supported", pref >= 0);
         r.put("preference", pref);
+        // Our own chat heads over other apps (ChatHeadService): Android 8+,
+        // with "Display over other apps" allowed for this app.
+        r.put("overlaySupported", android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O);
+        r.put("overlayAllowed", ChatHeadService.canShow(getContext()));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void openOverlaySettings(PluginCall call) {
+        boolean ok;
+        try {
+            ok = ChatNotify.openOverlaySettings(getContext());
+        } catch (Exception e) {
+            ok = false;
+        }
+        JSObject r = new JSObject();
+        r.put("opened", ok);
         call.resolve(r);
     }
 

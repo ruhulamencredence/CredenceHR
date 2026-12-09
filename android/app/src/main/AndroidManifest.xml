@@ -101,6 +101,24 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"
             android:windowSoftInputMode="adjustResize"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- Messenger-style chat heads over other apps ("Chat: bubbles" +
+             "Display over other apps"): ChatHeadService.java draws them; a
+             foreground service so they stay while another app is in front. -->
+        <service
+            android:name=".ChatHeadService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating chat heads the user turned on, shown over other apps until they drag them away" />
+        </service>
+        <!-- See-through screen that opens the phone's file picker for a chat in a chat head. -->
+        <activity
+            android:name=".ChatHeadPickActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.mprtracker.app.chathead"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name=".IncomingCallActivity"
@@ -159,6 +177,8 @@
     <!-- The ongoing-call service (CallService.java), Android 14+. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- Chat heads over other apps (ChatHeadService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Employee Tracking starts again after the phone restarts (BootReceiver). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Asks to let CredenceHR off battery optimisation, so the phone does
