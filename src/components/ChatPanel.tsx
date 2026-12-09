@@ -26,7 +26,7 @@ import { ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, 
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { clearChatNotification } from '../lib/chatNotify';
-import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, ChatSoundRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
+import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, ChatSoundRow, ChatBubbleRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
 import { apiUrl } from '../lib/api';
@@ -70,6 +70,10 @@ interface ChatPanelProps {
   variant?: 'fullscreen' | 'modal';
   // Phone bottom bar's avatar -> the Profile page (App.tsx).
   onOpenProfile?: () => void;
+  // Inside the Android app's chat bubble (ChatStandalone ?bubble=1): no page
+  // behind the chat list, so its ← is left out; no calls from there (the app
+  // itself holds calls), so no call buttons or Calls tab.
+  inBubble?: boolean;
 }
 
 // Phone bottom bar: the signed-in account's own photo (initials until /
@@ -83,7 +87,7 @@ const memberHay = (m: ChatRoomMember) => [m.name, m.employee_code, m.designation
 const memberSub = (m: ChatRoomMember) => [m.employee_code, m.designation, m.department].filter(Boolean).join(' · ');
 const MEMBERS_PAGE = 50;
 
-export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile }) => {
+export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile, inBubble }) => {
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
   const [activeRoomId, setActiveRoomId] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -162,7 +166,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // The chat list's ⋮ (Starred messages, My chat profile, …) and its folded filters (Head Office / Project, Department).
   const [listMenuOpen, setListMenuOpen] = useState(false);
   const [showListFilters, setShowListFilters] = useState(false);
-  const canCall = user.role === 'superadmin' || !!user.can_use_calls;
+  const canCall = !inBubble && (user.role === 'superadmin' || !!user.can_use_calls);
   // Android app: what this phone allows for calls with the app closed (CallSetupCard.tsx).
   const callSetup = useCallSetup();
   const [showCallSetup, setShowCallSetup] = useState(false);
@@ -1634,6 +1638,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
           {/* Phones always; on a computer only in the installed app (no
               browser Back there) — a browser tab has its own. */}
+{!inBubble && (
           <button
             type="button"
             onClick={onBack}
@@ -1643,6 +1648,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
+          )}
           <h2 className="font-bold text-slate-900 text-lg flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : 'Chats'}</h2>
           {canApprovals && (
             <button type="button" onClick={() => setShowApprovals(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Approvals" aria-label={approvalCount ? `Approvals, ${approvalCount} waiting` : 'Approvals'} data-testid="chat-approvals-button">
@@ -2347,7 +2353,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   ))}
                 </div>
               )}
-              {activeRoom.type === 'direct' && activeRoom.other_participant && (user.role === 'superadmin' || user.can_use_calls) && (
+              {activeRoom.type === 'direct' && activeRoom.other_participant && canCall && (
                 <div className="flex items-center gap-1 shrink-0">
                   {(['audio', 'video'] as const).map((k) => (
                     <button
@@ -3344,6 +3350,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <MuteRow token={token} room={activeRoom} onChanged={fetchRooms} />
               <MentionsOnlyRow token={token} room={activeRoom} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} onChanged={fetchRooms} />
               <ChatSoundRow room={activeRoom} title={activeRoom.type === 'direct' ? String(activeRoom.other_participant?.name || activeRoom.title || '') : String(activeRoom.title || '')} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} />
+              <ChatBubbleRow allowed={user.role === 'superadmin' || !!user.can_use_chat_bubbles} />
               <div data-info-row="disappear">
               <DisappearRow
                 token={token}

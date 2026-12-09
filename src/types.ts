@@ -980,6 +980,7 @@ export interface User {
   // Chat: Translate on a message (Module Access -> Chat; off until given).
   can_translate_chat?: boolean;
   can_mention_all_chat?: boolean;
+  can_use_chat_bubbles?: boolean;
   can_select_chat_messages?: boolean;
   can_view_chat_albums?: boolean;
   can_use_chat_notify_options?: boolean;

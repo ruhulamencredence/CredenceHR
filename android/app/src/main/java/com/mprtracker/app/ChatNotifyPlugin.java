@@ -102,4 +102,27 @@ public class ChatNotifyPlugin extends Plugin {
         if (roomId != null) ChatNotify.resetSound(getContext(), roomId);
         call.resolve();
     }
+
+    // "Chat: bubbles": whether this phone lets the app show bubbles (Android 11+).
+    @PluginMethod
+    public void bubbleInfo(PluginCall call) {
+        JSObject r = new JSObject();
+        int pref = ChatNotify.bubblePreference(getContext());
+        r.put("supported", pref >= 0);
+        r.put("preference", pref);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void openBubbleSettings(PluginCall call) {
+        boolean ok;
+        try {
+            ok = ChatNotify.openBubbleSettings(getContext());
+        } catch (Exception e) {
+            ok = false;
+        }
+        JSObject r = new JSObject();
+        r.put("opened", ok);
+        call.resolve(r);
+    }
 }

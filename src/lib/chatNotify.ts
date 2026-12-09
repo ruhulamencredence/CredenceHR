@@ -22,6 +22,8 @@ interface ChatNotifyNative {
   soundInfo(o: { roomId: number }): Promise<{ supported: boolean; custom: boolean }>;
   openSoundSettings(o: { roomId: number; title: string }): Promise<{ opened: boolean }>;
   resetSound(o: { roomId: number }): Promise<void>;
+  bubbleInfo(): Promise<{ supported: boolean; preference: number }>;
+  openBubbleSettings(): Promise<{ opened: boolean }>;
   addListener(event: 'chatOpen', fn: (d: { roomId: number }) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -88,4 +90,25 @@ export async function openChatSoundSettings(roomId: number, title: string): Prom
 export async function resetChatSound(roomId: number): Promise<void> {
   if (!hasNativeChatNotify()) return;
   await ChatNotify.resetSound({ roomId }).catch(() => {});
+}
+
+// "Chat: bubbles" (Android 11+): whether the phone lets this app show bubbles —
+// 0 none, 1 all chats, 2 selected chats; null on the web / older Android / an APK without bubbles.
+export async function chatBubbleInfo(): Promise<number | null> {
+  if (!hasNativeChatNotify()) return null;
+  try {
+    const r = await ChatNotify.bubbleInfo();
+    return r?.supported ? Number(r.preference) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function openChatBubbleSettings(): Promise<boolean> {
+  if (!hasNativeChatNotify()) return false;
+  try {
+    return (await ChatNotify.openBubbleSettings()).opened;
+  } catch {
+    return false;
+  }
 }
