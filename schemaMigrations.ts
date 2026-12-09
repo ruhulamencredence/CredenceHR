@@ -1531,6 +1531,19 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     `);
     // Cash as a third kind next to Bank / MFS (tables made before it existed).
     await dbPool.query(`ALTER TABLE employee_payment_accounts MODIFY COLUMN account_type ENUM('bank', 'mfs', 'cash') NOT NULL DEFAULT 'bank'`);
+    // Bank routing number and the name the account is held in (Payment tab,
+    // Data Import -> Payment Accounts). Added one at a time: an existing
+    // column just fails with "Duplicate column" and is left as it is.
+    for (const [col, def] of [
+      ["routing_number", "VARCHAR(20) NULL"],
+      ["account_name", "VARCHAR(150) NULL"]
+    ]) {
+      try {
+        await dbPool.query(`ALTER TABLE employee_payment_accounts ADD COLUMN ${col} ${def}`);
+      } catch {
+        /* already there */
+      }
+    }
   } catch (err: any) {
     console.warn("⚠️ Could not ensure employee_payment_accounts table exists: " + err.message);
   }

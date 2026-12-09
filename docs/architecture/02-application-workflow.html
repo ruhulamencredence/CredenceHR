@@ -1262,6 +1262,33 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <p>Add Date-এ এখন From আর To (ঐচ্ছিক)। To দিলে From থেকে To পর্যন্ত প্রতিটি দিন বাছা calendar-এ (Head Office / Project Side) একই ধরন ও নামে যোগ হয়; আগে থেকে থাকা দিন যেমন আছে থাকে এবং বার্তায় নাম দেখায়; সর্বোচ্চ ৬২ দিন। To খালি রাখলে এক দিন, আগের মতো; Edit আগের মতো এক দিনের। <code>POST /api/holidays</code> ঐচ্ছিক <code>end_date</code> নেয়।</p>
 <h2 id="check-inout-admin-panel-department">Check In/Out (Admin Panel): Department অনুযায়ী সীমা (২৬ নভেম্বর)</h2>
 <p>Bill Claim-এর মতো Check In/Out মডিউলেও এখন Users → Module Access-এ "Departments on Check In/Out" আছে (<code>claim_department_access</code>, <code>GET/PUT /api/users/:id/claim-departments</code>)। কোনো Department না বাছলে আগের মতোই সব Department; বাছলে সেই অ্যাকাউন্ট <code>GET /api/claims</code> (পাতা-ভাগ করা ও না-করা দুই রকমেই) আর <code>DELETE /api/claims/:id</code>-এ শুধু ওই Department-গুলোর কর্মীদের Check In/Out দেখে ও মোছে — সার্ভারে SQL-এ ছাঁকা। Supervisor যে Department-এ টিম চালান সেটা প্রথমবার আগে থেকে tick করা থাকে। Superadmin কখনো সীমিত নয়। Department-এর নাম বদলালে, অ্যাকাউন্ট মুছলে বা merge করলে এই সারিও সঙ্গে চলে।</p>
+<h2 id="hr-data-import-payment-accounts-bank-mfs">HR Data Import: Payment Accounts (বেতনের একাধিক Bank / MFS হিসাব, ৯ ডিসেম্বর)</h2>
+<p>HR Data Import → <strong>Payment Accounts</strong> (<code>payment_accounts</code>, <code>DataImportRoutes.ts</code>)। এটা দিয়ে একসাথে অনেক কর্মীর বেতনের Bank / MFS / Cash হিসাব ঢোকানো যায়, যেমন Edit Employee → Payment tab-এ একটা একটা করে দেওয়া হয়।</p>
+<ul>
+<li><strong>Sheet-এর ধরন:</strong> প্রতি হিসাবে এক সারি। একজনের তিনটা হিসাব থাকলে একই Employee ID দিয়ে তিনটা সারি।</li>
+<li><strong>Column:</strong> Employee ID<em>, Type</em> (Bank / MFS / Cash; bKash, Nagad লিখলেও চলে), Bank Name, Branch, Routing Number (৯ অঙ্ক), MFS Provider, Account Number, Account Name, Percentage, Label।</li>
+<li><strong>Percentage:</strong> কর্মীর একটাই সারি থাকলে ফাঁকা Percentage মানে 100।</li>
+<li><strong>Excel-এ হারানো শুরুর 0:</strong> Excel routing number বা মোবাইল নম্বরের শুরুর 0 ফেলে দিলে server আবার বসিয়ে দেয়।</li>
+<li><strong>Template ও Current accounts:</strong> "Download template" দেয় খালি template। "Current accounts (Excel)" দেয় এখন চালু থাকা সব হিসাব একই column-এ (<code>GET /api/data-import/payment_accounts/current</code>)। সেটা ঠিক করে আবার তোলা যায়।</li>
+<li><strong>Add / Replace (বাধ্যতামূলক বাছাই, <code>mode</code>):</strong></li>
+<li><strong>Add:</strong> আগের হিসাব থাকে। নতুনগুলো যোগ হয়। একই Type + Number আগে থাকলে সেটা update হয়; হুবহু এক হলে Skip।</li>
+<li><strong>Replace:</strong> sheet-এ যাঁরা আছেন, তাঁদের যে হিসাব sheet-এ নেই সেটা <strong>Off</strong> হয়, মোছা হয় না। আগের payroll-এর split বদলায় না।</li>
+<li>Replace-এ Import চাপলে লাল liquid-glass confirm আসে।</li>
+<li><strong>যাচাই (কর্মী ধরে, সব-বা-কিছুই-না):</strong> কোনো কর্মীর একটা সারিও ভুল হলে তাঁর কোনো সারিই ঢোকে না, যাতে কেউ আধা-বদলানো অবস্থায় না থাকেন। ভুল ধরা হয় যখন:</li>
+<li>মোট ১০০%-এর বেশি (Add-এ ফাইলে থাকা চালু হিসাবসহ)</li>
+<li>কর্মীর একাধিক সারি আছে কিন্তু কোনো সারিতে Percentage নেই</li>
+<li>একই হিসাব দুবার</li>
+<li>Routing ৯ অঙ্ক নয়</li>
+<li>MFS নম্বর ১১ অঙ্কের 01… নয়</li>
+<li>একই Bank / MFS নম্বর অন্য কর্মীর চালু হিসাবে বা sheet-এ অন্য কর্মীর সারিতে আছে ("one number can't pay two people")</li>
+<li>মোট ১০০%-এর কম হলে ভুল নয়; শেষ সারিতে লেখা থাকে কত % কোনো হিসাবে যাচ্ছে না।</li>
+<li><strong>হিসাব রাখা:</strong></li>
+<li>প্রতিটা যোগ / বদল / Off <code>employee_change_log</code>-এ যায় (<code>payment_account</code>, "(Data Import)")।</li>
+<li>কর্মী নিজে একবার "Salary account changed" alert পান।</li>
+<li>Import history-তে Mode (Add / Replace) দেখায় (<code>data_import_runs.mode</code>)।</li>
+<li><strong>Payment tab:</strong> নতুন Routing Number (শুধু Bank) আর Account Name ঘর (<code>employee_payment_accounts.routing_number</code>, <code>account_name</code>)। API-ও routing ৯ অঙ্ক যাচাই করে।</li>
+<li><strong>অনুমতি:</strong> HR Data Import module আর layer <strong>Import Payment Accounts</strong> (<code>import_payment_accounts</code>, explicit-only, শুরুতে বন্ধ) দুটোই লাগে। Superadmin সবসময় পারেন।</li>
+</ul>
 <h2 id="hr-data-import-check-inout-location">HR Data Import: Check In/Out-এ Location (২৬ নভেম্বর)</h2>
 <p>Check In/Out ইম্পোর্ট ফাইলে এখন ঐচ্ছিক "Location (Latitude, Longitude)" কলাম আছে (<code>23.7196951, 90.4238284</code> ধরনের, ম্যাপ থেকে কপি করা)। এটা Check In-এর <code>check_in_lat/lng</code>-এ যায়, আর সারিতে Check Out থাকলে Check Out-এও (আলাদা "Check Out Location" দিলে সেটা)। ভুল ফরম্যাট হলে ওই সারি পরিষ্কার বার্তায় ব্যর্থ হয়, বাকিগুলো চলে। কলাম না থাকলে আগের মতোই, ম্যাপে পিন থাকে না। আগের মতো <code>import_movement_claims</code> layer লাগে (<code>DataImportRoutes.ts</code>)।</p>
 <h2 id="in-out-time">In / Out Time ম্যাপ: প্রথম মোটা অবস্থান নিজে থেকে ঠিক হয় (২৬ নভেম্বর)</h2>

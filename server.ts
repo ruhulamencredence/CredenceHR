@@ -636,7 +636,7 @@ const LEAVE_MANAGE_LAYER_KEYS = ["edit_balance", "bulk_set_balance", "add_catego
 // it — the account also needs the HR Data Import module and that kind's tick
 // here. All explicit-only: an account with no saved layers gets none.
 // (Salary import keeps its own explicit Payroll layer "salary_bulk_upload".)
-const DATA_IMPORT_LAYER_KEYS = ["import_employees", "import_leave", "import_movement_claims", "import_bill_claims", "import_attendance", "import_office_attendance"] as const;
+const DATA_IMPORT_LAYER_KEYS = ["import_employees", "import_leave", "import_movement_claims", "import_bill_claims", "import_attendance", "import_office_attendance", "import_payment_accounts"] as const;
 const LEAVE_MANAGE_DEFAULT_LAYERS = LEAVE_MANAGE_LAYER_KEYS.filter((k) => k !== "leave_rules" && k !== "joiner_rules");
 
 // Every (module_key -> its allowed layer keys) the Module Access Layers PUT

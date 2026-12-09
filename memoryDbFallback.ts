@@ -1770,7 +1770,9 @@ export function queryMemoryDb(sql: string, params: any[] = []): any {
     // is_active is a literal `1` in this INSERT's SQL text (not a `?`
     // placeholder — see the route comment), so it's deliberately NOT among
     // the destructured params below; sort_order is the 9th and last one.
-    const [employeeId, accountType, accountLabel, bankName, branchName, provider, accountNumber, percentage, sortOrder] = params;
+    // With routing_number + account_name (11 params) or without them (9).
+    const [employeeId, accountType, accountLabel, bankName, branchName, provider, accountNumber, ...rest] = params;
+    const [routingNumber, accountName, percentage, sortOrder] = rest.length >= 4 ? rest : [null, null, ...rest];
     const newId = memoryDb.employeePaymentAccounts.length ? Math.max(...memoryDb.employeePaymentAccounts.map((r: any) => r.id)) + 1 : 1;
     memoryDb.employeePaymentAccounts.push({
       id: newId,
@@ -1781,6 +1783,8 @@ export function queryMemoryDb(sql: string, params: any[] = []): any {
       branch_name: branchName ?? null,
       provider: provider ?? null,
       account_number: accountNumber,
+      routing_number: routingNumber ?? null,
+      account_name: accountName ?? null,
       percentage: Number(percentage),
       is_active: 1,
       sort_order: Number(sortOrder),
@@ -1793,7 +1797,8 @@ export function queryMemoryDb(sql: string, params: any[] = []): any {
   // never actually contains that exact substring (see memoryDbFallback.ts's
   // approval_template_step_approvers handler for this same pitfall).
   if (lowerSql.startsWith("update employee_payment_accounts")) {
-    const [accountType, accountLabel, bankName, branchName, provider, accountNumber, percentage, isActive, rowId] = params;
+    const [accountType, accountLabel, bankName, branchName, provider, accountNumber, ...rest] = params;
+    const [routingNumber, accountName, percentage, isActive, rowId] = rest.length >= 5 ? rest : [undefined, undefined, ...rest];
     const row = memoryDb.employeePaymentAccounts.find((r: any) => Number(r.id) === Number(rowId));
     if (row) {
       row.account_type = accountType;
@@ -1802,6 +1807,8 @@ export function queryMemoryDb(sql: string, params: any[] = []): any {
       row.branch_name = branchName ?? null;
       row.provider = provider ?? null;
       row.account_number = accountNumber;
+      if (routingNumber !== undefined) row.routing_number = routingNumber ?? null;
+      if (accountName !== undefined) row.account_name = accountName ?? null;
       row.percentage = Number(percentage);
       row.is_active = isActive ? 1 : 0;
       row.updated_at = new Date();

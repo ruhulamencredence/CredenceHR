@@ -236,6 +236,8 @@ interface PaymentAccountFormState {
   branch_name: string;
   provider: string;
   account_number: string;
+  routing_number: string;
+  account_name: string;
   percentage: string;
 }
 
@@ -246,6 +248,8 @@ const emptyPaymentAccountForm: PaymentAccountFormState = {
   branch_name: '',
   provider: '',
   account_number: '',
+  routing_number: '',
+  account_name: '',
   percentage: ''
 };
 
@@ -862,6 +866,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
       branch_name: row.branch_name || '',
       provider: row.provider || '',
       account_number: row.account_number,
+      routing_number: row.routing_number || '',
+      account_name: row.account_name || '',
       percentage: String(row.percentage)
     });
     setPaymentAccountError(null);
@@ -884,6 +890,10 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     if (paymentAccountForm.account_type !== 'cash' && !paymentAccountForm.account_number.trim()) {
       return setPaymentAccountError(paymentAccountForm.account_type === 'mfs' ? 'Mobile/Wallet number is required.' : 'Account number is required.');
     }
+    const routing = paymentAccountForm.routing_number.replace(/\s+/g, '');
+    if (paymentAccountForm.account_type === 'bank' && routing && !/^\d{9}$/.test(routing)) {
+      return setPaymentAccountError('Routing number must be 9 digits.');
+    }
     const pct = Number(paymentAccountForm.percentage);
     if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
       return setPaymentAccountError('Percentage must be greater than 0 and at most 100.');
@@ -903,6 +913,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
           branch_name: paymentAccountForm.branch_name.trim() || null,
           provider: paymentAccountForm.provider.trim() || null,
           account_number: paymentAccountForm.account_number.trim(),
+          routing_number: paymentAccountForm.account_type === 'bank' ? routing : '',
+          account_name: paymentAccountForm.account_name.trim(),
           percentage: pct
         })
       });
@@ -2379,6 +2391,29 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                             className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
                           />
                         </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Routing Number</label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={paymentAccountForm.routing_number}
+                            onChange={(e) => setPaymentAccountForm((f) => ({ ...f, routing_number: e.target.value }))}
+                            placeholder="e.g. 090261725 (9 digits)"
+                            data-testid="pay-routing_number"
+                            className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Account Name</label>
+                          <input
+                            type="text"
+                            value={paymentAccountForm.account_name}
+                            onChange={(e) => setPaymentAccountForm((f) => ({ ...f, account_name: e.target.value }))}
+                            placeholder="Name on the account"
+                            data-testid="pay-account_name"
+                            className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                          />
+                        </div>
                       </div>
                     ) : paymentAccountForm.account_type === 'cash' ? (
                       <p className="text-[11px] text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2">Paid in cash — no account number needed. The payment voucher gets a signature column for this part of the salary.</p>
@@ -2410,6 +2445,19 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                         className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
                       />
                     </div>
+                    )}
+                    {paymentAccountForm.account_type === 'mfs' && (
+                      <div>
+                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Account Name</label>
+                          <input
+                            type="text"
+                            value={paymentAccountForm.account_name}
+                            onChange={(e) => setPaymentAccountForm((f) => ({ ...f, account_name: e.target.value }))}
+                            placeholder="Name the wallet is registered in"
+                            data-testid="pay-account_name"
+                            className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                          />
+                        </div>
                     )}
                     {paymentAccountError && <p className="text-xs text-rose-600">{paymentAccountError}</p>}
                     <p className="text-[11px] text-slate-500">
@@ -2465,6 +2513,11 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                               <td className="px-3 py-2.5 text-slate-500">
                                 {a.account_type === 'bank' ? [a.bank_name, a.branch_name].filter(Boolean).join(' — ') || '—' : a.account_type === 'cash' ? 'Cash in hand' : a.provider || '—'}
                                 <span className="ml-1.5 font-mono text-slate-400">{a.account_number}</span>
+                                {(a.routing_number || a.account_name) && (
+                                  <div className="text-[11px] text-slate-400 mt-0.5">
+                                    {[a.routing_number ? `Routing ${a.routing_number}` : '', a.account_name ? `Name: ${a.account_name}` : ''].filter(Boolean).join(' · ')}
+                                  </div>
+                                )}
                               </td>
                               <td className="px-3 py-2.5 text-right font-semibold text-slate-700">{a.percentage}%</td>
                               <td className="px-3 py-2.5">

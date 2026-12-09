@@ -755,6 +755,8 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
           branch_name: r.branch_name,
           provider: r.provider,
           account_number: r.account_number,
+          routing_number: r.routing_number || null,
+          account_name: r.account_name || null,
           percentage: Number(r.percentage),
           is_active: !!Number(r.is_active),
           sort_order: Number(r.sort_order)
@@ -774,7 +776,8 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
     const type = r.account_type === "mfs" ? "MFS" : r.account_type === "cash" ? "Cash" : "Bank";
     const where = [r.bank_name || r.provider, r.branch_name].filter(Boolean).join(", ");
     const tail = Number(r.is_active ?? 1) ? "" : " (inactive)";
-    return `${type} "${r.account_label || ""}"${where ? ` ${where}` : ""}${r.account_number ? ` ${r.account_number}` : ""} — ${Number(r.percentage)}%${tail}`;
+    const extra = [r.routing_number ? `routing ${r.routing_number}` : "", r.account_name ? `name ${r.account_name}` : ""].filter(Boolean).join(", ");
+    return `${type} "${r.account_label || ""}"${where ? ` ${where}` : ""}${r.account_number ? ` ${r.account_number}` : ""}${extra ? ` (${extra})` : ""} — ${Number(r.percentage)}%${tail}`;
   };
   async function logPaymentAccountChange(employeeId: number, before: any, after: any, actorId: number) {
     const oldText = paymentAccountText(before);
@@ -813,6 +816,10 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
     if (accountType !== "cash" && !accountNumber) throw new Error(accountType === "mfs" ? "Mobile/Wallet number is required." : "Account number is required.");
     const percentage = Number(body?.percentage);
     if (!Number.isFinite(percentage) || percentage <= 0 || percentage > 100) throw new Error("Percentage must be greater than 0 and at most 100.");
+    // Bangladesh bank routing numbers are 9 digits; only Bank accounts have one.
+    const routingNumber = accountType === "bank" && typeof body?.routing_number === "string" ? body.routing_number.replace(/\s+/g, "") : "";
+    if (routingNumber && !/^\d{9}$/.test(routingNumber)) throw new Error("Routing number must be 9 digits.");
+    const accountName = accountType !== "cash" && typeof body?.account_name === "string" ? body.account_name.trim().slice(0, 150) : "";
     return {
       accountType,
       accountLabel,
@@ -820,6 +827,8 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       branchName: accountType === "bank" && typeof body?.branch_name === "string" ? body.branch_name.trim().slice(0, 150) || null : null,
       provider: accountType === "mfs" && typeof body?.provider === "string" ? body.provider.trim().slice(0, 50) || null : null,
       accountNumber,
+      routingNumber: routingNumber || null,
+      accountName: accountName || null,
       percentage: Math.round(percentage * 100) / 100
     };
   }
@@ -839,15 +848,15 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
 
       const result = await queryDB(
         `INSERT INTO employee_payment_accounts
-           (employee_id, account_type, account_label, bank_name, branch_name, provider, account_number, percentage, is_active, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-        [id, v.accountType, v.accountLabel, v.bankName, v.branchName, v.provider, v.accountNumber, v.percentage, existingActive.length]
+           (employee_id, account_type, account_label, bank_name, branch_name, provider, account_number, routing_number, account_name, percentage, is_active, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+        [id, v.accountType, v.accountLabel, v.bankName, v.branchName, v.provider, v.accountNumber, v.routingNumber, v.accountName, v.percentage, existingActive.length]
       );
       const added: any[] = await queryDB("SELECT * FROM employee_payment_accounts WHERE id = ?", [result.insertId]);
       await logPaymentAccountChange(id, null, added[0], Number(req.user?.id));
       res.status(201).json({ id: result.insertId });
     } catch (err: any) {
-      res.status(err.message?.includes("required") || err.message?.includes("Percentage") || err.message?.includes("label") ? 400 : 500).json({ error: err.message });
+      res.status(err.message?.includes("required") || err.message?.includes("Percentage") || err.message?.includes("label") || err.message?.includes("Routing") ? 400 : 500).json({ error: err.message });
     }
   });
 
@@ -870,15 +879,15 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
 
       await queryDB(
         `UPDATE employee_payment_accounts
-         SET account_type = ?, account_label = ?, bank_name = ?, branch_name = ?, provider = ?, account_number = ?, percentage = ?, is_active = ?
+         SET account_type = ?, account_label = ?, bank_name = ?, branch_name = ?, provider = ?, account_number = ?, routing_number = ?, account_name = ?, percentage = ?, is_active = ?
          WHERE id = ?`,
-        [v.accountType, v.accountLabel, v.bankName, v.branchName, v.provider, v.accountNumber, v.percentage, isActive ? 1 : 0, rowId]
+        [v.accountType, v.accountLabel, v.bankName, v.branchName, v.provider, v.accountNumber, v.routingNumber, v.accountName, v.percentage, isActive ? 1 : 0, rowId]
       );
       const updated: any[] = await queryDB("SELECT * FROM employee_payment_accounts WHERE id = ?", [rowId]);
       await logPaymentAccountChange(id, existing[0], updated[0], Number(req.user?.id));
       res.json({ success: true });
     } catch (err: any) {
-      res.status(err.message?.includes("required") || err.message?.includes("Percentage") || err.message?.includes("label") ? 400 : 500).json({ error: err.message });
+      res.status(err.message?.includes("required") || err.message?.includes("Percentage") || err.message?.includes("label") || err.message?.includes("Routing") ? 400 : 500).json({ error: err.message });
     }
   });
 

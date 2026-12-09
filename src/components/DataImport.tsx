@@ -27,6 +27,7 @@ import {
   Download,
   FileSpreadsheet,
   Fingerprint,
+  Landmark,
   Navigation,
   Receipt,
   RotateCcw,
@@ -56,6 +57,8 @@ interface Kind {
   title: string;
   description: string;
   module: string;
+  // Asks Add or Replace (Payment Accounts).
+  modes?: boolean;
   fields: Field[];
 }
 interface RowResult {
@@ -78,6 +81,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   remote_attendance: Clock,
   office_attendance: Fingerprint,
   salary: Wallet,
+  payment_accounts: Landmark,
 };
 const STATUS: Record<RowResult['status'], { label: string; tone: string }> = {
   create: { label: 'New', tone: 'bg-emerald-50 text-emerald-700' },
@@ -369,6 +373,10 @@ export const DataImport: React.FC<{ token: string; onlyKind?: string }> = ({ tok
   // Attendance imports need a written reason; every import is logged (Import history).
   const needsReason = !!kind && REASON_KINDS.includes(kind.key);
   const [reason, setReason] = useState('');
+  // Payment Accounts: Add keeps the accounts on file, Replace turns Off the
+  // ones of the sheet's employees that the sheet doesn't list.
+  const [mode, setMode] = useState<'add' | 'replace'>('add');
+  const modeBody = kind?.modes ? { mode } : {};
   const [historyTick, setHistoryTick] = useState(0);
   const missingRequired = kind ? kind.fields.filter((f) => f.required && !matched.some((m) => m.field.key === f.key)) : [];
 
@@ -388,7 +396,26 @@ export const DataImport: React.FC<{ token: string; onlyKind?: string }> = ({ tok
 
   const pickKind = (key: string) => {
     setKindKey(key);
+    setMode('add');
     reset();
+  };
+
+  // Payment Accounts: the active accounts on file, in the import's columns —
+  // fix and upload again (Replace).
+  const downloadCurrent = async () => {
+    if (!kind) return;
+    try {
+      const list: Record<string, any>[] = await api.get('/api/data-import/payment_accounts/current');
+      const header = [kind.fields[0].label, 'Employee Name', ...kind.fields.slice(1).map((f) => f.label)];
+      const body = list.map((r) => [r.employee_id, r.employee_name, ...kind.fields.slice(1).map((f) => r[f.key] ?? '')]);
+      const sheet = XLSX.utils.aoa_to_sheet([header, ...body]);
+      sheet['!cols'] = header.map((h) => ({ wch: Math.max(12, h.length + 4) }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, sheet, 'Data');
+      void saveWorkbookCrossPlatform(wb, `Payment_Accounts_Current.xlsx`);
+    } catch (e: any) {
+      setError(e.message);
+    }
   };
 
   const downloadTemplate = () => {
@@ -570,7 +597,7 @@ export const DataImport: React.FC<{ token: string; onlyKind?: string }> = ({ tok
         const p = await parseFile(batch[i].file, kind);
         const missing = kind.fields.filter((f) => f.required && !p.matched.some((m) => m.field.key === f.key));
         if (missing.length) throw new Error(`Missing column: ${missing.map((f) => f.label).join(', ')}`);
-        const d: RunResponse = await api.post(`/api/data-import/${kind.key}`, { rows: p.rows, dry_run: dry, reason: reason.trim(), file_name: batch[i].file.name });
+        const d: RunResponse = await api.post(`/api/data-import/${kind.key}`, { rows: p.rows, dry_run: dry, reason: reason.trim(), file_name: batch[i].file.name, ...modeBody });
         const firstError = d.results.find((r) => r.status === 'error');
         set(i, { state: 'ok', ...d.summary, message: firstError ? `Row ${firstError.row}: ${firstError.message}` : '' });
       } catch (e: any) {
@@ -598,7 +625,7 @@ export const DataImport: React.FC<{ token: string; onlyKind?: string }> = ({ tok
     longTask.start(dry ? `Checking ${kind.title}` : `Importing ${kind.title}`, dry ? `Checking ${n} — nothing is saved yet…` : `Saving ${n}…`);
     longTask.creep(95, undefined, rows.length * (dry ? 6 : 15));
     try {
-      const d: RunResponse = await api.post(`/api/data-import/${kind.key}`, { rows, dry_run: dry, reason: reason.trim(), file_name: fileName });
+      const d: RunResponse = await api.post(`/api/data-import/${kind.key}`, { rows, dry_run: dry, reason: reason.trim(), file_name: fileName, ...modeBody });
       if (dry) setCheck(d);
       else {
         setDone(d);
@@ -701,14 +728,55 @@ export const DataImport: React.FC<{ token: string; onlyKind?: string }> = ({ tok
                 Columns: {kind.fields.map((f) => (f.required ? `${f.label}*` : f.label)).join(', ')} — * required
               </p>
             </div>
-            <button
-              type="button"
-              onClick={downloadTemplate}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border border-slate-200 text-slate-700 bg-white hover:bg-slate-50"
-            >
-              <Download className="w-3.5 h-3.5" /> Download template
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={downloadTemplate}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border border-slate-200 text-slate-700 bg-white hover:bg-slate-50"
+              >
+                <Download className="w-3.5 h-3.5" /> Download template
+              </button>
+              {kind.key === 'payment_accounts' && (
+                <button
+                  type="button"
+                  onClick={() => void downloadCurrent()}
+                  data-testid="pay-current"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border border-slate-200 text-slate-700 bg-white hover:bg-slate-50"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" /> Current accounts (Excel)
+                </button>
+              )}
+            </div>
           </div>
+
+          {kind.modes && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Import mode">
+              {([
+                ['add', 'Add', 'Accounts already on file stay. Sheet accounts are added; one already there is updated.'],
+                ['replace', 'Replace', "For each employee in the sheet, accounts the sheet doesn't list are turned Off (kept in history, not deleted)."],
+              ] as const).map(([k, label, note]) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === k}
+                  data-testid={`mode-${k}`}
+                  disabled={!!done || !!busy || !!batchRun}
+                  onClick={() => {
+                    setMode(k);
+                    setCheck(null);
+                  }}
+                  className={`text-left rounded-xl border p-3 flex gap-2.5 ${mode === k ? (k === 'replace' ? 'border-amber-400 bg-amber-50/60 ring-2 ring-amber-200' : 'border-blue-400 bg-blue-50/60 ring-2 ring-blue-200') : 'border-slate-200 bg-white hover:bg-slate-50'}`}
+                >
+                  <span className={`mt-0.5 w-4 h-4 rounded-full border-2 shrink-0 ${mode === k ? (k === 'replace' ? 'border-amber-500 bg-amber-500' : 'border-blue-600 bg-blue-600') : 'border-slate-300'}`} />
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-800">{label}</span>
+                    <span className="block text-[11px] text-slate-500">{note}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
 
           <label
             className="block rounded-xl border-2 border-dashed border-slate-200 hover:border-blue-300 bg-slate-50/50 px-4 py-6 text-center cursor-pointer"
@@ -773,7 +841,7 @@ export const DataImport: React.FC<{ token: string; onlyKind?: string }> = ({ tok
                         disabled={needsReason && !reason.trim()}
                         title={needsReason && !reason.trim() ? 'Write the reason first' : undefined}
                         onClick={async () => {
-                          if (await confirmDialog(`Import all ${batch.length} files now, one after another? Rows already in the system are skipped.`)) runBatch(false);
+                          if (await confirmDialog(`Import all ${batch.length} files now, one after another?${kind.modes ? ` Mode: ${mode === 'replace' ? "Replace — accounts a file doesn't list are turned Off" : 'Add'}.` : ''} Rows already in the system are skipped.`)) runBatch(false);
                         }}
                         className="text-xs font-semibold px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
                       >
@@ -841,7 +909,11 @@ export const DataImport: React.FC<{ token: string; onlyKind?: string }> = ({ tok
                     disabled={willWrite === 0 || !!busy || (needsReason && !reason.trim())}
                     title={needsReason && !reason.trim() ? 'Write the reason first' : undefined}
                     onClick={async () => {
-                      if ((await confirmDialog(`Import ${willWrite} row(s) into ${kind.title}? Rows marked Skip or Error are left out.`))) run(false);
+                      const msg =
+                        kind.modes && mode === 'replace'
+                          ? `Replace payment accounts? ${willWrite} row(s) are written, and for every employee in the sheet the accounts it doesn't list are turned Off. Rows marked Skip or Error are left out.`
+                          : `Import ${willWrite} row(s) into ${kind.title}? Rows marked Skip or Error are left out.`;
+                      if (await confirmDialog(msg, kind.modes && mode === 'replace' ? { tone: 'danger' } : undefined)) run(false);
                     }}
                     className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
                   >
@@ -1035,6 +1107,7 @@ const ImportHistory: React.FC<{ token: string; kind: string; title: string; tick
                 <th className="px-3 py-2 font-semibold">By</th>
                 <th className="px-3 py-2 font-semibold">File</th>
                 <th className="px-3 py-2 font-semibold">Reason</th>
+                {runs.some((r) => r.mode) && <th className="px-3 py-2 font-semibold">Mode</th>}
                 <th className="px-3 py-2 font-semibold">Rows</th>
                 <th className="px-3 py-2" />
               </tr>
@@ -1046,6 +1119,15 @@ const ImportHistory: React.FC<{ token: string; kind: string; title: string; tick
                   <td className="px-3 py-2 text-slate-700">{r.imported_by_name || '—'}</td>
                   <td className="px-3 py-2 text-slate-600 break-all">{r.file_name || '—'}</td>
                   <td className="px-3 py-2 text-slate-600 max-w-[320px]">{r.reason || <span className="text-slate-300">—</span>}</td>
+                  {runs.some((x) => x.mode) && (
+                    <td className="px-3 py-2">
+                      {r.mode ? (
+                        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${r.mode === 'replace' ? 'bg-amber-50 text-amber-700' : 'bg-blue-50 text-blue-700'}`}>{r.mode === 'replace' ? 'Replace' : 'Add'}</span>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                  )}
                   <td className="px-3 py-2 text-slate-600 whitespace-nowrap">
                     {r.created} added · {r.updated} updated · {r.skipped} skipped{r.errors ? ` · ${r.errors} errors` : ''}
                   </td>
