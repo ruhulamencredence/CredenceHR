@@ -521,3 +521,8 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - Sign in-এ এখন GPS না পেলে ফোনের network / শেষ জানা location (১০ মিনিট পর্যন্ত পুরনো) নেওয়া হয় (`src/lib/loginLocation.ts`)। এটা শুধু শেষ login-এর জায়গা হিসেবে রাখা হয়, কোনো অনুমতি এর উপর নির্ভর করে না।
 - Location permission না দিলে login আগের মতোই আটকায়।
 - Check In / Out-এর location (নতুন fix, ভুয়া GPS হলে server আটকায়) বদলায়নি।
+
+
+## Chat — ফাইলের draft (৯ ডিসেম্বর)
+- বাছা কিন্তু না-পাঠানো ফাইল এই ডিভাইসের IndexedDB-তে (`chr_chat_attach_drafts_v1`) থাকে, account-এর id আর chat-এর id দিয়ে আলাদা; সার্ভারে Send-এর আগে কিছু যায় না, তাই সার্ভারের কোনো নতুন পথ বা অনুমতি নেই — পাঠানোর সময় আগের সব যাচাই (chat-এর সদস্য, admin-only group, ভিডিও switch, ৫০ MB) আগের মতোই।
+- ঝুঁকি: ভাগ করা ফোন / কম্পিউটারে ফাইল ৭ দিন পর্যন্ত ডিভাইসে থাকে (অর্ধেক লেখা text-এর মতোই); অন্য account-এ ঢুকলে সে দেখতে পায় না (key-তে account id), কিন্তু ডিভাইসের browser storage যে পড়তে পারে সে পারে। Send বা Discard করলে সাথে সাথে মোছে।

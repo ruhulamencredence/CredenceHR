@@ -32,6 +32,7 @@ import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatRea
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { getDraft, setDraft, useDraftsVersion } from '../lib/chatDrafts';
+import { attachDraftCount, getAttachDrafts, loadAttachDraftIndex, saveAttachDrafts, useAttachDraftsVersion } from '../lib/chatAttachDrafts';
 import { EmojiPicker } from './chat/EmojiPicker';
 import { VoiceNote } from './chat/VoiceNote';
 import { ChatApprovals, useApprovalCount } from './chat/ChatApprovals';
@@ -184,6 +185,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // The unsent text that was in the box when a message edit began (put back after).
   const editStashRef = useRef('');
   useDraftsVersion(); // the chat list shows "Draft: …"; re-render when one changes
+  useAttachDraftsVersion(); // …and "Draft: 📎 2 files" (lib/chatAttachDrafts.ts)
+  useEffect(() => void loadAttachDraftIndex(user.id), [user.id]);
   const [sending, setSending] = useState(false);
   const [typingByRoom, setTypingByRoom] = useState<Record<number, Set<number>>>({});
   const [onlineUserIds, setOnlineUserIds] = useState<Set<number>>(new Set());
@@ -1271,8 +1274,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   );
 
   // Attach preview (ChatAttachPreview.tsx): files from 📎, Ctrl+V or a drop
-  // wait here with their captions until Send.
+  // wait here with their captions until Send. They are the chat's draft
+  // (lib/chatAttachDrafts.ts): closing the preview, going back or to another
+  // chat / page keeps them — the bar above the box opens them again.
   const [attachDrafts, setAttachDrafts] = useState<AttachDraft[] | null>(null);
+  const [attachOpen, setAttachOpen] = useState(false);
   const openAttach = useCallback((files: FileList | File[] | null | undefined) => {
     if (!files || !files.length) return;
     // Read the files now: the picker's FileList empties once its value is reset.
@@ -1285,6 +1291,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     }
     const drafts = toDrafts(list);
     setAttachDrafts((prev) => [...(prev || []), ...drafts].slice(0, MAX_ATTACH_FILES));
+    setAttachOpen(true);
   }, [canSendVideo]);
   // One message per file, in order, each with its own caption; the first
   // one carries the reply (if a message was being replied to).
@@ -1294,6 +1301,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       if (!roomId) return;
       const reply = replyTo?.id || null;
       setAttachDrafts(null);
+      setAttachOpen(false);
       setReplyTo(null);
       for (let i = 0; i < drafts.length; i++) {
         const { file, caption } = drafts[i];
@@ -1574,13 +1582,34 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   }, [activeRoom, members, membersRoomId, user.id]);
   const cannotSend = !!activeRoom && activeRoom.type !== 'direct' && !!Number(activeRoom.send_admins_only) && !isRoomAdmin && user.role !== 'superadmin';
 
-  // Files waiting in the attach preview belong to the chat they were picked in.
-  useEffect(() => setAttachDrafts(null), [activeRoomId]);
+  // Files waiting in the attach preview belong to the chat they were picked in:
+  // opening a chat brings back its own (closed — the bar offers Open).
+  const attachRoomRef = useRef<number | null>(null);
+  useEffect(() => {
+    attachRoomRef.current = null;
+    setAttachDrafts(null);
+    setAttachOpen(false);
+    if (!activeRoomId) return;
+    let gone = false;
+    void getAttachDrafts(user.id, activeRoomId).then((saved) => {
+      if (gone) return;
+      attachRoomRef.current = activeRoomId;
+      // Files picked while it was loading join the saved ones (a new array, so they are kept too).
+      setAttachDrafts((cur) => (cur?.length ? [...(saved || []), ...cur].slice(0, MAX_ATTACH_FILES) : saved?.length ? saved : cur));
+    });
+    return () => {
+      gone = true;
+    };
+  }, [activeRoomId, user.id]);
+  useEffect(() => {
+    if (!activeRoomId || attachRoomRef.current !== activeRoomId) return;
+    saveAttachDrafts(user.id, activeRoomId, attachDrafts);
+  }, [attachDrafts, activeRoomId, user.id]);
 
   // Ctrl+V of a screenshot or of files copied in Explorer / Finder, while a
   // chat is open (and not typing in some other box) -> the attach preview.
   useEffect(() => {
-    if (!activeRoomId || cannotSend || attachDrafts) return;
+    if (!activeRoomId || cannotSend || attachOpen) return;
     const onPaste = (e: ClipboardEvent) => {
       const files = e.clipboardData?.files;
       if (!files?.length) return;
@@ -1591,7 +1620,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [activeRoomId, cannotSend, attachDrafts, openAttach]);
+  }, [activeRoomId, cannotSend, attachOpen, openAttach]);
   const canEditGroupInfo = !!activeRoom && activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin' || !Number(activeRoom.info_admins_only));
   const typingNamesInActiveRoom = activeRoomId ? [...(typingByRoom[activeRoomId] || [])] : [];
   const isTypingInActiveRoom = typingNamesInActiveRoom.length > 0;
@@ -1867,6 +1896,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             const name = roomDisplayName(room, user.id);
             const isOnline = room.type === 'direct' && room.other_participant && onlineUserIds.has(room.other_participant.id);
             const roomDraft = room.id === activeRoomId ? '' : getDraft(user.id, room.id);
+            const roomFiles = room.id === activeRoomId ? 0 : attachDraftCount(user.id, room.id);
             const previewPrefix = room.last_message_sender_id === user.id && room.last_message_type !== 'system' ? 'You: ' : '';
             const previewText =
               room.last_message_type === 'poll'
@@ -1973,9 +2003,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   </div>
                   <div className="flex justify-between items-center gap-2">
                     <span className="text-xs text-slate-500 truncate">
-                      {roomDraft ? (
+                      {roomDraft || roomFiles ? (
                         <>
                           <span className="text-emerald-600 font-semibold" data-testid="chat-draft-label">Draft: </span>
+                          {roomFiles ? `📎 ${roomFiles} ${roomFiles === 1 ? 'file' : 'files'}${roomDraft ? ' · ' : ''}` : ''}
                           {roomDraft.replace(/\s+/g, ' ')}
                         </>
                       ) : (
@@ -3014,6 +3045,32 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 </button>
               </div>
             )}
+            {attachDrafts && attachDrafts.length > 0 && !attachOpen && !cannotSend && (
+              <div data-testid="chat-attach-draft-bar" className="px-4 py-2 bg-emerald-50 border-t border-emerald-100 flex items-center gap-2 min-w-0">
+                <Paperclip className="w-4 h-4 text-emerald-700 shrink-0" />
+                <button type="button" onClick={() => setAttachOpen(true)} className="text-xs text-emerald-900 text-left min-w-0 flex-1 truncate">
+                  <span className="font-semibold">
+                    {attachDrafts.length} {attachDrafts.length === 1 ? 'file' : 'files'} waiting to send
+                  </span>{' '}
+                  · {attachDrafts.map((d) => d.file.name).join(', ')}
+                </button>
+                <button type="button" data-testid="chat-attach-draft-open" onClick={() => setAttachOpen(true)} className="liquid-glass-button rounded-full px-3 py-1 text-xs font-semibold shrink-0">
+                  Open
+                </button>
+                <button
+                  type="button"
+                  data-testid="chat-attach-draft-discard"
+                  onClick={async () => {
+                    if (await confirmDialog(`Discard ${attachDrafts.length === 1 ? 'this file' : `these ${attachDrafts.length} files`}? They won't be sent.`, { tone: 'danger', confirmLabel: 'Discard' })) setAttachDrafts(null);
+                  }}
+                  className="p-1 text-emerald-700/70 hover:text-emerald-900 shrink-0"
+                  aria-label="Discard the files"
+                  title="Discard"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
             {replyTo && !editing && (
               <div className="px-4 py-2 bg-slate-100 border-t border-slate-200 flex items-center justify-between gap-2 min-w-0">
                 <div className="text-xs text-slate-600 line-clamp-2 break-words min-w-0 flex-1">
@@ -3709,13 +3766,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {richComposer === 'poll' && activeRoomId && <PollComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {richComposer === 'location' && activeRoomId && <LocationComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {richComposer === 'contact' && activeRoomId && <ContactComposer directory={directory} meId={user.id} onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
-      {attachDrafts && attachDrafts.length > 0 && activeRoom && (
+      {attachOpen && attachDrafts && attachDrafts.length > 0 && activeRoom && (
         <ChatAttachPreview
           drafts={attachDrafts}
           roomName={roomDisplayName(activeRoom, user.id)}
           accept={attachAccept}
-          onChange={setAttachDrafts}
-          onCancel={() => setAttachDrafts(null)}
+          onChange={(d) => setAttachDrafts(d.length ? d : null)}
+          // Closing keeps the files as this chat's draft; removing the last one ends it.
+          onCancel={() => setAttachOpen(false)}
           onSend={(d) => void sendDrafts(d)}
         />
       )}
