@@ -1337,7 +1337,7 @@ html[data-dark] [class*="bg-[#F7F8FA]"] { background-color: #26292e !important; 
 /* …the messages: the chosen wallpaper is a light wash, so Dark has its own
    dark one; own bubbles are the accent over dark (their inline style is a
    light tint), the other person's a raised dark grey. */
-html[data-dark] .chat-thread { background: radial-gradient(90% 60% at 100% 100%, rgba(var(--g-accent-rgb), .07), transparent 70%), #26292e !important; }
+html[data-dark] .chat-thread { background: #26292e !important; }
 html[data-dark] .chat-bubble-me { background: linear-gradient(rgba(var(--g-accent-rgb), .30), rgba(var(--g-accent-rgb), .30)), #2f3237 !important; border-color: rgba(var(--g-accent-rgb), .35) !important; }
 html[data-dark] .chat-bubble-them { background: #363a40 !important; border-color: rgba(255, 255, 255, .06) !important; }
 /* Liquid glass in dark */
