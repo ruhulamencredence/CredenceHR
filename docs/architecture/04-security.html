@@ -959,6 +959,12 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <li>Group-এ লেখার অনুমতি, internal-only mailbox-এর নিয়ম ইত্যাদি প্রতিটা চেষ্টায় আবার যাচাই হয় (<code>sendRouted</code>); পাসওয়ার্ড আগের মতোই AES-256-GCM-এ, queue-তে আলাদা কোনো গোপন তথ্য রাখা হয় না।</li>
 <li>একসাথে সর্বোচ্চ ৩টা mailbox থেকে পাঠানো, প্রতিটা mailbox একটার পর একটা — মেইল সার্ভার যাতে block না করে।</li>
 </ul>
+<h2 id="credence-mail-undo-send">Credence Mail — Undo send (৯ ডিসেম্বর)</h2>
+<ul>
+<li>Send-এ <code>undoSeconds</code> (০–৩০ পর্যন্ত কেটে নেওয়া; app পাঠায় ১০) দিলে mail Outbox-এ ততক্ষণ অপেক্ষা করে, উত্তর সাথে সাথে। Undo = আগের <code>/cancel-send</code> — একই gate (<code>requireMail</code>) আর <code>messageOf(user_id)</code>, শুধু নিজের mail; mail পাঠানোর জন্য দখল হয়ে গেলে বা মেইল সার্ভার নিয়ে ফেললে 409, তাই দেরিতে Undo করে অর্ধেক-পাঠানো অবস্থা হয় না।</li>
+<li>দু'বার যায় না: ১০ সেকেন্ডের timer আর Outbox worker দু'জনেই একই শর্তসহ দখল (<code>send_state='queued' → 'sending'</code>) দিয়ে নেয় — যে আগে নেয় সে-ই পাঠায়।</li>
+<li>নতুন socket event <code>mail:sent</code> / <code>mail:send-retry</code> শুধু mail-এর মালিকের নিজের room-এ (<code>user:&lt;id&gt;</code>) যায়, তাতে mail-এর id, delivery সংখ্যা বা error লেখা — mail-এর লেখা বা ঠিকানা নয়।</li>
+</ul>
 <p>৮ ডিসেম্বর — <strong>App-এ Sign in-এর location কম কড়া:</strong>
 - Sign in-এ এখন GPS না পেলে ফোনের network / শেষ জানা location (১০ মিনিট পর্যন্ত পুরনো) নেওয়া হয় (<code>src/lib/loginLocation.ts</code>)। এটা শুধু শেষ login-এর জায়গা হিসেবে রাখা হয়, কোনো অনুমতি এর উপর নির্ভর করে না।
 - Location permission না দিলে login আগের মতোই আটকায়।

@@ -492,6 +492,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Credence Mail-এর Undo send কি অন্যের mail থামাতে পারে, বা দেরিতে চাপলে mail অর্ধেক যায়?</td>
+<td>না: Undo হলো Outbox-এর Cancel sending, যা শুধু নিজের mail-এ কাজ করে (অন্যের id-তে 404)। mail পাঠানোর জন্য দখল হয়ে গেলে বা মেইল সার্ভার নিয়ে ফেললে Undo 409 দেয় — card-এ বলে এখন থামানো যাবে না; পাঠানো আর থামানো একসাথে হয় না। ১০ সেকেন্ড পরের পাঠানোতেও group-এর অনুমতি ইত্যাদি আগের মতোই যাচাই হয় (৯ ডিসেম্বর)।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>Analytics/ট্র্যাকার?</td>
 <td>তৃতীয় পক্ষের analytics নেই (নিজস্ব <code>platform_visits</code> টেবিল আছে)।</td>
 <td>✅</td>
