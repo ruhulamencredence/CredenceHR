@@ -214,7 +214,9 @@ final class ChatNotify {
         // allowed (ChatHeadService); the phone's own bubble otherwise.
         boolean heads = wantsBubble && ChatHeadService.canShow(c);
         boolean bubble = wantsBubble && !heads && prepareBubble(c, roomId, chatName.isEmpty() ? "Chat" : chatName, group);
-        post(c, roomId, messageId, style, chatName, false, bubble);
+        // Reading that very chat in the chat head panel: the page shows it, so
+        // no notification (no sound) — only the heads are told.
+        if (!(heads && ChatHeadService.isReading(roomId))) post(c, roomId, messageId, style, chatName, false, bubble);
         if (heads) ChatHeadService.newMessage(c, roomId, chatName.isEmpty() ? "Chat" : chatName, sender, text, group);
     }
 
