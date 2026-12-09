@@ -32,6 +32,18 @@ const DOODLE =
 // Arabic geometric outline tiles (seamless), as inline SVG.
 const svgTile = (w: number, h: number, body: string, bg: string) =>
   `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'>${body}</svg>`)}") 0 0 / ${w}px ${h}px repeat, ${bg}`;
+// Patterns at full strength (lines 1.2–1.5:1 against their page) fought the
+// messages for attention. A flat veil of a slightly tinted base colour over
+// the pattern brings the lines down to about 1.07–1.09:1 — still there, but
+// quiet — and keeps a white bubble at 1.10:1 or more against the page, so it
+// stands apart. (Measured, 9 Dec 2026; see docs/test-logs/2026-12-09.)
+const veiled = (pattern: string, base: string, alpha: number) => {
+  const n = parseInt(base.slice(1), 16);
+  const rgba = `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${alpha})`;
+  // Only the last background layer may carry a colour, so the tile's own page
+  // colour is dropped from the pattern layer (the veil's base replaces it).
+  return `linear-gradient(${rgba}, ${rgba}), ${pattern.replace(/,\s*#[0-9a-fA-F]{3,8}\s*$/, '')}, ${base}`;
+};
 const closed = (pts: number[][]) => pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(2)} ${p[1].toFixed(2)}`).join('') + 'Z';
 const polygon = (cx: number, cy: number, r: number, n: number, rot = 0) =>
   closed([...Array(n)].map((_, i) => { const a = rot + (i * 2 * Math.PI) / n; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }));
@@ -72,7 +84,7 @@ export const CHAT_WALLPAPERS: { id: string; label: string; css: string; swatch: 
   // so the thread is light to draw and the bubbles stand out. "soft" stays the
   // default id (a chat saved as "frosted" or an unknown id shows it too).
   { id: 'soft', label: 'Soft', swatch: '#f5f2fb', css: '#f5f2fb' },
-  { id: 'doodle', label: 'Doodle', swatch: '#efeae2', css: `${DOODLE} 0 0 / 140px 140px repeat, #efeae2` },
+  { id: 'doodle', label: 'Doodle', swatch: '#ece6dc', css: veiled(`${DOODLE} 0 0 / 140px 140px repeat, #efeae2`, '#ece6dc', 0.65) },
   { id: 'plain', label: 'Plain', swatch: '#f4f4f5', css: '#f4f4f5' },
   { id: 'mint', label: 'Mint', swatch: '#e6f4ec', css: '#e6f4ec' },
   { id: 'sky', label: 'Sky', swatch: '#e6eff9', css: '#e6eff9' },
@@ -85,25 +97,26 @@ export const CHAT_WALLPAPERS: { id: string; label: string; css: string; swatch: 
   // from a reaction-diffusion run, not stock images), and Arabic geometric
   // outlines drawn as SVG here.
   ...([
-    ['maze-green', 'Maze Green', '#ffffff', 420],
-    ['maze-grey', 'Maze Grey', '#f8f9fb', 420],
-    ['maze-orange', 'Maze Orange', '#fffaf5', 420],
-    ['maze-night', 'Maze Night', '#172238', 420],
-    ['organic-beige', 'Organic Beige', '#fbfaf8', 300],
-    ['organic-grey', 'Organic Grey', '#f7f8fa', 300],
-    ['organic-mint', 'Organic Mint', '#f3faf6', 300],
-    ['organic-lavender', 'Organic Lavender', '#f8f5ff', 300]
-  ] as const).map(([id, label, bg, size]) => ({
+    // id, label, the tile's own page colour, tile size, the veil's base, its strength
+    ['maze-green', 'Maze Green', '#ffffff', 420, '#e6f4ec', 0.75],
+    ['maze-grey', 'Maze Grey', '#f8f9fb', 420, '#eceef2', 0.7],
+    ['maze-orange', 'Maze Orange', '#fffaf5', 420, '#fbeee2', 0.75],
+    ['maze-night', 'Maze Night', '#172238', 420, '#172238', 0.75],
+    ['organic-beige', 'Organic Beige', '#fbfaf8', 300, '#f3eee6', 0.65],
+    ['organic-grey', 'Organic Grey', '#f7f8fa', 300, '#eceef2', 0.55],
+    ['organic-mint', 'Organic Mint', '#f3faf6', 300, '#e6f4ec', 0.55],
+    ['organic-lavender', 'Organic Lavender', '#f8f5ff', 300, '#efeafb', 0.6]
+  ] as const).map(([id, label, bg, size, base, alpha]) => ({
     id,
     label,
-    swatch: bg,
-    css: `url("/chat-wallpapers/${id}.png") 0 0 / ${size}px ${size}px repeat, ${bg}`,
-    thumb: `url("/chat-wallpapers/${id}.png") 0 0 / ${size / 3}px ${size / 3}px repeat, ${bg}`
+    swatch: base,
+    css: veiled(`url("/chat-wallpapers/${id}.png") 0 0 / ${size}px ${size}px repeat, ${bg}`, base, alpha),
+    thumb: veiled(`url("/chat-wallpapers/${id}.png") 0 0 / ${size / 3}px ${size / 3}px repeat, ${bg}`, base, alpha)
   })),
-  { id: 'khatam', label: 'Khatam', swatch: '#faf6ef', css: geoKhatam('#e2d6c3', '#faf6ef') },
-  { id: 'girih', label: 'Girih', swatch: '#f7f9fb', css: geoGirih('#dde2e9', '#f7f9fb') },
-  { id: 'hexagram', label: 'Hexagram', swatch: '#f2faf5', css: geoHexagram('#cbe5d6', '#f2faf5') },
-  { id: 'petals', label: 'Petals', swatch: '#fdf5f6', css: geoPetals('#f1d2d8', '#fdf5f6') }
+  { id: 'khatam', label: 'Khatam', swatch: '#f5eee0', css: veiled(geoKhatam('#e2d6c3', '#faf6ef'), '#f5eee0', 0.7) },
+  { id: 'girih', label: 'Girih', swatch: '#e8ecf1', css: veiled(geoGirih('#dde2e9', '#f7f9fb'), '#e8ecf1', 0.6) },
+  { id: 'hexagram', label: 'Hexagram', swatch: '#e6f4ec', css: veiled(geoHexagram('#cbe5d6', '#f2faf5'), '#e6f4ec', 0.65) },
+  { id: 'petals', label: 'Petals', swatch: '#faeaee', css: veiled(geoPetals('#f1d2d8', '#fdf5f6'), '#faeaee', 0.7) }
 ];
 export const wallpaperCss = (id?: string | null) => (CHAT_WALLPAPERS.find((w) => w.id === id) || CHAT_WALLPAPERS[0]).css;
 
