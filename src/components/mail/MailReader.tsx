@@ -316,7 +316,7 @@ export const MailReader: React.FC<{
             {more && (
               <>
                 <div className="fixed inset-0 z-20" onClick={() => setMore(false)} />
-                <div className="absolute right-0 top-full mt-1 z-30 w-56 rounded-2xl bg-white shadow-xl ring-1 ring-black/5 py-1.5">
+                <div className="absolute right-0 top-full mt-1 z-30 w-56 solid-pop rounded-2xl bg-white shadow-xl ring-1 ring-black/5 py-1.5">
                   {(
                     [
                       ['task', 'Add as a task', ListChecks],
