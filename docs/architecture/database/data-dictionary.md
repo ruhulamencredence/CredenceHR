@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৮টি টেবিল, ৩২৪২টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৫টি টেবিল, ৩২০৩টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -1878,57 +1878,6 @@ Unique: `unique_user_company_module`(user_id,company_id,module_key)
 | `status` | int(11) | না |  | |
 | `message` | varchar(255) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
-
-### `api_client_apps`
-
-| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
-|---|---|---|---|---|
-| `id` | int(11) | না | PK auto_increment | |
-| `company_id` | int(11) | হ্যাঁ |  | কোম্পানি-মালিকানা (code-level scope) |
-| `name` | varchar(100) | না |  | |
-| `code` | varchar(40) | না | UNI  | |
-| `base_url` | varchar(255) | না |  | |
-| `app_id` | varchar(128) | না |  | |
-| `secret_enc` | text | হ্যাঁ |  | |
-| `is_active` | tinyint(1) | না | default 1 | |
-| `created_by` | int(11) | হ্যাঁ |  | |
-| `updated_by` | int(11) | হ্যাঁ |  | |
-| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
-| `updated_at` | timestamp | হ্যাঁ |  on update current_timestamp() | |
-
-Unique: `code`(code)
-
-### `api_client_calls`
-
-| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
-|---|---|---|---|---|
-| `id` | int(11) | না | PK auto_increment | |
-| `app_ref` | int(11) | হ্যাঁ |  | |
-| `service` | varchar(80) | হ্যাঁ |  | |
-| `method` | varchar(6) | হ্যাঁ |  | |
-| `path` | varchar(500) | হ্যাঁ |  | |
-| `status` | int(11) | হ্যাঁ |  | |
-| `ms` | int(11) | হ্যাঁ |  | |
-| `error` | varchar(255) | হ্যাঁ |  | |
-| `is_test` | tinyint(1) | না | default 0 | |
-| `user_id` | int(11) | হ্যাঁ |  | logical → `users` |
-| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
-
-### `api_client_services`
-
-| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
-|---|---|---|---|---|
-| `id` | int(11) | না | PK auto_increment | |
-| `app_ref` | int(11) | না |  | |
-| `name` | varchar(80) | না |  | |
-| `label` | varchar(120) | হ্যাঁ |  | |
-| `method` | varchar(6) | না | default 'GET' | |
-| `path` | varchar(255) | না |  | |
-| `cache_seconds` | int(11) | না | default 0 | |
-| `is_active` | tinyint(1) | না | default 1 | |
-| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
-
-Unique: `uq_api_client_service`(app_ref,name)
 
 ### `api_clients`
 

@@ -34,17 +34,16 @@
 //      attempt, good or bad, is written to sso_login_logs. The person lands
 //      on the Dashboard; anything wrong sends them to the login page.
 //
-// Applications are added in Admin Panel -> Developer Options -> API Service
-// (module "developer_options", layer "api_service" — DeveloperOptions.tsx):
-// each gets its own App ID and App Secret; the secret is shown once and only
-// its hash is kept.
+// Applications are added in Admin Panel -> Active Users -> "Partner app
+// sign-in (SSO)" (Superadmin only): each gets its own App ID and App Secret;
+// the secret is shown once and only its hash is kept.
 
 import crypto from "crypto";
 import type { Express } from "express";
 import { finishLogin, type RegisterAuthRoutesDeps } from "./AuthRoutes";
 import { clientIp } from "./ActiveUsersRoutes";
 
-const ROUTE_INITIATE = "sso.initiate" as const;
+const ROUTE_INITIATE = "sso.initiate";
 const DEFAULT_TTL_SECONDS = 120;
 const DEFAULT_RATE_PER_MINUTE = 60;
 
@@ -81,19 +80,6 @@ export async function ensureErp360InboundSsoSchema(dbPool: any): Promise<void> {
       created_by INT NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )`);
-  // Service API (8 Dec 2026): the company whose lists this app may read
-  // (NULL = the mother company, 1). Only added — no row changes.
-  await run("ALTER TABLE api_clients ADD COLUMN company_id INT NULL");
-  // Developer Options (9 Dec 2026): the call log also keeps the request and how
-  // long it took; a sign-in request keeps who the partner asked for and from
-  // where (shown in Access Logs -> SSO logins). Only added.
-  await run("ALTER TABLE api_access_logs ADD COLUMN method VARCHAR(10) NULL");
-  await run("ALTER TABLE api_access_logs ADD COLUMN path VARCHAR(500) NULL");
-  await run("ALTER TABLE api_access_logs ADD COLUMN ms INT NULL");
-  await run("ALTER TABLE api_access_logs ADD INDEX idx_api_log_client (client_id, created_at)");
-  await run("ALTER TABLE sso_login_requests ADD COLUMN sent_email VARCHAR(255) NULL");
-  await run("ALTER TABLE sso_login_requests ADD COLUMN sent_employee_id VARCHAR(64) NULL");
-  await run("ALTER TABLE sso_login_requests ADD COLUMN partner_ip VARCHAR(64) NULL");
   await run(`
     CREATE TABLE IF NOT EXISTS sso_login_requests (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -135,22 +121,20 @@ export async function ensureErp360InboundSsoSchema(dbPool: any): Promise<void> {
 }
 
 interface Deps extends RegisterAuthRoutesDeps {
-  // Developer Options -> API Service (module "developer_options", layer "api_service").
-  requireApiService: any;
+  requireSuperAdmin: any;
 }
 
 // Calls in the current minute, per client (one server process).
 const minuteCounts = new Map<number, { minute: number; n: number }>();
-// This minute's calls by one app, this one counted.
-const countCall = (clientId: number) => {
+const overLimit = (clientId: number, perMinute: number) => {
   const minute = Math.floor(Date.now() / 60000);
   const c = minuteCounts.get(clientId);
   if (!c || c.minute !== minute) {
     minuteCounts.set(clientId, { minute, n: 1 });
-    return 1;
+    return false;
   }
   c.n += 1;
-  return c.n;
+  return c.n > Math.max(1, perMinute);
 };
 // Sign-in attempts with a token, per IP (stops guessing; tokens are 256-bit anyway).
 const consumeCounts = new Map<string, { minute: number; n: number }>();
@@ -197,87 +181,18 @@ const newAppId = (name: string) => {
   return `${slug}_${crypto.randomBytes(8).toString("hex")}`;
 };
 
-// Every partner call (SSO and the Service API lists — ServiceApiRoutes.ts)
-// goes through this one gate, in this order: HTTPS, credentials present,
-// app known and switched on, secret, IP allow-list, per-minute limit, and
-// that the route's permission name is ticked for the app. Messages follow
-// the partner API guide (docs/CredenceHR-SSO-API.md). Every refusal — and
-// every success, by the caller — is written to api_access_logs.
-export const SERVICE_ROUTES = ["sso.initiate", "service.users.list", "service.departments.list", "service.designations.list", "service.branches.list"] as const;
-export type ServiceRoute = (typeof SERVICE_ROUTES)[number];
-export interface ServiceClient {
-  id: number;
-  app_id: string;
-  name: string;
-  company_id: number;
-  token_ttl_seconds: number;
-}
-// One line of api_access_logs; with the request, also its method, path and time taken.
-export function apiAccessLogger(queryDB: (sql: string, params?: any[]) => Promise<any>) {
-  return (clientId: number | null, appId: string | null, route: string, ip: string, status: number, message: string, req?: any) => {
-    const t0 = Number(req?._svcT0) || 0;
-    return queryDB("INSERT INTO api_access_logs (client_id, app_id, route, ip, status, message, method, path, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
+  const { authenticateToken, requireSuperAdmin, queryDB } = deps;
+
+  const accessLog = (clientId: number | null, appId: string | null, route: string, ip: string, status: number, message: string) =>
+    queryDB("INSERT INTO api_access_logs (client_id, app_id, route, ip, status, message) VALUES (?, ?, ?, ?, ?, ?)", [
       clientId,
       appId ? String(appId).slice(0, 64) : null,
       route,
       ip.slice(0, 64),
       status,
-      message.slice(0, 255),
-      req ? String(req.method || "").slice(0, 10) : null,
-      req ? String(req.originalUrl || req.url || "").slice(0, 500) : null,
-      t0 ? Date.now() - t0 : null
+      message.slice(0, 255)
     ]).catch(() => undefined);
-  };
-}
-export function makeServiceGate(queryDB: (sql: string, params?: any[]) => Promise<any>) {
-  const log = apiAccessLogger(queryDB);
-  // null = refused (the answer is already sent).
-  const gate = async (req: any, res: any, route: ServiceRoute): Promise<ServiceClient | null> => {
-    const ip = clientIp(req) || "";
-    if (!req._svcT0) req._svcT0 = Date.now();
-    const appId = String(req.headers["x-app-id"] || "").trim();
-    const secret = String(req.headers["x-app-secret"] || "");
-    let clientId: number | null = null;
-    const refuse = (status: number, message: string, extra: Record<string, any> = {}) => {
-      void log(clientId, appId || null, route, ip, status, message, req);
-      res.status(status).json({ status: "error", message, ...extra });
-      return null;
-    };
-    if (!isHttps(req)) return refuse(403, "HTTPS required.");
-    if (!appId || !secret) return refuse(401, "Missing API credentials header.");
-    const rows: any[] = (await queryDB("/*unscoped*/ SELECT * FROM api_clients WHERE app_id = ? LIMIT 1", [appId])) || [];
-    const client = rows.find((r) => r.app_id === appId);
-    if (!client) return refuse(401, "Unauthorized / Invalid API key.");
-    clientId = Number(client.id);
-    if (Number(client.is_active) !== 1 || !sameHash(sha256(secret), String(client.secret_hash))) return refuse(401, "Unauthorized / Invalid API key.");
-    if (!ipAllowed(client.allowed_ips, ip)) return refuse(403, "IP Address not allowed.", { your_ip: bareIp(ip) });
-    const limit = Math.max(1, Number(client.rate_per_minute) || DEFAULT_RATE_PER_MINUTE);
-    const used = countCall(clientId);
-    if (used > limit) {
-      const wait = 60 - Math.floor((Date.now() / 1000) % 60);
-      res.setHeader("Retry-After", String(wait));
-      return refuse(429, "Rate limit exceeded for this API client.", { retry_after: wait });
-    }
-    const routes = String(client.allowed_routes || "").split(/[\s,]+/).filter(Boolean);
-    if (!routes.includes(route)) return refuse(403, "This API client has no permission for this route.");
-    res.setHeader("X-RateLimit-Limit", String(limit));
-    res.setHeader("X-RateLimit-Remaining", String(Math.max(0, limit - used)));
-    void queryDB("UPDATE api_clients SET last_used_at = NOW() WHERE id = ?", [clientId]).catch(() => undefined);
-    return {
-      id: clientId,
-      app_id: appId,
-      name: String(client.name || ""),
-      company_id: Number(client.company_id) || 1,
-      token_ttl_seconds: Number(client.token_ttl_seconds) || DEFAULT_TTL_SECONDS
-    };
-  };
-  return { gate, log };
-}
-
-export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
-  const { authenticateToken, requireApiService, queryDB } = deps;
-  const { gate } = makeServiceGate(queryDB);
-  const accessLog = apiAccessLogger(queryDB);
   const loginLog = (requestId: number | null, clientId: number | null, userId: number | null, ip: string, platform: string, success: boolean, reason: string) =>
     queryDB("INSERT INTO sso_login_logs (request_id, client_id, user_id, ip, platform, success, reason) VALUES (?, ?, ?, ?, ?, ?, ?)", [
       requestId,
@@ -293,16 +208,25 @@ export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
   app.post("/api/v1/service/sso/initiate", async (req: any, res) => {
     const ip = clientIp(req) || "";
     const appId = String(req.headers["x-app-id"] || "").trim();
-    req._svcT0 = Date.now();
+    const secret = String(req.headers["x-app-secret"] || "");
     let clientId: number | null = null;
     const refuse = (status: number, message: string, errors?: Record<string, string[]>) => {
-      void accessLog(clientId, appId || null, ROUTE_INITIATE, ip, status, message, req);
+      void accessLog(clientId, appId || null, ROUTE_INITIATE, ip, status, message);
       return res.status(status).json(errors ? { message, errors } : { message });
     };
     try {
-      const client = await gate(req, res, ROUTE_INITIATE);
-      if (!client) return;
-      clientId = client.id;
+      if (!isHttps(req)) return refuse(403, "HTTPS is required.");
+      if (!appId || !secret) return refuse(401, "Missing app credentials.");
+      const rows: any[] = (await queryDB("SELECT * FROM api_clients WHERE app_id = ? LIMIT 1", [appId])) || [];
+      const client = rows.find((r) => r.app_id === appId);
+      if (!client) return refuse(401, "Invalid app credentials.");
+      clientId = Number(client.id);
+      if (Number(client.is_active) !== 1) return refuse(401, "This app is switched off.");
+      if (!sameHash(sha256(secret), String(client.secret_hash))) return refuse(401, "Invalid app credentials.");
+      if (!ipAllowed(client.allowed_ips, ip)) return refuse(403, "This IP address is not allowed.");
+      if (overLimit(clientId, Number(client.rate_per_minute) || DEFAULT_RATE_PER_MINUTE)) return refuse(429, "Too many requests. Try again in a minute.");
+      const routes = String(client.allowed_routes || "").split(/[\s,]+/).filter(Boolean);
+      if (!routes.includes(ROUTE_INITIATE)) return refuse(403, "This app may not use this route.");
 
       const email = String(req.body?.email || "").trim();
       const employeeId = String(req.body?.employee_id ?? "").trim();
@@ -334,18 +258,22 @@ export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
       }
 
       const token = crypto.randomBytes(32).toString("hex"); // 64 characters
-      const ttl = Math.min(600, Math.max(30, client.token_ttl_seconds));
+      const ttl = Math.min(600, Math.max(30, Number(client.token_ttl_seconds) || DEFAULT_TTL_SECONDS));
       const requestIp = String(req.body?.request_ip || "").trim().slice(0, 64) || null;
-      await queryDB(
-        "INSERT INTO sso_login_requests (client_id, user_id, token_hash, request_ip, expires_at, sent_email, sent_employee_id, partner_ip) VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL ? SECOND), ?, ?, ?)",
-        [clientId, ids[0], sha256(token), requestIp, ttl, email.slice(0, 255), employeeId.slice(0, 64), ip.slice(0, 64)]
-      );
-      void accessLog(clientId, appId, ROUTE_INITIATE, ip, 200, `link made for user ${ids[0]}`, req);
+      await queryDB("INSERT INTO sso_login_requests (client_id, user_id, token_hash, request_ip, expires_at) VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL ? SECOND))", [
+        clientId,
+        ids[0],
+        sha256(token),
+        requestIp,
+        ttl
+      ]);
+      await queryDB("UPDATE api_clients SET last_used_at = NOW() WHERE id = ?", [clientId]).catch(() => undefined);
+      void accessLog(clientId, appId, ROUTE_INITIATE, ip, 200, `link made for user ${ids[0]}`);
       res.json({ forward_url: `${publicBase(req)}/sso/consume/${token}`, expires_in: ttl });
     } catch (err: any) {
       console.error("Partner sign-in initiate failed:", err?.message);
-      void accessLog(clientId, appId || null, ROUTE_INITIATE, ip, 500, "unexpected error", req);
-      if (!res.headersSent) res.status(500).json({ status: "error", message: "SSO request could not be initiated." });
+      void accessLog(clientId, appId || null, ROUTE_INITIATE, ip, 500, "unexpected error");
+      res.status(500).json({ message: "Something went wrong. Please try again." });
     }
   });
 
@@ -400,7 +328,7 @@ export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
     }
   });
 
-  // ---- Developer Options -> API Service: credentials (and the short log the old card read) --
+  // ---- Superadmin: credentials and logs -----------------------------------------------
   const clientView = (c: any) => ({
     id: Number(c.id),
     name: c.name,
@@ -409,16 +337,12 @@ export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
     allowed_ips: c.allowed_ips || "",
     rate_per_minute: Number(c.rate_per_minute),
     token_ttl_seconds: Number(c.token_ttl_seconds),
-    company_id: Number(c.company_id) || 1,
-    allowed_routes: String(c.allowed_routes || "")
-      .split(/[\s,]+/)
-      .filter((r: string) => (SERVICE_ROUTES as readonly string[]).includes(r)),
     secret_rotated_at: c.secret_rotated_at,
     last_used_at: c.last_used_at,
     created_at: c.created_at
   });
 
-  app.get("/api/system/sso-clients", authenticateToken, requireApiService, async (_req: any, res) => {
+  app.get("/api/system/sso-clients", authenticateToken, requireSuperAdmin, async (_req: any, res) => {
     try {
       const clients: any[] = (await queryDB("SELECT * FROM api_clients ORDER BY id")) || [];
       const logins: any[] =
@@ -431,15 +355,11 @@ export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
         (await queryDB(
           "SELECT l.id, l.client_id, c.name AS app_name, l.app_id, l.ip, l.status, l.message, l.created_at FROM api_access_logs l LEFT JOIN api_clients c ON c.id = l.client_id ORDER BY l.id DESC LIMIT 100"
         )) || [];
-      const companies: any[] = (await queryDB("/*unscoped*/ SELECT id, name FROM companies ORDER BY id").catch(() => [])) || [];
       res.json({
         clients: clients.map(clientView),
         logins,
         calls,
-        companies: companies.map((c) => ({ id: Number(c.id), name: c.name })),
-        routes: SERVICE_ROUTES,
-        initiate_url: `${publicBase(_req)}/api/v1/service/sso/initiate`,
-        base_url: `${publicBase(_req)}/api`
+        initiate_url: `${publicBase(_req)}/api/v1/service/sso/initiate`
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -447,39 +367,20 @@ export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
   });
 
   // New credentials: the secret is shown in this answer only.
-  app.post("/api/system/sso-clients", authenticateToken, requireApiService, async (req: any, res) => {
+  app.post("/api/system/sso-clients", authenticateToken, requireSuperAdmin, async (req: any, res) => {
     try {
-      const b = req.body || {};
-      const name = String(b.name || "").trim().slice(0, 100);
+      const name = String(req.body?.name || "").trim().slice(0, 100);
       if (!name) return res.status(400).json({ error: "Give the application a name (e.g. 360 ERP)." });
-      // Register form (Developer Options): company, limit and IPs can be given at once.
-      const ips = String(b.allowed_ips ?? "")
-        .split(/[\s,]+/)
-        .map((x: string) => x.trim())
-        .filter(Boolean);
-      if (ips.some((x: string) => !/^[0-9a-fA-F:.]+$/.test(x))) return res.status(400).json({ error: "Allowed IPs: IP addresses only, separated by commas." });
-      const rate = Math.min(1000, Math.max(1, Math.round(Number(b.rate_per_minute) || DEFAULT_RATE_PER_MINUTE)));
-      let companyId: number | null = null;
-      if (b.company_id != null && b.company_id !== "") {
-        companyId = Math.round(Number(b.company_id));
-        const co: any[] = (await queryDB("/*unscoped*/ SELECT id FROM companies WHERE id = ?", [companyId]).catch(() => [])) || [];
-        if (!co[0]) return res.status(400).json({ error: "Pick the company this application belongs to." });
-      }
-      // Nothing ticked by itself beyond the old default (sign-in), unless the form ticks routes.
-      const routes = Array.isArray(b.allowed_routes) ? SERVICE_ROUTES.filter((r) => b.allowed_routes.includes(r)).join(" ") : ROUTE_INITIATE;
       const appId = newAppId(name);
       const secret = newSecret();
-      await queryDB(
-        "INSERT INTO api_clients (name, app_id, secret_hash, created_by, secret_rotated_at, allowed_ips, rate_per_minute, company_id, allowed_routes) VALUES (?, ?, ?, ?, NOW(), ?, ?, ?, ?)",
-        [name, appId, sha256(secret), req.user.id, ips.join(", ") || null, rate, companyId, routes]
-      );
+      await queryDB("INSERT INTO api_clients (name, app_id, secret_hash, created_by, secret_rotated_at) VALUES (?, ?, ?, ?, NOW())", [name, appId, sha256(secret), req.user.id]);
       res.json({ app_id: appId, secret });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });
 
-  app.post("/api/system/sso-clients/:id/rotate", authenticateToken, requireApiService, async (req: any, res) => {
+  app.post("/api/system/sso-clients/:id/rotate", authenticateToken, requireSuperAdmin, async (req: any, res) => {
     try {
       const secret = newSecret();
       const r: any = await queryDB("UPDATE api_clients SET secret_hash = ?, secret_rotated_at = NOW() WHERE id = ?", [sha256(secret), Number(req.params.id)]);
@@ -491,7 +392,7 @@ export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
     }
   });
 
-  app.put("/api/system/sso-clients/:id", authenticateToken, requireApiService, async (req: any, res) => {
+  app.put("/api/system/sso-clients/:id", authenticateToken, requireSuperAdmin, async (req: any, res) => {
     try {
       const id = Number(req.params.id);
       const b = req.body || {};
@@ -504,21 +405,14 @@ export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
       const ttl = Math.min(600, Math.max(30, Math.round(Number(b.token_ttl_seconds) || DEFAULT_TTL_SECONDS)));
       const name = String(b.name ?? "").trim().slice(0, 100);
       if (!name) return res.status(400).json({ error: "The application needs a name." });
-      // Service API permissions: only known names; nothing ticked by itself.
-      // Left out of the request = unchanged (an older page).
-      const routes = Array.isArray(b.allowed_routes)
-        ? SERVICE_ROUTES.filter((r) => b.allowed_routes.includes(r)).join(" ")
-        : null;
-      let companyId: number | null = null;
-      if (b.company_id != null && b.company_id !== "") {
-        companyId = Math.round(Number(b.company_id));
-        const co: any[] = (await queryDB("/*unscoped*/ SELECT id FROM companies WHERE id = ?", [companyId]).catch(() => [])) || [];
-        if (!co[0]) return res.status(400).json({ error: "Pick the company this application belongs to." });
-      }
-      await queryDB(
-        `UPDATE api_clients SET name = ?, is_active = ?, allowed_ips = ?, rate_per_minute = ?, token_ttl_seconds = ?${routes != null ? ", allowed_routes = ?" : ""}${companyId != null ? ", company_id = ?" : ""} WHERE id = ?`,
-        [name, b.is_active ? 1 : 0, ips.join(", ") || null, rate, ttl, ...(routes != null ? [routes] : []), ...(companyId != null ? [companyId] : []), id]
-      );
+      await queryDB("UPDATE api_clients SET name = ?, is_active = ?, allowed_ips = ?, rate_per_minute = ?, token_ttl_seconds = ? WHERE id = ?", [
+        name,
+        b.is_active ? 1 : 0,
+        ips.join(", ") || null,
+        rate,
+        ttl,
+        id
+      ]);
       const rows: any[] = (await queryDB("SELECT * FROM api_clients WHERE id = ?", [id])) || [];
       if (!rows[0]) return res.status(404).json({ error: "Not found." });
       res.json({ client: clientView(rows[0]) });
@@ -529,7 +423,7 @@ export function registerErp360InboundSsoRoutes(app: Express, deps: Deps) {
 
   // Remove an application: its App ID stops working at once and any link it
   // made that isn't used yet is dropped. Its log rows stay (with its id).
-  app.delete("/api/system/sso-clients/:id", authenticateToken, requireApiService, async (req: any, res) => {
+  app.delete("/api/system/sso-clients/:id", authenticateToken, requireSuperAdmin, async (req: any, res) => {
     try {
       const id = Number(req.params.id);
       const r: any = await queryDB("DELETE FROM api_clients WHERE id = ?", [id]);
