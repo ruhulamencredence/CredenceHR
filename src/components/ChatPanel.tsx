@@ -1040,6 +1040,33 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   }, []);
 
+  // The keyboard opening makes the message list shorter. If the newest
+  // message was in view, keep it in view. The app has a Keyboard plugin event
+  // for this (below), but the Android chat bubble is a plain WebView without
+  // that plugin, so there the last message went under the keyboard. Watching
+  // the list's own size works everywhere.
+  useEffect(() => {
+    const el = messagesContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const nearBottom = () => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    let atBottom = nearBottom();
+    let lastHeight = el.clientHeight;
+    const onScroll = () => {
+      atBottom = nearBottom();
+    };
+    const ro = new ResizeObserver(() => {
+      const h = el.clientHeight;
+      if (h < lastHeight && atBottom) el.scrollTop = el.scrollHeight;
+      lastHeight = h;
+    });
+    el.addEventListener('scroll', onScroll, { passive: true });
+    ro.observe(el);
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      ro.disconnect();
+    };
+  }, [activeRoomId, loadingMessages]);
+
   // A new message while a chat is open scrolls down smoothly; opening a chat
   // jumps straight to the newest message (no scrolling by hand), and keeps it
   // there for a moment while pictures and files lay out and make the list taller.
