@@ -381,7 +381,7 @@ const AddressField: React.FC<{ token: string; label: string; value: string; onCh
       </button>
       {right && <span className="pt-2 shrink-0">{right}</span>}
       {open && (
-        <div ref={listRef} className="absolute left-6 right-0 top-full mt-1 z-20 rounded-lg bg-white shadow-xl ring-1 ring-black/10 overflow-y-auto max-h-72" onMouseDown={(e) => e.preventDefault()}>
+        <div ref={listRef} className="absolute left-6 right-0 top-full mt-1 z-20 solid-pop rounded-lg bg-white shadow-xl ring-1 ring-black/10 overflow-y-auto max-h-72" onMouseDown={(e) => e.preventDefault()}>
           {!people && !book.length ? (
             <div className="px-3 py-3 text-xs text-slate-500 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading employees…</div>
           ) : !shown.length ? (
