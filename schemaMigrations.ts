@@ -2616,6 +2616,34 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     }
   }
 
+  // Chat extras on with Chat (9 Dec 2026): these Chat switches (and screen
+  // sharing, with Calls) used to start off. Now a new account gets them on
+  // (column default 1), and ONCE every existing account is given them; after
+  // that, an account an admin unticks stays off (startupOnce marker).
+  {
+    const chatDefaults = [
+      "can_send_chat_video", "can_use_link_preview", "can_send_chat_poll", "can_send_chat_location", "can_send_chat_contact",
+      "can_schedule_chat_message", "can_use_chat_bubbles", "can_select_chat_messages", "can_view_chat_albums",
+      "can_use_chat_notify_options", "can_use_chat_threads", "can_view_chat_notices", "can_use_chat_groups_filter",
+      "can_view_chat_communities", "can_use_chat_linked_groups", "can_use_chat_join_controls", "can_share_screen"
+    ];
+    for (const col of chatDefaults) {
+      try {
+        await dbPool.query(`ALTER TABLE users ALTER COLUMN ${col} SET DEFAULT 1`);
+      } catch (err: any) {
+        console.warn(`⚠️ Could not set users.${col} default: ` + err.message);
+      }
+    }
+    try {
+      if (!(await getStartupMarker(dbPool, "chat_extras_on_by_default"))) {
+        const [r]: any = await dbPool.query(`UPDATE users SET ${chatDefaults.map((c) => `${c} = 1`).join(", ")}`);
+        await setStartupMarker(dbPool, "chat_extras_on_by_default", String(r?.affectedRows ?? ""));
+      }
+    } catch (err: any) {
+      console.warn("⚠️ Could not turn the Chat extras on: " + err.message);
+    }
+  }
+
   // ============================================================================
   // Dynamic Approval Engine (Part 5) — one-time migration of the OLD global
   // Approval Chain into the NEW Template system, so a company that already had
