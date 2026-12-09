@@ -2569,7 +2569,7 @@
 <text xml:space="preserve" text-anchor="start" x="5163.62" y="-7631.93" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#111827">total</text>
 <text xml:space="preserve" text-anchor="start" x="5212.98" y="-7631.93" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#6b7280">int</text>
 <text xml:space="preserve" text-anchor="start" x="5256.21" y="-7631.93" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#6b7280"> </text>
-<text xml:space="preserve" text-anchor="start" x="5163.62" y="-7614.93" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#9ca3af">… +8 কলাম</text>
+<text xml:space="preserve" text-anchor="start" x="5163.62" y="-7614.93" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#9ca3af">… +9 কলাম</text>
 </g>
 <!-- duty_roster -->
 <g id="node88" class="node">
@@ -9954,7 +9954,7 @@
 <text xml:space="preserve" text-anchor="start" x="5327.02" y="-3633.74" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#111827">branch_name</text>
 <text xml:space="preserve" text-anchor="start" x="5402.03" y="-3633.74" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#6b7280">varchar</text>
 <text xml:space="preserve" text-anchor="start" x="5456.21" y="-3633.74" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#6b7280"> </text>
-<text xml:space="preserve" text-anchor="start" x="5327.02" y="-3616.74" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#9ca3af">… +7 কলাম</text>
+<text xml:space="preserve" text-anchor="start" x="5327.02" y="-3616.74" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#9ca3af">… +9 কলাম</text>
 </g>
 <!-- all_employees&#45;&gt;employee_payment_accounts -->
 <g id="edge125" class="edge">
