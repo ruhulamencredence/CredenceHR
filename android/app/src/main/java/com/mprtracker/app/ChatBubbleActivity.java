@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -16,6 +17,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.core.content.ContextCompat;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.List;
 
 // What a chat bubble shows when tapped (Android 11+, "Chat: bubbles" —
@@ -32,6 +34,7 @@ public class ChatBubbleActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private String host;
+    private final AtomicBoolean pageIsOurs = new AtomicBoolean(false);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -55,7 +58,31 @@ public class ChatBubbleActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
+        // Download of a chat file: the page hands it over and the phone's
+        // Save / Share sheet opens (ChatShare) — a web download does nothing in
+        // this WebView. Only our own server's page is honoured.
+        web.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public boolean saveFile(String name, String mime, String base64) {
+                if (!pageIsOurs.get()) return false;
+                Intent share = ChatShare.prepare(ChatBubbleActivity.this, name, mime, base64);
+                if (share == null) return false;
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(share);
+                    } catch (ActivityNotFoundException ignored) {
+                        // nothing can take it
+                    }
+                });
+                return true;
+            }
+        }, "ChatHeadBridge");
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                pageIsOurs.set(host != null && url != null && host.equalsIgnoreCase(Uri.parse(url).getHost()));
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();

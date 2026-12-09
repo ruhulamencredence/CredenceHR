@@ -137,6 +137,11 @@ public class ChatHeadService extends Service {
     private LinearLayout row;
     private WebView web;
     private long openRoom = -1;
+    // The chat the page itself shows (-1: its chat list). Differs from
+    // openRoom after ← in the page.
+    private long pageRoom = -1;
+    // Where the folded head was left (-1: not moved yet).
+    private int headX = -1, headY = -1;
     private ValueCallback<Uri[]> fileCallback;
 
     @Override
@@ -289,8 +294,10 @@ public class ChatHeadService extends Service {
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
             headLp.gravity = Gravity.TOP | Gravity.START;
             int sw = getResources().getDisplayMetrics().widthPixels;
-            headLp.x = sw - headLp.width - px(4);
-            headLp.y = getResources().getDisplayMetrics().heightPixels / 3;
+            // Back where the person left it (before: always the right side,
+            // a third of the way down, after every open / fold).
+            headLp.x = headX >= 0 ? headX : sw - headLp.width - px(4);
+            headLp.y = headY >= 0 ? headY : getResources().getDisplayMetrics().heightPixels / 3;
             headWin.setOnTouchListener(new DragTouch());
             headWin.setContentDescription("Chat head — tap to open, drag to ✕ to close");
             try {
@@ -375,6 +382,7 @@ public class ChatHeadService extends Service {
         public boolean onTouch(View v, MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    if (snapAnim != null) snapAnim.cancel();
                     sx = e.getRawX();
                     sy = e.getRawY();
                     x0 = headLp.x;
@@ -418,17 +426,47 @@ public class ChatHeadService extends Service {
         }
     }
 
+    // Glides to the nearer side (before: jumped there).
+    private android.animation.ValueAnimator snapAnim;
+
     private void snap() {
+        if (headWin == null || headLp == null) return;
         int sw = getResources().getDisplayMetrics().widthPixels;
         int sh = getResources().getDisplayMetrics().heightPixels;
         onRight = headLp.x + headLp.width / 2 > sw / 2;
-        headLp.x = onRight ? sw - headLp.width - px(4) : px(4);
-        headLp.y = Math.max(px(40), Math.min(sh - headLp.height - px(120), headLp.y));
-        try {
-            wm.updateViewLayout(headWin, headLp);
-        } catch (Exception ignored) {
-            // gone
-        }
+        final int x0 = headLp.x, y0 = headLp.y;
+        final int x1 = onRight ? sw - headLp.width - px(4) : px(4);
+        final int y1 = Math.max(px(40), Math.min(sh - headLp.height - px(120), headLp.y));
+        headX = x1;
+        headY = y1;
+        if (snapAnim != null) snapAnim.cancel();
+        snapAnim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        snapAnim.setDuration(220);
+        snapAnim.setInterpolator(new android.view.animation.OvershootInterpolator(1.1f));
+        final FrameLayout win = headWin;
+        snapAnim.addUpdateListener(a -> {
+            if (headWin != win || headLp == null) return;
+            float t = (float) a.getAnimatedValue();
+            headLp.x = Math.round(x0 + (x1 - x0) * t);
+            headLp.y = Math.round(y0 + (y1 - y0) * t);
+            try {
+                wm.updateViewLayout(win, headLp);
+            } catch (Exception ignored) {
+                // gone
+            }
+        });
+        snapAnim.start();
+    }
+
+    // Turned sideways / back: keep the head on the screen.
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        main.post(() -> {
+            headX = -1;
+            headY = -1;
+            snap();
+        });
     }
 
     private void showBin() {
@@ -556,6 +594,7 @@ public class ChatHeadService extends Service {
                 openRoom = -1;
             } else {
                 web.onResume();
+                setPageHidden(false);
             }
             webLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             panelView.addView(web, webLp);
@@ -608,12 +647,26 @@ public class ChatHeadService extends Service {
         if (h == null) return;
         h.unread = 0;
         ChatNotify.clearRoom(this, roomId);
-        if (openRoom != roomId) {
+        // Also when the page went ← to its list: the head means that chat.
+        if (openRoom != roomId || pageRoom != roomId) {
             openRoom = roomId;
+            pageRoom = roomId;
             String base = ChatNotify.baseUrl(this);
             if (base != null) web.loadUrl(base.replaceAll("/+$", "") + "/chat?bubble=1&room=" + roomId);
         }
         buildRow();
+    }
+
+    // Tells the kept page whether anyone can see it. While folded it must not
+    // mark new messages as read (the other person would see blue ticks for a
+    // message nobody read); ChatPanel.tsx waits until it is shown again.
+    private void setPageHidden(boolean hidden) {
+        if (web == null) return;
+        try {
+            web.evaluateJavascript("window.__chatHeadHidden=" + hidden + ";window.dispatchEvent(new Event('chathead-visibility'));", null);
+        } catch (Exception ignored) {
+            // page gone
+        }
     }
 
     private void buildRow() {
@@ -700,6 +753,7 @@ public class ChatHeadService extends Service {
     // next open (paused meanwhile).
     private void closeOpenWindow() {
         if (web != null) {
+            setPageHidden(true);
             if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
             web.onPause();
             foldedAt = System.currentTimeMillis();
@@ -795,7 +849,35 @@ public class ChatHeadService extends Service {
             final String n = name == null || name.trim().isEmpty() ? "Chat" : (name.length() > 80 ? name.substring(0, 80) : name);
             main.post(() -> onRoomShown(roomId, n, facePath));
         }
+
+        // The page went ← back to its chat list.
+        @JavascriptInterface
+        public void roomClosed() {
+            main.post(() -> pageRoom = -1);
+        }
+
+        // Download of a chat file: the phone's Save / Share sheet (ChatShare).
+        // The panel steps aside first — the sheet would open under it.
+        @JavascriptInterface
+        public boolean saveFile(String name, String mime, String base64) {
+            if (!pageIsOurs.get()) return false;
+            Intent share = ChatShare.prepare(ChatHeadService.this, name, mime, base64);
+            if (share == null) return false;
+            main.post(() -> {
+                foldUp();
+                try {
+                    startActivity(share);
+                } catch (Exception ignored) {
+                    // nothing can take it
+                }
+            });
+            return true;
+        }
     }
+
+    // Whether the panel shows our own server's page (kept up to date on the
+    // main thread; the bridge's calls arrive on another one).
+    private final java.util.concurrent.atomic.AtomicBoolean pageIsOurs = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private void onRoomShown(long roomId, String name, String facePath) {
         if (openWin == null || web == null) return;
@@ -818,6 +900,7 @@ public class ChatHeadService extends Service {
         h.name = name;
         h.unread = 0;
         openRoom = roomId;
+        pageRoom = roomId;
         ChatNotify.clearRoom(this, roomId);
         buildRow();
         // Its photo, if this phone doesn't have it yet.
@@ -843,6 +926,11 @@ public class ChatHeadService extends Service {
         // follow a chat opened from its own list.
         w.addJavascriptInterface(new Bridge(), "ChatHeadBridge");
         w.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                pageIsOurs.set(host != null && url != null && host.equalsIgnoreCase(Uri.parse(url).getHost()));
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
@@ -874,16 +962,31 @@ public class ChatHeadService extends Service {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
-                if (openWin != null) openWin.setVisibility(View.GONE);
+                // Hidden is not enough: the full-screen window would still sit
+                // over the picker and take its touches, so it lets them through.
+                setPanelTouchable(false);
                 ChatHeadPickActivity.pick(ChatHeadService.this, params.createIntent(), uris -> main.post(() -> {
                     if (fileCallback != null) fileCallback.onReceiveValue(uris);
                     fileCallback = null;
-                    if (openWin != null) openWin.setVisibility(View.VISIBLE);
+                    setPanelTouchable(true);
                 }));
                 return true;
             }
         });
         return w;
+    }
+
+    private void setPanelTouchable(boolean on) {
+        if (openWin == null) return;
+        openWin.setVisibility(on ? View.VISIBLE : View.GONE);
+        try {
+            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) openWin.getLayoutParams();
+            int off = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            lp.flags = on ? (lp.flags & ~off) : (lp.flags | off);
+            wm.updateViewLayout(openWin, lp);
+        } catch (Exception ignored) {
+            // gone
+        }
     }
 
     private boolean granted(String p) {
