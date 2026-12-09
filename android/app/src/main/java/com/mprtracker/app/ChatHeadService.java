@@ -646,13 +646,17 @@ public class ChatHeadService extends Service {
                 tile.addView(b, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(18), Gravity.TOP | Gravity.END));
             }
             col.addView(tile, new LinearLayout.LayoutParams(px(60), px(60)));
-            // The pointer under the open chat's head.
+            // The pointer under the open chat's head: a white diamond whose
+            // centre sits exactly on the panel's top edge (row is 76dp, the
+            // tile 60dp, so 60 + 8 + 16/2 = 76). Its lower half is under the
+            // panel, so what shows is a small triangle growing out of the panel
+            // toward the head — joined to it, not floating in the dark.
             View tip = new View(this);
             tip.setBackgroundColor(Color.WHITE);
             tip.setRotation(45);
             tip.setVisibility(h.roomId == openRoom ? View.VISIBLE : View.INVISIBLE);
-            LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(px(14), px(14));
-            tl.topMargin = px(6);
+            LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(px(16), px(16));
+            tl.topMargin = px(8);
             col.addView(tip, tl);
             col.setContentDescription(h.name);
             final long id = h.roomId;
