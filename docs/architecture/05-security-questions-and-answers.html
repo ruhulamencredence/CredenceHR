@@ -487,6 +487,16 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Credence Mail-এর মেইল সার্ভার কিছুক্ষণ বন্ধ থাকলে পাঠানো mail কি হারায় বা দু'বার যায়?</td>
+<td>হারায় না: mail Outbox-এ (database-এ) থাকে আর ৬ বার পর্যন্ত আবার চেষ্টা হয়; না গেলে কারণসহ Drafts-এ ফেরে ও user Alert পান। দু'বার যায় না: পাঠানোর আগে প্রতিটা mail database-এ দখল হয়, মেইল সার্ভার নিলে চিহ্ন রাখা হয়; শুধু SMTP-তে দেওয়ার ঠিক মুহূর্তে server বন্ধ হলে বিরলভাবে আবার যেতে পারে। Send now / Cancel শুধু নিজের mail-এ (৮ ডিসেম্বর)।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Credence Mail-এর Undo send কি অন্যের mail থামাতে পারে, বা দেরিতে চাপলে mail অর্ধেক যায়?</td>
+<td>না: Undo হলো Outbox-এর Cancel sending, যা শুধু নিজের mail-এ কাজ করে (অন্যের id-তে 404)। mail পাঠানোর জন্য দখল হয়ে গেলে বা মেইল সার্ভার নিয়ে ফেললে Undo 409 দেয় — card-এ বলে এখন থামানো যাবে না; পাঠানো আর থামানো একসাথে হয় না। ১০ সেকেন্ড পরের পাঠানোতেও group-এর অনুমতি ইত্যাদি আগের মতোই যাচাই হয় (৯ ডিসেম্বর)।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>Analytics/ট্র্যাকার?</td>
 <td>তৃতীয় পক্ষের analytics নেই (নিজস্ব <code>platform_visits</code> টেবিল আছে)।</td>
 <td>✅</td>
@@ -726,6 +736,10 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 উত্তর: Reaction push শুধু মেসেজের লেখক পান, আর তা-ও কেবল যদি Superadmin তাঁকে Module Access-এ "Chat: notification options" দেন (শুরুতে কারোরই নেই) — তখনও mute/Mentions-only chat-এ আসে না, আর একই জন একই মেসেজে ১০ মিনিটে একবারের বেশি নয়। "Mentions only" একই switch-এর আওতায়, শুধু group/community-তে, শুধু নিজের notification-এ প্রভাব ফেলে — বাকিরা কিছু দেখে না। Switch তুলে নিলেও কেউ Mentions-only-তে আটকে থাকেন না।</p>
 <p>প্রশ্ন: Notification থেকে Reply করলে কি কেউ এমন chat-এ লিখতে পারে যেখানে তার লেখার অনুমতি নেই?
 উত্তর: না। Notification-এর Reply app-এর সাধারণ মেসেজ-পাঠানোর API-তেই যায়, তাই সদস্য না হলে, "শুধু admin পাঠাতে পারবে" group-এ, বা Chat বন্ধ থাকলে সার্ভার ৪০৩ দেয় — app-এ টাইপ করে পাঠানোর মতোই। Sign-out করা phone থেকে Reply যায় না (৪০১)। Rich notification কে পাবে সেটাও সার্ভার ঠিক করে: phone বললেই হয় না, Module Access-এ "Chat: notification options" থাকতে হয়।</p>
+<p><strong>প্রশ্ন: Chat bubble অন্য app-এর উপরে ভাসে — অন্য app কি bubble-এর chat পড়তে বা খুলতে পারে?</strong>
+উত্তর: না। Bubble-এর জানালা (<code>ChatBubbleActivity</code>) app-এর ভেতরের, বাইরে থেকে খোলা যায় না (<code>exported=false</code>); Android শুধু আমাদের নিজের notification থেকে সেটা খোলে। জানালায় token পাঠানো হয় না — শুধু chat-এর নম্বর; sign-in app-এর নিজের storage-এ, আর server প্রতিবার দেখে আপনি ওই chat-এর সদস্য কি না। কে bubble পাবেন সেটা Superadmin Module Access-এ "Chat: bubbles" দিয়ে ঠিক করেন (শুরুতে বন্ধ); তারপরও phone-এর settings-এ Bubbles বন্ধ রাখা যায়। Sign-out করলে chat-এর shortcut ও notification মুছে যায়।</p>
+<p><strong>প্রশ্ন: নতুন chat head-এর জন্য app "Display over other apps" চায় — এতে কি app অন্য app-এর পর্দা পড়তে বা ছুঁতে পারে?</strong>
+উত্তর: না। এই অনুমতি শুধু নিজের জানালা অন্যদের উপরে আঁকতে দেয় — অন্য app-এর লেখা পড়া বা তাদের হয়ে চাপ দেওয়া এতে হয় না। app নিজে অনুমতিটা চালু করতে পারে না; person নিজে phone-এর settings-এ দেন, যেকোনো সময় বন্ধ করা যায়, আর account-এ "Chat: bubbles" switch না থাকলে head আসেই না। Head থাকা পর্যন্ত "Chat heads are on" notification দেখা যায়; Close, ✕ বা sign-out-এ সব বন্ধ। Chat panel app-এর নিজের domain ছাড়া কিছু খোলে না।</p>
 <p><strong>প্রশ্ন: "Report to HR" ব্যবহার করে কেউ কাউকে মিথ্যে অভিযোগে ফাঁসাতে বা chat-এর ভেতর দেখতে পারে? কে রিপোর্ট দেখে?</strong>
 উত্তর: শুধু তাঁরাই report দেন যাঁদের Superadmin "Chat: report a message" দিয়েছেন (শুরুতে কারোরই নেই), ঘণ্টায় ১০টার বেশি নয়। Report দেখতে পান শুধু যাঁদের Admin Panel-এ "Chat Reports" মডিউল দেওয়া (আর Superadmin) — গ্রুপ-অ্যাডমিনরা নয়। তাঁরা দেখেন শুধু report-করা মেসেজ আর তার আগে-পরের ৫টা করে — পুরো chat নয়। প্রতিবার খোলা audit log-এ লেখা হয়। কারো মেসেজ পরে মুছে ফেললেও report-এ যা ছিল তা থাকে (প্রমাণ নষ্ট করা যায় না)। Resolve/Dismiss-এর জন্য আলাদা অনুমতি ও নোট লাগে, আর handled report ১ বছর পর মুছে যায়।</p>
 <p><strong>প্রশ্ন: Group-এর invite link ফাঁস হলে যে-কেউ ঢুকে পড়তে পারে — আটকানোর উপায়?</strong>
@@ -853,6 +867,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>না। হিসাবের সময় server HR-এর জমা দেওয়া দিন নেয় (<code>applySubmittedDays</code>), তৈরি বেতনে দিন বদলাতে HR-এর layer লাগে। ভুল মনে হলে Accounts কারণ লিখে মাসটা HR-এ ফেরত পাঠায়।</td>
 <td>✅</td>
 </tr>
+<tr>
+<td>Chat-এ বাছা কিন্তু না-পাঠানো ফাইল (draft) কোথায় থাকে, অন্য কেউ দেখতে পায়?</td>
+<td>শুধু সেই ডিভাইসে (IndexedDB), account ও chat অনুযায়ী আলাদা — একই ডিভাইসে অন্য account সেটা দেখায় না; সার্ভারে Send-এর আগে কিছু যায় না। Send / Discard-এ মোছে, ৭ দিন পর নিজে মোছে। পাঠানোর সময় সার্ভারের সব যাচাই আগের মতোই (৯ ডিসেম্বর)।</td>
+<td>✅</td>
+</tr>
 </tbody>
 </table>
 <p>প্রশ্ন: Live কোড office repo-তে নিজে নিজে যায় — এতে office repo-র token কি ফাঁস হতে পারে?
@@ -874,4 +893,15 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <p><strong>প্রশ্ন: Assistant-কে "আমার payslip" বা "Rahim-এর payslip" জিজ্ঞেস করলে কী হয়?</strong>
 উত্তর: শুধু নিজের payslip — আর তাও শুধু যাঁর account-এ My Payslip চালু। Assistant একই পাতার API ডাকে, যেটা login থেকেই মানুষ ঠিক করে, তাই অন্যের নাম দিলেও নিজেরটাই আসে। প্রকাশ না হওয়া বা hold-এ থাকা মাস আসে না।</p>
 <p><strong>প্রশ্ন: Assistant দিয়ে কে online বা কার কোন access আছে জানা যায়?</strong>
-উত্তর: কার কোন module আছে — শুধু যাঁর Users module আছে, আর তিনি Superadmin-এর account দেখেন না। কে online আর সিস্টেমের অবস্থা — শুধু Superadmin। online তালিকায় নাম, app না website আর device আসে; IP address বা login Google-এ পাঠানো হয় না।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+উত্তর: কার কোন module আছে — শুধু যাঁর Users module আছে, আর তিনি Superadmin-এর account দেখেন না। কে online আর সিস্টেমের অবস্থা — শুধু Superadmin। online তালিকায় নাম, app না website আর device আসে; IP address বা login Google-এ পাঠানো হয় না।</p>
+<p><strong>প্রশ্ন: Settle হওয়া Exit-এর হিসাব (কত টাকা, কবে) কারা দেখতে পারেন?</strong> Exit / Offboarding module যাঁর আছে এবং যাঁর "Exit Report" layer আছে (layer save না থাকলে নিজে থেকেই থাকে; save করা থাকলে টিক দিতে হয়) — server-এ module আর layer দুটোই দেখা হয়। শুধু নিজের company-র কর্মী। HR Operations-এর Ready Reports-এর "Left / settled" preset-এ শুধু তারিখ ও পদ, টাকা নেই। Admin Dashboard-এর "Exits settled this month" শুধু একটা সংখ্যা, Exit / Offboarding module থাকলেই দেখা যায়।</p>
+<p><strong>প্রশ্ন: Chat-এ ছবির ছোট কপি কে বদলাতে পারে? কেউ কি অন্য কারো ছবির জায়গায় অন্য ছবি দেখাতে পারে?</strong> না। ছোট কপি পাঠাতে পারেন শুধু যিনি ছবিটা পাঠিয়েছেন, একবারই, আর server শুধু আসল JPEG নেয় (২০০ KB পর্যন্ত)। দেখতে পারেন শুধু সেই chat-এর সদস্যরা — পুরো ছবির মতোই। ছবি মুছলে বা unsend করলে ছোট কপিও মোছে।</p>
+<p><strong>প্রশ্ন: Audit-এর লোককে কি শুধু Claim Report দেখতে দেওয়া যায়, যাতে তিনি টাকা দিতে বা বিল বদলাতে না পারেন?</strong> হ্যাঁ। Bill Disbursement-এ শুধু "Claim Report (PDF / Excel)" টিক দিন, "Disbursement — pay / undo" টিক তুলে দিন। তখন তিনি শুধু Claim Report পান। Disburse / Undo আর বিলের তালিকা server-এও 403।</p>
+<p><strong>প্রশ্ন: Bill Claim কি শুধু দেখার জন্য দেওয়া যায়?</strong> হ্যাঁ। "Bill Claim" টিক রেখে "Edit bills / items / claims" আর "Delete bills / items / claims" তুলে দিন। নতুন কাউকে দিলে এ দুটো নিজে থেকে টিক থাকে না। Server ও UI দুই জায়গাতেই আটকানো।</p>
+<p><strong>প্রশ্ন: Chat-এ কেউ অন্যের পাঠানো ছবিতে দাগ দিলে কি আসল ছবি বদলে যায়?</strong> না। ঘোরানো আর দাগ শুধু নিজের পর্দায় হয়। "Send in this chat" চাপলে দাগ দেওয়া ছবিটা আলাদা নতুন ছবি হয়ে যায়, আসলটা যেমন ছিল তেমন থাকে। পাঠানো যায় শুধু যেখানে তিনি এমনিতেই ছবি পাঠাতে পারেন। আলাদা কোনো অনুমতি নেই, ছবি দেখতে পারলেই এটা করা যায়।</p>
+<p><strong>প্রশ্ন: Payroll-এ MD-র অনুমোদন ছাড়া কি টাকা দেওয়া যায়?</strong> নতুন ক্রমে (৮ ডিসেম্বর থেকে শুরু হওয়া মাস) না। Accounts হিসাব করে "Send to MD for approval" দেয়। তারপর দুটোর একটা হলে তবেই "Disburse" খোলে, আর server-ও আগে আটকায়:
+- যাঁর "MD approval (with amounts)" layer আছে তিনি app-এ Approve দেন, অথবা
+- Accounts MD-র সই করা salary sheet attach করে।</p>
+<p>যিনি MD-র কাছে পাঠিয়েছেন তিনি নিজে অনুমোদন দিতে পারেন না। এই layer নিজে থেকে কারও থাকে না, Module Access-এ টিক দিতে হয়, সাথে "See salary amounts" আর "View only"।</p>
+<p><strong>প্রশ্ন: HR Director আর MD কি আগে উপস্থিতির দিন দেখেন?</strong> হ্যাঁ। নতুন ক্রমে HR দিন পাঠায় HR Director-এর কাছে, তারপর কাগজে MD-র কাছে। এই সময় কোনো টাকা দেখানো হয় না, আর Accounts তখন হিসাব করতে পারে না। MD দিন বদলালে HR তা ঠিক করে Accounts-এ পাঠায়।</p>
+<p><strong>প্রশ্ন: Sign in-এর location কি এখন কম নির্ভুল?</strong> হতে পারে। ঘরের ভেতরে GPS না পেলে ফোনের network বা শেষ জানা location (১০ মিনিট পর্যন্ত পুরনো) নেওয়া হয়, যাতে Location চালু থাকা কর্মী আটকে না যান। এটা শুধু শেষ login-এর জায়গা দেখানোর জন্য; হাজিরার Check In / Out-এর location-এর নিয়ম আগের মতোই কড়া।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

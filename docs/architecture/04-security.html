@@ -462,6 +462,8 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 </li>
 <li><strong>Chat-এ ফাইল আপলোড, আকার ও পাঠানোর হার (২ ডিসেম্বর):</strong> আপলোড সার্ভারের মেমোরিতে জমে না — temp ফাইলে stream হয় (<code>uploads/chat/tmp</code>, এলোমেলো নাম, মেসেজ গৃহীত না হলে/সংযোগ কাটলে মোছা, ঘণ্টায় ঝাড়া), ৫০ MB সীমা <strong>পড়তে পড়তেই</strong> খাটে (শুধু ঘোষিত দৈর্ঘ্যে নয়, chunked দিয়েও ফাঁকি যায় না), আর সদস্য-কি/পাঠানোর-অনুমতি/video-switch/rate সীমা <strong>ফাইল পড়ার আগে</strong> দেখা হয় — তাই অসদস্য বা সীমা পেরোনো কেউ ৫০ MB ডিস্ক বা মেমোরি খরচ করাতে পারে না (পরীক্ষায় ৪০৩/৪১৩/৪২৯-এর পর temp folder খালি যাচাই)। একজনের ১০ সেকেন্ডে ৪০ মেসেজ ও ১ মিনিটে ১৫ ফাইল সীমা + ৪০০০ অক্ষর সীমা (স্প্যাম / আটকে-যাওয়া loop ঠেকাতে)। সৎ সীমা: হারের গোনা প্রতি server process-এ (একাধিক PM2 worker হলে সীমা কার্যত worker-সংখ্যা গুণ); এটা DoS-প্রতিরোধ নয়, ভুলে বা অসাবধানে ঘটা বন্যা ঠেকায় — nginx-এর <code>client_max_body_size</code> ও <code>limit_req</code> আলাদাভাবে রাখা উচিত।</li>
 <li><strong>Chat: @all in groups:</strong> আলাদা switch (<code>users.can_mention_all_chat</code>, শুরুতে বন্ধ) — কারণ @all <strong>group mute-ও ভেদ করে</strong> সবার ফোনে notification পাঠায়, তাই বেহিসাবি ব্যবহার সবার বিরক্তি ও গুরুত্বপূর্ণ ping-এর মূল্য কমায়। অনুমতি <strong>সার্ভারে, মেসেজ রাখার সময় একবার</strong> ঠিক হয় (ক্লায়েন্টের কথায় নয়): switch + group + ঘণ্টায় ১০টা (<code>CHAT_ALL_PINGS_PER_HOUR</code>) + forward নয়; গৃহীত হলে মেসেজে <code>payload {"all":1}</code>, notification সেটা পড়ে। হাতে-বানানো ক্লায়েন্ট দিয়ে "@all" লিখলেও switch ছাড়া ping হয় না (পরীক্ষায় যাচাই)। সৎ সীমা: ঘণ্টার গোনা প্রতি server process-এর; কে কাকে @all করল তার আলাদা audit log নেই (মেসেজই রেকর্ড)।</li>
+<li><strong>Chat-এর অতিরিক্ত switch শুরু থেকেই চালু (৯ ডিসেম্বর):</strong> owner-এর সিদ্ধান্তে Chat-এর ১৬টা switch আর screen sharing এখন সবার জন্য চালু (একবার সব account-এ, নতুন account-এ default) — permission check সরানো হয়নি: server আগের মতোই প্রতিটা switch যাচাই করে, তাই Module Access-এ কারও থেকে untick করলে UI আর API দুটোতেই বন্ধ হয়, আর একবারের migration সেটা আবার চালু করে না। খরচ বা ঝুঁকির switch-গুলো (translate, transcribe, AI summary, disappearing, report, approvals, privacy, @all) আগের মতো বন্ধ।</li>
+<li><strong>Chat: bubbles (Android app):</strong> আলাদা switch (<code>users.can_use_chat_bubbles</code>, শুরুতে বন্ধ; Superadmin সবসময়), সার্ভারেই ঠিক হয় — phone নিজে bubble চাইলেই হয় না, push-এ <code>bubble:"1"</code> শুধু switch থাকা account-এর নতুন app-এ যায়; switch বদলানো Module Access-এর অধিকার ছাড়া হয় না (৪০৩, পরীক্ষায় যাচাই)। Bubble-এর জানালা (<code>ChatBubbleActivity</code>) app-এরই WebView, <code>exported=false</code> — অন্য app সেটা খুলতে পারে না; intent-এ শুধু chat-এর নম্বর যায়, token নয় (page app-এর নিজের storage থেকে sign-in পড়ে, আর server আগের মতো যাচাই করে সে ওই chat-এর সদস্য কি না)। জানালা শুধু app-এর নিজের domain খোলে, অন্য link phone-এর browser-এ; microphone / camera শুধু app আগে অনুমতি পেয়ে থাকলে। সৎ সীমা: bubble অন্য app-এর উপরে ভাসে, তাই পাশের মানুষ মেসেজ দেখতে পারেন — lock screen-এর notification-এর মতোই; phone-এর settings-এ Bubbles বন্ধ করা যায়। নিজের chat head (<code>ChatHeadService</code>, নতুন APK): একই switch লাগে <strong>আর</strong> person-কে নিজে phone-এ "Display over other apps" দিতে হয় — app নিজে তা চালু করতে পারে না; service <code>exported=false</code>, শুধু app-এর নিজের push থেকে চলে; panel-এর WebView-ও শুধু app-এর domain খোলে (অন্য link বাইরে), token intent-এ যায় না, microphone/camera শুধু আগের অনুমতি থাকলে; ফাইল বাছার পাতা (<code>ChatHeadPickActivity</code>) <code>exported=false</code>। চলার সময় সবসময় "Chat heads are on" notification থাকে, Close বা ✕-এ সব বন্ধ, sign-out-এ বন্ধ।</li>
 <li><strong>Chat: select several messages:</strong> আলাদা switch (<code>users.can_select_chat_messages</code>, শুরুতে বন্ধ)। শুধু <strong>একসাথে forward</strong> (<code>POST /api/chat/messages/forward-many</code>) সার্ভারে নতুন ক্ষমতা, তাই সেটা সার্ভারেই switch দিয়ে আটকানো (না থাকলে ৪০৩ <code>SELECT_NOT_ALLOWED</code>) — শুধু বোতাম লুকানো নয়। সীমা: ২০ মেসেজ × ৫ চ্যাট প্রতি অনুরোধে; প্রতিটি মেসেজের source chat-এর সদস্য হতে হবে এবং গন্তব্য chat-এ লেখার অধিকার থাকতে হবে (একটা মেসেজ forward-এর একই নিয়ম, ভাগ করা কোড); poll / location / contact / মুছে-ফেলা মেসেজ forward হয় না। Copy / Star / Delete for me ক্লায়েন্ট থেকে আগের per-message API-তে যায়, নতুন অধিকার খোলে না।</li>
 <li><strong>Chat: photo albums:</strong> আলাদা switch (<code>users.can_view_chat_albums</code>, শুরুতে বন্ধ) — তবে এটা <strong>শুধু দেখানোর ধরন</strong>; কোনো নতুন API/ডেটা/অধিকার নেই (ছবি আগের মতোই প্রতিটি মেসেজ, একই <code>/attachment</code> অধিকার-যাচাই)। তাই "API-তে আটকানো"-র কিছু নেই; switch শুধু ক্লায়েন্টে grouping চালু করে।</li>
 <li><strong>Chat: notification options:</strong> আলাদা switch (<code>users.can_use_chat_notify_options</code>, শুরুতে বন্ধ)। সার্ভারে আটকানো: <code>PUT /api/chat/rooms/:id/notify-mode</code> — "mentions" দিতে switch লাগে (না থাকলে ৪০৩ <code>NOTIFY_OPTIONS_NOT_ALLOWED</code>), শুধু group/community, শুধু chat-এর সদস্য; "all"-এ ফেরা সবসময় চলে। Reaction push-এর সিদ্ধান্তও সার্ভারে (<code>notifyReaction</code>): শুধু মেসেজের লেখক পান, লেখকের switch ও Chat থাকতে হবে, নিজের reaction-এ নয়, mute/Mentions-only chat-এ নয়, একই জোড়ায় ১০ মিনিটে একবার। Push-এ মেসেজের শুরুর ৮০ অক্ষর যায় (আগের message-push-এর মতোই, lock-screen-এ দেখা যায়)। কোনো তথ্য অন্যকে দেখায় না।</li>
@@ -904,4 +906,85 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <li>জানা কথা: <code>late_on_date</code> টুল Attendance Reports module থাকলেই Gemini-কে দেওয়া হয়, <code>late_list</code> layer না থাকলে API 403 দেয় (অনুমতি API-তেই রক্ষিত, শুধু একটা অকারণ Gemini call)।</li>
 <li>পদবি / department / branch দিয়ে কর্মীর তালিকা (Gemini ছাড়া): server কোম্পানির active কর্মীদের পদবি, department ও branch-এর <strong>নাম</strong> পড়ে (শুধু সক্রিয় কোম্পানির, ১ মিনিট memory-তে) প্রশ্ন বোঝার জন্য; তালিকা আসে প্রশ্নকারীর token দিয়ে <code>POST /api/hr-ops/reports/run</code> থেকে, তাই HR Operations module ও Department সীমা আগের মতোই। কর্মী (module ছাড়া) পান <code>no_access</code>, কোনো নাম নয় — phase-3 test-এ যাচাই।</li>
 <li>Department-এর হাজিরা লম্বা সময়ে (<code>attendance_period_report</code>, ৭ ডিসেম্বর): প্রশ্নকারীর token দিয়ে <code>GET /api/attendance/report/date-wise</code> — তাই <code>attendance_reports</code> module ও Department সীমা আগের মতোই; module ছাড়া <code>no_access</code> (phase-3 test)। এক প্রশ্নে সর্বোচ্চ এক বছর, মাসে মাসে ডেকে গুনে ফেলা — একটা প্রশ্ন server-এর memory ভরাতে পারে না (আগের খসড়ায় ১৫৮৭ জন × ১২৯ দিনে stack overflow-তে server বন্ধ হয়ে যাচ্ছিল, ছাড়ার আগেই ধরা পড়ে)। Date Wise API নিজে ৯২ দিনের বেশি নেয় না (আগে ৩১)।</li>
+</ul>
+<p>৭ ডিসেম্বর — <strong>Exit Report</strong> (<code>GET /api/exit-requests/report</code>): Exit / Offboarding module + layer <code>exit_report</code> (শুধু পড়া, no-saved-layers default-এ আছে; save করা layer-এ না থাকলে 403)। Net payable সহ — module-এর Settlement যাঁরা আগে থেকেই দেখতেন তাঁরাই। Company scope: অন্য company-র কর্মীর Exit বাদ (Employee record ছাড়া login-এর Exit থাকে)। Dashboard-এর link / পাতার tab একই layer দেখে; Admin Dashboard-এর "Exits settled this month" সংখ্যা শুধু Exit / Offboarding module থাকলে। Ready Reports-এর নতুন কলাম শুধু তারিখ, টাকা নয়। পরীক্ষা: module ছাড়া 403, layer save করা কিন্তু <code>exit_report</code> নেই 403, default-এ 200, ভুল তারিখ 400।</p>
+<p>৭ ডিসেম্বর — <strong>Chat ছবির ছোট কপি</strong> (<code>POST /api/chat/messages/:id/thumb</code>): শুধু message-এর sender (অন্য কেউ 404), শুধু <code>image</code> message যার ফাইল folder-এ আছে, শরীর <code>express.raw</code> ২০০ KB সীমায়, প্রথম তিন byte JPEG (FF D8 FF) না হলে 400, প্রতি ছবিতে একবার (দ্বিতীয়বার কিছু বদলায় না) — তাই অন্য কেউ কারো ছবির জায়গায় অন্য ছবি দেখাতে পারে না। ফাইলের নাম random, path আগের মতো folder-এর ভেতরে যাচাই। পড়া <code>GET …/attachment?thumb=1</code> আগের মতো সদস্য-যাচাই করে (সদস্য না হলে 403)। পরীক্ষা: অন্যের 404, JPEG নয় 400, দ্বিতীয়বার existed, সদস্য নন 403/401।</p>
+<p>৭ ডিসেম্বর — <strong>Bill Claim / Bill Disbursement শুধু দেখা:</strong>
+- Disburse / Undo (<code>POST /api/conveyance-bills/:id/disburse|undisburse</code>) আর <code>GET /api/disbursement/awaiting-claims</code> এখন <code>requireModuleLayer("disbursement","read")</code> দিয়ে আটকানো। আগে শুধু module দেখা হত, তাই শুধু Claim Report দেওয়া account-ও টাকা দিতে পারত।
+- Bill-এর তালিকা / বিস্তারিত (<code>GET /api/conveyance-bills*</code>) Bill Claim module থাকলে, নয়তো Disbursement-এর <code>read</code> টিক থাকলে খোলে।
+- Bill Claim-এ নতুন explicit-only layer:
+  - <code>bill_edit</code>: বিল বদলানো, item যোগ / বদল, available-claims, Admin-এর claim edit।
+  - <code>bill_delete</code>: বিল / item / অন্যের claim মোছা।
+- Claim মোছায় এখন role "user" + Bill Claim module + <code>bill_delete</code>-ও Admin হিসেবে গণ্য। নিজের claim তোলা আগের মতো।
+- একবারের migration আগের Bill Claim account-দের দুটো layer দেয়, তাই কারও access কমেনি।
+- UI-তে বোতাম <code>GET /api/bill-claims/on-behalf/access</code>-এর <code>edit</code> / <code>delete</code> দেখে।
+- পরীক্ষা:
+  - শুধু Claim Report: disburse / undo / awaiting / bills 403, report 200।
+  - শুধু Bill Claim: সব edit / delete route 403, তালিকা 200।
+  - Delete টিক দিলে claim মোছা 200।</p>
+<p>৭ ডিসেম্বর — <strong>Chat ছবি ঘোরানো / দাগ:</strong>
+- পুরোটাই browser-এ হয়। নতুন কোনো API বা অনুমতি নেই।
+- আসল ছবি বা তার ফাইল বদলায় না। Rotate শুধু CSS, দাগ শুধু canvas-এ।
+- পাঠানো কপি সাধারণ ছবির পথেই যায় (<code>POST /api/chat/rooms/:id/messages</code>), তাই সদস্যপদ, admin-only group আর আকারের সীমা আগের মতো server-এ যাচাই হয়।
+- Download-ও আগের Download-এর মতো।
+- পরীক্ষা: ছবি ঘুরিয়ে দাগ দিয়ে Send করলে নতুন <code>image</code> message <code>reply_to_id</code> = আসল ছবি; আসল message অপরিবর্তিত।</p>
+<h2 id="credence-mail-outbox-send-queue">Credence Mail — Outbox (send queue) (৮ ডিসেম্বর)</h2>
+<ul>
+<li>Send এখন আগে mail-টা Outbox-এ রাখে (<code>mail_messages.send_state</code>, <code>send_attempts</code>, <code>next_attempt_at</code>, <code>send_claimed_at</code>, <code>external_sent_at</code>), তারপর পাঠায়; সাময়িক error-এ ৬ বার পর্যন্ত আবার চেষ্টা, স্থায়ী error (৫xx, login / certificate ভুল, নিজেদের নিয়ম) বা শেষ চেষ্টার পরে Drafts।</li>
+<li>নতুন API <code>POST /api/mail/messages/:id/send-now</code> ও <code>/cancel-send</code> Mail-এর একই gate (<code>requireMail</code>) আর <code>messageOf(user_id)</code> দিয়ে — শুধু নিজের mail; অন্যের id দিলে 404, Mail না থাকলে 403।</li>
+<li>এক mail দু'বার না যাওয়া: পাঠানোর আগে শর্তসহ <code>UPDATE … SET send_state='sending' WHERE send_state='queued'</code> (যে আগে নেয় সে-ই পাঠায়); মেইল সার্ভার নিলে <code>external_sent_at</code>, তাই পরের ধাপে (ভেতরের delivery) ব্যর্থ হয়ে আবার চেষ্টায় বাইরে দ্বিতীয়বার যায় না। ঝুঁকি যা থাকে: ঠিক SMTP-তে দেওয়ার মুহূর্তে server বন্ধ হলে ১০ মিনিট পর আবার যেতে পারে (একই Message-ID)।</li>
+<li>Group-এ লেখার অনুমতি, internal-only mailbox-এর নিয়ম ইত্যাদি প্রতিটা চেষ্টায় আবার যাচাই হয় (<code>sendRouted</code>); পাসওয়ার্ড আগের মতোই AES-256-GCM-এ, queue-তে আলাদা কোনো গোপন তথ্য রাখা হয় না।</li>
+<li>একসাথে সর্বোচ্চ ৩টা mailbox থেকে পাঠানো, প্রতিটা mailbox একটার পর একটা — মেইল সার্ভার যাতে block না করে।</li>
+</ul>
+<p>৮ ডিসেম্বর — <strong>Payroll নতুন ক্রম (আগে দিন, পরে টাকা) আর "MD approval (with amounts)"</strong></p>
+<ul>
+<li><strong>নতুন layer <code>md_approve</code>:</strong> explicit-only। Payroll-এর no-saved-layers default-এ নেই, তাই নিজে থেকে কেউ পান না।</li>
+<li><strong>MD-র অনুমোদন (app থেকে):</strong></li>
+<li><code>md_approve</code> আর <code>salary_amounts</code> দুটোই লাগে।</li>
+<li>যিনি MD-র কাছে পাঠিয়েছেন তিনি নিজে অনুমোদন দিতে পারেন না (Superadmin ছাড়া)।</li>
+<li>Pay হয় শুধু মাস <code>approved</code> হলে, তাই MD-র অনুমোদন ছাড়া টাকা দেওয়া যায় না। পুরনো payConflict নিয়মও আগের মতো খাটে।</li>
+<li><strong>দিনের ধাপের route</strong> (<code>/api/payroll/days-review/*</code>):</li>
+<li>প্রতিটা route নিজের layer দেখে: HR = <code>read</code>, HR Director = <code>hrd_review</code>।</li>
+<li>এগুলো টাকা ছাড়া চলে (<code>payrollAmountMask</code> DAYS_WRITES)।</li>
+<li>দিনের তালিকায় কোনো টাকা থাকে না।</li>
+<li><strong>হিসাব আটকানো:</strong> দিন HR Director বা MD-র কাছে থাকা অবস্থায় কেউ হিসাব করতে পারে না, Superadmin-ও না (<code>applySubmittedDays</code>)। Accounts সবসময় HR-এর পাঠানো দিন দিয়েই হিসাব করে।</li>
+<li><strong>সই করা কপি:</strong></li>
+<li>দিনের ধাপের HR Director বা MD-র কপি অঙ্ক ছাড়া HR খুলতে পারেন (<code>unmaskRead</code>), কারণ সেগুলোতে টাকা নেই।</li>
+<li>MD-র সই করা salary sheet (<code>md_final</code> stage) attach বা মুছতে পারেন শুধু Accounts (<code>payroll_calculate</code>)।</li>
+<li><strong>কে পড়তে পারেন:</strong> <code>requirePayroll</code> এখন <code>hrd_review</code> বা <code>md_approve</code> থাকলে পড়তে দেয়, কিন্তু বদলাতে দেয় না।</li>
+<li><strong>পরীক্ষা:</strong></li>
+<li>দিন HR Director-এর কাছে থাকা অবস্থায় হিসাব: 400।</li>
+<li>যিনি পাঠিয়েছেন তিনি HR Director review দিলে: 403।</li>
+<li>MD-র কপি ছাড়া md-back: 400।</li>
+<li>Accounts নিজে MD অনুমোদন দিতে চাইলে: 403।</li>
+<li>MD অনুমোদনের আগে Pay: 400।</li>
+<li>Accounts browser থেকে অন্য দিন পাঠালেও server HR-এর দিনই নেয়।</li>
+<li>পুরনো ক্রমের মাস আগের মতো চলে।</li>
+</ul>
+<p>৮ ডিসেম্বর (পরে) — <strong>MD-র টাকার কাগজের কপি:</strong>
+- <code>/approval/:month/printed</code>, <code>/approval/:month/files</code> আর file মোছা এখন HR-এর <code>read</code> অথবা Accounts-এর <code>payroll_calculate</code> layer-এ চলে, আগে শুধু <code>read</code>-এ চলত।
+- Stage-এর নিয়ম আগের মতো: দিনের কপি (hrd / md stage) শুধু HR, MD-র salary sheet (<code>md_final</code> stage) শুধু Accounts।
+- পরীক্ষা: Accounts ছাপল, কপি attach করল, "MD's copy came back" দিল বদলসহ, তারপর corrections হয়ে pay হল।</p>
+<h2 id="credence-mail-outbox-send-queue_1">Credence Mail — Outbox (send queue) (৮ ডিসেম্বর)</h2>
+<ul>
+<li>Send এখন আগে mail-টা Outbox-এ রাখে (<code>mail_messages.send_state</code>, <code>send_attempts</code>, <code>next_attempt_at</code>, <code>send_claimed_at</code>, <code>external_sent_at</code>), তারপর পাঠায়; সাময়িক error-এ ৬ বার পর্যন্ত আবার চেষ্টা, স্থায়ী error (৫xx, login / certificate ভুল, নিজেদের নিয়ম) বা শেষ চেষ্টার পরে Drafts।</li>
+<li>নতুন API <code>POST /api/mail/messages/:id/send-now</code> ও <code>/cancel-send</code> Mail-এর একই gate (<code>requireMail</code>) আর <code>messageOf(user_id)</code> দিয়ে — শুধু নিজের mail; অন্যের id দিলে 404, Mail না থাকলে 403।</li>
+<li>এক mail দু'বার না যাওয়া: পাঠানোর আগে শর্তসহ <code>UPDATE … SET send_state='sending' WHERE send_state='queued'</code> (যে আগে নেয় সে-ই পাঠায়); মেইল সার্ভার নিলে <code>external_sent_at</code>, তাই পরের ধাপে (ভেতরের delivery) ব্যর্থ হয়ে আবার চেষ্টায় বাইরে দ্বিতীয়বার যায় না। ঝুঁকি যা থাকে: ঠিক SMTP-তে দেওয়ার মুহূর্তে server বন্ধ হলে ১০ মিনিট পর আবার যেতে পারে (একই Message-ID)।</li>
+<li>Group-এ লেখার অনুমতি, internal-only mailbox-এর নিয়ম ইত্যাদি প্রতিটা চেষ্টায় আবার যাচাই হয় (<code>sendRouted</code>); পাসওয়ার্ড আগের মতোই AES-256-GCM-এ, queue-তে আলাদা কোনো গোপন তথ্য রাখা হয় না।</li>
+<li>একসাথে সর্বোচ্চ ৩টা mailbox থেকে পাঠানো, প্রতিটা mailbox একটার পর একটা — মেইল সার্ভার যাতে block না করে।</li>
+</ul>
+<h2 id="credence-mail-undo-send">Credence Mail — Undo send (৯ ডিসেম্বর)</h2>
+<ul>
+<li>Send-এ <code>undoSeconds</code> (০–৩০ পর্যন্ত কেটে নেওয়া; app পাঠায় ১০) দিলে mail Outbox-এ ততক্ষণ অপেক্ষা করে, উত্তর সাথে সাথে। Undo = আগের <code>/cancel-send</code> — একই gate (<code>requireMail</code>) আর <code>messageOf(user_id)</code>, শুধু নিজের mail; mail পাঠানোর জন্য দখল হয়ে গেলে বা মেইল সার্ভার নিয়ে ফেললে 409, তাই দেরিতে Undo করে অর্ধেক-পাঠানো অবস্থা হয় না।</li>
+<li>দু'বার যায় না: ১০ সেকেন্ডের timer আর Outbox worker দু'জনেই একই শর্তসহ দখল (<code>send_state='queued' → 'sending'</code>) দিয়ে নেয় — যে আগে নেয় সে-ই পাঠায়।</li>
+<li>নতুন socket event <code>mail:sent</code> / <code>mail:send-retry</code> শুধু mail-এর মালিকের নিজের room-এ (<code>user:&lt;id&gt;</code>) যায়, তাতে mail-এর id, delivery সংখ্যা বা error লেখা — mail-এর লেখা বা ঠিকানা নয়।</li>
+</ul>
+<p>৮ ডিসেম্বর — <strong>App-এ Sign in-এর location কম কড়া:</strong>
+- Sign in-এ এখন GPS না পেলে ফোনের network / শেষ জানা location (১০ মিনিট পর্যন্ত পুরনো) নেওয়া হয় (<code>src/lib/loginLocation.ts</code>)। এটা শুধু শেষ login-এর জায়গা হিসেবে রাখা হয়, কোনো অনুমতি এর উপর নির্ভর করে না।
+- Location permission না দিলে login আগের মতোই আটকায়।
+- Check In / Out-এর location (নতুন fix, ভুয়া GPS হলে server আটকায়) বদলায়নি।</p>
+<h2 id="chat-draft">Chat — ফাইলের draft (৯ ডিসেম্বর)</h2>
+<ul>
+<li>বাছা কিন্তু না-পাঠানো ফাইল এই ডিভাইসের IndexedDB-তে (<code>chr_chat_attach_drafts_v1</code>) থাকে, account-এর id আর chat-এর id দিয়ে আলাদা; সার্ভারে Send-এর আগে কিছু যায় না, তাই সার্ভারের কোনো নতুন পথ বা অনুমতি নেই — পাঠানোর সময় আগের সব যাচাই (chat-এর সদস্য, admin-only group, ভিডিও switch, ৫০ MB) আগের মতোই।</li>
+<li>ঝুঁকি: ভাগ করা ফোন / কম্পিউটারে ফাইল ৭ দিন পর্যন্ত ডিভাইসে থাকে (অর্ধেক লেখা text-এর মতোই); অন্য account-এ ঢুকলে সে দেখতে পায় না (key-তে account id), কিন্তু ডিভাইসের browser storage যে পড়তে পারে সে পারে। Send বা Discard করলে সাথে সাথে মোছে।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
