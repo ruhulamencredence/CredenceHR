@@ -188,6 +188,14 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     window.addEventListener('credence:hr-ops-active', on);
     return () => window.removeEventListener('credence:hr-ops-active', on);
   }, []);
+  // Developer Options' open part (DeveloperOptions.tsx tells us): API Service
+  // (and its Access Logs) or API Client, for the sidebar highlight.
+  const [devOpsTab, setDevOpsTab] = useState<string>('service');
+  useEffect(() => {
+    const on = (e: Event) => setDevOpsTab(String((e as CustomEvent).detail || 'service'));
+    window.addEventListener('credence:dev-ops-tab-shown', on);
+    return () => window.removeEventListener('credence:dev-ops-tab-shown', on);
+  }, []);
   // GlobalSidebar's "Leave Application" item (and Navbar's AlertsBell) — see
   // LeaveNavRequest in types.ts.
   const [leaveNavRequest, setLeaveNavRequest] = useState<LeaveNavRequest | null>(null);
@@ -1447,6 +1455,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
       };
       return byTab[hrOpsTab] || 'hr_operations';
     }
+    if (isAdminView && adminActiveTab === 'developer_options') return devOpsTab === 'client' ? 'developer_api_client' : 'developer_api_service';
     if (isAdminView) return adminActiveTab === 'dashboard' ? 'admin_dashboard' : adminActiveTab;
     if (viewport === 'mobile') return mapUserSectionToSidebarKey(userActiveSection.mobile);
     if (userActiveSection.mobile && CLAIMS_TYPE_SECTIONS.has(userActiveSection.mobile)) {

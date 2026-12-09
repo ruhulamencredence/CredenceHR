@@ -137,6 +137,8 @@ import { registerManagementDashboardRoutes } from "./ManagementDashboardRoutes";
 import { registerDocumentVaultRoutes, ensureDocumentVaultSchema } from "./DocumentVaultRoutes";
 import { registerErp360SsoRoutes } from "./Erp360SsoRoutes";
 import { ensureErp360InboundSsoSchema, registerErp360InboundSsoRoutes } from "./Erp360InboundSsoRoutes";
+import { ensureDeveloperOptionsSchema, registerDeveloperOptionsRoutes } from "./DeveloperOptionsRoutes";
+import { registerServiceApiRoutes } from "./ServiceApiRoutes";
 import { ensureWelcomeSlidesSchema, registerWelcomeSlidesRoutes } from "./WelcomeSlidesRoutes";
 import { ensureMaterialConditionsSchema, registerMaterialConditionsRoutes } from "./MaterialConditionsRoutes";
 import { Server as SocketIOServer } from "socket.io";
@@ -341,6 +343,7 @@ async function initDB() {
     await ensureFingerprintSchema(dbPool);
     // 360 ERP -> CredenceHR sign-in: partner apps, one-time links, logs.
     await ensureErp360InboundSsoSchema(dbPool);
+    await ensureDeveloperOptionsSchema(dbPool);
     // Welcome slides on an account's first sign-in (WelcomeSlidesRoutes.ts).
     await ensureWelcomeSlidesSchema(dbPool);
     await ensureMaterialConditionsSchema(dbPool);
@@ -434,7 +437,7 @@ const BILL_CLAIM_CATEGORIES = ["Transport", "Fuel", "Toll", "Parking", "Others"]
 // running day-to-day without also giving them the full Admin Panel ->
 // Vehicle Management tab (fleet CRUD, the Approval Workflow's own queue,
 // etc.). See the two routes' own comments for what the bypass does.
-const ADMIN_MODULE_KEYS = ["projects", "branches", "mprs", "imports", "reports", "users", "attendance", "timesheet_corrections", "attendance_reports", "leave_applications", "recycle", "editlog", "notices", "claims", "approvals", "bill_claim", "disbursement", "employees", "departments", "designations", "tracking", "office_attendance", "holidays", "payroll", "asset_management", "vehicle_management", "vehicle_maintainer", "exit_offboarding", "performance_management", "recruitment", "grievance_disciplinary", "hr_analytics", "management_dashboard", "data_import", "document_vault", "hr_operations", "admin_dashboard", "task_management", "mobile_bill", "target_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports", "assistant_insights"] as const;
+const ADMIN_MODULE_KEYS = ["projects", "branches", "mprs", "imports", "reports", "users", "attendance", "timesheet_corrections", "attendance_reports", "leave_applications", "recycle", "editlog", "notices", "claims", "approvals", "bill_claim", "disbursement", "employees", "departments", "designations", "tracking", "office_attendance", "holidays", "payroll", "asset_management", "vehicle_management", "vehicle_maintainer", "exit_offboarding", "performance_management", "recruitment", "grievance_disciplinary", "hr_analytics", "management_dashboard", "data_import", "document_vault", "hr_operations", "admin_dashboard", "task_management", "mobile_bill", "target_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports", "assistant_insights", "developer_options"] as const;
 
 // Granular per-module action layers — mirrors PermissionLayerKey/
 // PERMISSION_LAYERS in src/types.ts (single source of truth is duplicated
@@ -448,7 +451,7 @@ const PERMISSION_LAYER_KEYS = ["read", "edit_add", "entry_upload", "delete_trash
 const USERS_LAYER_KEYS = [...PERMISSION_LAYER_KEYS, "block_account", "password_requests", "merge_accounts"] as const;
 // Which modules currently enforce PERMISSION_LAYER_KEYS — mirrors
 // PERMISSION_LAYER_MODULES in src/types.ts. Rolled out module by module.
-const PERMISSION_LAYER_MODULES = ["editlog", "notices", "departments", "designations", "projects", "approvals", "users", "reports", "tracking", "payroll", "mobile_bill", "office_attendance", "bill_claim", "hr_operations", "exit_offboarding", "target_reports", "attendance_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports", "document_vault", "employees", "recruitment", "data_import", "vehicle_management", "management_dashboard", "disbursement"] as const;
+const PERMISSION_LAYER_MODULES = ["editlog", "notices", "departments", "designations", "projects", "approvals", "users", "reports", "tracking", "payroll", "mobile_bill", "office_attendance", "bill_claim", "hr_operations", "exit_offboarding", "target_reports", "attendance_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports", "document_vault", "employees", "recruitment", "data_import", "vehicle_management", "management_dashboard", "disbursement", "developer_options"] as const;
 // Employee Tracking's layers: "read" = the live map, history and status
 // cards; "stay_report" = the Stay Report (TrackingStayReport.ts). Both are
 // reading, so an account with Employee Tracking and no saved layers has both.
@@ -637,6 +640,11 @@ const LEAVE_MANAGE_LAYER_KEYS = ["edit_balance", "bulk_set_balance", "add_catego
 // here. All explicit-only: an account with no saved layers gets none.
 // (Salary import keeps its own explicit Payroll layer "salary_bulk_upload".)
 const DATA_IMPORT_LAYER_KEYS = ["import_employees", "import_leave", "import_movement_claims", "import_bill_claims", "import_attendance", "import_office_attendance"] as const;
+// Developer Options (9 Dec 2026, DeveloperOptionsRoutes.ts): "api_service" =
+// the partner apps WE serve (App IDs, secrets, route ticks, their access logs);
+// "api_client" = the partner APIs WE call (their keys, services, test runs).
+// Both hand out or hold secrets: explicit-only, the no-saved-layers default is none.
+const DEVELOPER_LAYER_KEYS = ["api_service", "api_client"] as const;
 const LEAVE_MANAGE_DEFAULT_LAYERS = LEAVE_MANAGE_LAYER_KEYS.filter((k) => k !== "leave_rules" && k !== "joiner_rules");
 
 // Every (module_key -> its allowed layer keys) the Module Access Layers PUT
@@ -678,6 +686,7 @@ const MODULE_LAYER_KEY_SETS: Record<string, readonly string[]> = {
   document_vault: DOCUMENT_VAULT_LAYER_KEYS,
   leave_manage: LEAVE_MANAGE_LAYER_KEYS,
   data_import: DATA_IMPORT_LAYER_KEYS,
+  developer_options: DEVELOPER_LAYER_KEYS,
 };
 
 // Employee Directory extended profile fields (Admin Panel -> Employees ->
@@ -3280,7 +3289,7 @@ async function startServer() {
   // on for a module is never a silent regression; a Superadmin only actually
   // restricts anything once they explicitly save a narrower set in the
   // Module Access modal.
-  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete" | "md_approve") =>
+  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete" | "md_approve" | "api_service" | "api_client") =>
     async (req: any, res: any, next: any) => {
       if (!req.user) return res.status(401).json({ error: "Access token required" });
       if (req.user.onb) return res.status(403).json({ error: "Admin access required" });
@@ -3295,7 +3304,7 @@ async function startServer() {
         const grantedLayers = await getModulePermissionLayersForModule(req.user.id, moduleKey);
         const effectiveLayers: string[] = grantedLayers.length > 0
           ? grantedLayers
-          : moduleKey === "data_import"
+          : moduleKey === "data_import" || moduleKey === "developer_options"
             ? []
           : moduleKey === "attendance_reports"
             ? ["read", "dept_summary", "custom_report"]
@@ -3343,7 +3352,7 @@ async function startServer() {
     const granted = await getModulePermissionLayersForModule(user.id, moduleKey);
     if (granted.length > 0) return granted.includes(layer);
     const defaults: readonly string[] =
-      moduleKey === "data_import"
+      moduleKey === "data_import" || moduleKey === "developer_options"
         ? []
       : moduleKey === "attendance_reports"
         ? ["read", "dept_summary", "custom_report"]
@@ -3796,7 +3805,16 @@ async function startServer() {
     queryDB
   });
   // ...and the other way: 360 ERP -> CredenceHR (Erp360InboundSsoRoutes.ts).
-  registerErp360InboundSsoRoutes(app, { JWT_SECRET, authenticateToken, requireSuperAdmin, getAdminModules, getAllModulePermissionLayers, pepmEnabled, queryDB });
+  registerErp360InboundSsoRoutes(app, { JWT_SECRET, authenticateToken, requireApiService: requireModuleLayer("developer_options", "api_service"), getAdminModules, getAllModulePermissionLayers, pepmEnabled, queryDB });
+  // Partner apps' read-only lists (same App ID / Secret and gate as partner SSO).
+  registerServiceApiRoutes(app, { queryDB });
+  // Admin Panel -> Developer Options: Access Logs and API Client (DeveloperOptionsRoutes.ts).
+  registerDeveloperOptionsRoutes(app, {
+    authenticateToken,
+    requireApiService: requireModuleLayer("developer_options", "api_service"),
+    requireApiClient: requireModuleLayer("developer_options", "api_client"),
+    queryDB
+  });
   // Welcome slides shown once per account (WelcomeSlidesRoutes.ts).
   registerWelcomeSlidesRoutes(app, { authenticateToken, requireSuperAdmin, queryDB });
 
