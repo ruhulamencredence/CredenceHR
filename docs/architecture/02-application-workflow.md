@@ -1599,6 +1599,34 @@ Add Date-এ এখন From আর To (ঐচ্ছিক)। To দিলে Fr
 
 Bill Claim-এর মতো Check In/Out মডিউলেও এখন Users → Module Access-এ "Departments on Check In/Out" আছে (`claim_department_access`, `GET/PUT /api/users/:id/claim-departments`)। কোনো Department না বাছলে আগের মতোই সব Department; বাছলে সেই অ্যাকাউন্ট `GET /api/claims` (পাতা-ভাগ করা ও না-করা দুই রকমেই) আর `DELETE /api/claims/:id`-এ শুধু ওই Department-গুলোর কর্মীদের Check In/Out দেখে ও মোছে — সার্ভারে SQL-এ ছাঁকা। Supervisor যে Department-এ টিম চালান সেটা প্রথমবার আগে থেকে tick করা থাকে। Superadmin কখনো সীমিত নয়। Department-এর নাম বদলালে, অ্যাকাউন্ট মুছলে বা merge করলে এই সারিও সঙ্গে চলে।
 
+## HR Data Import: Payment Accounts (বেতনের একাধিক Bank / MFS হিসাব, ৯ ডিসেম্বর)
+
+HR Data Import → **Payment Accounts** (`payment_accounts`, `DataImportRoutes.ts`)। এটা দিয়ে একসাথে অনেক কর্মীর বেতনের Bank / MFS / Cash হিসাব ঢোকানো যায়, যেমন Edit Employee → Payment tab-এ একটা একটা করে দেওয়া হয়।
+
+- **Sheet-এর ধরন:** প্রতি হিসাবে এক সারি। একজনের তিনটা হিসাব থাকলে একই Employee ID দিয়ে তিনটা সারি।
+- **Column:** Employee ID*, Type* (Bank / MFS / Cash; bKash, Nagad লিখলেও চলে), Bank Name, Branch, Routing Number (৯ অঙ্ক), MFS Provider, Account Number, Account Name, Percentage, Label।
+- **Percentage:** কর্মীর একটাই সারি থাকলে ফাঁকা Percentage মানে 100।
+- **Excel-এ হারানো শুরুর 0:** Excel routing number বা মোবাইল নম্বরের শুরুর 0 ফেলে দিলে server আবার বসিয়ে দেয়।
+- **Template ও Current accounts:** "Download template" দেয় খালি template। "Current accounts (Excel)" দেয় এখন চালু থাকা সব হিসাব একই column-এ (`GET /api/data-import/payment_accounts/current`)। সেটা ঠিক করে আবার তোলা যায়।
+- **Add / Replace (বাধ্যতামূলক বাছাই, `mode`):**
+  - **Add:** আগের হিসাব থাকে। নতুনগুলো যোগ হয়। একই Type + Number আগে থাকলে সেটা update হয়; হুবহু এক হলে Skip।
+  - **Replace:** sheet-এ যাঁরা আছেন, তাঁদের যে হিসাব sheet-এ নেই সেটা **Off** হয়, মোছা হয় না। আগের payroll-এর split বদলায় না।
+  - Replace-এ Import চাপলে লাল liquid-glass confirm আসে।
+- **যাচাই (কর্মী ধরে, সব-বা-কিছুই-না):** কোনো কর্মীর একটা সারিও ভুল হলে তাঁর কোনো সারিই ঢোকে না, যাতে কেউ আধা-বদলানো অবস্থায় না থাকেন। ভুল ধরা হয় যখন:
+  - মোট ১০০%-এর বেশি (Add-এ ফাইলে থাকা চালু হিসাবসহ)
+  - কর্মীর একাধিক সারি আছে কিন্তু কোনো সারিতে Percentage নেই
+  - একই হিসাব দুবার
+  - Routing ৯ অঙ্ক নয়
+  - MFS নম্বর ১১ অঙ্কের 01… নয়
+  - একই Bank / MFS নম্বর অন্য কর্মীর চালু হিসাবে বা sheet-এ অন্য কর্মীর সারিতে আছে ("one number can't pay two people")
+  - মোট ১০০%-এর কম হলে ভুল নয়; শেষ সারিতে লেখা থাকে কত % কোনো হিসাবে যাচ্ছে না।
+- **হিসাব রাখা:**
+  - প্রতিটা যোগ / বদল / Off `employee_change_log`-এ যায় (`payment_account`, "(Data Import)")।
+  - কর্মী নিজে একবার "Salary account changed" alert পান।
+  - Import history-তে Mode (Add / Replace) দেখায় (`data_import_runs.mode`)।
+- **Payment tab:** নতুন Routing Number (শুধু Bank) আর Account Name ঘর (`employee_payment_accounts.routing_number`, `account_name`)। API-ও routing ৯ অঙ্ক যাচাই করে।
+- **অনুমতি:** HR Data Import module আর layer **Import Payment Accounts** (`import_payment_accounts`, explicit-only, শুরুতে বন্ধ) দুটোই লাগে। Superadmin সবসময় পারেন।
+
 ## HR Data Import: Check In/Out-এ Location (২৬ নভেম্বর)
 
 Check In/Out ইম্পোর্ট ফাইলে এখন ঐচ্ছিক "Location (Latitude, Longitude)" কলাম আছে (`23.7196951, 90.4238284` ধরনের, ম্যাপ থেকে কপি করা)। এটা Check In-এর `check_in_lat/lng`-এ যায়, আর সারিতে Check Out থাকলে Check Out-এও (আলাদা "Check Out Location" দিলে সেটা)। ভুল ফরম্যাট হলে ওই সারি পরিষ্কার বার্তায় ব্যর্থ হয়, বাকিগুলো চলে। কলাম না থাকলে আগের মতোই, ম্যাপে পিন থাকে না। আগের মতো `import_movement_claims` layer লাগে (`DataImportRoutes.ts`)।

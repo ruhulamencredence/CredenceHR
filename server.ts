@@ -639,7 +639,7 @@ const LEAVE_MANAGE_LAYER_KEYS = ["edit_balance", "bulk_set_balance", "add_catego
 // it — the account also needs the HR Data Import module and that kind's tick
 // here. All explicit-only: an account with no saved layers gets none.
 // (Salary import keeps its own explicit Payroll layer "salary_bulk_upload".)
-const DATA_IMPORT_LAYER_KEYS = ["import_employees", "import_leave", "import_movement_claims", "import_bill_claims", "import_attendance", "import_office_attendance"] as const;
+const DATA_IMPORT_LAYER_KEYS = ["import_employees", "import_leave", "import_movement_claims", "import_bill_claims", "import_attendance", "import_office_attendance", "import_payment_accounts"] as const;
 // Developer Options (9 Dec 2026, DeveloperOptionsRoutes.ts): "api_service" =
 // the partner apps WE serve (App IDs, secrets, route ticks, their access logs);
 // "api_client" = the partner APIs WE call (their keys, services, test runs).

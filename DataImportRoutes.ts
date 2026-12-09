@@ -20,6 +20,10 @@
 //                      per (employee, effective date) — only Gross, or Gross
 //                      split into Basic / House Rent / … Needs the Payroll
 //                      layer "salary_bulk_upload" as well as the module.
+//   payment_accounts   employee_payment_accounts (Employees -> Payment tab):
+//                      one row per Bank / MFS / Cash account; "add" keeps
+//                      the accounts on file, "replace" turns Off the ones of
+//                      the employees in the sheet that the sheet doesn't list.
 //
 // Every kind is one POST with the sheet's rows (already matched to field
 // keys by the page): dry_run=true only checks and says what each row would
@@ -55,6 +59,7 @@ export const jobBaseOf = (v: unknown): string | null => {
 };
 import { leaveDayCount } from "./leaveDayCount";
 import { employeeIdConflict } from "./EmployeeLoginId";
+import { createAlert } from "./Alerts";
 
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 
@@ -91,6 +96,8 @@ interface Kind {
   // HR Data Import layer this kind needs (besides its module). Module access
   // alone never allows importing.
   importLayer?: string;
+  // The page asks Add or Replace (sent as body.mode).
+  modes?: boolean;
   fields: Field[];
 }
 
@@ -260,6 +267,27 @@ export const IMPORT_KINDS: Kind[] = [
     ]
   },
   {
+    key: "payment_accounts",
+    title: "Payment Accounts",
+    description:
+      "Each employee's salary Bank / MFS / Cash accounts — one row per account, with the share of net salary paid into it. Add keeps the accounts on file; Replace turns Off the ones the sheet doesn't list.",
+    module: "employees",
+    importLayer: "import_payment_accounts",
+    modes: true,
+    fields: [
+      EMP,
+      { key: "account_type", label: "Type", type: "text", required: true, aliases: ["account type", "payment type", "payment method", "pay by"], example: "Bank", note: "Bank, MFS or Cash" },
+      { key: "bank_name", label: "Bank Name", type: "text", aliases: ["bank"], example: "Dutch-Bangla Bank", note: "Bank only" },
+      { key: "branch_name", label: "Branch", type: "text", aliases: ["bank branch", "branch name"], example: "Gulshan", note: "Bank only" },
+      { key: "routing_number", label: "Routing Number", type: "text", aliases: ["routing", "routing no", "routing no."], example: "090261725", note: "Bank only, 9 digits" },
+      { key: "provider", label: "MFS Provider", type: "text", aliases: ["mfs", "wallet", "provider", "wallet provider"], example: "bKash", note: "MFS only: bKash, Nagad, Rocket…" },
+      { key: "account_number", label: "Account Number", type: "text", aliases: ["account no", "a/c no", "ac no", "account no.", "wallet number", "mobile number", "mfs number"], example: "1051100012345", note: "Wallet number for MFS; empty for Cash" },
+      { key: "account_name", label: "Account Name", type: "text", aliases: ["account holder", "holder name", "name on account", "account holder name"], example: "Rahim Uddin", note: "Name the account is held in" },
+      { key: "percentage", label: "Percentage", type: "number", aliases: ["%", "payment %", "share %", "percent", "share"], example: 70, note: "Share of net salary. Empty = 100 when it is the employee's only row. An employee's accounts can't total more than 100" },
+      { key: "account_label", label: "Label", type: "text", aliases: ["account label"], note: "Optional; empty = the bank / MFS name" }
+    ]
+  },
+  {
     key: "office_attendance",
     title: "Attendance (Office In / Out)",
     description: "Daily office In and Out times, counted like device punches in every attendance report and payroll.",
@@ -385,9 +413,72 @@ export async function ensureDataImportLogSchema(dbPool: any): Promise<void> {
         INDEX idx_data_import_runs_kind (company_id, kind, imported_at)
       )`
     );
+    // Add / Replace (Payment Accounts); empty for the other kinds.
+    await dbPool.query("ALTER TABLE data_import_runs ADD COLUMN mode VARCHAR(10) NULL").catch(() => {});
   } catch (err: any) {
     console.warn("⚠️ Could not ensure data_import_runs: " + err.message);
   }
+}
+
+// ---- Payment Accounts import helpers ------------------------------------
+type PayAcc = { type: "bank" | "mfs" | "cash"; label: string; bank: string | null; branch: string | null; routing: string | null; provider: string | null; number: string; name: string | null; pct: number | null };
+type PayGroup = { rows: { acc?: PayAcc; error?: string; n: number }[]; bad: string | null; existing: any[]; done: number; changed: boolean; total: number; offText: string[] };
+const MFS_NAMES: Record<string, string> = { bkash: "bKash", nagad: "Nagad", rocket: "Rocket", upay: "Upay", surecash: "SureCash", tap: "Tap", mcash: "mCash" };
+// One account = its type and number (Cash has no number: one Cash per employee).
+const payKey = (type: string, number: any) => `${type}|${String(number || "").replace(/\s+/g, "")}`;
+const payShort = (a: any) => {
+  const kind = a.account_type === "mfs" ? "MFS" : a.account_type === "cash" ? "Cash" : "Bank";
+  const where = a.bank_name || a.provider || "";
+  return `${kind}${where ? ` ${where}` : ""}${a.account_number ? ` ${a.account_number}` : ""}`;
+};
+// Same wording as the Payment tab's change log (EmployeeRoutes.ts paymentAccountText).
+const payText = (r: any): string | null => {
+  if (!r) return null;
+  const type = r.account_type === "mfs" ? "MFS" : r.account_type === "cash" ? "Cash" : "Bank";
+  const where = [r.bank_name || r.provider, r.branch_name].filter(Boolean).join(", ");
+  const extra = [r.routing_number ? `routing ${r.routing_number}` : "", r.account_name ? `name ${r.account_name}` : ""].filter(Boolean).join(", ");
+  const tail = Number(r.is_active ?? 1) ? "" : " (inactive)";
+  return `${type} "${r.account_label || ""}"${where ? ` ${where}` : ""}${r.account_number ? ` ${r.account_number}` : ""}${extra ? ` (${extra})` : ""} — ${Number(r.percentage)}%${tail}`;
+};
+// Reads one Payment Accounts row without touching the database.
+function parsePayAcc(v: any): PayAcc {
+  const bad = (m: string): never => {
+    throw new Error(m);
+  };
+  const t = norm(str(v.account_type));
+  let type: PayAcc["type"] | null = null;
+  if (["bank", "banktransfer", "banking", "bankaccount"].includes(t)) type = "bank";
+  else if (["mfs", "mobile", "mobilebanking", "wallet", ...Object.keys(MFS_NAMES)].includes(t)) type = "mfs";
+  else if (["cash", "cashpayment", "handcash"].includes(t)) type = "cash";
+  if (!type) return bad(`Type "${str(v.account_type)}" — write Bank, MFS or Cash.`);
+  const provider = type === "mfs" ? str(v.provider).slice(0, 50) || MFS_NAMES[t] || "" : "";
+  let number = type === "cash" ? "" : str(v.account_number).replace(/\s+/g, "").slice(0, 100);
+  if (type === "mfs") number = number.replace(/[-+]/g, "").replace(/^880/, "0").replace(/^88(?=01)/, "");
+  if (type !== "cash" && !number) bad(type === "mfs" ? "MFS needs the wallet number in Account Number." : "Bank needs the Account Number.");
+  // Excel drops a phone number's leading 0 (1711000000 -> 01711000000).
+  if (type === "mfs" && /^1[3-9]\d{8}$/.test(number)) number = "0" + number;
+  if (type === "mfs" && !/^01[3-9]\d{8}$/.test(number)) bad(`MFS number "${str(v.account_number)}" must be 11 digits starting 01.`);
+  let routing = type === "bank" ? str(v.routing_number).replace(/\s+/g, "") : "";
+  if (/^\d{8}$/.test(routing)) routing = "0" + routing; // Excel dropped the leading 0
+  if (routing && !/^\d{9}$/.test(routing)) bad(`Routing Number "${str(v.routing_number)}" must be 9 digits.`);
+  let pct: number | null = null;
+  if (str(v.percentage)) {
+    const p = parseNumber(str(v.percentage).replace(/%/g, ""));
+    if (p === null || !Number.isFinite(p) || p <= 0 || p > 100) bad(`Percentage "${str(v.percentage)}" must be more than 0 and at most 100.`);
+    pct = Math.round(Number(p) * 100) / 100;
+  }
+  const bank = type === "bank" ? str(v.bank_name).slice(0, 150) || null : null;
+  return {
+    type,
+    label: str(v.account_label).slice(0, 100) || (type === "bank" ? bank || "Bank" : type === "mfs" ? provider || "MFS" : "Cash"),
+    bank,
+    branch: type === "bank" ? str(v.branch_name).slice(0, 150) || null : null,
+    routing: routing || null,
+    provider: provider || null,
+    number,
+    name: type === "cash" ? null : str(v.account_name).slice(0, 150) || null,
+    pct
+  };
 }
 
 export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
@@ -427,15 +518,20 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
       const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 1000) : "";
       const fileName = typeof req.body?.file_name === "string" ? req.body.file_name.trim().slice(0, 255) : "";
       if (!dryRun && REASON_KINDS.has(kind.key) && !reason) return res.status(400).json({ error: "Write the reason for this attendance import." });
-      const results = await runImport(kind, rows, dryRun, req.user, reason);
+      let mode: "add" | "replace" | null = null;
+      if (kind.modes) {
+        if (req.body?.mode !== "add" && req.body?.mode !== "replace") return res.status(400).json({ error: "Choose Add or Replace." });
+        mode = req.body.mode;
+      }
+      const results = await runImport(kind, rows, dryRun, req.user, reason, mode);
       const count = (s: string) => results.filter((r) => r.status === s).length;
       const summary = { total: results.length, create: count("create"), update: count("update"), skip: count("skip"), error: count("error") };
       let runId: number | null = null;
       if (!dryRun) {
         const r: any = await queryDB(
-          `INSERT INTO data_import_runs (company_id, kind, kind_title, file_name, reason, total, created, updated, skipped, errors, results, imported_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [activeCompanyId(), kind.key, kind.title, fileName || null, reason || null, summary.total, summary.create, summary.update, summary.skip, summary.error, JSON.stringify(results.slice(0, MAX_LOGGED_ROWS)), Number(req.user.id) || null]
+          `INSERT INTO data_import_runs (company_id, kind, kind_title, file_name, reason, mode, total, created, updated, skipped, errors, results, imported_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [activeCompanyId(), kind.key, kind.title, fileName || null, reason || null, mode, summary.total, summary.create, summary.update, summary.skip, summary.error, JSON.stringify(results.slice(0, MAX_LOGGED_ROWS)), Number(req.user.id) || null]
         ).catch((e: any) => {
           console.warn("⚠️ Could not log the import: " + e.message);
           return null;
@@ -457,7 +553,7 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
       if (!list.length) return res.json([]);
       const rows: any[] =
         (await queryDB(
-          `SELECT r.id, r.kind, r.kind_title, r.file_name, r.reason, r.total, r.created, r.updated, r.skipped, r.errors, r.imported_at, u.name AS imported_by_name
+          `SELECT r.id, r.kind, r.kind_title, r.file_name, r.reason, r.mode, r.total, r.created, r.updated, r.skipped, r.errors, r.imported_at, u.name AS imported_by_name
              FROM data_import_runs r LEFT JOIN users u ON u.id = r.imported_by
             WHERE r.company_id = ? AND r.kind IN (${list.map(() => "?").join(",")})
             ORDER BY r.id DESC LIMIT 200`,
@@ -486,9 +582,41 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
     }
   });
 
+  // Payment Accounts: the active accounts now on file, as import rows — to
+  // download, fix and upload again (Replace). Same permission as the import.
+  app.get("/api/data-import/payment_accounts/current", authenticateToken, requireAdmin, async (req: any, res) => {
+    try {
+      if (!(await allowedKinds(req.user)).some((k) => k.key === "payment_accounts")) return res.status(403).json({ error: "You don't have access to this import." });
+      const rows: any[] =
+        (await queryDB(
+          `SELECT e.employee_id AS code, e.name, a.account_type, a.bank_name, a.branch_name, a.routing_number, a.provider, a.account_number, a.account_name, a.percentage, a.account_label
+             FROM employee_payment_accounts a JOIN all_employees e ON e.id = a.employee_id
+            WHERE a.is_active = 1
+            ORDER BY e.employee_id, a.sort_order, a.id`
+        ).catch(() => [])) || [];
+      res.json(
+        rows.map((r) => ({
+          employee_id: r.code || "",
+          employee_name: r.name || "",
+          account_type: r.account_type === "mfs" ? "MFS" : r.account_type === "cash" ? "Cash" : "Bank",
+          bank_name: r.bank_name || "",
+          branch_name: r.branch_name || "",
+          routing_number: r.routing_number || "",
+          provider: r.provider || "",
+          account_number: r.account_number || "",
+          account_name: r.account_name || "",
+          percentage: Number(r.percentage),
+          account_label: r.account_label || ""
+        }))
+      );
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
   // ---------------------------------------------------------------------
 
-  async function runImport(kind: Kind, rawRows: any[], dryRun: boolean, user: any, reason = ""): Promise<RowResult[]> {
+  async function runImport(kind: Kind, rawRows: any[], dryRun: boolean, user: any, reason = "", mode: "add" | "replace" | null = null): Promise<RowResult[]> {
     // Employees of the company being worked in, by Employee ID.
     const employees: any[] = (await queryDB("SELECT * FROM all_employees")) || [];
     const byCode = new Map<string, any>();
@@ -496,7 +624,7 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
 
     const rows = rawRows.map((r, i) => ({ n: Number(r?.__row) || i + 2, v: r || {} }));
     const out: RowResult[] = [];
-    const ctx = { dryRun, user, byCode, employees, reason };
+    const ctx: Ctx = { dryRun, user, byCode, employees, reason, mode, rows };
     const handler = HANDLERS[kind.key];
     const prepared = handler.prepare ? await handler.prepare(ctx) : {};
     for (const { n, v } of rows) {
@@ -514,7 +642,7 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
     return out;
   }
 
-  type Ctx = { dryRun: boolean; user: any; byCode: Map<string, any>; employees: any[]; reason?: string };
+  type Ctx = { dryRun: boolean; user: any; byCode: Map<string, any>; employees: any[]; reason?: string; mode?: "add" | "replace" | null; rows?: { n: number; v: any }[] };
   type Handler = {
     prepare?: (ctx: Ctx) => Promise<any>;
     row: (v: any, ctx: Ctx, prep: any) => Promise<Omit<RowResult, "row">>;
@@ -1237,6 +1365,188 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
           prep.byKey.set(key, { id: 0, basic_salary: s.basic, house_rent: s.house, medical_allowance: s.medical, conveyance_allowance: s.conveyance, other_allowance: s.other, gross_salary: s.gross, tax_deduction: tax, pf_deduction: pf });
         }
         return { status: "create", message: `${desc} from ${date}.${note}`, employee: who };
+      }
+    },
+    // ---- Payment accounts (Employees -> Payment tab) ---------------------
+    // Rows are grouped by employee and checked together first: if any row of
+    // an employee is wrong (or the shares go over 100%), none of that
+    // employee's rows is imported, so nobody is left half-changed.
+    payment_accounts: {
+      prepare: async (ctx) => {
+        const all: any[] = (await queryDB("SELECT * FROM employee_payment_accounts ORDER BY sort_order ASC, id ASC").catch(() => [])) || [];
+        const onFile = new Map<number, any[]>();
+        for (const a of all) onFile.set(Number(a.employee_id), [...(onFile.get(Number(a.employee_id)) || []), a]);
+        const parsed = new Map<any, { acc?: PayAcc; error?: string; n: number; code: string }>();
+        const groups = new Map<string, PayGroup>();
+        for (const { n, v } of ctx.rows || []) {
+          const code = str(v.employee_id).toLowerCase();
+          if (!code) continue;
+          let g = groups.get(code);
+          if (!g) {
+            const emp = ctx.byCode.get(code);
+            g = { rows: [], bad: null, existing: emp ? onFile.get(Number(emp.id)) || [] : [], done: 0, changed: false, total: 0, offText: [] };
+            groups.set(code, g);
+          }
+          let entry: { acc?: PayAcc; error?: string; n: number; code: string };
+          try {
+            if (!str(v.account_type)) fail("Missing Type.");
+            entry = { acc: parsePayAcc(v), n, code };
+          } catch (e: any) {
+            entry = { error: e.message, n, code };
+          }
+          parsed.set(v, entry);
+          g.rows.push(entry);
+        }
+        // One Bank / MFS number pays one person: another employee's active
+        // account (or another employee's rows in this sheet) with it is an error.
+        const owner = new Map<string, number>();
+        for (const a of all) if (Number(a.is_active) && a.account_type !== "cash") owner.set(payKey(a.account_type, a.account_number), Number(a.employee_id));
+        const byId = new Map<number, any>(ctx.employees.map((e) => [Number(e.id), e]));
+        for (const [code, g] of groups) {
+          const emp = ctx.byCode.get(code);
+          if (!emp) continue;
+          for (const r of g.rows) {
+            if (!r.acc || r.acc.type === "cash") continue;
+            const k = payKey(r.acc.type, r.acc.number);
+            const other = owner.get(k);
+            if (other !== undefined && other !== Number(emp.id)) {
+              const o = byId.get(other);
+              r.error = `${r.acc.number} is already ${o ? `${o.name}'s (${o.employee_id})` : "another employee's"} — one number can't pay two people.`;
+            } else owner.set(k, Number(emp.id));
+          }
+        }
+        for (const g of groups.values()) {
+          const first = g.rows.find((r) => r.error);
+          if (first) {
+            g.bad = `Not imported: row ${first.n} of this employee has a problem — fix it and import again.`;
+            continue;
+          }
+          const accs = g.rows.map((r) => r.acc as PayAcc);
+          if (accs.length === 1 && accs[0].pct === null) accs[0].pct = 100;
+          const noPct = g.rows.find((r) => r.acc?.pct === null);
+          if (noPct) {
+            g.bad = `Write the Percentage — this employee has ${accs.length} accounts in the sheet (row ${noPct.n} has none).`;
+            continue;
+          }
+          const seen = new Set<string>();
+          for (const r of g.rows) {
+            const k = payKey(r.acc!.type, r.acc!.number);
+            if (seen.has(k)) {
+              g.bad = `Row ${r.n} repeats an account already in the sheet for this employee.`;
+              break;
+            }
+            seen.add(k);
+          }
+          if (g.bad) continue;
+          // Add keeps the active accounts the sheet doesn't list; Replace doesn't.
+          const kept = ctx.mode === "replace" ? 0 : g.existing.filter((a) => Number(a.is_active) && !seen.has(payKey(a.account_type, a.account_number))).reduce((t, a) => t + Number(a.percentage || 0), 0);
+          g.total = Math.round((kept + accs.reduce((t, a) => t + Number(a.pct), 0)) * 100) / 100;
+          if (g.total > 100.001) g.bad = `This employee's accounts would total ${g.total}%${kept ? ` (${kept}% already on file)` : ""} — can't be more than 100%.`;
+        }
+        return { parsed, groups };
+      },
+      row: async (v, ctx, prep) => {
+        const emp = empOf(v, ctx);
+        const who = `${emp.name} (${str(v.employee_id)})`;
+        const entry = prep.parsed.get(v);
+        const g: PayGroup = prep.groups.get(str(v.employee_id).toLowerCase());
+        if (!entry || !g) fail("Row couldn't be read.");
+        if (entry.error) fail(entry.error);
+        if (g.bad) fail(g.bad);
+        const acc: PayAcc = entry.acc;
+        const employeeId = Number(emp.id);
+        const actor = Number(ctx.user?.id) || null;
+        const log = (before: any, after: any) =>
+          ctx.dryRun
+            ? Promise.resolve()
+            : queryDB("INSERT INTO employee_change_log (employee_id, field_name, old_value, new_value, action_by) VALUES (?, 'payment_account', ?, ?, ?)", [
+                employeeId,
+                payText(before),
+                after ? payText(after) + " (Data Import)" : null,
+                actor
+              ]).catch(() => {});
+        const index = g.done;
+        g.done++;
+        const notes: string[] = [];
+        // Replace: on the employee's first row, turn Off what the sheet doesn't list.
+        if (index === 0 && ctx.mode === "replace") {
+          const listed = new Set(g.rows.map((r) => payKey(r.acc!.type, r.acc!.number)));
+          for (const a of g.existing) {
+            if (!Number(a.is_active) || listed.has(payKey(a.account_type, a.account_number))) continue;
+            if (!ctx.dryRun) {
+              await queryDB("UPDATE employee_payment_accounts SET is_active = 0 WHERE id = ?", [Number(a.id)]);
+              await log(a, { ...a, is_active: 0 });
+            }
+            a.is_active = 0;
+            g.changed = true;
+            g.offText.push(payShort(a));
+          }
+          if (g.offText.length) notes.push(`Turned Off (not in the sheet): ${g.offText.join(", ")}`);
+        }
+        const match = g.existing.find((a) => payKey(a.account_type, a.account_number) === payKey(acc.type, acc.number));
+        const sortOrder = ctx.mode === "replace" ? index : match ? Number(match.sort_order) : g.existing.length;
+        const values = {
+          account_type: acc.type,
+          account_label: acc.label,
+          bank_name: acc.bank,
+          branch_name: acc.branch,
+          provider: acc.provider,
+          account_number: acc.number,
+          routing_number: acc.routing,
+          account_name: acc.name,
+          percentage: Number(acc.pct),
+          is_active: 1
+        };
+        let status: "create" | "update" | "skip";
+        if (!match) {
+          status = "create";
+          if (!ctx.dryRun) {
+            const r: any = await queryDB(
+              `INSERT INTO employee_payment_accounts (employee_id, account_type, account_label, bank_name, branch_name, provider, account_number, routing_number, account_name, percentage, is_active, sort_order)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+              [employeeId, acc.type, acc.label, acc.bank, acc.branch, acc.provider, acc.number, acc.routing, acc.name, acc.pct, sortOrder]
+            );
+            await log(null, values);
+            g.existing.push({ id: r?.insertId, employee_id: employeeId, ...values, sort_order: sortOrder });
+          } else g.existing.push({ id: 0, employee_id: employeeId, ...values, sort_order: sortOrder });
+          notes.unshift(`New ${payShort(values)} — ${acc.pct}%`);
+        } else {
+          const same =
+            Number(match.is_active) === 1 &&
+            Math.abs(Number(match.percentage) - Number(acc.pct)) < 0.001 &&
+            (["account_label", "bank_name", "branch_name", "provider", "routing_number", "account_name"] as const).every((k) => str(match[k]) === str((values as any)[k]));
+          if (same) {
+            status = "skip";
+            notes.unshift(`${payShort(values)} — ${acc.pct}% already on file`);
+          } else {
+            status = "update";
+            if (!ctx.dryRun) {
+              await queryDB(
+                `UPDATE employee_payment_accounts SET account_label = ?, bank_name = ?, branch_name = ?, provider = ?, routing_number = ?, account_name = ?, percentage = ?, is_active = 1, sort_order = ? WHERE id = ?`,
+                [acc.label, acc.bank, acc.branch, acc.provider, acc.routing, acc.name, acc.pct, sortOrder, Number(match.id)]
+              );
+              await log(match, values);
+            }
+            notes.unshift(`${Number(match.is_active) ? "Updated" : "Turned back On"} ${payShort(values)} — ${acc.pct}%`);
+            Object.assign(match, values, { sort_order: sortOrder });
+          }
+        }
+        if (status !== "skip") g.changed = true;
+        // Last row of this employee: the total, and the employee is told once.
+        if (g.done === g.rows.length) {
+          notes.push(g.total < 99.999 ? `Total ${g.total}% — the other ${Math.round((100 - g.total) * 100) / 100}% isn't paid into any account` : `Total ${g.total}%`);
+          if (!ctx.dryRun && g.changed && emp.user_id && Number(emp.user_id) !== Number(ctx.user?.id)) {
+            await createAlert(queryDB, {
+              userId: Number(emp.user_id),
+              type: "hr_action",
+              title: "Salary account changed",
+              message: "HR updated the accounts your salary is paid into (Data Import). If you didn't ask for this, tell HR right away.",
+              relatedType: "employee",
+              relatedId: employeeId
+            }).catch(() => {});
+          }
+        }
+        return { status, message: notes.join(". ") + ".", employee: who };
       }
     },
     office_attendance: {
