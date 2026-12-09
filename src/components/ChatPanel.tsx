@@ -1067,6 +1067,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
   }, [activeRoomId, loadingMessages]);
 
+  // Android chat head (ChatHeadService.java): the row of heads above the
+  // panel follows the chat that is open here. Without this, going ← back to
+  // the list and opening someone else's chat changed the conversation but the
+  // head stayed on the first person. The bridge exists only in the chat
+  // head's own WebView; elsewhere this does nothing.
+  const activeRoomTitle = activeRoom ? (activeRoom.type === 'direct' ? activeRoom.other_participant?.name || 'Chat' : activeRoom.title || 'Group') : '';
+  const activeRoomFace = activeRoom
+    ? activeRoom.type === 'direct'
+      ? activeRoom.other_participant
+        ? `/api/profile/photo/${activeRoom.other_participant.id}`
+        : ''
+      : `/api/chat/rooms/${activeRoom.id}/avatar`
+    : '';
+  useEffect(() => {
+    if (!inBubble || !activeRoomId || !activeRoomTitle) return;
+    const bridge = (window as unknown as { ChatHeadBridge?: { roomOpened?: (id: string, name: string, face: string) => void } }).ChatHeadBridge;
+    try {
+      bridge?.roomOpened?.(String(activeRoomId), activeRoomTitle, activeRoomFace);
+    } catch {
+      // not in the chat head
+    }
+  }, [inBubble, activeRoomId, activeRoomTitle, activeRoomFace]);
+
   // A new message while a chat is open scrolls down smoothly; opening a chat
   // jumps straight to the newest message (no scrolling by hand), and keeps it
   // there for a moment while pictures and files lay out and make the list taller.
