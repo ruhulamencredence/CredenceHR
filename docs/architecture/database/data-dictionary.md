@@ -2344,14 +2344,14 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_bill_claims` | tinyint(1) | না | default 0 | |
 | `can_save_ride_places` | tinyint(1) | না | default 0 | |
 | `chat_about` | varchar(140) | হ্যাঁ |  | |
-| `can_use_chat_join_controls` | tinyint(1) | না | default 0 | |
-| `can_use_chat_linked_groups` | tinyint(1) | না | default 0 | |
+| `can_use_chat_join_controls` | tinyint(1) | না | default 1 | |
+| `can_use_chat_linked_groups` | tinyint(1) | না | default 1 | |
 | `can_summarize_chat` | tinyint(1) | না | default 0 | |
 | `can_transcribe_chat` | tinyint(1) | না | default 0 | |
-| `can_use_chat_threads` | tinyint(1) | না | default 0 | |
-| `can_view_chat_notices` | tinyint(1) | না | default 0 | |
-| `can_use_chat_groups_filter` | tinyint(1) | না | default 0 | |
-| `can_view_chat_communities` | tinyint(1) | না | default 0 | |
+| `can_use_chat_threads` | tinyint(1) | না | default 1 | |
+| `can_view_chat_notices` | tinyint(1) | না | default 1 | |
+| `can_use_chat_groups_filter` | tinyint(1) | না | default 1 | |
+| `can_view_chat_communities` | tinyint(1) | না | default 1 | |
 | `chat_last_seen` | datetime | হ্যাঁ |  | |
 | `chat_hide_last_seen` | tinyint(1) | না | default 0 | |
 | `chat_receipts_off` | tinyint(1) | না | default 0 | |
@@ -2376,20 +2376,20 @@ Unique: `uniq_session_key`(session_key)
 | `must_change_password` | tinyint(1) | না | default 0 | |
 | `onboarding_expires_at` | datetime | হ্যাঁ |  | |
 | `can_use_disappearing` | tinyint(1) | না | default 0 | |
-| `can_send_chat_video` | tinyint(1) | না | default 0 | |
-| `can_use_link_preview` | tinyint(1) | না | default 0 | |
-| `can_send_chat_poll` | tinyint(1) | না | default 0 | |
-| `can_send_chat_location` | tinyint(1) | না | default 0 | |
-| `can_send_chat_contact` | tinyint(1) | না | default 0 | |
+| `can_send_chat_video` | tinyint(1) | না | default 1 | |
+| `can_use_link_preview` | tinyint(1) | না | default 1 | |
+| `can_send_chat_poll` | tinyint(1) | না | default 1 | |
+| `can_send_chat_location` | tinyint(1) | না | default 1 | |
+| `can_send_chat_contact` | tinyint(1) | না | default 1 | |
 | `can_use_chat_approvals` | tinyint(1) | না | default 0 | |
-| `can_schedule_chat_message` | tinyint(1) | না | default 0 | |
+| `can_schedule_chat_message` | tinyint(1) | না | default 1 | |
 | `can_use_chat_privacy` | tinyint(1) | না | default 0 | |
-| `can_share_screen` | tinyint(1) | না | default 0 | |
-| `can_use_chat_notify_options` | tinyint(1) | না | default 0 | |
-| `can_view_chat_albums` | tinyint(1) | না | default 0 | |
-| `can_select_chat_messages` | tinyint(1) | না | default 0 | |
+| `can_share_screen` | tinyint(1) | না | default 1 | |
+| `can_use_chat_notify_options` | tinyint(1) | না | default 1 | |
+| `can_view_chat_albums` | tinyint(1) | না | default 1 | |
+| `can_select_chat_messages` | tinyint(1) | না | default 1 | |
 | `can_mention_all_chat` | tinyint(1) | না | default 0 | |
-| `can_use_chat_bubbles` | tinyint(1) | না | default 0 | |
+| `can_use_chat_bubbles` | tinyint(1) | না | default 1 | |
 | `can_translate_chat` | tinyint(1) | না | default 0 | |
 | `can_use_calls` | tinyint(1) | না | default 0 | |
 | `can_use_chat` | tinyint(1) | না | default 1 | |
