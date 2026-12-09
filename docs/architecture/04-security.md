@@ -520,3 +520,7 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - যা বাইরে যায়: নাম, Employee ID, অফিসের email, Contact No., status, joining date, department / branch / designation। বেতন, NID, ঠিকানা, ব্যক্তিগত মোবাইল / email, ব্যাংক বা পরিবারের তথ্য যায় না।
 - পরীক্ষা: header নেই 401, ভুল secret 401, app বন্ধ 401, tick নেই 403, অন্য IP 403 (`your_ip` সহ), সীমা পার 429 + `Retry-After`, `per_page=500` 422, অন্য company-তে বদলালে ০ জন, SSO আগের মতো (Employee ID ছাড়া 422)।
 - জানা সীমা: প্রতি মিনিটের গোনা প্রতিটা server worker-এ আলাদা (PM2 cluster-এ কয়েকটা worker থাকলে মোট সীমা ততগুণ)। আগের SSO-তেও তাই ছিল।
+
+## Chat — ফাইলের draft (৯ ডিসেম্বর)
+- বাছা কিন্তু না-পাঠানো ফাইল এই ডিভাইসের IndexedDB-তে (`chr_chat_attach_drafts_v1`) থাকে, account-এর id আর chat-এর id দিয়ে আলাদা; সার্ভারে Send-এর আগে কিছু যায় না, তাই সার্ভারের কোনো নতুন পথ বা অনুমতি নেই — পাঠানোর সময় আগের সব যাচাই (chat-এর সদস্য, admin-only group, ভিডিও switch, ৫০ MB) আগের মতোই।
+- ঝুঁকি: ভাগ করা ফোন / কম্পিউটারে ফাইল ৭ দিন পর্যন্ত ডিভাইসে থাকে (অর্ধেক লেখা text-এর মতোই); অন্য account-এ ঢুকলে সে দেখতে পায় না (key-তে account id), কিন্তু ডিভাইসের browser storage যে পড়তে পারে সে পারে। Send বা Discard করলে সাথে সাথে মোছে।
