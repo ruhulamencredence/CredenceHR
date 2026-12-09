@@ -34,6 +34,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.PermissionRequest;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -778,6 +779,55 @@ public class ChatHeadService extends Service {
         return out;
     }
 
+    // Called by the chat page (any thread). Only our own server's page is
+    // ever loaded here (other links open outside), and it can only say
+    // "this chat is open": a head is added / switched, nothing else.
+    private final class Bridge {
+        @JavascriptInterface
+        public void roomOpened(String id, String name, String facePath) {
+            final long roomId;
+            try {
+                roomId = Long.parseLong(id);
+            } catch (Exception e) {
+                return;
+            }
+            if (roomId <= 0) return;
+            final String n = name == null || name.trim().isEmpty() ? "Chat" : (name.length() > 80 ? name.substring(0, 80) : name);
+            main.post(() -> onRoomShown(roomId, n, facePath));
+        }
+    }
+
+    private void onRoomShown(long roomId, String name, String facePath) {
+        if (openWin == null || web == null) return;
+        String base = ChatNotify.baseUrl(this);
+        String url = web.getUrl();
+        if (base == null || url == null || !Uri.parse(base).getHost().equalsIgnoreCase(Uri.parse(url).getHost())) return;
+        Head h = find(roomId);
+        if (h == null) {
+            h = new Head();
+            h.roomId = roomId;
+            heads.add(0, h);
+            while (heads.size() > MAX_HEADS) heads.remove(heads.size() - 1);
+        } else if (openRoom != roomId) {
+            // Switched to it from the page's list: it becomes the newest, so
+            // it is also the one head left when the panel folds. (A head
+            // tapped in the row is already openRoom here and stays put.)
+            heads.remove(h);
+            heads.add(0, h);
+        }
+        h.name = name;
+        h.unread = 0;
+        openRoom = roomId;
+        ChatNotify.clearRoom(this, roomId);
+        buildRow();
+        // Its photo, if this phone doesn't have it yet.
+        if (ChatNotify.faceBitmap(this, roomId) == null && facePath != null && !facePath.isEmpty()) {
+            new Thread(() -> {
+                if (ChatNotify.loadRoomFace(ChatHeadService.this, roomId, facePath) != null) main.post(this::buildRow);
+            }, "chat-head-face").start();
+        }
+    }
+
     // ---- The chat page
     @SuppressLint("SetJavaScriptEnabled")
     private WebView makeWebView() {
@@ -789,6 +839,9 @@ public class ChatHeadService extends Service {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         final String host = ChatNotify.baseUrl(this) == null ? null : Uri.parse(ChatNotify.baseUrl(this)).getHost();
+        // The page says which chat it shows (ChatPanel.tsx), so the heads
+        // follow a chat opened from its own list.
+        w.addJavascriptInterface(new Bridge(), "ChatHeadBridge");
         w.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {

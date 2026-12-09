@@ -497,6 +497,18 @@ final class ChatNotify {
         return roomFace(c, roomId);
     }
 
+    // For the chat heads: a chat opened from the list inside the head's page
+    // may never have sent a push, so its photo isn't here yet. Fetches it (one
+    // of our own two photo addresses only) and keeps it as the chat's face.
+    // Call off the main thread. Returns the face, or null.
+    static Bitmap loadRoomFace(Context c, long roomId, String path) {
+        if (path == null || !path.matches("^/api/(profile/photo/\\d+|chat/rooms/\\d+/avatar)$")) return null;
+        String key = path.startsWith("/api/profile/") ? "user_" + path.substring(path.lastIndexOf('/') + 1) : "room_" + roomId;
+        Bitmap face = fetchFace(c, path, key);
+        if (face != null) keepRoomFace(c, roomId, face);
+        return face;
+    }
+
     static Bitmap initialsBitmap(String name, int size) {
         Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(bmp);
