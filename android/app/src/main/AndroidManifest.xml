@@ -89,6 +89,19 @@
             android:name=".IncomingCallService"
             android:exported="false"
             android:foregroundServiceType="phoneCall" />
+        <!-- Chat bubbles (Android 11+, "Chat: bubbles", ChatNotify.java): what a
+             chat bubble shows when tapped. Bubbles need it embeddable,
+             resizeable and a new document each time. -->
+        <activity
+            android:name=".ChatBubbleActivity"
+            android:exported="false"
+            android:allowEmbedded="true"
+            android:resizeableActivity="true"
+            android:documentLaunchMode="always"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
         <activity
             android:name=".IncomingCallActivity"
             android:exported="false"

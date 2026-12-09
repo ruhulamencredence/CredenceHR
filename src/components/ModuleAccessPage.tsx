@@ -80,6 +80,7 @@ type FlagKey =
   | 'can_use_link_preview'
   | 'can_translate_chat'
   | 'can_mention_all_chat'
+  | 'can_use_chat_bubbles'
   | 'can_select_chat_messages'
   | 'can_view_chat_albums'
   | 'can_use_chat_notify_options'
@@ -156,6 +157,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_share_screen', label: 'Chat: screen sharing', desc: 'May share their screen during an audio / video call (one-to-one or group) from a computer. The picture goes straight to the other people on the call (not through the server). Not available in the phone app.', section: 'general', endpoint: 'chat-screen-share-access', parent: 'can_use_calls' },
   { key: 'can_translate_chat', label: 'Chat: translate messages', desc: 'A Translate option on a message (English <-> Bangla). The text of THAT message — nothing else — is sent to the AI service (Gemini) for the moment it takes to translate; nothing is stored.', section: 'general', endpoint: 'chat-translate-access', parent: 'can_use_chat' },
   { key: 'can_mention_all_chat', label: 'Chat: @all in groups', desc: 'May write @all or @everyone in a group: every member gets a notification for that message, even if they muted the group. Use for real announcements; without this switch @all is just text.', section: 'general', endpoint: 'chat-mention-all-access', parent: 'can_use_chat' },
+  { key: 'can_use_chat_bubbles', label: 'Chat: bubbles', desc: 'Android app (Android 11 or newer): a new message can float as a round chat bubble over other apps, like Messenger; tap it to read and reply without opening the app, drag it to ✕ to close. The phone asks once whether to allow bubbles.', section: 'general', endpoint: 'chat-bubbles-access', parent: 'can_use_chat' },
   { key: 'can_select_chat_messages', label: 'Chat: select several messages', desc: 'A Select option on a message: tick several messages, then Copy, Star, Delete for me, or Forward them together (up to 20, to up to 5 chats). Forwarding together is checked on the server too.', section: 'general', endpoint: 'chat-select-access', parent: 'can_use_chat' },
   { key: 'can_view_chat_albums', label: 'Chat: photo albums', desc: 'Photos sent together (2 or more, one after another from the same person) show as one grid bubble instead of a long column. Display only — every photo is still its own message with its own menu, reactions and viewer.', section: 'general', endpoint: 'chat-albums-access', parent: 'can_use_chat' },
   { key: 'can_use_chat_notify_options', label: 'Chat: notification options', desc: 'Two extras: (1) a notification when someone reacts to YOUR message, (2) a Mentions only choice in a group\'s info, so that chat only alerts when you are @mentioned (or @all). Both are about your own notifications; nothing is shown to others.', section: 'general', endpoint: 'chat-notify-options-access', parent: 'can_use_chat' },

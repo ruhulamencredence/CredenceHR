@@ -21,6 +21,18 @@ const ChatPanel = lazy(() => import('./components/ChatPanel').then(m => ({ defau
 // whichever tab the user actually logged in from) rather than going through
 // its own login screen; ChatPanel itself opens its own Socket.IO connection
 // (see chatSocket.ts), so this tab works fully independently once mounted.
+// ?bubble=1: shown inside the Android app's chat bubble (ChatBubbleActivity.java,
+// "Chat: bubbles"). Remembered for this page, because ?room is dropped from the
+// address once that chat is open.
+const IN_BUBBLE = (() => {
+  try {
+    if (new URLSearchParams(window.location.search).get('bubble') === '1') sessionStorage.setItem('chr_chat_bubble', '1');
+    return sessionStorage.getItem('chr_chat_bubble') === '1';
+  } catch {
+    return new URLSearchParams(window.location.search).get('bubble') === '1';
+  }
+})();
+
 export default function ChatStandalone() {
   const [roomFromUrl, setRoomFromUrl] = useState<number | null>(() => Number(new URLSearchParams(window.location.search).get('room')) || null);
   const token = localStorage.getItem('mpr_token');
@@ -74,9 +86,11 @@ export default function ChatStandalone() {
       {/* Calls started from this tab's chat (and calls coming in while it's
           open) are handled here too — App.tsx's CallLayer lives in the
           other tab. */}
-      {(user.role === 'superadmin' || user.can_use_calls) && <CallLayer token={token} canShare={user.role === 'superadmin' || !!user.can_share_screen} />}
-      {(user.role === 'superadmin' || user.can_use_calls) && <GroupCallLayer token={token} userId={user.id} userName={user.name} canShare={user.role === 'superadmin' || !!user.can_share_screen} />}
-      {(user.role === 'superadmin' || user.can_use_calls) && <CallSetupPrompt />}
+      {/* Not in a bubble: the app itself (or the phone's call screen) rings
+          and holds calls — a second ringing copy in the bubble would clash. */}
+      {!IN_BUBBLE && (user.role === 'superadmin' || user.can_use_calls) && <CallLayer token={token} canShare={user.role === 'superadmin' || !!user.can_share_screen} />}
+      {!IN_BUBBLE && (user.role === 'superadmin' || user.can_use_calls) && <GroupCallLayer token={token} userId={user.id} userName={user.name} canShare={user.role === 'superadmin' || !!user.can_share_screen} />}
+      {!IN_BUBBLE && (user.role === 'superadmin' || user.can_use_calls) && <CallSetupPrompt />}
       <Suspense fallback={null}>
         <ChatPanel
           user={user}
@@ -85,11 +99,14 @@ export default function ChatStandalone() {
           // (ChatPanel.tsx) — opens that conversation (only if it is one of
           // this user's rooms), then drops it from the address.
           initialRoomId={roomFromUrl}
+          inBubble={IN_BUBBLE}
           onInitialRoomHandled={() => {
             setRoomFromUrl(null);
-            window.history.replaceState(null, '', '/chat');
+            window.history.replaceState(null, '', IN_BUBBLE ? '/chat?bubble=1' : '/chat');
           }}
           onBack={() => {
+            // In a bubble there is no app page behind: ← is the chat list's own, nothing more.
+            if (IN_BUBBLE) return;
             // This tab only ever exists because the main app opened it via
             // window.open (see App.tsx's openChat) — closing itself is the
             // right "back" action. Browsers refuse to close a tab a script

@@ -102,7 +102,7 @@ export async function sendPushToUserIds(
     const targetIds = excludeUserId ? userIds.filter((id) => id !== excludeUserId) : userIds;
     if (targetIds.length === 0) return;
     const rows = await queryDB(
-      `SELECT t.token, t.native_chat, ${rich ? RICH_OK_SQL : "0"} AS rich_ok FROM chat_push_tokens t JOIN users u ON u.id = t.user_id WHERE t.user_id IN (${targetIds.map(() => "?").join(",")})`,
+      `SELECT t.token, t.native_chat, ${rich ? RICH_OK_SQL : "0"} AS rich_ok, ${rich ? BUBBLE_OK_SQL : "0"} AS bubble_ok FROM chat_push_tokens t JOIN users u ON u.id = t.user_id WHERE t.user_id IN (${targetIds.map(() => "?").join(",")})`,
       targetIds
     );
     if (rows.length === 0) return;
@@ -121,16 +121,22 @@ export interface ChatTokenRow {
   token: string;
   native_chat?: number | boolean | null;
   rich_ok?: number | boolean | null;
+  // "Chat: bubbles" (users.can_use_chat_bubbles): the app-drawn notification may float as a bubble over other
+  // apps (Android 11+, ChatNotify.java). Needs the app-drawn notification, so it gets one even without
+  // "Chat: notification options".
+  bubble_ok?: number | boolean | null;
 }
-export function splitChatTokens(rows: ChatTokenRow[]): { plain: string[]; rich: string[] } {
+export function splitChatTokens(rows: ChatTokenRow[]): { plain: string[]; rich: string[]; bubble: string[] } {
   const plain: string[] = [];
   const rich: string[] = [];
+  const bubble: string[] = [];
   for (const r of rows || []) {
     if (!r || !r.token) continue;
-    if (Number(r.native_chat) === 1 && Number(r.rich_ok) === 1) rich.push(r.token);
+    if (Number(r.native_chat) === 1 && Number(r.bubble_ok) === 1) bubble.push(r.token);
+    else if (Number(r.native_chat) === 1 && Number(r.rich_ok) === 1) rich.push(r.token);
     else plain.push(r.token);
   }
-  return { plain, rich };
+  return { plain, rich, bubble };
 }
 // The data a rich chat message carries: FCM data values must all be strings, and the whole message stays under
 // FCM's 4 KB — the body is cut to 500 characters (the notification shows a few lines anyway).
@@ -145,6 +151,7 @@ export function richChatData(
   return out;
 }
 const RICH_OK_SQL = "(u.role = 'superadmin' OR COALESCE(u.can_use_chat_notify_options, 0) = 1)";
+const BUBBLE_OK_SQL = "(u.role = 'superadmin' OR COALESCE(u.can_use_chat_bubbles, 0) = 1)";
 
 async function sendSplit(
   app: App,
@@ -155,7 +162,7 @@ async function sendSplit(
   data: Record<string, string>,
   extra: Record<string, string>
 ): Promise<void> {
-  const { plain, rich } = splitChatTokens(rows);
+  const { plain, rich, bubble } = splitChatTokens(rows);
   const deadTokens: string[] = [];
   const collect = (tokens: string[], result: any) =>
     result.responses.forEach((r: any, i: number) => {
@@ -171,6 +178,12 @@ async function sendSplit(
     collect(
       rich,
       await getMessaging(app).sendEachForMulticast({ tokens: rich, data: richChatData(data, title, body, extra), android: { priority: "high" } })
+    );
+  }
+  if (bubble.length) {
+    collect(
+      bubble,
+      await getMessaging(app).sendEachForMulticast({ tokens: bubble, data: richChatData(data, title, body, { ...extra, bubble: "1" }), android: { priority: "high" } })
     );
   }
   if (deadTokens.length > 0) {
@@ -196,7 +209,7 @@ export async function roomTokenRows(
   const notMuted = always.length ? `(${NOT_MUTED} OR m.user_id IN (${always.map(() => "?").join(",")}))` : NOT_MUTED;
   return (
     (await queryDB(
-      `SELECT t.token, t.native_chat, ${RICH_OK_SQL} AS rich_ok FROM chat_push_tokens t
+      `SELECT t.token, t.native_chat, ${RICH_OK_SQL} AS rich_ok, ${BUBBLE_OK_SQL} AS bubble_ok FROM chat_push_tokens t
        JOIN chat_room_members m ON m.user_id = t.user_id AND m.room_id = ?
        JOIN users u ON u.id = t.user_id
        WHERE t.user_id != ? AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0) AND ${notMuted}`,

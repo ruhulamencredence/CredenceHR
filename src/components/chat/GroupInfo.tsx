@@ -10,12 +10,12 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bell, BellOff, Music, Camera, Check, Eye, X, Copy, Link as LinkIcon, Loader2, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
+import { Bell, BellOff, Music, Camera, Check, Eye, X, Copy, Link as LinkIcon, Loader2, MessageCircle, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
 import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn, Toggle } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { SearchSelect } from '../Combobox';
 import { formatDate } from '../../lib/formatDate';
-import { chatSoundInfo, hasNativeChatNotify, openChatSoundSettings, resetChatSound } from '../../lib/chatNotify';
+import { chatBubbleInfo, chatSoundInfo, hasNativeChatNotify, openChatBubbleSettings, openChatSoundSettings, resetChatSound } from '../../lib/chatNotify';
 import type { ChatMessage, ChatRoom } from '../../types';
 
 // ---- Group photo ------------------------------------------------------------
@@ -411,6 +411,37 @@ export const ChatSoundRow: React.FC<{ room: ChatRoom; title: string; allowed: bo
           Use default
         </button>
       )}
+    </div>
+  );
+};
+
+// "Chat: bubbles" (Android app, Android 11+): this chat's messages can float as
+// a bubble over other apps. The phone decides whether the app may show
+// bubbles; this row says what it allows and opens that page.
+export const ChatBubbleRow: React.FC<{ allowed: boolean }> = ({ allowed }) => {
+  const [pref, setPref] = useState<number | null>(null);
+  const native = hasNativeChatNotify();
+  useEffect(() => {
+    if (!native || !allowed) return;
+    let gone = false;
+    const load = () => void chatBubbleInfo().then((p) => !gone && setPref(p));
+    load();
+    const onVis = () => document.visibilityState === 'visible' && load();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      gone = true;
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [native, allowed]);
+  if (!native || !allowed || pref === null) return null;
+  const said = pref === 1 ? 'On for all chats' : pref === 2 ? 'On for chats you pick (tap the bubble icon on a chat\'s notification)' : 'Off on this phone — tap to allow';
+  return (
+    <div className="w-full px-4 py-3 flex items-center gap-3 text-sm text-slate-800">
+      <MessageCircle className="w-4 h-4 text-slate-500" />
+      <button type="button" data-testid="chat-bubbles" onClick={() => void openChatBubbleSettings()} className="flex-1 text-left">
+        Chat bubbles
+        <span className="block text-[11px] text-slate-400">{said}</span>
+      </button>
     </div>
   );
 };

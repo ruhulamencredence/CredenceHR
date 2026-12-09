@@ -13,6 +13,14 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
 import androidx.core.app.RemoteInput;
+import androidx.core.content.LocusIdCompat;
+import androidx.core.content.pm.ShortcutInfoCompat;
+import androidx.core.content.pm.ShortcutManagerCompat;
+import androidx.core.graphics.drawable.IconCompat;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import java.util.Collections;
 import java.util.Map;
 
 // Chat notifications the app draws itself, like WhatsApp: one notification per
@@ -25,6 +33,13 @@ import java.util.Map;
 // and an account with "Chat: notification options" switched on; the server then
 // sends a data-only "chat_message" push (PushNotificationService.ts). Everyone
 // else keeps the plain notification Android shows by itself.
+//
+// Bubbles (Android 11+): an account with "Chat: bubbles" gets bubble:"1" in the
+// push; the chat's notification then carries a bubble (a conversation shortcut +
+// BubbleMetadata), so it can float as a round head over other apps, like
+// Messenger. Tapping it opens ChatBubbleActivity on that chat; dragging it to ✕
+// closes it. The phone decides whether bubbles are allowed (its notification
+// settings — openBubbleSettings).
 final class ChatNotify {
 
     static final String CHANNEL_DEFAULT = "chat_messages";
@@ -64,6 +79,12 @@ final class ChatNotify {
     static void clearSession(Context c) {
         prefs(c).edit().clear().apply();
         cancelAll(c);
+        // The chats' bubble shortcuts go with the sign-in.
+        try {
+            ShortcutManagerCompat.removeAllDynamicShortcuts(c);
+        } catch (Exception ignored) {
+            // none to remove
+        }
     }
 
     static String token(Context c) {
@@ -163,7 +184,9 @@ final class ChatNotify {
             style.setGroupConversation(true);
         }
         style.addMessage(text, System.currentTimeMillis(), who);
-        post(c, roomId, messageId, style, roomTitle.isEmpty() ? sender : roomTitle, false);
+        String chatName = roomTitle.isEmpty() ? sender : roomTitle;
+        boolean bubble = "1".equals(data.get("bubble")) && prepareBubble(c, roomId, chatName.isEmpty() ? "Chat" : chatName, group);
+        post(c, roomId, messageId, style, chatName, false, bubble);
     }
 
     // After Reply: the person's own line is added to the conversation, quietly.
@@ -174,7 +197,7 @@ final class ChatNotify {
         CharSequence line = failed ? "Not sent — open the app to try again: " + text : text;
         style.addMessage(line, System.currentTimeMillis(), (Person) null);
         CharSequence title = style.getConversationTitle();
-        post(c, roomId, messageId, style, title == null ? "Chat" : title.toString(), true);
+        post(c, roomId, messageId, style, title == null ? "Chat" : title.toString(), true, hadBubble(c, roomId));
     }
 
     // The same conversation again, quietly (the reply box was sent empty).
@@ -182,14 +205,14 @@ final class ChatNotify {
         NotificationCompat.MessagingStyle style = existingStyle(c, roomId);
         if (style == null) return;
         CharSequence title = style.getConversationTitle();
-        post(c, roomId, messageId, style, title == null ? "Chat" : title.toString(), true);
+        post(c, roomId, messageId, style, title == null ? "Chat" : title.toString(), true, hadBubble(c, roomId));
     }
 
     private static Person me() {
         return new Person.Builder().setName("You").setKey("me").build();
     }
 
-    private static void post(Context c, long roomId, String messageId, NotificationCompat.MessagingStyle style, String title, boolean quiet) {
+    private static void post(Context c, long roomId, String messageId, NotificationCompat.MessagingStyle style, String title, boolean quiet, boolean bubble) {
         NotificationManagerCompat nmc = NotificationManagerCompat.from(c);
         if (!nmc.areNotificationsEnabled()) return;
         int id = idFor(roomId);
@@ -227,7 +250,7 @@ final class ChatNotify {
             .build();
 
         String channel = channelFor(c, roomId);
-        Notification n = new NotificationCompat.Builder(c, channel)
+        NotificationCompat.Builder b = new NotificationCompat.Builder(c, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(title)
             .setStyle(style)
@@ -239,14 +262,112 @@ final class ChatNotify {
             .setOnlyAlertOnce(quiet)
             .setSilent(quiet)
             .addAction(replyAction)
-            .addAction(readAction)
-            .build();
+            .addAction(readAction);
+        if (bubble) {
+            // The bubble: a conversation (its shortcut) and what tapping the head opens.
+            Intent bi = new Intent(c, ChatBubbleActivity.class)
+                .setAction("com.mprtracker.app.CHAT_BUBBLE_" + roomId)
+                .putExtra(ChatBubbleActivity.EXTRA_ROOM, roomId);
+            int bubbleFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
+            PendingIntent bubblePi = PendingIntent.getActivity(c, id + 0x200000, bi, bubbleFlags);
+            NotificationCompat.BubbleMetadata meta = new NotificationCompat.BubbleMetadata.Builder(bubblePi, avatarIcon(title))
+                .setDesiredHeight(640)
+                .setAutoExpandBubble(false)
+                .setSuppressNotification(false)
+                .build();
+            b.setShortcutId(shortcutId(roomId))
+                .setLocusId(new LocusIdCompat(shortcutId(roomId)))
+                .setBubbleMetadata(meta);
+        }
+        Notification n = b.build();
         try {
             nmc.notify(id, n);
             postSummary(c, channel);
         } catch (SecurityException ignored) {
             // Notification permission taken away (Android 13+) — nothing to show.
         }
+    }
+
+    // ---- Bubbles
+    static String shortcutId(long roomId) {
+        return "chat_" + roomId;
+    }
+
+    // The long-lived conversation shortcut a bubble needs (Android 11+). Returns
+    // false where bubbles can't be shown (older Android), so the plain
+    // notification goes out as before.
+    private static boolean prepareBubble(Context c, long roomId, String name, boolean group) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
+        try {
+            Intent open = new Intent(c, MainActivity.class)
+                .setAction(Intent.ACTION_VIEW)
+                .putExtra(EXTRA_ROOM_ID, roomId);
+            ShortcutInfoCompat.Builder sb = new ShortcutInfoCompat.Builder(c, shortcutId(roomId))
+                .setShortLabel(name)
+                .setLongLived(true)
+                .setIcon(avatarIcon(name))
+                .setIntent(open)
+                .setLocusId(new LocusIdCompat(shortcutId(roomId)))
+                .setCategories(Collections.singleton("com.mprtracker.app.category.CHAT"));
+            if (!group) sb.setPerson(new Person.Builder().setName(name).setKey("room" + roomId).build());
+            ShortcutManagerCompat.pushDynamicShortcut(c, sb.build());
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // Was this chat's notification a bubble (a reply keeps it one)?
+    private static boolean hadBubble(Context c, long roomId) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
+        StatusBarNotification sbn = active(c, idFor(roomId));
+        return sbn != null && sbn.getNotification().getBubbleMetadata() != null;
+    }
+
+    // The round head: the chat's initials on the app's purple.
+    private static IconCompat avatarIcon(String name) {
+        int size = 192;
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bg.setColor(0xFF7C3AED);
+        cv.drawCircle(size / 2f, size / 2f, size / 2f, bg);
+        Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        tp.setColor(0xFFFFFFFF);
+        tp.setTextSize(size * 0.38f);
+        tp.setFakeBoldText(true);
+        tp.setTextAlign(Paint.Align.CENTER);
+        String ini = initials(name);
+        float y = size / 2f - (tp.descent() + tp.ascent()) / 2f;
+        cv.drawText(ini, size / 2f, y, tp);
+        return IconCompat.createWithAdaptiveBitmap(bmp);
+    }
+
+    private static String initials(String name) {
+        StringBuilder sb = new StringBuilder();
+        for (String w : (name == null ? "" : name.trim()).split("\\s+")) {
+            if (!w.isEmpty() && sb.length() < 2) sb.appendCodePoint(Character.toUpperCase(w.codePointAt(0)));
+        }
+        return sb.length() == 0 ? "C" : sb.toString();
+    }
+
+    // The phone's page where bubbles are allowed for this app (Android 11+).
+    static boolean openBubbleSettings(Context c) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
+        Intent i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, c.getPackageName())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
+        return true;
+    }
+
+    // Whether this app may show bubbles: 0 none, 1 all, 2 selected chats (Android 12+), -1 not on this Android.
+    static int bubblePreference(Context c) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return -1;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm == null) return -1;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return nm.getBubblePreference();
+        return nm.areBubblesAllowed() ? 1 : 0;
     }
 
     // The group header that holds every chat's notification together.

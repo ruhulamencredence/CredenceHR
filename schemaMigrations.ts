@@ -813,6 +813,13 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_mention_all_chat column: " + err.message);
   }
   try {
+    // Chat -> bubbles (Android 11+: a chat's notification can float over other apps, PushNotificationService.ts
+    // bubble flag, ChatNotify.java): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_chat_bubbles TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_chat_bubbles column: " + err.message);
+  }
+  try {
     // Chat -> translate (ChatRoutes.ts POST /api/chat/messages/:id/translate): OFF until given in Module Access.
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_translate_chat TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {
