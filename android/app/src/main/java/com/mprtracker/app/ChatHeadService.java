@@ -100,6 +100,14 @@ public class ChatHeadService extends Service {
         if (s != null) s.main.post(() -> s.setAppVisible(visible));
     }
 
+    // The chat open in the panel and on its page right now (-1: none), so a
+    // message there doesn't also ring a notification — the page shows it.
+    private static volatile long visibleRoom = -1;
+
+    static boolean isReading(long roomId) {
+        return roomId > 0 && visibleRoom == roomId;
+    }
+
     // Signed out: every head goes.
     static void stopAll(Context c) {
         ChatHeadService s = running;
@@ -156,6 +164,27 @@ public class ChatHeadService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         dp = getResources().getDisplayMetrics().density;
         appOnScreen = MainActivity.isOnScreen();
+        // Home, Recents or the screen going off fold the open chat away, as
+        // Messenger does (before: the panel stayed over the home screen).
+        android.content.IntentFilter f = new android.content.IntentFilter();
+        f.addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
+        f.addAction(Intent.ACTION_SCREEN_OFF);
+        ContextCompat.registerReceiver(this, systemReceiver, f, ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    private final android.content.BroadcastReceiver systemReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            String reason = i.getStringExtra("reason");
+            boolean fold = Intent.ACTION_SCREEN_OFF.equals(i.getAction()) || "homekey".equals(reason) || "recentapps".equals(reason);
+            // Not while the phone's file picker is up for this chat.
+            if (fold && openWin != null && fileCallback == null) foldUp();
+        }
+    };
+
+    // Keeps visibleRoom in step with what is on screen.
+    private void updateVisible() {
+        visibleRoom = openWin != null && !folding && pageRoom == openRoom ? openRoom : -1;
     }
 
     @Override
@@ -178,6 +207,12 @@ public class ChatHeadService extends Service {
 
     @Override
     public void onDestroy() {
+        try {
+            unregisterReceiver(systemReceiver);
+        } catch (Exception ignored) {
+            // not registered
+        }
+        visibleRoom = -1;
         removeAllWindows();
         if (web != null) {
             web.destroy();
@@ -222,13 +257,14 @@ public class ChatHeadService extends Service {
             h = new Head();
             h.roomId = roomId;
             heads.add(0, h);
-            while (heads.size() > MAX_HEADS) heads.remove(heads.size() - 1);
+            trimHeads();
         } else {
             heads.remove(h);
             heads.add(0, h);
         }
         h.name = name == null || name.isEmpty() ? "Chat" : name;
-        if (openWin != null && openRoom == roomId) {
+        // Only when the page shows that chat (not its list after ←).
+        if (openWin != null && openRoom == roomId && pageRoom == roomId) {
             // Reading this chat right now: the page shows the message.
             buildRow();
             return;
@@ -242,6 +278,15 @@ public class ChatHeadService extends Service {
         showHead();
         String who = sender == null || sender.isEmpty() ? h.name : sender;
         showPreview(who.equals(h.name) ? who : who + " · " + h.name, text == null ? "" : text);
+    }
+
+    // At most MAX_HEADS: the oldest goes — never the chat open in the panel
+    // (before: a sixth chat could drop it, leaving the panel without its head).
+    private void trimHeads() {
+        for (int i = heads.size() - 1; i >= 0 && heads.size() > MAX_HEADS; i--) {
+            if (openWin != null && heads.get(i).roomId == openRoom) continue;
+            heads.remove(i);
+        }
     }
 
     private Head find(long roomId) {
@@ -300,6 +345,9 @@ public class ChatHeadService extends Service {
             headLp.y = headY >= 0 ? headY : getResources().getDisplayMetrics().heightPixels / 3;
             headWin.setOnTouchListener(new DragTouch());
             headWin.setContentDescription("Chat head — tap to open, drag to ✕ to close");
+            // The ✕ goes in first (hidden), so it is under the head without
+            // re-adding the head mid-drag — that cut the drag short.
+            addBin();
             try {
                 wm.addView(headWin, headLp);
             } catch (Exception e) {
@@ -361,6 +409,7 @@ public class ChatHeadService extends Service {
 
     private void removeHead() {
         removePreview();
+        dropBin();
         if (headWin != null) {
             try {
                 wm.removeView(headWin);
@@ -469,7 +518,7 @@ public class ChatHeadService extends Service {
         });
     }
 
-    private void showBin() {
+    private void addBin() {
         if (binWin != null) return;
         FrameLayout f = new FrameLayout(this);
         GradientDrawable shade = new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] {0x99000000, 0x00000000});
@@ -487,7 +536,7 @@ public class ChatHeadService extends Service {
         FrameLayout.LayoutParams xl = new FrameLayout.LayoutParams(px(64), px(64), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         xl.bottomMargin = px(64);
         f.addView(x, xl);
-        binCircle = x;
+        f.setVisibility(View.GONE);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(260), overlayType(),
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT);
@@ -495,12 +544,18 @@ public class ChatHeadService extends Service {
         try {
             wm.addView(f, lp);
             binWin = f;
-            // The head stays above the ✕.
-            wm.removeView(headWin);
-            wm.addView(headWin, headLp);
+            binCircle = x;
         } catch (Exception ignored) {
             // no ✕ this time
         }
+    }
+
+    private void showBin() {
+        if (binWin == null) return;
+        setBinHot(false);
+        binWin.setAlpha(0f);
+        binWin.setVisibility(View.VISIBLE);
+        binWin.animate().alpha(1f).setDuration(150).start();
     }
 
     private void setBinHot(boolean hot) {
@@ -512,6 +567,10 @@ public class ChatHeadService extends Service {
     }
 
     private void removeBin() {
+        if (binWin != null) binWin.setVisibility(View.GONE);
+    }
+
+    private void dropBin() {
         if (binWin != null) {
             try {
                 wm.removeView(binWin);
@@ -640,6 +699,7 @@ public class ChatHeadService extends Service {
         }
         folding = false;
         selectRoom(roomId < 0 ? heads.get(0).roomId : roomId);
+        updateVisible();
     }
 
     private void selectRoom(long roomId) {
@@ -654,6 +714,7 @@ public class ChatHeadService extends Service {
             String base = ChatNotify.baseUrl(this);
             if (base != null) web.loadUrl(base.replaceAll("/+$", "") + "/chat?bubble=1&room=" + roomId);
         }
+        updateVisible();
         buildRow();
     }
 
@@ -731,6 +792,7 @@ public class ChatHeadService extends Service {
         }
         if (folding) return;
         folding = true;
+        updateVisible();
         final FrameLayout win = openWin;
         int sh = getResources().getDisplayMetrics().heightPixels;
         Runnable done = () -> {
@@ -771,6 +833,7 @@ public class ChatHeadService extends Service {
         dimView = null;
         webLp = null;
         folding = false;
+        updateVisible();
     }
 
     private void afterFold() {
@@ -853,7 +916,10 @@ public class ChatHeadService extends Service {
         // The page went ← back to its chat list.
         @JavascriptInterface
         public void roomClosed() {
-            main.post(() -> pageRoom = -1);
+            main.post(() -> {
+                pageRoom = -1;
+                updateVisible();
+            });
         }
 
         // Download of a chat file: the phone's Save / Share sheet (ChatShare).
@@ -889,7 +955,8 @@ public class ChatHeadService extends Service {
             h = new Head();
             h.roomId = roomId;
             heads.add(0, h);
-            while (heads.size() > MAX_HEADS) heads.remove(heads.size() - 1);
+            openRoom = roomId;
+            trimHeads();
         } else if (openRoom != roomId) {
             // Switched to it from the page's list: it becomes the newest, so
             // it is also the one head left when the panel folds. (A head
@@ -902,6 +969,7 @@ public class ChatHeadService extends Service {
         openRoom = roomId;
         pageRoom = roomId;
         ChatNotify.clearRoom(this, roomId);
+        updateVisible();
         buildRow();
         // Its photo, if this phone doesn't have it yet.
         if (ChatNotify.faceBitmap(this, roomId) == null && facePath != null && !facePath.isEmpty()) {
