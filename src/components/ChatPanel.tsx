@@ -2946,12 +2946,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             ? 'px-1 py-0.5 border border-transparent'
                             : `px-3 py-1.5 rounded-[18px] border ${bubbleCorners} ${
                                 isMe
-                                  ? 'chat-bubble-me border-[rgba(var(--g-accent-rgb,127,0,255),0.14)] shadow-[0_1px_2px_rgba(15,23,42,0.06),0_4px_12px_-6px_rgba(var(--g-accent-rgb,127,0,255),0.35)]'
-                                  : 'chat-bubble-them bg-white border-white shadow-[0_1px_2px_rgba(15,23,42,0.06),0_4px_12px_-6px_rgba(31,38,135,0.18)]'
+                                  ? 'chat-bubble-me border-[rgba(var(--g-accent-rgb,127,0,255),0.14)] shadow-[0_1px_1px_rgba(15,23,42,0.06)]'
+                                  : 'chat-bubble-them bg-white border-white shadow-[0_1px_1px_rgba(15,23,42,0.06)]'
                               }`
                         }`}
-                        // Own bubbles: the accent tint over white (a soft diagonal shade), so a patterned wallpaper doesn't show through.
-                        style={isMe && !jumbo ? { background: 'linear-gradient(135deg, rgba(var(--g-accent-rgb,127,0,255),0.20), rgba(var(--g-accent-rgb,127,0,255),0.11)), rgba(255,255,255,0.96)' } : undefined}
+                        // Own bubbles: one flat accent tint over white (no shade), so a patterned wallpaper doesn't show through.
+                        style={isMe && !jumbo ? { background: 'linear-gradient(rgba(var(--g-accent-rgb,127,0,255),0.14), rgba(var(--g-accent-rgb,127,0,255),0.14)), #ffffff' } : undefined}
                       >
                         <button
                           type="button"

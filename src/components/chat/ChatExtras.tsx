@@ -68,23 +68,18 @@ function geoPetals(c: string, bg: string) {
 // thumb: what the picker's small square shows, when the full-size tile
 // would only show a blurry corner there.
 export const CHAT_WALLPAPERS: { id: string; label: string; css: string; swatch: string; thumb?: string }[] = [
-  {
-    // The default: an almost white page with a soft lavender wash in two
-    // corners. (Replaced "Frosted", the Frosted Glass look, which was
-    // removed; a chat still saved as "frosted" shows this one.)
-    id: 'soft',
-    label: 'Soft',
-    swatch: '#f1ecfd',
-    css: 'radial-gradient(ellipse 60% 50% at 0% 0%, rgba(196,170,255,0.28), transparent 65%), radial-gradient(ellipse 60% 45% at 100% 100%, rgba(232,206,255,0.4), transparent 65%), linear-gradient(180deg, #fdfcff 0%, #f5f0ff 100%)'
-  },
+  // Flat colours (9 Dec 2026): one solid shade each — no glow, no gradient —
+  // so the thread is light to draw and the bubbles stand out. "soft" stays the
+  // default id (a chat saved as "frosted" or an unknown id shows it too).
+  { id: 'soft', label: 'Soft', swatch: '#f5f2fb', css: '#f5f2fb' },
   { id: 'doodle', label: 'Doodle', swatch: '#efeae2', css: `${DOODLE} 0 0 / 140px 140px repeat, #efeae2` },
   { id: 'plain', label: 'Plain', swatch: '#f4f4f5', css: '#f4f4f5' },
-  { id: 'mint', label: 'Mint', swatch: '#dff3ea', css: 'linear-gradient(180deg, #eaf8f1 0%, #d9f0e5 100%)' },
-  { id: 'sky', label: 'Sky', swatch: '#dcecfb', css: 'linear-gradient(180deg, #edf5fd 0%, #d8e9fa 100%)' },
-  { id: 'blush', label: 'Blush', swatch: '#fbe3e8', css: 'linear-gradient(180deg, #fdf0f2 0%, #f8dfe5 100%)' },
-  { id: 'lavender', label: 'Lavender', swatch: '#e8e1fb', css: 'linear-gradient(180deg, #f4f0fe 0%, #e5ddfa 100%)' },
-  { id: 'sand', label: 'Sand', swatch: '#f3ead9', css: 'linear-gradient(180deg, #faf5ea 0%, #efe4cf 100%)' },
-  { id: 'slate', label: 'Slate', swatch: '#dfe5ec', css: 'linear-gradient(180deg, #eef2f6 0%, #dbe2ea 100%)' },
+  { id: 'mint', label: 'Mint', swatch: '#e6f4ec', css: '#e6f4ec' },
+  { id: 'sky', label: 'Sky', swatch: '#e6eff9', css: '#e6eff9' },
+  { id: 'blush', label: 'Blush', swatch: '#faeaee', css: '#faeaee' },
+  { id: 'lavender', label: 'Lavender', swatch: '#ece7fa', css: '#ece7fa' },
+  { id: 'sand', label: 'Sand', swatch: '#f5eee0', css: '#f5eee0' },
+  { id: 'slate', label: 'Slate', swatch: '#e8ecf1', css: '#e8ecf1' },
   // Patterns (29 Nov 2026), in the style the user sent: a maze outline and
   // organic "Turing" lines (seamless tiles in public/chat-wallpapers, drawn
   // from a reaction-diffusion run, not stock images), and Arabic geometric
