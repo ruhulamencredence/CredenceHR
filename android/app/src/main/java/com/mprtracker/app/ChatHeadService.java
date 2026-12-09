@@ -672,7 +672,7 @@ public class ChatHeadService extends Service {
 
     // The chat's round photo (ChatNotify's cache), else its initials.
     private Bitmap face(long roomId, String name, int size) {
-        Bitmap src = ChatNotify.faceBitmap(roomId);
+        Bitmap src = ChatNotify.faceBitmap(this, roomId);
         if (src == null) src = ChatNotify.initialsBitmap(name, size);
         Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(out);

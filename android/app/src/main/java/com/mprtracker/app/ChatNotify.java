@@ -24,7 +24,9 @@ import android.graphics.BitmapShader;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Shader;
+import android.util.Log;
 import android.util.LruCache;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -194,7 +196,7 @@ final class ChatNotify {
         // (one-to-one) — fetched with the app's sign-in, kept for a day.
         String senderId = nz(data.get("senderId"));
         Bitmap face = group ? fetchFace(c, "/api/chat/rooms/" + roomId + "/avatar", "room_" + roomId) : fetchFace(c, "/api/profile/photo/" + senderId, "user_" + senderId);
-        if (face != null) FACES.put(roomId, face);
+        if (face != null) keepRoomFace(c, roomId, face);
         Bitmap senderFace = group && !senderId.isEmpty() ? fetchFace(c, "/api/profile/photo/" + senderId, "user_" + senderId) : face;
         Person.Builder pb = new Person.Builder().setName(sender.isEmpty() ? "Someone" : sender).setKey("u" + senderId);
         if (senderFace != null) pb.setIcon(IconCompat.createWithBitmap(circle(senderFace)));
@@ -297,7 +299,7 @@ final class ChatNotify {
                 .putExtra(ChatBubbleActivity.EXTRA_ROOM, roomId);
             int bubbleFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
             PendingIntent bubblePi = PendingIntent.getActivity(c, id + 0x200000, bi, bubbleFlags);
-            NotificationCompat.BubbleMetadata meta = new NotificationCompat.BubbleMetadata.Builder(bubblePi, faceIcon(roomId, title))
+            NotificationCompat.BubbleMetadata meta = new NotificationCompat.BubbleMetadata.Builder(bubblePi, faceIcon(c, roomId, title))
                 .setDesiredHeight(640)
                 .setAutoExpandBubble(false)
                 .setSuppressNotification(false)
@@ -332,13 +334,13 @@ final class ChatNotify {
             ShortcutInfoCompat.Builder sb = new ShortcutInfoCompat.Builder(c, shortcutId(roomId))
                 .setShortLabel(name)
                 .setLongLived(true)
-                .setIcon(faceIcon(roomId, name))
+                .setIcon(faceIcon(c, roomId, name))
                 .setIntent(open)
                 .setLocusId(new LocusIdCompat(shortcutId(roomId)))
                 .setCategories(Collections.singleton("com.mprtracker.app.category.CHAT"));
             if (!group) {
                 Person.Builder pb = new Person.Builder().setName(name).setKey("room" + roomId);
-                Bitmap f = FACES.get(roomId);
+                Bitmap f = roomFace(c, roomId);
                 if (f != null) pb.setIcon(IconCompat.createWithBitmap(circle(f)));
                 sb.setPerson(pb.build());
             }
@@ -359,6 +361,8 @@ final class ChatNotify {
     // ---- The chat's face (photo) for the bubble / notification
     private static final LruCache<Long, Bitmap> FACES = new LruCache<>(40);
     private static final long FACE_FRESH_MS = 24L * 60 * 60 * 1000;
+    // "No photo" is asked again after an hour, so a photo uploaded today shows today.
+    private static final long NO_FACE_MS = 60L * 60 * 1000;
     private static final int FACE_PX = 192;
 
     // The photo, else null (no photo / offline / signed out). From this phone's
@@ -373,7 +377,7 @@ final class ChatNotify {
             Bitmap b = BitmapFactory.decodeFile(f.getAbsolutePath());
             if (b != null) return b;
         }
-        if (none.exists() && now - none.lastModified() < FACE_FRESH_MS) return null;
+        if (none.exists() && now - none.lastModified() < NO_FACE_MS) return null;
         String base = baseUrl(c);
         String token = token(c);
         if (base == null || token == null) return null;
@@ -390,20 +394,40 @@ final class ChatNotify {
                 new FileOutputStream(none).close();
                 return null;
             }
-            if (code != 200) return null;
-            Bitmap raw;
-            try (InputStream in = con.getInputStream()) {
-                raw = BitmapFactory.decodeStream(in);
+            if (code != 200) {
+                Log.w("ChatNotify", "face " + path + " -> HTTP " + code);
+                return f.exists() ? BitmapFactory.decodeFile(f.getAbsolutePath()) : null;
             }
-            if (raw == null) return null;
+            byte[] bytes;
+            try (InputStream in = con.getInputStream()) {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[16384];
+                for (int n; (n = in.read(chunk)) > 0; ) buf.write(chunk, 0, n);
+                bytes = buf.toByteArray();
+            }
+            // A phone camera photo can be 4000 px: decoded at full size it can
+            // run the push handler out of memory, so read it scaled down.
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            int side = Math.min(bounds.outWidth, bounds.outHeight);
+            opts.inSampleSize = 1;
+            while (side / (opts.inSampleSize * 2) >= FACE_PX * 2) opts.inSampleSize *= 2;
+            Bitmap raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+            if (raw == null) {
+                Log.w("ChatNotify", "face " + path + " -> not an image (" + bounds.outMimeType + ")");
+                return null;
+            }
             Bitmap sq = squareCrop(raw, FACE_PX);
             try (FileOutputStream out = new FileOutputStream(f)) {
                 sq.compress(Bitmap.CompressFormat.PNG, 100, out);
             }
             none.delete();
             return sq;
-        } catch (Exception e) {
-            // Offline / slow: the last photo kept, else initials.
+        } catch (Throwable e) {
+            // Offline / slow / too big: the last photo kept, else initials.
+            Log.w("ChatNotify", "face " + path + " failed: " + e);
             return f.exists() ? BitmapFactory.decodeFile(f.getAbsolutePath()) : null;
         } finally {
             if (con != null) con.disconnect();
@@ -428,9 +452,34 @@ final class ChatNotify {
         return out;
     }
 
-    // The bubble's head: the chat's photo, else its initials.
-    private static IconCompat faceIcon(long roomId, String name) {
+    // The chat's photo for its bubble / shortcut / chat head: kept in memory and
+    // on disk, so it is still there after Android restarts the app's process
+    // (before, only memory: a head or launcher shortcut made later showed initials).
+    private static void keepRoomFace(Context c, long roomId, Bitmap face) {
+        FACES.put(roomId, face);
+        try {
+            File dir = new File(c.getCacheDir(), "chat_faces");
+            dir.mkdirs();
+            try (FileOutputStream out = new FileOutputStream(new File(dir, "chat_" + roomId + ".png"))) {
+                face.compress(Bitmap.CompressFormat.PNG, 100, out);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Bitmap roomFace(Context c, long roomId) {
         Bitmap f = FACES.get(roomId);
+        if (f != null || c == null) return f;
+        File file = new File(new File(c.getCacheDir(), "chat_faces"), "chat_" + roomId + ".png");
+        if (!file.exists()) return null;
+        f = BitmapFactory.decodeFile(file.getAbsolutePath());
+        if (f != null) FACES.put(roomId, f);
+        return f;
+    }
+
+    // The bubble's head: the chat's photo, else its initials.
+    private static IconCompat faceIcon(Context c, long roomId, String name) {
+        Bitmap f = roomFace(c, roomId);
         if (f == null) return avatarIcon(name);
         // Adaptive: the launcher / bubble masks it to a circle; the photo is
         // drawn a little smaller so a face isn't cut at the edges.
@@ -444,8 +493,8 @@ final class ChatNotify {
     }
 
     // For the chat heads (ChatHeadService): the chat's photo, if fetched.
-    static Bitmap faceBitmap(long roomId) {
-        return FACES.get(roomId);
+    static Bitmap faceBitmap(Context c, long roomId) {
+        return roomFace(c, roomId);
     }
 
     static Bitmap initialsBitmap(String name, int size) {
