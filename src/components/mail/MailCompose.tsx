@@ -23,6 +23,7 @@ import {
   AddressSuggestion, DirectoryPerson, MailAccount, MailAttachment, MailSignature, MailTemplate, signatureContent, OutgoingFile, fetchAttachment, fileToDataUrl, formatBytes,
   loadDirectory, loadMailGroups, mailFetch, type ComposeGroups
 } from '../../lib/mailApi';
+import { trackSend, UNDO_SECONDS } from './SendTracker';
 
 export interface ComposeInit {
   accountId?: number;
@@ -643,7 +644,17 @@ export const MailCompose: React.FC<{
     setBusy(later ? 'schedule' : 'send');
     closing.current = true;
     try {
-      const sent = await mailFetch<{ delivery?: { internal: number; external: number }; queued?: boolean; sendState?: string | null }>(token, '/send', { method: 'POST', body: { ...payload(), draftId, scheduledAt } });
+      // Send now: the window closes at once and the mail waits UNDO_SECONDS in the Outbox; the card at the
+      // bottom (SendTracker.tsx) offers Undo, then follows it while it goes in the background.
+      const sent = await mailFetch<{ id?: string; subject?: string; delivery?: { internal: number; external: number }; queued?: boolean; sendState?: string | null; undoSeconds?: number }>(token, '/send', {
+        method: 'POST',
+        body: { ...payload(), draftId, scheduledAt, undoSeconds: later ? 0 : UNDO_SECONDS }
+      });
+      if (!later && sent?.undoSeconds && sent.id) {
+        trackSend(token, sent.id, sent.subject ?? subject, sent.undoSeconds);
+        onClose();
+        return;
+      }
       // How it went: inside CredenceHR (our own mailboxes) and / or through the mail server.
       const d = sent?.delivery;
       const how = d && d.internal ? (d.external ? ` ${d.internal} inside CredenceHR, ${d.external} through the mail server.` : ' Delivered inside CredenceHR.') : '';

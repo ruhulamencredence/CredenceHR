@@ -503,6 +503,11 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - Group-এ লেখার অনুমতি, internal-only mailbox-এর নিয়ম ইত্যাদি প্রতিটা চেষ্টায় আবার যাচাই হয় (`sendRouted`); পাসওয়ার্ড আগের মতোই AES-256-GCM-এ, queue-তে আলাদা কোনো গোপন তথ্য রাখা হয় না।
 - একসাথে সর্বোচ্চ ৩টা mailbox থেকে পাঠানো, প্রতিটা mailbox একটার পর একটা — মেইল সার্ভার যাতে block না করে।
 
+## Credence Mail — Undo send (৯ ডিসেম্বর)
+- Send-এ `undoSeconds` (০–৩০ পর্যন্ত কেটে নেওয়া; app পাঠায় ১০) দিলে mail Outbox-এ ততক্ষণ অপেক্ষা করে, উত্তর সাথে সাথে। Undo = আগের `/cancel-send` — একই gate (`requireMail`) আর `messageOf(user_id)`, শুধু নিজের mail; mail পাঠানোর জন্য দখল হয়ে গেলে বা মেইল সার্ভার নিয়ে ফেললে 409, তাই দেরিতে Undo করে অর্ধেক-পাঠানো অবস্থা হয় না।
+- দু'বার যায় না: ১০ সেকেন্ডের timer আর Outbox worker দু'জনেই একই শর্তসহ দখল (`send_state='queued' → 'sending'`) দিয়ে নেয় — যে আগে নেয় সে-ই পাঠায়।
+- নতুন socket event `mail:sent` / `mail:send-retry` শুধু mail-এর মালিকের নিজের room-এ (`user:<id>`) যায়, তাতে mail-এর id, delivery সংখ্যা বা error লেখা — mail-এর লেখা বা ঠিকানা নয়।
+
 ৮ ডিসেম্বর — **App-এ Sign in-এর location কম কড়া:**
 - Sign in-এ এখন GPS না পেলে ফোনের network / শেষ জানা location (১০ মিনিট পর্যন্ত পুরনো) নেওয়া হয় (`src/lib/loginLocation.ts`)। এটা শুধু শেষ login-এর জায়গা হিসেবে রাখা হয়, কোনো অনুমতি এর উপর নির্ভর করে না।
 - Location permission না দিলে login আগের মতোই আটকায়।
@@ -515,3 +520,15 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - যা বাইরে যায়: নাম, Employee ID, অফিসের email, Contact No., status, joining date, department / branch / designation। বেতন, NID, ঠিকানা, ব্যক্তিগত মোবাইল / email, ব্যাংক বা পরিবারের তথ্য যায় না।
 - পরীক্ষা: header নেই 401, ভুল secret 401, app বন্ধ 401, tick নেই 403, অন্য IP 403 (`your_ip` সহ), সীমা পার 429 + `Retry-After`, `per_page=500` 422, অন্য company-তে বদলালে ০ জন, SSO আগের মতো (Employee ID ছাড়া 422)।
 - জানা সীমা: প্রতি মিনিটের গোনা প্রতিটা server worker-এ আলাদা (PM2 cluster-এ কয়েকটা worker থাকলে মোট সীমা ততগুণ)। আগের SSO-তেও তাই ছিল।
+
+## Chat — ফাইলের draft (৯ ডিসেম্বর)
+- বাছা কিন্তু না-পাঠানো ফাইল এই ডিভাইসের IndexedDB-তে (`chr_chat_attach_drafts_v1`) থাকে, account-এর id আর chat-এর id দিয়ে আলাদা; সার্ভারে Send-এর আগে কিছু যায় না, তাই সার্ভারের কোনো নতুন পথ বা অনুমতি নেই — পাঠানোর সময় আগের সব যাচাই (chat-এর সদস্য, admin-only group, ভিডিও switch, ৫০ MB) আগের মতোই।
+- ঝুঁকি: ভাগ করা ফোন / কম্পিউটারে ফাইল ৭ দিন পর্যন্ত ডিভাইসে থাকে (অর্ধেক লেখা text-এর মতোই); অন্য account-এ ঢুকলে সে দেখতে পায় না (key-তে account id), কিন্তু ডিভাইসের browser storage যে পড়তে পারে সে পারে। Send বা Discard করলে সাথে সাথে মোছে।
+
+## Developer Options — API Service ও API Client (৯ ডিসেম্বর)
+- নতুন module `developer_options`, দুটো explicit-only layer: `api_service` (partner app-এর App ID / route tick / Access Logs / guide) আর `api_client` (আমরা যে partner API ডাকি তার key ও service)। no-saved-layers default খালি — module দিলেও কিছু খোলে না; Superadmin সবসময়। আগের `/api/system/sso-clients` আগে শুধু Superadmin ছিল, এখন `requireModuleLayer("developer_options","api_service")` (Superadmin আগের মতোই পান)।
+- **API Service secret:** আগের মতোই শুধু SHA-256 hash থাকে, একবারই দেখায়। Register-এ নতুন client-এ কোনো route tick থাকে না (আগে SSO নিজে থেকেই থাকত — শুধু পুরোনো পথে নাম দিয়ে বানালে)।
+- **API Client secret:** partner-এর দেওয়া secret আমাদের ডাকতে লাগে, তাই hash নয় — AES-256-GCM-এ encrypt (`api_client_apps.secret_enc`), key `API_CLIENT_ENCRYPTION_KEY` বা না থাকলে `MAIL_ENCRYPTION_KEY` থেকে আলাদা label মিশিয়ে বানানো (দুই কাজে একই AES key নয়)। তালিকার উত্তরে secret যায় না; 👁-এর আলাদা route (`no-store`), `api_client` tick লাগে। log-এ secret লেখা হয় না।
+- **বাইরে call (SSRF):** শুধু সেই app-এর Base URL (https, বা অফিস network-এ http) + service path; path `/` দিয়ে শুরু, `//`, `..`, `\\`, `://`, `?`/`#` নিষেধ; redirect মানা হয় না; ১৫ সেকেন্ড সীমা; উত্তর ১ MB-র বেশি হলে কেটে দেয়। Base URL নিজে যেকোনো host হতে পারে (LAN-এর 192.168.x-ও) — তাই `api_client` tick শুধু বিশ্বস্ত MIS লোককে দিন। Run Test-এর data সর্বোচ্চ ২০ KB JSON object।
+- **Access Logs:** `api_access_logs`-এ এখন method, path (query সহ — secret header-এ থাকে, path-এ নয়), ms; `sso_login_requests`-এ partner যে email / Employee ID পাঠিয়েছে আর তার IP। পড়তে `api_service` tick লাগে।
+

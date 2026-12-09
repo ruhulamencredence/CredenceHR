@@ -4,6 +4,8 @@
 // Each file gets its own preview and its own caption; more can be added (+)
 // or removed (×), and Send sends them one by one, each with its caption
 // (ChatPanel.tsx → POST /api/chat/rooms/:id/messages?caption=…).
+// Closing it (×, Esc, a tap outside) keeps the files as the chat's draft
+// (lib/chatAttachDrafts.ts); removing the last file ends it.
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film } from 'lucide-react';
 
@@ -105,7 +107,11 @@ export const ChatAttachPreview: React.FC<{
   const remove = (key: string) => {
     const i = drafts.findIndex((d) => d.key === key);
     const next = drafts.filter((d) => d.key !== key);
-    if (!next.length) return onCancel();
+    // The last one removed: nothing waits any more (not just closed).
+    if (!next.length) {
+      onChange([]);
+      return onCancel();
+    }
     onChange(next);
     if (key === active?.key) setActiveKey(next[Math.min(i, next.length - 1)].key);
   };
@@ -142,7 +148,7 @@ export const ChatAttachPreview: React.FC<{
             <p className="text-[11px] text-slate-500">Send to</p>
             <p className="font-semibold text-slate-900 truncate">{roomName}</p>
           </div>
-          <button type="button" onClick={onCancel} className="liquid-glass-chip p-1.5 text-slate-600 hover:text-slate-900 rounded-full" aria-label="Cancel" title="Cancel">
+          <button type="button" onClick={onCancel} className="liquid-glass-chip p-1.5 text-slate-600 hover:text-slate-900 rounded-full" aria-label="Close — the files stay as a draft" title="Close — the files stay as a draft">
             <X className="w-4 h-4" />
           </button>
         </div>

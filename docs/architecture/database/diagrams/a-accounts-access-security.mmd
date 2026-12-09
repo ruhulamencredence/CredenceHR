@@ -30,6 +30,33 @@ erDiagram
     int status
     varchar message
   }
+  api_client_apps {
+    int id PK
+    int company_id
+    varchar name
+    varchar code
+    varchar base_url
+    varchar app_id
+    tinyint is_active
+  }
+  api_client_calls {
+    int id PK
+    int user_id FK
+    int app_ref
+    varchar service
+    varchar method
+    varchar path
+    int status
+  }
+  api_client_services {
+    int id PK
+    int app_ref
+    varchar name
+    varchar label
+    varchar method
+    varchar path
+    int cache_seconds
+  }
   api_clients {
     int id PK
     varchar name
@@ -289,6 +316,7 @@ erDiagram
   }
   users ||--o{ admin_module_permission_layers : "user_id"
   users ||--o{ admin_module_permissions : "user_id"
+  users ||..o{ api_client_calls : "user_id"
   users ||--o{ employee_template_assignments : "employee_user_id"
   approval_templates ||--o{ employee_template_assignments : "template_id"
   users ||..o{ fingerprint_logins : "user_id"

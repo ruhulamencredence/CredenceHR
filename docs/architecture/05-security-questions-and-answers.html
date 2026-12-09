@@ -492,6 +492,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Credence Mail-এর Undo send কি অন্যের mail থামাতে পারে, বা দেরিতে চাপলে mail অর্ধেক যায়?</td>
+<td>না: Undo হলো Outbox-এর Cancel sending, যা শুধু নিজের mail-এ কাজ করে (অন্যের id-তে 404)। mail পাঠানোর জন্য দখল হয়ে গেলে বা মেইল সার্ভার নিয়ে ফেললে Undo 409 দেয় — card-এ বলে এখন থামানো যাবে না; পাঠানো আর থামানো একসাথে হয় না। ১০ সেকেন্ড পরের পাঠানোতেও group-এর অনুমতি ইত্যাদি আগের মতোই যাচাই হয় (৯ ডিসেম্বর)।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>Analytics/ট্র্যাকার?</td>
 <td>তৃতীয় পক্ষের analytics নেই (নিজস্ব <code>platform_visits</code> টেবিল আছে)।</td>
 <td>✅</td>
@@ -731,6 +736,8 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 উত্তর: Reaction push শুধু মেসেজের লেখক পান, আর তা-ও কেবল যদি Superadmin তাঁকে Module Access-এ "Chat: notification options" দেন (শুরুতে কারোরই নেই) — তখনও mute/Mentions-only chat-এ আসে না, আর একই জন একই মেসেজে ১০ মিনিটে একবারের বেশি নয়। "Mentions only" একই switch-এর আওতায়, শুধু group/community-তে, শুধু নিজের notification-এ প্রভাব ফেলে — বাকিরা কিছু দেখে না। Switch তুলে নিলেও কেউ Mentions-only-তে আটকে থাকেন না।</p>
 <p>প্রশ্ন: Notification থেকে Reply করলে কি কেউ এমন chat-এ লিখতে পারে যেখানে তার লেখার অনুমতি নেই?
 উত্তর: না। Notification-এর Reply app-এর সাধারণ মেসেজ-পাঠানোর API-তেই যায়, তাই সদস্য না হলে, "শুধু admin পাঠাতে পারবে" group-এ, বা Chat বন্ধ থাকলে সার্ভার ৪০৩ দেয় — app-এ টাইপ করে পাঠানোর মতোই। Sign-out করা phone থেকে Reply যায় না (৪০১)। Rich notification কে পাবে সেটাও সার্ভার ঠিক করে: phone বললেই হয় না, Module Access-এ "Chat: notification options" থাকতে হয়।</p>
+<p><strong>প্রশ্ন: Chat bubble অন্য app-এর উপরে ভাসে — অন্য app কি bubble-এর chat পড়তে বা খুলতে পারে?</strong>
+উত্তর: না। Bubble-এর জানালা (<code>ChatBubbleActivity</code>) app-এর ভেতরের, বাইরে থেকে খোলা যায় না (<code>exported=false</code>); Android শুধু আমাদের নিজের notification থেকে সেটা খোলে। জানালায় token পাঠানো হয় না — শুধু chat-এর নম্বর; sign-in app-এর নিজের storage-এ, আর server প্রতিবার দেখে আপনি ওই chat-এর সদস্য কি না। কে bubble পাবেন সেটা Superadmin Module Access-এ "Chat: bubbles" দিয়ে ঠিক করেন (শুরুতে বন্ধ); তারপরও phone-এর settings-এ Bubbles বন্ধ রাখা যায়। Sign-out করলে chat-এর shortcut ও notification মুছে যায়।</p>
 <p><strong>প্রশ্ন: "Report to HR" ব্যবহার করে কেউ কাউকে মিথ্যে অভিযোগে ফাঁসাতে বা chat-এর ভেতর দেখতে পারে? কে রিপোর্ট দেখে?</strong>
 উত্তর: শুধু তাঁরাই report দেন যাঁদের Superadmin "Chat: report a message" দিয়েছেন (শুরুতে কারোরই নেই), ঘণ্টায় ১০টার বেশি নয়। Report দেখতে পান শুধু যাঁদের Admin Panel-এ "Chat Reports" মডিউল দেওয়া (আর Superadmin) — গ্রুপ-অ্যাডমিনরা নয়। তাঁরা দেখেন শুধু report-করা মেসেজ আর তার আগে-পরের ৫টা করে — পুরো chat নয়। প্রতিবার খোলা audit log-এ লেখা হয়। কারো মেসেজ পরে মুছে ফেললেও report-এ যা ছিল তা থাকে (প্রমাণ নষ্ট করা যায় না)। Resolve/Dismiss-এর জন্য আলাদা অনুমতি ও নোট লাগে, আর handled report ১ বছর পর মুছে যায়।</p>
 <p><strong>প্রশ্ন: Group-এর invite link ফাঁস হলে যে-কেউ ঢুকে পড়তে পারে — আটকানোর উপায়?</strong>
@@ -849,6 +856,16 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>Accounts কি HR-এর দেওয়া উপস্থিতির দিন বদলে বেতন বাড়াতে-কমাতে পারে?</td>
 <td>না। হিসাবের সময় server HR-এর জমা দেওয়া দিন নেয় (<code>applySubmittedDays</code>), তৈরি বেতনে দিন বদলাতে HR-এর layer লাগে। ভুল মনে হলে Accounts কারণ লিখে মাসটা HR-এ ফেরত পাঠায়।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Chat-এ বাছা কিন্তু না-পাঠানো ফাইল (draft) কোথায় থাকে, অন্য কেউ দেখতে পায়?</td>
+<td>শুধু সেই ডিভাইসে (IndexedDB), account ও chat অনুযায়ী আলাদা — একই ডিভাইসে অন্য account সেটা দেখায় না; সার্ভারে Send-এর আগে কিছু যায় না। Send / Discard-এ মোছে, ৭ দিন পর নিজে মোছে। পাঠানোর সময় সার্ভারের সব যাচাই আগের মতোই (৯ ডিসেম্বর)।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Developer Options কে দেখতে পারে, partner-এর secret কোথায় থাকে?</td>
+<td>Module Access-এ Developer Options আর আলাদা tick (API Service / API Client) যার আছে — দুটোই explicit-only, module দিলেই কিছু খোলে না; Superadmin সবসময়। UI আর API দুটোই আটকায়। আমাদের দেওয়া secret শুধু hash হিসেবে থাকে (একবারই দেখায়); আমরা যে partner API ডাকি তার secret AES-256-GCM-এ encrypt, শুধু 👁 চাপলে tick থাকা লোক দেখেন, log-এ কখনো যায় না। Partner call শুধু সেই app-এর Base URL-এ, redirect ছাড়া, ১৫ সেকেন্ড ও ১ MB সীমায় (৯ ডিসেম্বর)।</td>
 <td>✅</td>
 </tr>
 </tbody>
