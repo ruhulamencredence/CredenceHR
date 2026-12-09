@@ -33,6 +33,12 @@ const IN_BUBBLE = (() => {
   }
 })();
 
+// In the bubble / chat head the page should feel like part of the app: no
+// grey box flashing on every tap, no rubber-band pull of the whole page, no
+// text selection popping up on a long press outside a message (index.css,
+// html.in-bubble).
+if (IN_BUBBLE) document.documentElement.classList.add('in-bubble');
+
 export default function ChatStandalone() {
   const [roomFromUrl, setRoomFromUrl] = useState<number | null>(() => Number(new URLSearchParams(window.location.search).get('room')) || null);
   const token = localStorage.getItem('mpr_token');

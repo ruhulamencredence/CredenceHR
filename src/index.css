@@ -1915,3 +1915,23 @@ html[data-boot-intro] .boot-intro * { visibility: visible; }
 @media (prefers-reduced-motion: reduce) {
   .chat-head-pop { animation: none; }
 }
+
+/* Chat inside the Android bubble / chat head (ChatStandalone.tsx): feel like
+   the app, not a web page. */
+html.in-bubble {
+  -webkit-tap-highlight-color: transparent;
+}
+html.in-bubble,
+html.in-bubble body {
+  overscroll-behavior: none;
+}
+html.in-bubble body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+html.in-bubble input,
+html.in-bubble textarea,
+html.in-bubble [contenteditable='true'] {
+  -webkit-user-select: text;
+  user-select: text;
+}

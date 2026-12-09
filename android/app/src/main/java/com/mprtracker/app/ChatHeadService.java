@@ -249,6 +249,9 @@ public class ChatHeadService extends Service {
         return n;
     }
 
+    // Every window of ours carries FLAG_HARDWARE_ACCELERATED: windows a
+    // Service adds are drawn by the CPU otherwise, and the chat's WebView then
+    // scrolls and animates in stutters.
     private static int overlayType() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
     }
@@ -282,7 +285,7 @@ public class ChatHeadService extends Service {
             headWin.addView(headBadge, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(20), Gravity.TOP | Gravity.END));
             headWin.setPadding(px(4), px(4), px(4), px(4));
             headLp = new WindowManager.LayoutParams(size + px(8), size + px(8), overlayType(),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
             headLp.gravity = Gravity.TOP | Gravity.START;
             int sw = getResources().getDisplayMetrics().widthPixels;
             headLp.x = sw - headLp.width - px(4);
@@ -322,7 +325,7 @@ public class ChatHeadService extends Service {
         previewWin.setBackground(bg);
         previewWin.setOnClickListener(v -> openChats(heads.isEmpty() ? -1 : heads.get(0).roomId));
         previewLp = new WindowManager.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         previewLp.gravity = Gravity.TOP | (onRight ? Gravity.END : Gravity.START);
         previewLp.x = headLp.width + px(10);
         previewLp.y = headLp.y + px(6);
@@ -447,7 +450,7 @@ public class ChatHeadService extends Service {
         f.addView(x, xl);
         binCircle = x;
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(260), overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.BOTTOM;
         try {
@@ -556,7 +559,7 @@ public class ChatHeadService extends Service {
             webLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             panelView.addView(web, webLp);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, overlayType(),
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
             // The keyboard must not cover the message box. On Android 11+ an
             // overlay window is not resized for the keyboard (adjustResize does
             // nothing there), so the page's bottom margin follows the keyboard's
