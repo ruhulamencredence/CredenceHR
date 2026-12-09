@@ -88,6 +88,22 @@ const memberHay = (m: ChatRoomMember) => [m.name, m.employee_code, m.designation
 const memberSub = (m: ChatRoomMember) => [m.employee_code, m.designation, m.department].filter(Boolean).join(' · ');
 const MEMBERS_PAGE = 50;
 
+// "😂😂" / "🎉" / "👍🏻": how many emoji make up the whole message (1–3), else 0.
+const EMOJI_ONLY = /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)+$/u;
+function emojiOnlyCount(text: string | null | undefined): number {
+  const t = (text || '').replace(/\s+/g, '');
+  if (!t || t.length > 40 || !EMOJI_ONLY.test(t)) return 0;
+  let n = 0;
+  try {
+    const Seg = (Intl as unknown as { Segmenter?: new (l?: string, o?: { granularity: string }) => { segment: (s: string) => Iterable<unknown> } }).Segmenter;
+    if (Seg) for (const _ of new Seg(undefined, { granularity: 'grapheme' }).segment(t)) n++;
+    else n = Array.from(t.replace(/[\uFE0F\u200D]|\p{Emoji_Modifier}/gu, '')).length;
+  } catch {
+    return 0;
+  }
+  return n >= 1 && n <= 3 ? n : 0;
+}
+
 // Nobody can see the chat: the tab / app is in the background, or the
 // Android chat head folded its kept page away (ChatHeadService.java).
 function chatPageHidden(): boolean {
@@ -2781,6 +2797,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const isRead = isMe && minRead > 0 && stat.id <= minRead;
                 const isDelivered = isMe && minDelivered > 0 && stat.id <= minDelivered;
                 const unsent = !!msg.unsent_at;
+                // Messenger-style runs: the same person's messages a few minutes
+                // apart sit close together, with the joined corners less round;
+                // the name (groups) only on the first of a run.
+                const nextShown = msgIndex + 1 < shownMessages.length ? shownMessages[msgIndex + 1] : null;
+                const joins = (a: ChatMessage | null, b: ChatMessage | null) =>
+                  !!a && !!b && a.sender_id === b.sender_id && a.message_type !== 'system' && b.message_type !== 'system' &&
+                  dayKey(a.created_at) === dayKey(b.created_at) &&
+                  Math.abs(new Date(b.created_at).getTime() - new Date(a.created_at).getTime()) < 3 * 60 * 1000;
+                const runPrev = !dayText && !divider && joins(prevShown, msg);
+                const runNext = joins(msg, nextShown) && !(unreadMark && unreadMark.roomId === activeRoomId && nextShown?.id === unreadFirstId);
+                // One to three emoji and nothing else: shown big, without a bubble.
+                const jumbo = !unsent && !album && msg.message_type === 'text' && !msg.reply_to_id && !msg.is_forwarded ? emojiOnlyCount(msg.content) : 0;
+                // Plain text: the time and ticks sit at the end of the last line
+                // (a gap is kept for them) instead of on a line of their own.
+                const inlineMeta = !unsent && !jumbo && !album && msg.message_type === 'text' && !msg.has_attachment && !!stat.content && !(canLinkPreview && !msg._pending && firstLink(msg.content));
+                const bubbleCorners = isMe
+                  ? `${runPrev ? 'rounded-tr-[6px]' : ''} ${runNext ? 'rounded-br-[6px]' : 'rounded-br-[4px]'}`
+                  : `${runPrev ? 'rounded-tl-[6px]' : ''} ${runNext ? 'rounded-bl-[6px]' : 'rounded-bl-[4px]'}`;
                 // Long-press (phone) or right-click / the ⌄ button (computer)
                 // opens the message menu: react, reply, copy, delete.
                 const selecting = selectIds !== null;
@@ -2824,6 +2858,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <div
                     key={msg.id}
                     data-msg-id={msg.id}
+                    // space-y-2 (Tailwind v4) puts the gap under each row, so a run tightens from the row above.
+                    style={runNext ? { marginBottom: 2 } : undefined}
                     className={`group/row flex items-center gap-1 ${isMe ? 'justify-end' : 'justify-start'} rounded-2xl transition-colors ${picked ? 'bg-violet-200/40' : ''} ${selecting ? 'cursor-pointer' : ''}`}
                     data-selected={picked ? '1' : undefined}
                     // Selecting: a tap anywhere on the row ticks it (links, players and menus are not triggered).
@@ -2886,7 +2922,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       </span>
                     )}
                     <div data-swipe className={`max-w-[75%] md:max-w-md flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                      {!isMe && activeRoom.type !== 'direct' && (
+                      {!isMe && activeRoom.type !== 'direct' && !runPrev && (
                         <div className="text-[11px] font-semibold text-slate-500 ml-1 mb-0.5">{msg.sender_name}</div>
                       )}
                       <div
@@ -2905,13 +2941,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         }}
                         onTouchEnd={cancelPress}
                         onTouchMove={cancelPress}
-                        className={`group relative px-3 py-2 rounded-[18px] text-sm text-slate-800 border select-none md:select-text ${
-                          isMe
-                            ? 'chat-bubble-me border-[rgba(var(--g-accent-rgb,127,0,255),0.12)] rounded-br-[4px] shadow-[0_2px_8px_-5px_rgba(31,38,135,0.2)]'
-                            : 'chat-bubble-them bg-white/90 border-white shadow-[0_2px_8px_-4px_rgba(31,38,135,0.15)] rounded-bl-[4px]'
+                        className={`group relative text-[15px] leading-[1.38] md:text-sm md:leading-normal text-slate-800 select-none md:select-text ${
+                          jumbo
+                            ? 'px-1 py-0.5 border border-transparent'
+                            : `px-3 py-1.5 rounded-[18px] border ${bubbleCorners} ${
+                                isMe
+                                  ? 'chat-bubble-me border-[rgba(var(--g-accent-rgb,127,0,255),0.14)] shadow-[0_1px_2px_rgba(15,23,42,0.06),0_4px_12px_-6px_rgba(var(--g-accent-rgb,127,0,255),0.35)]'
+                                  : 'chat-bubble-them bg-white border-white shadow-[0_1px_2px_rgba(15,23,42,0.06),0_4px_12px_-6px_rgba(31,38,135,0.18)]'
+                              }`
                         }`}
-                        // Own bubbles: the accent tint over white, so a patterned wallpaper doesn't show through.
-                        style={isMe ? { background: 'linear-gradient(rgba(var(--g-accent-rgb,127,0,255),0.11), rgba(var(--g-accent-rgb,127,0,255),0.11)), rgba(255,255,255,0.94)' } : undefined}
+                        // Own bubbles: the accent tint over white (a soft diagonal shade), so a patterned wallpaper doesn't show through.
+                        style={isMe && !jumbo ? { background: 'linear-gradient(135deg, rgba(var(--g-accent-rgb,127,0,255),0.20), rgba(var(--g-accent-rgb,127,0,255),0.11)), rgba(255,255,255,0.96)' } : undefined}
                       >
                         <button
                           type="button"
@@ -3010,11 +3050,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 )}
                               </div>
                             )}
-                            {stat.content && !['poll', 'location', 'contact'].includes(msg.message_type) && <p className="whitespace-pre-wrap break-words">{renderMessageContent(stat.content, members, messageMentionsAll(stat))}</p>}
+                            {stat.content && !['poll', 'location', 'contact'].includes(msg.message_type) && (
+                              jumbo ? (
+                                <p data-testid="chat-jumbo-emoji" className={`chat-emoji leading-tight ${jumbo === 1 ? 'text-[48px]' : jumbo === 2 ? 'text-[40px]' : 'text-[34px]'}`}>{stat.content.trim()}</p>
+                              ) : (
+                                <p className="whitespace-pre-wrap break-words">
+                                  {renderMessageContent(stat.content, members, messageMentionsAll(stat))}
+                                  {inlineMeta && <span aria-hidden className={`inline-block ${isMe ? 'w-[66px]' : 'w-[46px]'} ${stat.edited_at ? 'pl-[40px]' : ''} ${msg.starred || msg.expires_at ? 'pl-[16px]' : ''}`} />}
+                                </p>
+                              )
+                            )}
                             {canLinkPreview && !msg._pending && msg.message_type === 'text' && firstLink(msg.content) && <LinkPreviewCard token={token} url={firstLink(msg.content)!} />}
                           </>
                         )}
-                        <div className="flex justify-end items-center gap-1 mt-1 text-[10px] text-slate-400">
+                        <div
+                          className={`flex justify-end items-center gap-1 text-[10px] ${
+                            jumbo
+                              ? 'mt-0.5 text-slate-500 bg-white/80 rounded-full px-1.5 py-px w-fit ml-auto'
+                              : inlineMeta
+                                ? 'absolute right-3 bottom-1.5 text-slate-400'
+                                : 'mt-1 text-slate-400'
+                          }`}
+                        >
                           {msg.expires_at && !unsent && <Timer className="w-3 h-3" aria-label="Disappearing message" />}
                           {(album ? album.some((m) => m.starred) : msg.starred) && !unsent && <Star className="w-3 h-3 fill-amber-400 text-amber-400" aria-label="Starred" />}
                           {stat.edited_at && !unsent && <span className="italic">Edited</span>}
