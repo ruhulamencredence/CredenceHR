@@ -213,9 +213,10 @@ export function BottomNav({ active, onChange, canViewMovementClaim = true, canVi
   return (
     <nav className={`md:hidden fixed bottom-0 left-0 right-0 ${moreOpen ? 'z-[61]' : 'z-40'}`}>
       <div className="relative" style={{ height: BAR_H }}>
-        {/* Chat head (ChatHead.tsx): draggable, opens Chat in a window;
-            Dashboard only, hidden while More's sheet is open. */}
-        {chat && <ChatHead token={chat.token} user={chat.user} hidden={!showMore || moreOpen} />}
+        {/* Chat head (ChatHead.tsx): draggable, opens Chat in a window.
+            Always on the Dashboard; on other pages only once a message
+            arrives (until dropped on its ✕). Hidden while More is open. */}
+        {chat && <ChatHead token={chat.token} user={chat.user} onHome={showMore} hidden={moreOpen} />}
         {moreOpen &&
           createPortal(
             <div className="md:hidden fixed inset-0 z-[60]" role="dialog" aria-modal="true" aria-label="More">

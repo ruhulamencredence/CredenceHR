@@ -12,6 +12,12 @@
 //     tap the head again, Chat's ←, or outside to close;
 //   - steps aside to its edge while the page scrolls, like More did;
 //   - a red number shows unread messages.
+// It lives on the Dashboard (Home). On any other page it stays out of the
+// way until a message arrives: then it pops out at its edge with a short
+// preview of who wrote what, and a tap opens that chat in the window. Once
+// done, drag it onto the ✕ that shows near the bottom to put it away until
+// the next message. Not for a muted / mentions-only chat, the account's own
+// messages, or while the full Chat page (or this window) is already open.
 // Shown only for accounts that may use Chat (the caller checks chatAllowed);
 // Chat's own API checks are unchanged.
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
@@ -20,8 +26,13 @@ import type { User } from '../types';
 import { useScrolling } from '../lib/useScrolling';
 import { useKeyboardInset, KeyboardAvoided } from '../lib/useKeyboardInset';
 import { useChatUnread } from '../lib/useChatUnread';
+import { apiUrl, dedupedFetchJson } from '../lib/api';
+import { getChatSocket } from '../lib/chatSocket';
+import { isMuted } from './chat/GroupInfo';
+import type { ChatMessage, ChatRoom } from '../types';
 import { retryImport } from '../lib/chunkReload';
 import { ChatBubbleLogo } from './FloatingChatButton';
+import { X } from 'lucide-react';
 
 const ChatPanel = lazy(retryImport(() => import('./ChatPanel').then((m) => ({ default: m.ChatPanel }))));
 
@@ -51,10 +62,32 @@ function readPos(): Pos {
   }
   return { side: 'right', bottom: DEFAULT_BOTTOM };
 }
+// The ✕ a popped-out head is dropped on to put it away: centred, just above
+// the bottom bar.
+const BIN_SIZE = 64;
+const BIN_BOTTOM = 112;
+const PREVIEW_MS = 5000;
+const overBin = (x: number, bottom: number) => {
+  const cx = x + SIZE / 2;
+  const cy = bottom + SIZE / 2;
+  return Math.hypot(cx - window.innerWidth / 2, cy - (BIN_BOTTOM + BIN_SIZE / 2)) < BIN_SIZE;
+};
+const previewText = (m: ChatMessage) => {
+  if (m.content && m.message_type === 'text') return m.content;
+  const kind: Record<string, string> = { image: '📷 Photo', video: '🎬 Video', audio: '🎤 Voice message', file: '📎 File', poll: '📊 Poll', location: '📍 Location', contact: '👤 Contact' };
+  return kind[m.message_type] || m.content || 'New message';
+};
+
 const clampBottom = (b: number) => Math.max(MIN_BOTTOM, Math.min(window.innerHeight - TOP_LIMIT - SIZE, b));
 
-export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }> = ({ token, user, hidden }) => {
+export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean; onHome?: boolean }> = ({ token, user, hidden, onHome = true }) => {
   const unread = useChatUnread(token);
+  // Popped out by a new message (off the Dashboard), until dropped on the ✕.
+  const [popped, setPopped] = useState(false);
+  const [preview, setPreview] = useState<{ roomId: number; name: string; text: string } | null>(null);
+  // The chat the window opens on: the one the last popped-out message came from.
+  const [roomToOpen, setRoomToOpen] = useState<number | null>(null);
+  const openRef = useRef(false);
   const scrolling = useScrolling();
   const [pos, setPos] = useState<Pos>(readPos);
   const [open, setOpen] = useState(false);
@@ -77,6 +110,42 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
   useEffect(() => {
     if (hidden) setOpen(false);
   }, [hidden]);
+  useEffect(() => {
+    openRef.current = open;
+    if (open) setPreview(null);
+  }, [open]);
+  useEffect(() => {
+    if (!preview) return;
+    const t = window.setTimeout(() => setPreview(null), PREVIEW_MS);
+    return () => window.clearTimeout(t);
+  }, [preview]);
+  // A message for this account: pop out (with a preview) unless its chat is
+  // muted / mentions-only or Chat is already on screen.
+  const [socketTry, setSocketTry] = useState(0);
+  useEffect(() => {
+    const socket = getChatSocket();
+    if (!socket) {
+      // Not connected yet (just signed in) — look again shortly.
+      const t = window.setTimeout(() => setSocketTry((n) => n + 1), 2000);
+      return () => window.clearTimeout(t);
+    }
+    const onReceive = async (m: ChatMessage) => {
+      if (!m || m.sender_id === user.id || m.message_type === 'system') return;
+      if (openRef.current || document.querySelector('.chat-shell')) return;
+      const rooms: ChatRoom[] | null = await dedupedFetchJson(apiUrl('/api/chat/rooms'), token);
+      const room = Array.isArray(rooms) ? rooms.find((r) => r.id === m.room_id) : undefined;
+      if (!room || isMuted(room) || room.notify_mode === 'mentions') return;
+      if (openRef.current || document.querySelector('.chat-shell')) return;
+      const who = m.sender_name || 'New message';
+      setPopped(true);
+      setRoomToOpen(m.room_id);
+      setPreview({ roomId: m.room_id, name: room.type !== 'direct' && room.title ? `${who} · ${room.title}` : who, text: previewText(m) });
+    };
+    socket.on('receive_message', onReceive);
+    return () => {
+      socket.off('receive_message', onReceive);
+    };
+  }, [token, user.id, socketTry]);
   // While the window is open and the on-screen keyboard is up (searching,
   // typing a message), fit the window into what is still visible above the
   // keyboard. A phone browser / Home Screen app doesn't shrink fixed boxes
@@ -130,6 +199,14 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
       setDragAt(null);
       return;
     }
+    // Off the Dashboard: dropped on the ✕ — put away until the next message.
+    if (!onHome && overBin(dragAt.x, dragAt.bottom)) {
+      setDragAt(null);
+      setPopped(false);
+      setPreview(null);
+      setRoomToOpen(null);
+      return;
+    }
     // Snap to the nearer side edge.
     const next: Pos = { side: dragAt.x + SIZE / 2 < window.innerWidth / 2 ? 'left' : 'right', bottom: Math.round(dragAt.bottom) };
     setPos(next);
@@ -139,9 +216,11 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
     } catch {
       // storage unavailable — the place just isn't remembered
     }
-  }, [dragAt]);
+  }, [dragAt, onHome]);
 
-  if (hidden) return null;
+  if (hidden || (!onHome && !popped && !open)) return null;
+  const binShown = !onHome && !!dragAt;
+  const binHot = binShown && overBin(dragAt!.x, dragAt!.bottom);
 
   // Where the head sits: following the finger, parked top-right over the
   // open window, or snapped to its edge (slid off it while the page scrolls).
@@ -192,12 +271,48 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
               <div className="relative flex-1 min-h-0 flex" data-kb-window="">
                 <KeyboardAvoided value={true}>
                   <Suspense fallback={<div className="m-auto text-xs text-slate-500">Loading…</div>}>
-                    <ChatPanel user={user} token={token} onBack={() => setOpen(false)} variant="modal" />
+                    <ChatPanel user={user} token={token} onBack={() => setOpen(false)} variant="modal" initialRoomId={roomToOpen} onInitialRoomHandled={() => setRoomToOpen(null)} />
                   </Suspense>
                 </KeyboardAvoided>
               </div>
             </div>
           </div>
+        </div>
+      )}
+      {binShown && (
+        <div className="md:hidden fixed inset-x-0 bottom-0 z-[62] pointer-events-none" style={{ height: 300, background: 'linear-gradient(to top, rgba(0,0,0,.45), transparent)' }} data-testid="chat-head-bin">
+          <div
+            className={`absolute rounded-full flex items-center justify-center text-white border-2 transition-transform duration-150 ${binHot ? 'scale-125 bg-red-500/80 border-red-200' : 'bg-white/25 border-white/90 backdrop-blur-md'}`}
+            style={{ width: BIN_SIZE, height: BIN_SIZE, left: `calc(50% - ${BIN_SIZE / 2}px)`, bottom: `calc(${BIN_BOTTOM}px + ${safeBottom})` }}
+          >
+            <X className="w-7 h-7" strokeWidth={2.25} />
+          </div>
+          <div className="absolute inset-x-0 text-center text-white text-xs font-semibold" style={{ bottom: `calc(${BIN_BOTTOM - 24}px + ${safeBottom})`, textShadow: '0 1px 3px rgba(0,0,0,.5)' }}>
+            Drop on ✕ to remove
+          </div>
+        </div>
+      )}
+      {preview && !open && !dragAt && (
+        <div
+          className="md:hidden fixed z-[63] chat-head-pop"
+          style={{
+            [pos.side === 'right' ? 'right' : 'left']: EDGE + SIZE + 10,
+            bottom: `calc(${pos.bottom - 6}px + ${safeBottom})`,
+            maxWidth: 'min(250px, calc(100vw - 96px))'
+          }}
+        >
+          <button
+            type="button"
+            data-testid="chat-head-preview"
+            onClick={() => {
+              setRoomToOpen(preview.roomId);
+              setOpen(true);
+            }}
+            className={`liquid-glass solid-pop text-left px-3.5 py-2.5 shadow-lg ${pos.side === 'right' ? 'rounded-[20px] rounded-br-md' : 'rounded-[20px] rounded-bl-md'}`}
+          >
+            <span className="block text-[12px] font-bold text-violet-700 truncate">{preview.name}</span>
+            <span className="block text-[13px] text-slate-700 line-clamp-2 break-words">{preview.text}</span>
+          </button>
         </div>
       )}
       <button
@@ -220,7 +335,7 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean }>
           setOpen((v) => !v);
         }}
         style={{ width: SIZE, height: SIZE, transition: 'left 0.25s ease-out, right 0.25s ease-out, bottom 0.25s ease-out, top 0.25s ease-out, transform 0.3s ease-out', ...style }}
-        className={`md:hidden fixed z-[63] flex items-center justify-center rounded-full bg-white/45 backdrop-blur-xl border border-white/70 shadow-[0_8px_20px_-6px_rgba(42,0,85,0.45),inset_0_1px_0_rgba(255,255,255,0.7)] touch-none select-none ${dragAt ? 'scale-110' : 'active:scale-95'}`}
+        className={`md:hidden fixed z-[64] ${!onHome && !open && !dragAt ? 'chat-head-pop' : ''} flex items-center justify-center rounded-full bg-white/45 backdrop-blur-xl border border-white/70 shadow-[0_8px_20px_-6px_rgba(42,0,85,0.45),inset_0_1px_0_rgba(255,255,255,0.7)] touch-none select-none ${dragAt ? 'scale-110' : 'active:scale-95'}`}
       >
         <ChatBubbleLogo className="w-[26px] h-[26px] pointer-events-none" style={{ color: 'var(--g-accent)' }} />
         {unread > 0 && !open && (
