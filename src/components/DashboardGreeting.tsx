@@ -169,11 +169,11 @@ export const DashboardGreeting: React.FC<{ token: string; user: User; onCheckIn?
             <span className="text-[11px] font-bold tracking-[0.08em] text-rose-700">{now.toLocaleDateString('en-US', { month: 'short' }).toUpperCase()}</span>
             <span className="text-[28px] font-extrabold leading-none text-slate-900">{now.getDate()}</span>
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1 min-w-0">
             <span className="text-[13px] text-slate-500">
               {now.toLocaleDateString('en-US', { weekday: 'long' })} · {greeting}, {firstName}
             </span>
-            <h1 className="m-0 text-[26px] font-extrabold tracking-tight text-slate-900">What do you need today?</h1>
+            <h1 className="m-0 text-[19px] sm:text-[22px] 2xl:text-[24px] leading-snug font-extrabold tracking-tight text-slate-900 lg:whitespace-nowrap">Wishing you a smooth, energizing and productive day ahead.</h1>
           </div>
         </div>
 
