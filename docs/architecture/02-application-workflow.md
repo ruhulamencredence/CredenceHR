@@ -1879,8 +1879,9 @@ Permission না দিলে আগের মতো login আটকায়�
 | `GET /api/v1/service/departments` | `service.departments.list` | Department (code সবসময় null) |
 | `GET /api/v1/service/designations` | `service.designations.list` | Designation (পুরো group-এর একটাই তালিকা) |
 | `GET /api/v1/service/branches` | `service.branches.list` | Branch (archived = status 0) |
+| `GET /api/v1/service/projects` | `service.projects.list` | Project (১০ ডিসেম্বর): id, নাম, status (archived = 0), `address`, map pin `location` {lat, lng, radius_m} বা null |
 
-- **কোথায় চালু করা হয়:** Admin Panel → Developer Options → API Service (৯ ডিসেম্বর থেকে; আগে Active Users-এ ছিল — নিচে "Developer Options" দেখুন)। প্রতিটা application-এর "May use"-এ পাঁচটা tick (SSO আর চারটা তালিকা) আর "Company"। নতুন application-এ শুধু SSO চালু থাকে; তালিকা হাতে tick দিতে হয়।
+- **কোথায় চালু করা হয়:** Admin Panel → Developer Options → API Service (৯ ডিসেম্বর থেকে; আগে Active Users-এ ছিল — নিচে "Developer Options" দেখুন)। প্রতিটা application-এর "May use"-এ ছয়টা tick (SSO আর পাঁচটা তালিকা) আর "Company"। নতুন application-এ শুধু SSO চালু থাকে; তালিকা হাতে tick দিতে হয়।
 - **Company:** `api_clients.company_id` (খালি = মূল company ১)। শুধু সেই company-র কর্মী, department আর branch যায়।
 - **একই যাচাই সব call-এ** (`makeServiceGate`, `Erp360InboundSsoRoutes.ts`): HTTPS → key আছে → app চালু ও secret ঠিক → IP তালিকা → প্রতি মিনিটের সীমা → permission tick। উত্তরের বার্তা partner API guide-এর মতো (`Missing API credentials header.`, `Unauthorized / Invalid API key.`, `HTTPS required.`, `IP Address not allowed.` + `your_ip`, `This API client has no permission for this route.`, `Rate limit exceeded for this API client.` + `Retry-After`)। সফল উত্তরে `X-RateLimit-Limit` / `X-RateLimit-Remaining`। প্রতিটা call `api_access_logs`-এ।
 - SSO-র নিয়ম বদলায়নি: email আর Employee ID দুটোই লাগে, একই মানুষের হতে হয়। শুধু বাধা পড়ার বার্তাগুলোর লেখা নতুন (status code একই)।

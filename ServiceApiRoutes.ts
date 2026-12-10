@@ -13,13 +13,15 @@
 //   GET /api/v1/service/departments   service.departments.list
 //   GET /api/v1/service/designations  service.designations.list
 //   GET /api/v1/service/branches      service.branches.list
+//   GET /api/v1/service/projects      service.projects.list
 //
 // Only the app's own company (api_clients.company_id, NULL = 1). "Users" are
 // Employee records (all_employees; id = the Employee record's id, as many
 // people have no login). What leaves is exactly the guide's fields: name,
 // Employee ID, office email, Contact No., status, joining date and the
 // department / branch / designation — never salary, NID, address or the
-// personal mobile / email. Partner guide: docs/CredenceHR-SSO-API.md.
+// personal mobile / email. Projects carry their site address and map pin
+// (a work site, not a person). Partner guide: docs/CredenceHR-SSO-API.md.
 
 import type { Express } from "express";
 import { clientIp } from "./ActiveUsersRoutes";
@@ -187,6 +189,35 @@ export function registerServiceApiRoutes(app: Express, deps: { queryDB: Q }) {
       if (f.name) (where.push("branch_name LIKE ?"), params.push(like(f.name)));
       const rows: any[] = (await queryDB(`/*unscoped*/ SELECT id, branch_name, is_archived FROM branches WHERE ${where.join(" AND ")} ORDER BY branch_name ASC`, params)) || [];
       return { data: rows.map((r) => ({ id: Number(r.id), name: r.branch_name, status: Number(r.is_archived || 0) === 1 ? 0 : 1 })), meta: { total: rows.length } };
+    })
+  );
+
+  app.get(
+    "/api/v1/service/projects",
+    serve("service.projects.list", async (req, companyId, errors) => {
+      // A project is active unless archived. Address and map pin are the site's.
+      const f = lookupFilters(req, errors);
+      if (Object.keys(errors).length) return null;
+      const where = ["COALESCE(company_id, 1) = ?"];
+      const params: any[] = [companyId];
+      if (f.status !== "all") where.push(f.status === "1" ? "COALESCE(is_archived, 0) = 0" : "COALESCE(is_archived, 0) = 1");
+      if (f.name) (where.push("project_name LIKE ?"), params.push(like(f.name)));
+      const rows: any[] =
+        (await queryDB(
+          `/*unscoped*/ SELECT id, project_name, is_archived, address, location_lat, location_lng, location_radius FROM projects WHERE ${where.join(" AND ")} ORDER BY project_name ASC`,
+          params
+        )) || [];
+      const num = (v: any) => (v == null || v === "" ? null : Number(v));
+      return {
+        data: rows.map((r) => ({
+          id: Number(r.id),
+          name: r.project_name,
+          status: Number(r.is_archived || 0) === 1 ? 0 : 1,
+          address: r.address || null,
+          location: num(r.location_lat) != null && num(r.location_lng) != null ? { lat: num(r.location_lat), lng: num(r.location_lng), radius_m: num(r.location_radius) } : null
+        })),
+        meta: { total: rows.length }
+      };
     })
   );
 }

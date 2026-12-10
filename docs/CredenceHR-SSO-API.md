@@ -89,7 +89,7 @@ sequenceDiagram
 | নাম | তালিকা আর log-এ দেখায়; বদলানো যায় |
 | **Switched on** | বন্ধ করলে ওই application আর কিছুই ডাকতে পারে না (`401 Unauthorized / Invalid API key.`) |
 | **Company** | এই application কোন company-র — শুধু সেই company-র কর্মী, department আর branch পায় (একাধিক company থাকলে দেখায়) |
-| **May use** | কোন API ডাকতে পারবে: Sign-in (SSO) `sso.initiate`, Users list `service.users.list`, Departments `service.departments.list`, Designations `service.designations.list`, Branches `service.branches.list`। নতুন application-এ শুধু Sign-in (SSO) চালু থাকে; তালিকাগুলো নিজে থেকে চালু হয় না, হাতে tick দিতে হয়। tick না থাকলে `403 This API client has no permission for this route.` |
+| **May use** | কোন API ডাকতে পারবে: Sign-in (SSO) `sso.initiate`, Users list `service.users.list`, Departments `service.departments.list`, Designations `service.designations.list`, Branches `service.branches.list`, Projects `service.projects.list`। নতুন application-এ শুধু Sign-in (SSO) চালু থাকে; তালিকাগুলো নিজে থেকে চালু হয় না, হাতে tick দিতে হয়। tick না থাকলে `403 This API client has no permission for this route.` |
 | **Its server IPs** | শুধু এই IP থেকে ডাকা যাবে (কমা দিয়ে একাধিক)। ফাঁকা = যেকোনো IP। লাইভে অবশ্যই বসান। |
 | **Requests per minute** | প্রতি মিনিটে মোট কতবার ডাকা যাবে, সব API মিলিয়ে (ডিফল্ট ৬০, ১–১০০০) |
 | **Link valid for (seconds)** | link কতক্ষণ চলবে (ডিফল্ট ১২০, ৩০–৬০০) |
@@ -409,6 +409,7 @@ Only the records of the **application's own company** come back.
 | 3 | Department list | `GET /v1/service/departments` | `service.departments.list` |
 | 4 | Designation list | `GET /v1/service/designations` | `service.designations.list` |
 | 5 | Branch list | `GET /v1/service/branches` | `service.branches.list` |
+| 6 | Project list | `GET /v1/service/projects` | `service.projects.list` |
 
 Headers for every call: `X-App-Id`, `X-App-Secret`, `Accept: application/json`.
 
@@ -491,6 +492,22 @@ The whole list in one answer, sorted by name.
 { "status": "success", "data": [ { "id": 3, "name": "MIS", "code": null, "status": 1 } ], "meta": { "total": 1 } }
 ```
 
+### `GET /v1/service/projects`
+
+Project sites, the whole list in one answer, sorted by name. Same `status` and
+`name` parameters as above. Only the application's company; an archived
+project is `status: 0`.
+
+| Field | Description |
+|---|---|
+| `id`, `name`, `status` | As for branches |
+| `address` | The site's street address as typed in CredenceHR, or `null` |
+| `location` | The site's map pin: `lat`, `lng` and `radius_m` (check-in circle in metres, may be `null`); `null` when no pin is set |
+
+```json
+{ "status": "success", "data": [ { "id": 1, "name": "Head Office", "status": 1, "address": "Plot 7, Road 3, Uttara, Dhaka", "location": { "lat": 23.7806, "lng": 90.4074, "radius_m": 300 } } ], "meta": { "total": 1 } }
+```
+
 ### Example (Node.js 18+)
 
 ```js
@@ -517,4 +534,5 @@ $users = Http::withHeaders([
 
 | Date | Change |
 |---|---|
+| 2026-12-10 | New `GET /v1/service/projects` (`service.projects.list`): project sites with address and map pin. Off for every application until ticked. |
 | 2026-12-08 | Service API lists (users, departments, designations, branches) with per-application permission ticks and company. The gate's error messages now follow the common partner API wording (`Missing API credentials header.`, `Unauthorized / Invalid API key.`, `HTTPS required.`, `IP Address not allowed.`, `This API client has no permission for this route.`, `Rate limit exceeded for this API client.`) with `X-RateLimit-*` and `Retry-After` headers. Status codes are unchanged. |

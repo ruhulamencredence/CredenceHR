@@ -521,6 +521,7 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - Company আলাদা: app-এর `company_id`-র বাইরের কর্মী, department বা branch যায় না।
 - যা বাইরে যায়: নাম, Employee ID, অফিসের email, Contact No., status, joining date, department / branch / designation। বেতন, NID, ঠিকানা, ব্যক্তিগত মোবাইল / email, ব্যাংক বা পরিবারের তথ্য যায় না।
 - পরীক্ষা: header নেই 401, ভুল secret 401, app বন্ধ 401, tick নেই 403, অন্য IP 403 (`your_ip` সহ), সীমা পার 429 + `Retry-After`, `per_page=500` 422, অন্য company-তে বদলালে ০ জন, SSO আগের মতো (Employee ID ছাড়া 422)।
+- ১০ ডিসেম্বর: `GET /api/v1/service/projects` (`service.projects.list`) — project site-এর নাম, status, ঠিকানা (`projects.address`) আর map pin। এটা কাজের জায়গার ঠিকানা, কোনো কর্মীর বাসার ঠিকানা নয়। একই gate; কোনো app-এ নিজে থেকে চালু হয় না, Superadmin tick দিলে তবেই; অন্য company-র project যায় না। পরীক্ষা: tick ছাড়া 403, ভুল secret 401, ভুল `status` 422, অন্য company-তে ০টা।
 - জানা সীমা: প্রতি মিনিটের গোনা প্রতিটা server worker-এ আলাদা (PM2 cluster-এ কয়েকটা worker থাকলে মোট সীমা ততগুণ)। আগের SSO-তেও তাই ছিল।
 
 ## Chat — ফাইলের draft (৯ ডিসেম্বর)
