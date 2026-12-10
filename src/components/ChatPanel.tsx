@@ -22,7 +22,7 @@ import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { clearChatNotification } from '../lib/chatNotify';
@@ -111,6 +111,9 @@ function chatPageHidden(): boolean {
   return (window as unknown as { __chatHeadHidden?: boolean }).__chatHeadHidden === true;
 }
 
+// Credence Mail inside the chat window (rail -> Mail) — its own chunk, loaded on first open.
+const CredenceMail = React.lazy(() => import('./mail/CredenceMail').then((m) => ({ default: m.CredenceMail })));
+
 export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile, inBubble }) => {
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
   const [activeRoomId, setActiveRoomId] = useState<number | null>(null);
@@ -137,6 +140,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Groups chip above the list (Module Access -> Chat: Groups filter) and the Communities section (-> Chat: Communities).
   const canGroupsFilter = user.role === 'superadmin' || !!user.can_use_chat_groups_filter;
   const canCommunities = user.role === 'superadmin' || !!user.can_view_chat_communities;
+  // Mail on the computer rail: only for accounts with Credence Mail (users.can_use_mail, Module Access);
+  // the mail API checks the same switch.
+  const canMail = user.role === 'superadmin' || !!user.can_use_mail;
+  const [mailOpen, setMailOpen] = useState(false);
+  const [mailUnread, setMailUnread] = useState(0);
+  useEffect(() => {
+    if (!canMail || variant !== 'fullscreen') return;
+    let stop = false;
+    const load = () =>
+      fetch('/api/mail/counts', { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (!stop && d) setMailUnread(Number(d.inboxUnread || 0)); })
+        .catch(() => {});
+    load();
+    const t = window.setInterval(load, 60_000);
+    return () => { stop = true; window.clearInterval(t); };
+  }, [canMail, variant, token, mailOpen]);
   const chatNotices = useChatNotices(token, canNotices);
   const [showNotices, setShowNotices] = useState(false);
   const [selectIds, setSelectIds] = useState<number[] | null>(null);
@@ -1752,19 +1772,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       }
     >
       {showCallSetup && <CallSetupSheet onClose={() => setShowCallSetup(false)} />}
-      {/* Computer: a thin bar on the left — Chats / Communities (Module Access -> Chat: Communities). */}
-      {canCommunities && variant === 'fullscreen' && (
+      {/* Computer: a thin bar on the left — Chats / Communities (Module Access -> Chat: Communities) / Mail (Credence Mail switch). */}
+      {(canCommunities || canMail) && variant === 'fullscreen' && (
         <nav className="hidden md:flex w-16 shrink-0 flex-col items-center gap-2 py-3 border-r border-slate-200 bg-slate-50" aria-label="Chat sections" data-testid="chat-rail">
           {([
             ['chats', 'Chats', MessageSquare],
-            ['communities', 'Communities', Shield]
+            ...(canCommunities ? [['communities', 'Communities', Shield]] : [])
           ] as ['chats' | 'communities', string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon]) => {
-            const on = k === 'communities' ? listTab === 'communities' : listTab !== 'communities';
+            const on = !mailOpen && (k === 'communities' ? listTab === 'communities' : listTab !== 'communities');
             return (
               <button
                 key={k}
                 type="button"
-                onClick={() => setListTab(k)}
+                onClick={() => { setMailOpen(false); setListTab(k); }}
                 aria-label={label}
                 aria-pressed={on}
                 title={label}
@@ -1774,10 +1794,35 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </button>
             );
           })}
+          {canMail && (
+            <button
+              type="button"
+              onClick={() => setMailOpen(true)}
+              aria-label={mailUnread ? `Mail, ${mailUnread} unread` : 'Mail'}
+              aria-pressed={mailOpen}
+              title="Mail"
+              data-testid="chat-rail-mail"
+              className={`relative w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${mailOpen ? 'bg-violet-100 text-violet-700' : 'text-slate-500 hover:bg-slate-200/70'}`}
+            >
+              <Mail className="w-5 h-5" />
+              {mailUnread > 0 && !mailOpen && (
+                <span className="absolute top-1 right-0.5 min-w-4 h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-semibold leading-4 text-center">
+                  {mailUnread > 99 ? '99+' : mailUnread}
+                </span>
+              )}
+            </button>
+          )}
         </nav>
       )}
+      {mailOpen && canMail && variant === 'fullscreen' && (
+        <div className="hidden md:block flex-1 min-w-0 overflow-auto bg-white" data-testid="chat-mail-pane">
+          <React.Suspense fallback={<div className="p-6 text-sm text-slate-400">Loading mail…</div>}>
+            <CredenceMail token={token} user={user} onBack={() => setMailOpen(false)} />
+          </React.Suspense>
+        </div>
+      )}
       {/* Sidebar: room list */}
-      <div className={`relative w-full md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px] shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'}`}>
+      <div className={`relative w-full md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px] shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
         <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
           {/* Phones always; on a computer only in the installed app (no
               browser Back there) — a browser tab has its own. */}
@@ -2418,7 +2463,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       </div>
 
       {/* Main chat window */}
-      <div className={`flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'}`}>
+      <div className={`flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
         {!activeRoom ? (
           <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-2">
             <MessageSquare className="w-12 h-12" />
@@ -3453,7 +3498,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       </div>
 
       {/* Contact info (a direct chat) / Group & Community info */}
-      {showInfoPanel && activeRoom && (
+      {showInfoPanel && activeRoom && !mailOpen && (
         // Phone: covers the conversation, but inside .chat-shell's safe-area
         // padding — `inset-0` would put its header under the status bar.
         // solid-pop: in Liquid glass a white box inside another is 55%
