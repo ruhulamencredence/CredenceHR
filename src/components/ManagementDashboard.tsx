@@ -83,7 +83,7 @@ function withEmptyParts(b: any): Dash {
     projects: b.projects || [],
     targets_by_department: b.targets_by_department || [],
     ops: b.ops || { mpr_rows: 0, material_on_the_way: 0, tasks_done: 0 },
-    workforce: b.workforce || { joined: 0, left: 0, probation: 0, in_notice: 0, avg_tenure_years: null, male: 0, female: 0 },
+    workforce: b.workforce || { joined: 0, left: 0, probation: 0, in_notice: 0, avg_tenure_years: null, male: 0, female: 0, gender_unknown: 0 },
     recruitment: b.recruitment || { open_positions: 0, applied: 0, interview: 0, offered: 0, hired: 0 },
     fleet: b.fleet || { rides: 0, vehicles_busy_pct: null, assets_in_use: 0, awaiting_ack: 0 },
     attention: b.attention || []
@@ -114,7 +114,7 @@ interface Dash {
   projects: { project: string; value: number; prev_value: number; mpr_rows: number; on_the_way: number; received: number; share_of_max: number }[];
   targets_by_department: { department: string; pct: number; prev: number | null; count: number; done: number; overdue: number }[];
   ops: { mpr_rows: number; material_on_the_way: number; tasks_done: number };
-  workforce: { joined: number; left: number; probation: number; in_notice: number; avg_tenure_years: number | null; male: number; female: number };
+  workforce: { joined: number; left: number; probation: number; in_notice: number; avg_tenure_years: number | null; male: number; female: number; gender_unknown?: number };
   recruitment: { open_positions: number; applied: number; interview: number; offered: number; hired: number };
   fleet: { rides: number; vehicles_busy_pct: number | null; assets_in_use: number; awaiting_ack: number };
   attention: { level: 'high' | 'medium' | 'info'; title: string; detail: string; target: string }[];
@@ -156,6 +156,13 @@ const taka = (n: number) => {
   return `৳${Math.round(n).toLocaleString('en-US')}`;
 };
 const pctChange = (now: number, prev: number) => (prev ? Math.round(((now - prev) / prev) * 1000) / 10 : null);
+// Money total vs last month, like for like: only the items that have an amount in both months.
+// (A month whose payroll is not run yet must not compare this month's salary with last month's
+// bill claims alone, which gave "+404177.8%".)
+const moneyChange = (rows: { amount: number; prev: number }[]) => {
+  const both = rows.filter((m) => m.amount > 0 && m.prev > 0);
+  return pctChange(both.reduce((a, m) => a + m.amount, 0), both.reduce((a, m) => a + m.prev, 0));
+};
 // Signed change text; `goodWhenUp` decides the colour.
 const trend = (now: number | null, prev: number | null, unit: '%' | 'pt' | '' , goodWhenUp: boolean) => {
   if (now == null || prev == null) return { text: '—', color: FLAT };
@@ -297,7 +304,7 @@ export const ManagementDashboard: React.FC<{ token: string; pageLink?: (page: Da
           kicker: 'MONEY',
           title: `Money out — ${taka(total)}`,
           sub: `Everything paid out in ${monthName(data.month)}`,
-          stats: [[taka(total), 'Total'], [pctChange(total, prevTotal) == null ? '—' : `${signed(pctChange(total, prevTotal))}%`, 'vs last month'], [taka(prevTotal), 'Last month']],
+          stats: [[taka(total), 'Total'], [moneyChange(data.money) == null ? '—' : `${signed(moneyChange(data.money))}%`, 'vs last month'], [taka(prevTotal), 'Last month']],
           head: ['Item', 'Amount', 'vs last month'],
           rows: data.money.map((m) => {
             const ch = pctChange(m.amount, m.prev);
@@ -347,7 +354,6 @@ export const ManagementDashboard: React.FC<{ token: string; pageLink?: (page: Da
   const flowMax = Math.max(1, ...data.flow.map((f) => Math.max(f.joined, f.left)));
   const gridStep = Math.max(1, Math.ceil(flowMax / 3));
   const moneyTotal = moneyRows.reduce((a, m) => a + m.amount, 0);
-  const moneyPrev = moneyRows.reduce((a, m) => a + m.prev, 0);
   const donut = (() => {
     if (!moneyTotal) return '#efecf8';
     let at = 0;
@@ -508,8 +514,8 @@ export const ManagementDashboard: React.FC<{ token: string; pageLink?: (page: Da
                     <span className="absolute inset-6 rounded-full bg-white flex flex-col items-center justify-center shadow-[inset_0_0_0_1px_#f1eff8]">
                       <span className="text-[11px] text-[#6b6585]">Total</span>
                       <span className="text-[22px] font-extrabold tracking-tight">{taka(moneyTotal)}</span>
-                      <span className="text-[11px] font-semibold" style={{ color: trend(moneyTotal, moneyPrev, '%', false).color }}>
-                        {pctChange(moneyTotal, moneyPrev) == null ? '' : `${(pctChange(moneyTotal, moneyPrev) as number) > 0 ? '+' : ''}${pctChange(moneyTotal, moneyPrev)}% vs last`}
+                      <span className="text-[11px] font-semibold" style={{ color: !moneyChange(moneyRows) ? FLAT : (moneyChange(moneyRows) as number) > 0 ? DOWN : UP }}>
+                        {moneyChange(moneyRows) == null ? '' : `${(moneyChange(moneyRows) as number) > 0 ? '+' : ''}${moneyChange(moneyRows)}% vs last`}
                       </span>
                     </span>
                   </button>
@@ -639,9 +645,13 @@ export const ManagementDashboard: React.FC<{ token: string; pageLink?: (page: Da
                 ['Average tenure', data.workforce.avg_tenure_years == null ? '—' : `${data.workforce.avg_tenure_years} yrs`],
                 [
                   'Male / Female',
-                  data.workforce.male + data.workforce.female
+                  // Shares of those whose gender is recorded; how many are not recorded is said beside it.
+                  (data.workforce.male + data.workforce.female
                     ? `${Math.round((data.workforce.male / (data.workforce.male + data.workforce.female)) * 100)}% / ${Math.round((data.workforce.female / (data.workforce.male + data.workforce.female)) * 100)}%`
-                    : '—'
+                    : 'Not recorded') +
+                    (data.workforce.male + data.workforce.female && data.workforce.gender_unknown
+                      ? ` · ${data.workforce.gender_unknown.toLocaleString('en-US')} not recorded`
+                      : '')
                 ]
               ].map(([l, v]) => {
                 // "Left this month" opens the Exit Report on this month (who left, settled or not).
