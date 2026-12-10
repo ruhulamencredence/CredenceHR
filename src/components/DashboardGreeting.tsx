@@ -173,7 +173,10 @@ export const DashboardGreeting: React.FC<{ token: string; user: User; onCheckIn?
             <span className="text-[13px] text-slate-500">
               {now.toLocaleDateString('en-US', { weekday: 'long' })} · {greeting}, {firstName}
             </span>
-            <h1 className="m-0 text-[19px] sm:text-[22px] 2xl:text-[24px] leading-snug font-extrabold tracking-tight text-slate-900 lg:whitespace-nowrap">Wishing you a smooth, energizing and productive day ahead.</h1>
+            <h1 className="m-0 text-[18px] sm:text-[21px] 2xl:text-[23px] leading-snug font-bold text-slate-900 lg:whitespace-nowrap"
+              // Comfortaa's heaviest weight is 700, which still reads light; a hairline
+              // stroke in the text colour makes it look properly bold.
+              style={{ fontFamily: "'Comfortaa', 'Inter', system-ui, sans-serif", WebkitTextStroke: '0.6px currentColor' }}>Wishing you a smooth, energizing and productive day ahead.</h1>
           </div>
         </div>
 
