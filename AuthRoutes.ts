@@ -23,6 +23,7 @@ import { companyStore } from "./companyContext";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import type { Express } from "express";
+import { loginForEmployeeId } from "./EmployeeLoginId";
 
 export interface RegisterAuthRoutesDeps {
   JWT_SECRET: any;
@@ -69,11 +70,16 @@ export function registerAuthRoutes(app: Express, deps: RegisterAuthRoutesDeps) {
       // derived from the Project Name at bulk-creation time).
       const usernameCandidate = identifier.replace(/\s+/g, "").toLowerCase();
 
-      const users = await queryDB(
+      let users = await queryDB(
         // username is also an employee's Login ID — their Employee ID (EmployeeLoginId.ts).
         "SELECT * FROM users WHERE email = ? OR username = ? OR username = ?",
         [identifier, usernameCandidate, identifier]
       );
+      // A login whose username isn't the Employee ID: the Employee ID still signs in.
+      if (!users.length) {
+        const linked = await loginForEmployeeId(queryDB, identifier);
+        if (linked) users = await queryDB("SELECT * FROM users WHERE id = ?", [linked]);
+      }
       // Password guessing is stopped (LoginGuard.ts): 5 wrong tries lock the
       // account for 15 minutes, 30 from one address make it wait. Unknown
       // login IDs are counted the same way, so nothing tells them apart.

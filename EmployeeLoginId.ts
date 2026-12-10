@@ -154,3 +154,25 @@ export async function orphanLoginForEmployeeId(queryDB: QueryDB, code: unknown):
     return null;
   }
 }
+
+/**
+ * The login linked to the employee with this Employee ID, or null. Sign-in and
+ * Forgot password use it when the Login ID typed matches no username or email
+ * — for the few employees whose username is something else (e.g. "abid"), so
+ * their Employee ID still works. Employee IDs can't repeat (employeeIdConflict),
+ * and more than one match is treated as none.
+ */
+export async function loginForEmployeeId(queryDB: QueryDB, code: unknown): Promise<number | null> {
+  const c = clean(code);
+  if (!c || c.length > 64) return null;
+  try {
+    const rows: any[] =
+      (await queryDB(
+        "/*unscoped*/ SELECT DISTINCT user_id FROM all_employees WHERE user_id IS NOT NULL AND LOWER(TRIM(employee_id)) = LOWER(?)",
+        [c]
+      )) || [];
+    return rows.length === 1 ? Number(rows[0].user_id) : null;
+  } catch {
+    return null;
+  }
+}
