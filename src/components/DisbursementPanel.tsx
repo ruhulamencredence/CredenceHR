@@ -207,6 +207,47 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
       setAwaitBusy(null);
     }
   };
+  // Several waiting claims at once (10 Dec 2026): tick them (or all), one
+  // confirm, then each is paid out in turn — its own Bill and voucher, the
+  // same act as the single Disburse button. Only claims this account may pay.
+  const [awaitSel, setAwaitSel] = useState<Set<number>>(new Set());
+  const [awaitBulk, setAwaitBulk] = useState<{ done: number; total: number } | null>(null);
+  const disburseAwaitingMany = async (list: AwaitingClaim[]) => {
+    if (!list.length) return;
+    const total = list.reduce((sum, c) => sum + Number(c.approved_amount || 0), 0);
+    const ok = await confirmDialog(
+      `Disburse ${list.length} claims — ৳${total.toLocaleString('en-BD', { minimumFractionDigits: 2 })} in all? Each is approved, put on its own Bill with its own voucher no and marked paid.`
+    );
+    if (!ok) return;
+    setAwaitMsg(null);
+    setAwaitBulk({ done: 0, total: list.length });
+    const failed: string[] = [];
+    let paid = 0;
+    for (const c of list) {
+      try {
+        const res = await fetch(apiUrl(`/api/my-approvals/${c.approval_id}/act`), {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'approved', voucher_no: awaitVoucher[c.approval_id] || undefined })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'could not be paid');
+        paid += 1;
+      } catch (err: any) {
+        failed.push(`${c.user_name || claimNo(c.bill_claim_id)}: ${err.message || 'could not be paid'}`);
+      }
+      setAwaitBulk((b) => (b ? { ...b, done: b.done + 1 } : b));
+    }
+    setAwaitBulk(null);
+    setAwaitSel(new Set());
+    setAwaitMsg(
+      failed.length
+        ? { ok: false, text: `${paid} disbursed, ${failed.length} not: ${failed.join(' · ')}` }
+        : { ok: true, text: `${paid} claims disbursed — each on its own Bill and voucher.` }
+    );
+    await loadAwaiting();
+    void fetchBills();
+  };
   const [loading, setLoading] = useState(false);
   // The sticky search bar's height (lib/useElementHeight.ts).
   const [barRef, barH] = useElementHeight(160);
@@ -892,6 +933,37 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
                 <ReceiptText className="w-4 h-4 text-amber-600" />
                 <span className="text-sm font-bold text-slate-800">Claims waiting to be paid out</span>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Pending</span>
+                {(() => {
+                  const payable = awaitingShown.filter((c) => c.can_disburse);
+                  if (payable.length < 2) return null;
+                  const picked = payable.filter((c) => awaitSel.has(c.approval_id));
+                  const all = picked.length === payable.length;
+                  const pickedTotal = picked.reduce((sum, c) => sum + Number(c.approved_amount || 0), 0);
+                  return (
+                    <span className="ml-auto flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="await-select-all"
+                        onClick={() => setAwaitSel(all ? new Set() : new Set(payable.map((c) => c.approval_id)))}
+                        className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+                      >
+                        {all ? <CheckSquare className="w-4 h-4 text-emerald-600" /> : <Square className="w-4 h-4" />} Select all ({payable.length})
+                      </button>
+                      {picked.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="await-disburse-selected"
+                          disabled={!!awaitBulk}
+                          onClick={() => void disburseAwaitingMany(picked)}
+                          className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Banknote className="w-3.5 h-3.5" />
+                          {awaitBulk ? `Disbursing ${awaitBulk.done}/${awaitBulk.total}…` : `Disburse Selected (${picked.length}) — ৳${pickedTotal.toLocaleString('en-BD', { minimumFractionDigits: 2 })}`}
+                        </button>
+                      )}
+                    </span>
+                  );
+                })()}
               </div>
               <p className="px-4 pt-2 text-[11px] text-slate-500">
                 Approved by every Layer and now at the Conveyance Disburser Layer. No Bill yet — Disburse puts the claim on its own Bill and marks it paid.
@@ -901,6 +973,24 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
                 {awaitingShown
                   .map((c) => (
                     <div key={c.approval_id} className="px-4 py-3 flex flex-col md:flex-row md:items-center gap-2.5">
+                      {c.can_disburse && awaitingShown.filter((x) => x.can_disburse).length > 1 && (
+                        <button
+                          type="button"
+                          data-testid="await-select"
+                          aria-label={awaitSel.has(c.approval_id) ? 'Unselect' : 'Select'}
+                          onClick={() =>
+                            setAwaitSel((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(c.approval_id)) next.delete(c.approval_id);
+                              else next.add(c.approval_id);
+                              return next;
+                            })
+                          }
+                          className="self-start md:self-center text-slate-500 shrink-0"
+                        >
+                          {awaitSel.has(c.approval_id) ? <CheckSquare className="w-4 h-4 text-emerald-600" /> : <Square className="w-4 h-4" />}
+                        </button>
+                      )}
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-semibold text-slate-800 truncate">
                           {[c.user_name, c.employee_code, c.designation, c.department].filter(Boolean).join(' · ')}
@@ -926,7 +1016,7 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
                           />
                           <button
                             type="button"
-                            disabled={awaitBusy === c.approval_id}
+                            disabled={awaitBusy === c.approval_id || !!awaitBulk}
                             onClick={() => disburseAwaiting(c)}
                             className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50 whitespace-nowrap"
                           >

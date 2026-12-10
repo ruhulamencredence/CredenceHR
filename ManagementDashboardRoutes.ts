@@ -13,6 +13,8 @@
 // numbers match it.
 
 import type { Express } from "express";
+import { onProbation } from "./hrServiceStatus";
+import { loadSettings } from "./HROperationsRoutes";
 import { leaveLabelFn, loadAttendanceData, computeAttendanceDays, summarizeDays } from "./HrOps360Routes";
 
 interface ManagementDashboardDeps {
@@ -375,7 +377,15 @@ export function registerManagementDashboardRoutes(app: Express, deps: Management
       const maxProject = projectRows.reduce((a, p) => Math.max(a, p.value), 0);
 
       // Workforce, recruitment, fleet and assets.
-      const probation = scoped.filter((e) => /probation/i.test(String(e.employment_category || e.job_status || ""))).length;
+      // Same rule as HR Operations / the Admin Dashboard (hrServiceStatus.ts onProbation):
+      // Service Details first, else what the record says (Job Status / Category / Job Base).
+      // It used to read only Employment Category (or Job Status when that was empty), so
+      // people marked on probation in Service Details or Job Base counted 0.
+      const services: any[] = (await queryDB("SELECT employee_id, probation_end_date, probation_months, confirmation_date, service_status FROM hr_employee_service").catch(() => [])) || [];
+      const serviceOf = new Map<number, any>(services.map((s: any) => [Number(s.employee_id), s]));
+      const hrSettings = await loadSettings(queryDB).catch(() => ({} as Record<string, string>));
+      const defaultProbation = Number((hrSettings as any).default_probation_months ?? 6) || 6;
+      const probation = scoped.filter((e) => onProbation(e, serviceOf.get(Number(e.id)), defaultProbation, today)).length;
       const inNotice = exitsLive.filter((x) => x.status === "pending" || x.status === "clearance").length;
       const tenureYears = scoped.filter((e) => ymd(e.joining_date)).map((e) => daysBetween(e.joining_date, today) / 365.25);
       const male = scoped.filter((e) => /^m/i.test(String(e.gender || ""))).length;
