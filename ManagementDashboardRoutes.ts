@@ -119,7 +119,9 @@ export function registerManagementDashboardRoutes(app: Express, deps: Management
           safe(queryDB("SELECT * FROM target_tasks"), []),
           safe(queryDB("SELECT * FROM conveyance_bills WHERE is_disbursed = 1 AND disbursed_at >= ?", [prevFrom]), []),
           safe(queryDB("SELECT * FROM conveyance_bill_items"), []),
-          safe(queryDB("SELECT * FROM employee_advances WHERE created_at >= ?", [prevFrom]), []),
+          // Loans / advances count in the month the money was paid out (Loan Plan's "Mark paid"); one still
+          // waiting to be paid out is not money out yet. Older rows have no disbursed_at: their created date.
+          safe(queryDB("SELECT * FROM employee_advances WHERE COALESCE(disbursement_status, 'paid') = 'paid' AND COALESCE(disbursed_at, DATE(created_at)) >= ?", [prevFrom]), []),
           safe(queryDB("SELECT * FROM mobile_bills WHERE bill_month IN (?, ?)", [month, prev]), []),
           safe(queryDB("SELECT * FROM vehicle_requisitions WHERE ride_date BETWEEN ? AND ?", [prevFrom, monthEnd(month)]), []),
           safe(queryDB("SELECT * FROM vehicles"), []),
@@ -340,7 +342,7 @@ export function registerManagementDashboardRoutes(app: Express, deps: Management
       const convFor = (m: string) =>
         (convBills as any[]).filter((b) => ym(b.disbursed_at) === m && inScope(deptOfUser(b.user_id))).reduce((a, b) => a + (itemsByBill.get(Number(b.id)) || 0), 0);
       const advFor = (m: string) =>
-        (advances as any[]).filter((a) => ym(a.created_at) === m && inScope(deptOf(empById.get(Number(a.employee_id))))).reduce((s, a) => s + num(a.total_amount), 0);
+        (advances as any[]).filter((a) => ym(a.disbursed_at || a.created_at) === m && inScope(deptOf(empById.get(Number(a.employee_id))))).reduce((s, a) => s + num(a.total_amount), 0);
       const mobFor = (m: string) =>
         (mobileBills as any[]).filter((b) => b.bill_month === m && inScope(deptOf(empById.get(Number(b.employee_id))))).reduce((s, b) => s + num(b.amount), 0);
       const mobOver = (mobileBills as any[])
@@ -390,9 +392,10 @@ export function registerManagementDashboardRoutes(app: Express, deps: Management
       const tenureYears = scoped.filter((e) => ymd(e.joining_date)).map((e) => daysBetween(e.joining_date, today) / 365.25);
       const male = scoped.filter((e) => /^m/i.test(String(e.gender || ""))).length;
       const female = scoped.filter((e) => /^f/i.test(String(e.gender || ""))).length;
+      const genderUnknown = scoped.length - male - female;
       const openPostings = (postings as any[]).filter((p) => p.status === "open");
       const cand = (st: string[]) => (candidates as any[]).filter((c) => st.includes(String(c.status))).length;
-      const ridesNow = (rides as any[]).filter((r) => ym(r.ride_date) === month && ["approved", "ongoing", "completed"].includes(String(r.status)) && inScope(deptOfUser(r.employee_user_id)));
+      const ridesNow = (rides as any[]).filter((r) => ym(r.ride_date) === month && ["approved", "assigned", "ongoing", "completed"].includes(String(r.status)) && inScope(deptOfUser(r.employee_user_id)));
       const busy = (vehicles as any[]).length ? Math.round(((vehicles as any[]).filter((v) => v.status === "on_ride").length / (vehicles as any[]).length) * 100) : null;
       const assignScoped = (assignments as any[]).filter((a) => inScope(deptOfUser(a.employee_user_id)));
       const doneTasks = (tasks as any[]).filter((t) => ym(t.completed_at) === month && inScope(t.department)).length;
@@ -464,7 +467,8 @@ export function registerManagementDashboardRoutes(app: Express, deps: Management
           in_notice: inNotice,
           avg_tenure_years: tenureYears.length ? round1(tenureYears.reduce((a, b) => a + b, 0) / tenureYears.length) : null,
           male,
-          female
+          female,
+          gender_unknown: genderUnknown
         },
         recruitment: {
           open_positions: openPostings.reduce((a, p) => a + (num(p.vacancy_count) || 1), 0),
