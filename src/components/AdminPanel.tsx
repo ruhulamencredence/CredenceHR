@@ -1788,6 +1788,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     label: null
   });
   const [showLocationPicker, setShowLocationPicker] = useState(false);
+  // Project street address. Typed freely; when it is empty and a map pin is
+  // set, it is filled from the pin (reverse geocode). Editing it never moves
+  // the pin, and a pin change never overwrites an address already there.
+  const [projectAddress, setProjectAddress] = useState('');
+  const [addressFromMap, setAddressFromMap] = useState(false);
 
   // Same pattern as the Project form states just above, for Admin Panel ->
   // Branches. Kept as its own separate set of state (not reused from Projects)
@@ -2352,6 +2357,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
           location_lng: projectLocation.lng,
           location_label: projectLocation.label,
           location_radius: projectLocation.radius,
+          address: projectAddress,
           entry_scope: projectEntryScope,
           ...branchBody
         })
@@ -2372,6 +2378,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       setEditingProject(null);
       setProjectEntryScope('team');
       setProjectLocation({ lat: null, lng: null, label: null, radius: null });
+      setProjectAddress(''); setAddressFromMap(false);
       fetchAllData();
       setMessage({ type: 'success', text: 'Project saved successfully.' });
     } catch (err: any) {
@@ -6049,7 +6056,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       {activeTab === 'projects' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <div className="lg:col-span-1">
-            <PhoneSheet label="Add Project" title={editingProject ? 'Edit Project' : 'Add New Project'} editing={editingProject !== null} onCancelEdit={() => { setEditingProject(null); setNewProjectName(''); setProjectEntryScope('team'); setProjectLocation({ lat: null, lng: null, label: null, radius: null }); }} doneKey={projects.length}>
+            <PhoneSheet label="Add Project" title={editingProject ? 'Edit Project' : 'Add New Project'} editing={editingProject !== null} onCancelEdit={() => { setEditingProject(null); setNewProjectName(''); setProjectEntryScope('team'); setProjectLocation({ lat: null, lng: null, label: null, radius: null }); setProjectAddress(''); setAddressFromMap(false); }} doneKey={projects.length}>
             <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
               <h3 className="text-lg font-bold text-slate-900 mb-4">
                 {editingProject ? 'Edit Project' : 'Add New Project'}
@@ -6109,6 +6116,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                     </button>
                   )}
                   <p className="text-[11px] text-slate-400 mt-1">Optional — mark this project's site on a free map.</p>
+                </div>
+                <div>
+                  <label htmlFor="project-address" className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Address</label>
+                  <textarea
+                    id="project-address"
+                    data-testid="project-address"
+                    rows={3}
+                    maxLength={500}
+                    value={projectAddress}
+                    onChange={(e) => { setProjectAddress(e.target.value); setAddressFromMap(false); }}
+                    placeholder="House, road, area, city"
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 resize-y"
+                  />
+                  {addressFromMap ? (
+                    <p className="text-[11px] text-emerald-700 mt-1" data-testid="project-address-from-map">Filled from the map pin. Edit it freely: the pin stays where it is.</p>
+                  ) : (
+                    <p className="text-[11px] text-slate-400 mt-1">Left empty, it is filled from the map when you set the location.</p>
+                  )}
                 </div>
                 {editingProject && canSee('branches') && (
                   <>
@@ -6181,7 +6206,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   {editingProject && (
                     <button
                       type="button"
-                      onClick={() => { setEditingProject(null); setNewProjectName(''); setProjectEntryScope('team'); setProjectLocation({ lat: null, lng: null, label: null, radius: null }); }}
+                      onClick={() => { setEditingProject(null); setNewProjectName(''); setProjectEntryScope('team'); setProjectLocation({ lat: null, lng: null, label: null, radius: null }); setProjectAddress(''); setAddressFromMap(false); }}
                       className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold rounded-xl border border-slate-200"
                     >
                       Cancel
@@ -6300,6 +6325,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                               )}
                             </a>
                           )}
+                          {p.address && (
+                            <span className="flex items-start gap-1 text-[11px] text-slate-600 mt-0.5 whitespace-pre-line" data-testid="project-address-line">
+                              <MapPin className="w-3 h-3 shrink-0 mt-0.5 text-slate-400" />
+                              {p.address}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center space-x-2">
@@ -6316,6 +6347,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                               label: p.location_label ?? null,
                               radius: p.location_radius != null ? Number(p.location_radius) : null
                             });
+                            setProjectAddress(p.address ?? '');
+                            setAddressFromMap(false);
                           }}
                           className="p-2 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
                           title="Edit project"
@@ -9040,6 +9073,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
           onConfirm={(lat, lng, label, radius) => {
             setProjectLocation({ lat, lng, label, radius });
             setShowLocationPicker(false);
+            // Fill an empty Address from the pin; never overwrite one already typed.
+            if (!projectAddress.trim() && lat != null && lng != null) {
+              fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&lat=${lat}&lon=${lng}`, { headers: { Accept: 'application/json' } })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) => {
+                  const text = String(d?.display_name || '').trim().slice(0, 500);
+                  if (!text) return;
+                  setProjectAddress((cur) => {
+                    if (cur.trim()) return cur;
+                    setAddressFromMap(true);
+                    return text;
+                  });
+                })
+                .catch(() => {});
+            }
           }}
         />
       )}

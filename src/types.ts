@@ -1317,6 +1317,8 @@ export interface Project {
   location_lng?: number | null;
   location_label?: string | null;
   location_radius?: number | null; // meters — optional site-radius circle around the pin
+  // Street address, typed or filled once from the map pin; independent of the pin.
+  address?: string | null;
   // PEPM Entry sharing (PepmTeam.ts): who sees this Project's entries —
   // the whole team, each person their own, or by home project.
   entry_scope?: 'team' | 'own' | 'home';

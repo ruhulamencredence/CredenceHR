@@ -21,6 +21,10 @@ export interface RegisterProjectRoutesDeps {
   hasModuleLayer?: (user: any, moduleKey: any, layer: string) => Promise<boolean>;
 }
 
+// Project address (free text, up to 500 characters); undefined = not sent, leave it as it is.
+const parseAddress = (body: any): string | null | undefined =>
+  body?.address === undefined ? undefined : String(body.address ?? "").trim().replace(/\s+\n/g, "\n").slice(0, 500) || null;
+
 export function registerProjectRoutes(app: Express, deps: RegisterProjectRoutesDeps) {
   const { authenticateToken, queryDB, requireAdmin, requireModule, requireModuleLayer, hasModuleLayer } = deps;
 
@@ -117,9 +121,12 @@ export function registerProjectRoutes(app: Express, deps: RegisterProjectRoutesD
         [project_name.trim(), location.lat, location.lng, location.label, location.radius, req.user.id]
       );
       if (scope !== "team") await queryDB("UPDATE projects SET entry_scope = ? WHERE id = ?", [scope, result.insertId]);
+      const address = parseAddress(req.body);
+      if (address) await queryDB("UPDATE projects SET address = ? WHERE id = ?", [address, result.insertId]);
       res.json({
         id: result.insertId,
         entry_scope: scope,
+        address: parseAddress(req.body) ?? null,
         project_name: project_name.trim(),
         location_lat: location.lat,
         location_lng: location.lng,
@@ -247,6 +254,8 @@ export function registerProjectRoutes(app: Express, deps: RegisterProjectRoutesD
         "UPDATE projects SET project_name = ?, location_lat = ?, location_lng = ?, location_label = ?, location_radius = ? WHERE id = ?",
         [project_name.trim(), pinned.lat, pinned.lng, pinned.label, pinned.radius, id]
       );
+      const address = parseAddress(req.body);
+      if (address !== undefined) await queryDB("UPDATE projects SET address = ? WHERE id = ?", [address, id]);
       // Link / create / unlink the Branch and set its type, before the sync
       // below (which keeps the linked Branch's name and pin in step).
       if (branchPlan.unlinkId) await queryDB("UPDATE branches SET project_id = NULL WHERE id = ?", [branchPlan.unlinkId]);

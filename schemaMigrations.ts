@@ -949,6 +949,13 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   } catch (err: any) {
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add projects.location_radius column: " + err.message);
   }
+  try {
+    // Postal address of the project (Admin Panel -> Projects -> Address). Filled
+    // from the map pin when left empty; editing it never moves the pin.
+    await dbPool.query(`ALTER TABLE projects ADD COLUMN address VARCHAR(500) NULL`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add projects.address column: " + err.message);
+  }
 
   // Job No is scoped PER USER PER BUDGET instead of system-wide (each user's own
   // submissions start again from JOB-0001 independently of everyone else's, AND start
