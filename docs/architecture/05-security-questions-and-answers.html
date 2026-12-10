@@ -881,6 +881,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>Module Access-এ Developer Options আর আলাদা tick (API Service / API Client) যার আছে — দুটোই explicit-only, module দিলেই কিছু খোলে না; Superadmin সবসময়। UI আর API দুটোই আটকায়। আমাদের দেওয়া secret শুধু hash হিসেবে থাকে (একবারই দেখায়); আমরা যে partner API ডাকি তার secret AES-256-GCM-এ encrypt, শুধু 👁 চাপলে tick থাকা লোক দেখেন, log-এ কখনো যায় না। Partner call শুধু সেই app-এর Base URL-এ, redirect ছাড়া, ১৫ সেকেন্ড ও ১ MB সীমায় (৯ ডিসেম্বর)।</td>
 <td>✅</td>
 </tr>
+<tr>
+<td>Partner app কি project-এর ঠিকানা পায়?</td>
+<td>শুধু যে app-এ Superadmin <code>service.projects.list</code> tick দিয়েছেন, আর শুধু সেই app-এর company-র project: নাম, status, site-এর ঠিকানা আর map pin। এটা কাজের জায়গার ঠিকানা; কর্মীর বাসার ঠিকানা Service API-তে যায় না।</td>
+<td></td>
+</tr>
 </tbody>
 </table>
 <p>প্রশ্ন: Live কোড office repo-তে নিজে নিজে যায় — এতে office repo-র token কি ফাঁস হতে পারে?
