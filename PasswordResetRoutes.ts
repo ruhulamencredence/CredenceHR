@@ -34,6 +34,7 @@ import { sendMail, isMailerConfigured } from "./mailer";
 import { endAllSessions } from "./SessionSecurity";
 import { clientIp } from "./ActiveUsersRoutes";
 import { passwordProblem } from "./src/lib/passwordPolicy";
+import { loginForEmployeeId } from "./EmployeeLoginId";
 
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 
@@ -162,11 +163,16 @@ export function registerPasswordResetRoutes(app: Express, deps: Deps) {
   async function lookupAccount(identifierRaw: unknown): Promise<{ u: any; why: string }> {
     const identifier = String(identifierRaw ?? "").trim().slice(0, 190);
     if (!identifier) return { u: null, why: "no Login ID was given" };
-    const rows: any[] =
+    let rows: any[] =
       (await queryDB("/*unscoped*/ SELECT id, name, email, username, role, is_blocked FROM users WHERE email = ? OR username = ? LIMIT 1", [
         identifier,
         identifier.replace(/\s+/g, "").toLowerCase()
       ])) || [];
+    // Same as sign-in: an Employee ID finds the login linked to that employee.
+    if (!rows.length) {
+      const linked = await loginForEmployeeId(queryDB, identifier);
+      if (linked) rows = (await queryDB("/*unscoped*/ SELECT id, name, email, username, role, is_blocked FROM users WHERE id = ?", [linked])) || [];
+    }
     const u = rows[0];
     const why = !u
       ? "no account has this Login ID"

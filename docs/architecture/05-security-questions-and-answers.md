@@ -464,3 +464,6 @@
 **প্রশ্ন: Sign in-এর location কি এখন কম নির্ভুল?** হতে পারে। ঘরের ভেতরে GPS না পেলে ফোনের network বা শেষ জানা location (১০ মিনিট পর্যন্ত পুরনো) নেওয়া হয়, যাতে Location চালু থাকা কর্মী আটকে না যান। এটা শুধু শেষ login-এর জায়গা দেখানোর জন্য; হাজিরার Check In / Out-এর location-এর নিয়ম আগের মতোই কড়া।
 
 **প্রশ্ন: অন্য application কি CredenceHR-এর কর্মীদের তথ্য নিতে পারে?** শুধু Superadmin যে application-কে App ID / Secret দিয়েছেন আর Admin Panel → Active Users-এ যে তালিকার tick দিয়েছেন, শুধু সেটুকু, শুধু সেই application-এর company-র, আর শুধু তার server-এর IP থেকে (IP তালিকা বসানো থাকলে)। যায় নাম, Employee ID, অফিসের email, Contact No., status, joining date, department / branch / designation — বেতন, NID, ঠিকানা, ব্যক্তিগত নম্বর কখনো নয়। প্রতিটা call log-এ থাকে; Secret ফাঁস হলে "New secret" চাপলেই পুরনোটা সাথে সাথে বন্ধ।
+
+**প্রশ্ন: Employee ID দিয়ে sign-in কি নতুন কোনো পথ খোলে?**
+না। আগেও Login ID = Employee ID ছিল; শুধু যে কয়েকজনের username আলাদা (যেমন `abid`), তাঁদের Employee ID এখন সেই কর্মীর সাথে যুক্ত login-এ নিয়ে যায়। Password লাগে আগের মতোই, ৫ ভুলে লক-আউট একই, Employee ID দুবার থাকতে পারে না, একাধিক মিললে কিছুই মেলে না, আর Forgot password-এর উত্তর আগের মতোই সবসময় এক (কোন account আছে বোঝা যায় না)। (`EmployeeLoginId.ts` → `loginForEmployeeId`, `AuthRoutes.ts`, `PasswordResetRoutes.ts`)
