@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useElementHeight } from '../lib/useElementHeight';
 import {
   Contact, Plus, Trash2, Edit2, X, Search, Eye, EyeOff, Mail, Phone, Briefcase, Building2, KeyRound, ShieldCheck,
-  FolderKanban, LayoutGrid, UserCircle2, ClipboardList, MapPin, Users2, Star, Link2, ArrowLeftRight, History, ArrowRight,
+  FolderKanban, LayoutGrid, UserCircle2, ClipboardList, MapPin, Users2, Star, Link2, ArrowLeftRight, History,
   Landmark, GraduationCap, FileSpreadsheet
 } from 'lucide-react';
 import { Employee, EmployeeSupervisor, EmployeePaymentAccount, EmployeeTransfer, EmployeeChangeLogEntry, User, Project, Department, Branch, AdminModuleKey, ADMIN_MODULES } from '../types';
@@ -19,6 +19,7 @@ import { passwordProblem, PASSWORD_HINT } from '../lib/passwordPolicy';
 import { useMyCompanies } from '../lib/company';
 
 import { DateInput } from './DateInput';
+import { TransferForm } from './TransferForm';
 import { SearchSelect, Combobox } from './Combobox';
 import { UnlinkedLoginsPopup } from './UnlinkedLoginsPopup';
 import { EmployeeHeadcountSheet, employeeLayer, exportEmployees } from './EmployeeHeadcountSheet';
@@ -255,27 +256,6 @@ const emptyPaymentAccountForm: PaymentAccountFormState = {
 
 const MFS_PROVIDERS = ['bKash', 'Nagad', 'Rocket', 'Upay', 'SureCash'];
 
-// "Transfer / Change Role" modal form (Admin Panel -> Employees -> row
-// action) — POST /api/employees/:id/transfer. New Department/New Supervisor
-// left blank means "keep as-is"; only New Designation and Effective Date are
-// required, matching the reference HR workflow's own Modal (New Department /
-// New Designation / New Supervisor / Effective Date / Remarks).
-interface TransferFormState {
-  to_department_id: string;
-  to_designation: string;
-  to_supervisor_id: string;
-  effective_date: string;
-  reason: string;
-}
-
-const emptyTransferForm: TransferFormState = {
-  to_department_id: '',
-  to_designation: '',
-  to_supervisor_id: '',
-  effective_date: '',
-  reason: ''
-};
-
 // Loading placeholder for the directory: the same white card, header row
 // and columns as the real table, so nothing jumps when the list arrives.
 const SKELETON_COLS = ['Employee', 'Designation', 'Department', 'Duty Location / Branch', 'Contact', 'Status', 'Login', 'Actions'];
@@ -484,15 +464,25 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const [linkingUser, setLinkingUser] = useState(false);
   const [unlinkingId, setUnlinkingId] = useState<number | null>(null);
 
-  // "Transfer / Change Role" modal — Department/Designation/Supervisor
-  // change with history, kept as its own row-action modal (not a tab on the
-  // Add/Edit form) since it's an action taken on an already-saved Employee,
-  // not a field edit — see EmployeeTransferRoutes.ts.
+  // Transfer — the one Transfer form (TransferForm.tsx), the same one HR
+  // Operations -> New HR Action -> Transfer opens; it creates an HR Action
+  // that goes through the Transfer approval steps.
   const [transferringFor, setTransferringFor] = useState<Employee | null>(null);
-  const [transferForm, setTransferForm] = useState<TransferFormState>(emptyTransferForm);
-  const [savingTransfer, setSavingTransfer] = useState(false);
-  const [transferHistory, setTransferHistory] = useState<EmployeeTransfer[]>([]);
-  const [loadingTransferHistory, setLoadingTransferHistory] = useState(false);
+  // Transfers waiting for approval or their date, by employee (⇄ badge).
+  const [pendingTransfers, setPendingTransfers] = useState<Map<number, { effective_date: string; status: string; current_step: number; total_steps: number; to_department: string | null }>>(new Map());
+  const loadPendingTransfers = useCallback(async () => {
+    try {
+      const r = await fetch(apiUrl('/api/transfer-form/pending'), { headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) return;
+      const rows: any[] = await r.json();
+      setPendingTransfers(new Map(rows.map((x) => [Number(x.employee_id), x])));
+    } catch {
+      // the badge is a hint only
+    }
+  }, [token]);
+  useEffect(() => {
+    loadPendingTransfers();
+  }, [loadPendingTransfers]);
 
   // Edit modal -> History tab (GET /transfers + GET /change-log, merged).
   const [formTransfers, setFormTransfers] = useState<EmployeeTransfer[]>([]);
@@ -1096,82 +1086,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     }
   };
 
-  // Loads the Transfer History list for whichever Employee the modal is
-  // currently open for — called on open, and again after a successful
-  // transfer so the newly-added row shows up immediately.
-  const fetchTransferHistory = async (employeeId: number) => {
-    setLoadingTransferHistory(true);
-    try {
-      const res = await fetch(apiUrl(`/api/employees/${employeeId}/transfers`), { headers: authHeaders });
-      if (res.ok) setTransferHistory(await res.json());
-    } catch {
-      // History is supplementary — a failed load here shouldn't block the
-      // Transfer form itself, so it's left to just show an empty list.
-    } finally {
-      setLoadingTransferHistory(false);
-    }
-  };
-
-  const openTransferForm = (emp: Employee) => {
-    setTransferringFor(emp);
-    setTransferForm({
-      to_department_id: emp.department_id ? String(emp.department_id) : '',
-      to_designation: emp.designation || '',
-      to_supervisor_id: '',
-      effective_date: '',
-      reason: ''
-    });
-    setTransferHistory([]);
-    fetchTransferHistory(emp.id);
-  };
-
-  const closeTransferForm = () => {
-    setTransferringFor(null);
-    setTransferForm(emptyTransferForm);
-    setTransferHistory([]);
-  };
-
-  const handleSaveTransfer = async () => {
-    if (!transferringFor) return;
-    if (!transferForm.effective_date) {
-      return setMessage({ type: 'error', text: 'Effective Date is required.' });
-    }
-    if (transferForm.to_supervisor_id && Number(transferForm.to_supervisor_id) === transferringFor.id) {
-      return setMessage({ type: 'error', text: 'An employee cannot be their own supervisor.' });
-    }
-    setSavingTransfer(true);
-    try {
-      const res = await fetch(apiUrl(`/api/employees/${transferringFor.id}/transfer`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({
-          to_department_id: transferForm.to_department_id ? Number(transferForm.to_department_id) : null,
-          to_designation: transferForm.to_designation.trim() || null,
-          to_supervisor_id: transferForm.to_supervisor_id ? Number(transferForm.to_supervisor_id) : null,
-          effective_date: transferForm.effective_date,
-          reason: transferForm.reason.trim() || null
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to transfer employee');
-      // A future-dated Effective Date is recorded but not applied yet (see
-      // EmployeeTransferRoutes.ts) — the employee's current position stays
-      // as-is until that date arrives, so the message here shouldn't imply
-      // it already happened.
-      setMessage(
-        data.applied
-          ? { type: 'success', text: `${transferringFor.name} transferred successfully.` }
-          : { type: 'success', text: `Transfer for ${transferringFor.name} scheduled for ${transferForm.effective_date}. Current position stays unchanged until then.` }
-      );
-      await fetchAll();
-      await fetchTransferHistory(transferringFor.id);
-      setTransferForm((f) => ({ ...f, to_supervisor_id: '', effective_date: '', reason: '' }));
-    } catch (err: any) {
-      setMessage({ type: 'error', text: err.message || 'Something went wrong' });
-    } finally {
-      setSavingTransfer(false);
-    }
-  };
+  const openTransferForm = (emp: Employee) => setTransferringFor(emp);
+  const closeTransferForm = () => setTransferringFor(null);
 
   const openCreateLoginForm = (emp: Employee) => {
     setCreatingLoginFor(emp);
@@ -1648,11 +1564,26 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                     </td>
                     <td className="sticky right-0 bg-white group-hover:bg-slate-50 px-2 py-3 whitespace-nowrap text-right shadow-[-8px_0_12px_-10px_rgba(15,23,42,0.25)]">
                       <div className="flex items-center justify-end gap-1">
+                        {pendingTransfers.get(emp.id) && (
+                          <span
+                            className="hidden md:inline-flex flex-col items-end mr-1 leading-tight"
+                            data-testid="transfer-pending-badge"
+                            title={pendingTransfers.get(emp.id)!.status === 'pending' ? 'Transfer waiting for approval' : 'Transfer approved, waiting for its date'}
+                          >
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                              Transfer {pendingTransfers.get(emp.id)!.status === 'pending' ? 'pending' : 'due'} · {toDateInput(pendingTransfers.get(emp.id)!.effective_date)}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              {pendingTransfers.get(emp.id)!.to_department ? `→ ${pendingTransfers.get(emp.id)!.to_department}` : ''}
+                              {pendingTransfers.get(emp.id)!.status === 'pending' ? ` · step ${pendingTransfers.get(emp.id)!.current_step}/${pendingTransfers.get(emp.id)!.total_steps}` : ''}
+                            </span>
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={() => openTransferForm(emp)}
-                          className="p-1.5 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg transition-colors"
-                          title="Transfer / Change Role"
+                          className={`p-1.5 rounded-lg transition-colors ${pendingTransfers.get(emp.id) ? 'text-amber-600 bg-amber-50' : 'text-slate-400 hover:text-violet-600 hover:bg-violet-50'}`}
+                          title={pendingTransfers.get(emp.id) ? 'Open the waiting transfer' : 'Transfer'}
                         >
                           <ArrowLeftRight className="w-4 h-4" />
                         </button>
@@ -2571,149 +2502,20 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
         </div>
       )}
 
-      {/* --- Transfer / Change Role Modal --- */}
+      {/* --- Transfer (the one Transfer form) --- */}
       {transferringFor && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="p-5 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <ArrowLeftRight className="w-4.5 h-4.5 text-violet-600" /> Transfer / Change Role
-              </h3>
-              <button onClick={closeTransferForm} className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors">
-                <X className="w-4.5 h-4.5" />
-              </button>
-            </div>
-            <div className="p-5 space-y-4">
-              <p className="text-xs text-slate-500">
-                Moving <span className="font-semibold text-slate-700">{transferringFor.name}</span> to a new Department, Designation, and/or Supervisor. Leave a field as-is to keep it unchanged — every change is kept on record below.
-              </p>
-
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className={fieldLabelClass}>New Department</label>
-                  <SearchSelect
-                    value={transferForm.to_department_id}
-                    onChange={(e) => setTransferForm((f) => ({ ...f, to_department_id: e.target.value }))}
-                    className={fieldInputClass}
-                  >
-                    <option value="">
-                      {transferringFor.department ? `Keep — ${transferringFor.department}` : 'No Department set'}
-                    </option>
-                    {departments.map((d) => (
-                      <option key={d.id} value={d.id}>{d.name}</option>
-                    ))}
-                  </SearchSelect>
-                </div>
-                <div>
-                  <label className={fieldLabelClass}>New Designation</label>
-                  <Combobox
-                    free
-                    ariaLabel="New Designation"
-                    value={transferForm.to_designation}
-                    onChange={(v) => setTransferForm((f) => ({ ...f, to_designation: v }))}
-                    options={designationNames}
-                    placeholder={transferringFor.designation || 'Type to find — e.g. Senior Engineer'}
-                    className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
-                  />
-                  {isNewDesignation(transferForm.to_designation) && <p className="mt-1 text-[11px] text-amber-700">New designation — added to Designations when saved.</p>}
-                </div>
-              </div>
-
-              <div>
-                <label className={fieldLabelClass}>New Supervisor</label>
-                <EmployeeSearchSelect
-                  employees={pickerEmployees}
-                  value={transferForm.to_supervisor_id}
-                  onChange={(v) => setTransferForm((f) => ({ ...f, to_supervisor_id: v }))}
-                  excludeId={transferringFor.id}
-                  placeholder="Keep current supervisor…"
-                />
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-3">
-                <DateField
-                  label="Effective Date *"
-                  value={transferForm.effective_date}
-                  onChange={(v) => setTransferForm((f) => ({ ...f, effective_date: v }))}
-                />
-                <TextField
-                  label="Remarks / Reason"
-                  value={transferForm.reason}
-                  onChange={(v) => setTransferForm((f) => ({ ...f, reason: v }))}
-                  placeholder="e.g. Promotion, Departmental Shift"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleSaveTransfer}
-                  disabled={savingTransfer}
-                  className="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold rounded-xl shadow-sm transition-all disabled:opacity-50"
-                >
-                  {savingTransfer ? 'Transferring…' : 'Confirm Transfer'}
-                </button>
-                <button type="button" onClick={closeTransferForm} className="px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 rounded-xl transition-colors">
-                  Close
-                </button>
-              </div>
-
-              <div className="pt-2 border-t border-slate-100">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 flex items-center gap-1.5 mb-2">
-                  <History className="w-3.5 h-3.5 text-slate-400" /> Transfer History
-                </p>
-                {loadingTransferHistory ? (
-                  <p className="text-xs text-slate-400">Loading…</p>
-                ) : transferHistory.length === 0 ? (
-                  <p className="text-xs text-slate-400">No transfers recorded yet for this employee.</p>
-                ) : (
-                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                    {transferHistory.map((t) => (
-                      <div key={t.id} className="rounded-xl border border-slate-200 p-3 text-xs text-slate-600 space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="flex items-center gap-1.5">
-                            <span className="font-semibold text-slate-700">{toDateInput(t.effective_date) || '—'}</span>
-                            {t.applied === false && (
-                              <span className="px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-600 text-[10px] font-semibold uppercase tracking-wide">
-                                Scheduled
-                              </span>
-                            )}
-                          </span>
-                          {t.action_by_name && <span className="text-slate-400">by {t.action_by_name}</span>}
-                        </div>
-                        {(t.from_department_name || t.to_department_name) && (
-                          <div className="flex items-center gap-1.5">
-                            <Building2 className="w-3 h-3 text-slate-400" />
-                            <span>{t.from_department_name || '—'}</span>
-                            <ArrowRight className="w-3 h-3 text-slate-300" />
-                            <span className="font-medium text-slate-800">{t.to_department_name || '—'}</span>
-                          </div>
-                        )}
-                        {(t.from_designation || t.to_designation) && (
-                          <div className="flex items-center gap-1.5">
-                            <Briefcase className="w-3 h-3 text-slate-400" />
-                            <span>{t.from_designation || '—'}</span>
-                            <ArrowRight className="w-3 h-3 text-slate-300" />
-                            <span className="font-medium text-slate-800">{t.to_designation || '—'}</span>
-                          </div>
-                        )}
-                        {(t.from_supervisor_name || t.to_supervisor_name) && (
-                          <div className="flex items-center gap-1.5">
-                            <Users2 className="w-3 h-3 text-slate-400" />
-                            <span>{t.from_supervisor_name || '—'}</span>
-                            <ArrowRight className="w-3 h-3 text-slate-300" />
-                            <span className="font-medium text-slate-800">{t.to_supervisor_name || '—'}</span>
-                          </div>
-                        )}
-                        {t.reason && <p className="text-slate-500 italic">"{t.reason}"</p>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+        <TransferForm
+          token={token}
+          employeeId={transferringFor.id}
+          source="employees"
+          onClose={closeTransferForm}
+          onSaved={(m) => {
+            setTransferringFor(null);
+            setMessage({ type: 'success', text: m });
+            fetchAll();
+            loadPendingTransfers();
+          }}
+        />
       )}
 
       {/* --- Create Login Modal (for an existing employee with no user_id) --- */}

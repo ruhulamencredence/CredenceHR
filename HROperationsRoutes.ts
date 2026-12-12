@@ -44,7 +44,7 @@
 // reads are full-table `SELECT * FROM x` filtered in JS (the only shape the
 // in-memory fallback DB understands) and writes only ever use `WHERE id = ?`.
 
-import { syncDivision } from "./BranchDivision";
+import { syncDivision, divisionOfBranchType } from "./BranchDivision";
 import { fallbackServiceStatus } from "./hrServiceStatus";
 import type { Express } from "express";
 import { logUserAccess, type AccessChange } from "./UserAccessLog";
@@ -64,6 +64,8 @@ interface HROperationsRouteDeps {
   authenticateToken: any;
   requireAdmin: any;
   requireModule: (moduleKey: "hr_operations") => any;
+  // The one Transfer form opens from Employees too (hr_operations OR employees).
+  requireAnyModule?: (moduleKeys: any[]) => any;
   queryDB: QueryDB;
   getAdminModules: (userId: number) => Promise<string[]>;
   todayInDhaka: () => string;
@@ -76,6 +78,13 @@ interface HROperationsRouteDeps {
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
+
+// The one Transfer form (src/components/TransferForm.tsx) — fixed lists.
+export const TRANSFER_REASONS = ["Promotion & transfer", "Lateral move", "Restructure", "Employee request", "Project ended", "Other"];
+export const TRANSFER_JOB_STATUS = ["Active", "On Leave"];
+export const TRANSFER_JOB_BASE = ["Permanent", "Probation", "Contractual", "Intern"];
+export const TRANSFER_EMPLOYMENT_CATEGORY = ["Management", "Non-Management"];
+const TRANSFER_STATUS_KEYS = ["unit", "job_status", "job_base", "employment_category"];
 
 export const HR_ACTION_TYPES: { key: string; label: string; letter: string | null }[] = [
   { key: "promotion", label: "Promotion", letter: "promotion" },
@@ -933,7 +942,11 @@ export function currentValues(snap: EmployeeSnapshot) {
     probation_end_date: toDate(snap.service?.probation_end_date),
     contract_end_date: toDate(snap.service?.contract_end_date),
     job_base: e.job_base || null,
-    service_status: snap.service?.service_status || null
+    service_status: snap.service?.service_status || null,
+    division: e.division || null,
+    unit: e.unit || null,
+    job_status: e.job_status || null,
+    employment_category: e.employment_category || null
   };
 }
 
@@ -1126,8 +1139,16 @@ async function applyServicePart(queryDB: QueryDB, action: any, to: any, actorId:
     await syncDivision(queryDB, { employeeIds: [empId] }).catch(() => {});
   }
   if (Object.keys(service).length > 0) await upsertService(queryDB, empId, service, actorId);
+  // Transfer: the status fields picked on the form, each with its own date.
+  if (action.action_type === "transfer") {
+    if (to.unit) await queryDB("UPDATE all_employees SET unit = ? WHERE id = ?", [to.unit, empId]);
+    if (to.job_status) await queryDB("UPDATE all_employees SET job_status = ?, job_status_effective_date = ? WHERE id = ?", [to.job_status, eff, empId]);
+    if (to.job_base) await queryDB("UPDATE all_employees SET job_base = ?, job_base_effective_date = ? WHERE id = ?", [to.job_base, eff, empId]);
+    if (to.employment_category) await queryDB("UPDATE all_employees SET employment_category = ?, employment_category_effective_date = ? WHERE id = ?", [to.employment_category, eff, empId]);
+    if (to.unit || to.job_status || to.job_base || to.employment_category) await queryDB("UPDATE all_employees SET status_effective_date = ? WHERE id = ?", [eff, empId]).catch(() => {});
+  }
   // What HR ticked to move with a transfer (PEPM projects, check-in, team).
-  if (action.action_type === "transfer" && to.access) {
+  if (action.action_type === "transfer" && (to.access || to.team_choice)) {
     try {
       const done = await applyTransferAccess(queryDB, action, to);
       if (done.length) {
@@ -1205,6 +1226,12 @@ function describeChange(action: any, employeeName?: string): string {
   if (num(to.gross_salary) !== null) bits.push(`Gross ${money(from.gross_salary)} → ${money(to.gross_salary)}`);
   if (to.probation_end_date) bits.push(`Probation until ${to.probation_end_date}`);
   if (to.contract_end_date) bits.push(`Contract until ${to.contract_end_date}`);
+  if (to.unit) bits.push(`Unit → ${to.unit}`);
+  if (to.job_status) bits.push(`Job Status ${from.job_status || "—"} → ${to.job_status}`);
+  if (to.job_base) bits.push(`Job Base ${from.job_base || "—"} → ${to.job_base}`);
+  if (to.employment_category) bits.push(`Category → ${to.employment_category}`);
+  if (to.team_choice?.mode === "move") bits.push(`Team → ${to.team_choice.team || "new team"}`);
+  if (to.team_choice?.mode === "remove") bits.push(`Out of ${from.team || "the team"}`);
   const label = ACTION_LABEL.get(action.action_type) || action.action_type;
   return `${label}${employeeName ? " — " + employeeName : ""}${bits.length ? ": " + bits.join(", ") : ""} (eff. ${toDate(action.effective_date)})`;
 }
@@ -1596,6 +1623,7 @@ export async function buildServiceBook(queryDB: QueryDB, today: string, employee
 export function registerHROperationsRoutes(app: Express, deps: HROperationsRouteDeps) {
   const { authenticateToken, requireModule, queryDB, getAdminModules, todayInDhaka, createAlert } = deps;
   const gate = [authenticateToken, requireModule("hr_operations")];
+  const transferGate = [authenticateToken, deps.requireAnyModule ? deps.requireAnyModule(["hr_operations", "employees"]) : requireModule("hr_operations")];
   const fail = (res: any, err: any, status = 500) => res.status(err?.statusCode || status).json({ error: err?.message || String(err) });
   const bad = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
@@ -1836,6 +1864,40 @@ export function registerHROperationsRoutes(app: Express, deps: HROperationsRoute
       for (const pid of ids) if (!world.projects.some((p: any) => Number(p.id) === pid)) throw bad("Project not found.");
       to.access = { pepm: !!raw.access.pepm, attendance: !!raw.access.attendance, team: !!raw.access.team, extra_project_ids: ids };
     }
+    // The one Transfer form (TransferForm.tsx): status fields, reason, team, letter.
+    if (type === "transfer") {
+      const pick = (k: string, list: string[]) => {
+        const v = raw[k] === undefined || raw[k] === null ? "" : String(raw[k]).trim();
+        if (!v) return;
+        if (!list.includes(v)) throw bad(`Pick a valid ${k.replace(/_/g, " ")}.`);
+        if (v !== (from as any)[k]) to[k] = v;
+      };
+      pick("job_status", TRANSFER_JOB_STATUS);
+      pick("job_base", TRANSFER_JOB_BASE);
+      pick("employment_category", TRANSFER_EMPLOYMENT_CATEGORY);
+      if (raw.unit !== undefined && raw.unit !== null && String(raw.unit).trim() && String(raw.unit).trim() !== (from as any).unit) to.unit = String(raw.unit).trim().slice(0, 100);
+      if (raw.reason_code) {
+        if (!TRANSFER_REASONS.includes(String(raw.reason_code))) throw bad("Pick the reason for the transfer.");
+        to.reason_code = String(raw.reason_code);
+      }
+      const tc = raw.team_choice;
+      if (tc && typeof tc === "object" && ["move", "keep", "remove"].includes(tc.mode)) {
+        const cur: any = ((await queryDB("/*unscoped*/ SELECT t.id, t.name FROM department_team_members m JOIN department_teams t ON t.id = m.team_id WHERE m.employee_id = ? LIMIT 1", [empId]).catch(() => [])) || [])[0];
+        from.team_id = cur ? Number(cur.id) : null;
+        from.team = cur ? String(cur.name) : null;
+        if (tc.mode === "move") {
+          const t: any = ((await queryDB("/*unscoped*/ SELECT id, name, is_active FROM department_teams WHERE id = ?", [Number(tc.team_id)]).catch(() => [])) || [])[0];
+          if (!t || Number(t.is_active) !== 1) throw bad("Pick the team to move them to.");
+          if (!cur || Number(cur.id) !== Number(t.id)) to.team_choice = { mode: "move", team_id: Number(t.id), team: String(t.name) };
+        } else if (tc.mode === "remove") {
+          if (cur) to.team_choice = { mode: "remove" };
+        }
+        // A choice made here replaces the old "move by the new-joiner rule" tick.
+        if (to.access) to.access.team = false;
+      }
+      if (raw.issue_letter === true) to.issue_letter = true;
+      if (raw.notify === true) to.notify = true;
+    }
     const gross = num(raw.gross_salary);
     if (gross !== null) {
       if (gross <= 0) throw bad("Gross salary must be more than zero.");
@@ -1850,8 +1912,16 @@ export function registerHROperationsRoutes(app: Express, deps: HROperationsRoute
       if (to.gross_salary === undefined) throw bad("Enter the new gross salary.");
     }
     if (type === "promotion" && !to.designation && !to.grade) throw bad("A promotion needs a new designation or grade.");
-    if (type === "transfer" && to.department_id === undefined && to.branch_id === undefined && to.supervisor_id === undefined) {
-      throw bad("A transfer needs a new department, branch or supervisor.");
+    if (
+      type === "transfer" &&
+      to.department_id === undefined &&
+      to.branch_id === undefined &&
+      to.supervisor_id === undefined &&
+      !(to.designation && to.designation !== from.designation) &&
+      !TRANSFER_STATUS_KEYS.some((k) => to[k] !== undefined) &&
+      !to.team_choice
+    ) {
+      throw bad("A transfer needs at least one change — department, designation, work station, supervisor, status or team.");
     }
     if (type === "company_transfer") {
       const companies: any[] = (await queryDB("SELECT id, group_id, name, short_code, is_mother, address, phone, email, website, logo_mime, is_active FROM companies").catch(() => [])) || [];
@@ -1870,8 +1940,11 @@ export function registerHROperationsRoutes(app: Express, deps: HROperationsRoute
     if (type === "probation_extension" && !to.probation_end_date) throw bad("Enter the new probation end date.");
     if (type === "contract_renewal" && !to.contract_end_date) throw bad("Enter the new contract end date.");
 
-    const chain = await chainFor(queryDB, type);
-    const history = [{ action: "created", by: actor.id, by_name: actor.name, at: new Date().toISOString() }];
+    // A Superadmin may approve and apply at once ("Approve & apply now").
+    const approveNow = body.approve_now === true && (actor as any).role === "superadmin";
+    const chain = approveNow ? [] : await chainFor(queryDB, type);
+    const history: any[] = [{ action: "created", by: actor.id, by_name: actor.name, at: new Date().toISOString(), ...(body.source ? { note: `from ${String(body.source).slice(0, 40)}` } : {}) }];
+    if (approveNow) history.push({ action: "approved", by: actor.id, by_name: actor.name, at: new Date().toISOString(), remarks: "Approved and applied by a Superadmin" });
     const result = await queryDB(
       `INSERT INTO hr_actions (employee_id, action_type, effective_date, status, applied, current_step, total_steps, chain_json, history_json, from_json, to_json, reason, remarks, batch_id, created_by)
        VALUES (?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1896,6 +1969,7 @@ export function registerHROperationsRoutes(app: Express, deps: HROperationsRoute
     const action = rows[0];
     if (chain.length === 0) {
       await onActionApproved(queryDB, action, actor.id, todayInDhaka());
+      await afterTransferApproved(id, actor);
     } else {
       for (const uid of chain[0].approver_ids) {
         await createAlert(queryDB, {
@@ -1914,6 +1988,196 @@ export function registerHROperationsRoutes(app: Express, deps: HROperationsRoute
   app.post("/api/hr-ops/actions", ...gate, async (req: any, res: any) => {
     try {
       res.json(await createAction(req.body || {}, req.user, null));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  // After a Transfer's final approval: the Transfer Order letter and the
+  // three-party notice, when ticked on the form.
+  async function afterTransferApproved(actionId: number, actor: { id: number; name: string }) {
+    try {
+      const a: any = ((await queryDB("SELECT * FROM hr_actions WHERE id = ?", [actionId])) || [])[0];
+      if (!a || a.action_type !== "transfer") return;
+      const to = parseJson(a.to_json, {});
+      const from = parseJson(a.from_json, {});
+      const notes: string[] = [];
+      if (to.issue_letter && !a.letter_id) {
+        try {
+          const l = await issueLetter({ employee_id: a.employee_id, hr_action_id: a.id }, actor, null);
+          notes.push(`Transfer Order ${l.ref_no} issued`);
+        } catch (e: any) {
+          notes.push(`Transfer Order not issued: ${e.message}`);
+        }
+      }
+      if (to.notify) {
+        const emps: any[] = await queryDB("SELECT id, name, user_id FROM all_employees");
+        const userOfEmp = (id: any) => Number(emps.find((e) => Number(e.id) === Number(id))?.user_id || 0) || null;
+        const teamSup = async (teamId: any) =>
+          teamId ? Number((((await queryDB("/*unscoped*/ SELECT supervisor_user_id AS u FROM department_teams WHERE id = ?", [Number(teamId)]).catch(() => [])) || [])[0] || {}).u || 0) || null : null;
+        const empUser = userOfEmp(a.employee_id);
+        const oldSup = (from.supervisor_id ? userOfEmp(from.supervisor_id) : null) || (await teamSup(from.team_id));
+        const newSup = (to.supervisor_id ? userOfEmp(to.supervisor_id) : null) || (to.team_choice?.mode === "move" ? await teamSup(to.team_choice.team_id) : null);
+        const name = emps.find((e) => Number(e.id) === Number(a.employee_id))?.name || "An employee";
+        const msg = describeChange(a, name);
+        const sent = new Set<number>();
+        for (const [uid, title] of [
+          [empUser, "Your Transfer Is Approved"],
+          [oldSup, `${name} Is Moving On`],
+          [newSup, `${name} Joins You`]
+        ] as [number | null, string][]) {
+          if (!uid || sent.has(uid)) continue;
+          sent.add(uid);
+          await createAlert(queryDB, { userId: uid, type: "hr_action", title, message: msg, relatedType: "hr_action", relatedId: Number(a.id) });
+        }
+        if (sent.size) notes.push(`Told ${sent.size} ${sent.size === 1 ? "person" : "people"}`);
+      }
+      if (notes.length) {
+        const fresh: any = ((await queryDB("SELECT history_json FROM hr_actions WHERE id = ?", [actionId])) || [])[0];
+        const hist = parseJson(fresh?.history_json, []);
+        hist.push({ action: "after_approval", by: actor.id, by_name: actor.name, at: new Date().toISOString(), note: notes.join("; ") });
+        await queryDB("UPDATE hr_actions SET history_json = ? WHERE id = ?", [JSON.stringify(hist), actionId]);
+      }
+    } catch (err: any) {
+      console.warn(`⚠️ Transfer ${actionId}: after-approval steps failed: ` + err.message);
+    }
+  }
+
+  // ---------------- the one Transfer form ----------------
+  // Employees -> ⇄ and HR Operations -> New HR Action -> Transfer open the
+  // same form (TransferForm.tsx); both create one HR Action (type transfer).
+  const canSetSalary = async (user: any) => user?.role === "superadmin" || (await getAdminModules(Number(user.id)).catch(() => [])).includes("hr_operations");
+  async function openTransferOf(empId: number) {
+    const rows: any[] = (await queryDB("SELECT * FROM hr_actions WHERE employee_id = ? AND action_type = 'transfer'", [empId])) || [];
+    return rows
+      .filter((a) => a.status === "pending" || (a.status === "approved" && !Number(a.applied)))
+      .sort((x, y) => Number(y.id) - Number(x.id))[0] || null;
+  }
+  const pendingInfo = (a: any) => {
+    const chain = parseJson(a.chain_json, []);
+    const step = chain.find((s: any) => Number(s.step_order) === Number(a.current_step));
+    const to = parseJson(a.to_json, {});
+    return {
+      id: Number(a.id),
+      employee_id: Number(a.employee_id),
+      status: a.status,
+      effective_date: toDate(a.effective_date),
+      current_step: Number(a.current_step),
+      total_steps: Number(a.total_steps),
+      waiting_on: a.status === "pending" ? step?.label || null : null,
+      to_department: to.department || null,
+      to_branch: to.branch || null,
+      summary: describeChange(a)
+    };
+  };
+
+  app.get("/api/transfer-form/pending", ...transferGate, async (_req: any, res: any) => {
+    try {
+      await sweep();
+      const rows: any[] = (await queryDB("SELECT * FROM hr_actions WHERE action_type = 'transfer' AND (status = 'pending' OR (status = 'approved' AND applied = 0))")) || [];
+      res.json(rows.map(pendingInfo));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  app.get("/api/transfer-form/:employeeId", ...transferGate, async (req: any, res: any) => {
+    try {
+      await sweep();
+      const empId = Number(req.params.employeeId);
+      const world = await loadEmployeeWorld(queryDB);
+      const snap = snapshotOf(world, empId);
+      if (!snap) throw bad("Employee not found.", 404);
+      const cur: any = currentValues(snap);
+      const salaryOk = await canSetSalary(req.user);
+      const [teamsRaw, curTeam, desig, chain, open] = await Promise.all([
+        queryDB("/*unscoped*/ SELECT t.id, t.name, t.department_id, t.everyone_else, t.supervisor_user_id, u.name AS supervisor FROM department_teams t LEFT JOIN users u ON u.id = t.supervisor_user_id WHERE t.is_active = 1 ORDER BY t.everyone_else DESC, t.name").catch(() => []),
+        queryDB("/*unscoped*/ SELECT t.id, t.name, u.name AS supervisor FROM department_team_members m JOIN department_teams t ON t.id = m.team_id LEFT JOIN users u ON u.id = t.supervisor_user_id WHERE m.employee_id = ? LIMIT 1", [empId]).catch(() => []),
+        queryDB("/*unscoped*/ SELECT name FROM designations WHERE COALESCE(is_deleted, 0) = 0 ORDER BY name").catch(() => []),
+        chainFor(queryDB, "transfer"),
+        openTransferOf(empId)
+      ]);
+      const userName = (id: number) => world.users.find((u: any) => Number(u.id) === Number(id))?.name || `User #${id}`;
+      const deptName = (id: any) => world.departments.find((d: any) => Number(d.id) === Number(id))?.name || null;
+      const units = [...new Set(world.employees.map((e: any) => String(e.unit || "").trim()).filter(Boolean))].sort();
+      const t0: any = (curTeam || [])[0];
+      res.json({
+        employee: {
+          id: empId,
+          name: snap.employee.name,
+          employee_code: snap.employee.employee_id || null,
+          user_id: snap.employee.user_id ? Number(snap.employee.user_id) : null,
+          ...cur,
+          supervisor_shown: snap.supervisor ? snap.supervisor.name : null,
+          team: t0 ? { id: Number(t0.id), name: String(t0.name), supervisor: t0.supervisor || null } : null,
+          gross_salary: salaryOk ? cur.gross_salary : null
+        },
+        departments: world.departments.filter((d: any) => Number(d.is_active ?? 1) !== 0).map((d: any) => ({ id: Number(d.id), name: d.name })),
+        branches: world.branches.map((b: any) => ({ id: Number(b.id), name: b.branch_name, division: divisionOfBranchType(b.branch_type) })),
+        projects: world.projects.map((p: any) => ({ id: Number(p.id), name: p.project_name })),
+        people: world.employees
+          .filter((e: any) => Number(e.is_active ?? 1) === 1 && Number(e.id) !== empId)
+          .map((e: any) => ({ id: Number(e.id), name: e.name, code: e.employee_id || null, designation: e.designation || null, department: e.department || deptName(e.department_id) })),
+        teams: (teamsRaw || []).map((t: any) => ({
+          id: Number(t.id),
+          name: String(t.name),
+          department_id: Number(t.department_id),
+          department: deptName(t.department_id),
+          everyone_else: Number(t.everyone_else) === 1,
+          supervisor: t.supervisor || null
+        })),
+        designations: (desig || []).map((d: any) => String(d.name)),
+        units,
+        chain: chain.map((c: any) => ({ label: c.label, names: c.approver_ids.map(userName) })),
+        pending: open ? pendingInfo(open) : null,
+        lists: { reasons: TRANSFER_REASONS, job_status: TRANSFER_JOB_STATUS, job_base: TRANSFER_JOB_BASE, employment_category: TRANSFER_EMPLOYMENT_CATEGORY },
+        can_salary: salaryOk,
+        is_superadmin: req.user?.role === "superadmin"
+      });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  // What moves with the person, and which team to suggest.
+  app.post("/api/transfer-form/:employeeId/plan", ...transferGate, async (req: any, res: any) => {
+    try {
+      const empId = Number(req.params.employeeId);
+      const b = req.body || {};
+      const eff = toDate(b.effective_date) || todayInDhaka();
+      const emp: any = ((await queryDB("SELECT department_id, branch_id FROM all_employees WHERE id = ?", [empId])) || [])[0];
+      if (!emp) throw bad("Employee not found.", 404);
+      const branchId = b.branch_id ? Number(b.branch_id) : emp.branch_id ? Number(emp.branch_id) : null;
+      const deptId = b.department_id ? Number(b.department_id) : emp.department_id ? Number(emp.department_id) : null;
+      const plan = await transferAccessPlan(queryDB, empId, branchId, deptId, eff);
+      // Suggest: the new-joiner rule's team for the new place, else the
+      // department's "everyone else" team.
+      let suggested: number | null = plan.team.to ? plan.team.to.id : null;
+      if (!suggested && deptId) {
+        const ee: any = ((await queryDB("/*unscoped*/ SELECT id FROM department_teams WHERE department_id = ? AND everyone_else = 1 AND is_active = 1 LIMIT 1", [deptId]).catch(() => [])) || [])[0];
+        suggested = ee ? Number(ee.id) : null;
+      }
+      if (suggested && plan.team.from && plan.team.from.id === suggested) suggested = null;
+      res.json({ plan: b.branch_id ? plan : null, suggested_team_id: suggested });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  app.post("/api/transfer-form/:employeeId", ...transferGate, async (req: any, res: any) => {
+    try {
+      const empId = Number(req.params.employeeId);
+      const b = req.body || {};
+      const to = b.to && typeof b.to === "object" ? { ...b.to } : {};
+      if ((to.gross_salary !== undefined && to.gross_salary !== null && to.gross_salary !== "") && !(await canSetSalary(req.user))) throw bad("Only HR Operations can change the salary in a transfer.", 403);
+      if (await openTransferOf(empId)) throw bad("This employee already has a transfer waiting — open it from HR Operations → Personnel Actions.", 409);
+      res.json(
+        await createAction(
+          { employee_id: empId, action_type: "transfer", effective_date: b.effective_date, to, reason: b.reason, approve_now: b.approve_now === true, source: b.source === "employees" ? "Employees" : "HR Operations" },
+          req.user,
+          null
+        )
+      );
     } catch (err) {
       fail(res, err);
     }
@@ -2058,7 +2322,10 @@ export function registerHROperationsRoutes(app: Express, deps: HROperationsRoute
         a.id
       ]);
       const fresh = { ...a, status, current_step: nextStep };
-      if (status === "approved") await onActionApproved(queryDB, fresh, req.user.id, todayInDhaka());
+      if (status === "approved") {
+        await onActionApproved(queryDB, fresh, req.user.id, todayInDhaka());
+        await afterTransferApproved(Number(a.id), req.user);
+      }
       if (status === "pending") {
         const next = chain.find((s: any) => Number(s.step_order) === nextStep);
         for (const uid of next?.approver_ids || []) {
@@ -3328,7 +3595,8 @@ export async function transferAccessPlan(queryDB: QueryDB, empId: number, toBran
 // On the effective date: does what HR ticked. Returns what was done, for the action's history.
 export async function applyTransferAccess(queryDB: QueryDB, action: any, to: any): Promise<string[]> {
   const choice: TransferAccessChoice = to?.access || {};
-  if (!choice.pepm && !choice.attendance && !choice.team && !(choice.extra_project_ids || []).length) return [];
+  const tc = to?.team_choice || null;
+  if (!choice.pepm && !choice.attendance && !choice.team && !(choice.extra_project_ids || []).length && !tc) return [];
   const eff = toDate(action.effective_date)!;
   const empId = Number(action.employee_id);
   // The Branch has already moved by now (applyServicePart), so plan from the old one.
@@ -3380,7 +3648,17 @@ export async function applyTransferAccess(queryDB: QueryDB, action: any, to: any
       done.push(`Check-in at ${a.name} from ${a.valid_from}`);
     }
   }
-  if (choice.team && plan.team.to) {
+  if (tc && tc.mode === "move" && tc.team_id) {
+    const t: any = ((await queryDB("/*unscoped*/ SELECT id, name FROM department_teams WHERE id = ? AND is_active = 1", [Number(tc.team_id)]).catch(() => [])) || [])[0];
+    if (t) {
+      await queryDB("/*unscoped*/ DELETE FROM department_team_members WHERE employee_id = ?", [empId]);
+      await queryDB("/*unscoped*/ INSERT IGNORE INTO department_team_members (team_id, employee_id) VALUES (?, ?)", [Number(t.id), empId]);
+      done.push(`Team: ${t.name}`);
+    }
+  } else if (tc && tc.mode === "remove") {
+    const r: any = await queryDB("/*unscoped*/ DELETE FROM department_team_members WHERE employee_id = ?", [empId]);
+    if (Number(r?.affectedRows ?? 1) > 0) done.push("Team: taken out of the team");
+  } else if (choice.team && plan.team.to) {
     await queryDB("/*unscoped*/ DELETE FROM department_team_members WHERE employee_id = ?", [empId]);
     await queryDB("/*unscoped*/ INSERT IGNORE INTO department_team_members (team_id, employee_id) VALUES (?, ?)", [plan.team.to.id, empId]);
     done.push(`Team: ${plan.team.to.name}`);

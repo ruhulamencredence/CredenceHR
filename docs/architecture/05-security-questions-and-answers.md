@@ -201,6 +201,9 @@
 **প্রশ্ন: বদলির পর কর্মী কি পুরনো প্রজেক্টের PEPM এন্ট্রি দেখতে বা সেখানে Check In করতে পারে?**
 উত্তর: Transfer-এ "Also changes"-এর টিক থাকলে effective date-এ পুরনো branch-এর প্রজেক্ট তাঁর PEPM অনুমতি থেকে সরে যায়, আর সেখানে Check In আগের দিনেই শেষ হয় — তাই পারেন না (নিজের দেওয়া এন্ট্রি আর By home project-এ For-এর নিয়ম আলাদা)। টিক তুলে দিলে বা branch কোনো প্রজেক্টের সাথে জোড়া না থাকলে HR-কে হাতে বদলাতে হয়। টেস্ট: `docs/test-logs/2026-11-19/scripts/transfer-access-api.mjs` (১৮টা)।
 
+**প্রশ্ন: Employees module আছে কিন্তু HR Operations নেই — এমন কেউ কি transfer দিয়ে কারও বেতন বদলাতে বা approval এড়িয়ে যেতে পারেন?**
+উত্তর: না। Employees → ⇄ এখন HR Operations-এর একই Transfer ফর্ম আর একই HR Action বানায়, তাই Transfer-এর approval steps পার হতেই হয়। বেতনের ঘর তাঁর কাছে দেখায় না, API বর্তমান বেতন পাঠায় না, আর বেতনসহ পাঠালে server 403 দেয়। approval এড়িয়ে সাথে সাথে প্রয়োগ ("Approve & apply now") শুধু Superadmin পারেন। একজনের একটা transfer অপেক্ষায় থাকলে দ্বিতীয়টা বানানো যায় না (409)। দুই module-এর কোনোটা না থাকলে ফর্ম আর তার API 403।
+
 **প্রশ্ন: কর্মী রেকর্ড ছাড়া কি কেউ login বানাতে পারে?**
 উত্তর: Users → Add New User থেকে login হয় একজন কর্মীর (Employees-এ আছেন, login নেই; Login ID = Employee ID), নয়তো non-employee কারণ লিখে (auditor, vendor ইত্যাদি) — কারণ account-এ লেখা থাকে। নতুন joiner-এর login আসে Onboarding থেকে, কর্মী রেকর্ডের সাথে। কারণ ছাড়া কর্মীহীন login server ফিরিয়ে দেয়। টেস্ট: `docs/test-logs/2026-11-19/scripts/add-user-rule-api.mjs` (১০টা)।
 
