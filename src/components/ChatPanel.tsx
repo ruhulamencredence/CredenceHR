@@ -24,6 +24,7 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
+import { ChatCamera } from './chat/ChatCamera';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { clearChatNotification } from '../lib/chatNotify';
 import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, ChatSoundRow, ChatBubbleRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
@@ -515,6 +516,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  // Chat's own camera (chat/ChatCamera.tsx): tap for photo, hold for video.
+  const [cameraOpen, setCameraOpen] = useState(false);
   // The emoji picker over the message box; an emoji goes in where the cursor was.
   const [emojiOpen, setEmojiOpen] = useState(false);
   const caretRef = useRef<number | null>(null);
@@ -3390,11 +3393,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   >
                     <Paperclip className="w-5 h-5" />
                   </button>
-                  {/* Phone: straight to the camera (a photo, or a video where videos are allowed). */}
+                  {/* Phone: Chat's own camera (tap = photo, hold = video). This input is only the
+                      fallback when it can't open — the phone's photo camera. (Asking for photo OR
+                      video here made the Android app open the video recorder only.) */}
                   <input
                     ref={cameraInputRef}
                     type="file"
-                    accept={canSendVideo ? 'image/*,video/*' : 'image/*'}
+                    accept="image/*"
                     capture="environment"
                     className="hidden"
                     data-testid="chat-camera-input"
@@ -3403,7 +3408,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       e.target.value = '';
                     }}
                   />
-                  <button type="button" onClick={() => cameraInputRef.current?.click()} className="md:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
+                  <button type="button" onClick={() => (navigator.mediaDevices?.getUserMedia ? setCameraOpen(true) : cameraInputRef.current?.click())} data-testid="chat-camera-button" className="md:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
                     <Camera className="w-5 h-5" />
                   </button>
                   <button
@@ -3966,6 +3971,27 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {richComposer === 'poll' && activeRoomId && <PollComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {richComposer === 'location' && activeRoomId && <LocationComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {richComposer === 'contact' && activeRoomId && <ContactComposer directory={directory} meId={user.id} onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
+      {cameraOpen && activeRoom && (
+        <ChatCamera
+          canVideo={canSendVideo}
+          roomName={roomDisplayName(activeRoom, user.id)}
+          onClose={() => setCameraOpen(false)}
+          onGallery={() => {
+            setCameraOpen(false);
+            fileInputRef.current?.click();
+          }}
+          onSend={(file, caption) => {
+            setCameraOpen(false);
+            void sendDrafts([{ key: `cam-${Date.now()}`, file, caption }]);
+          }}
+          onUnavailable={(reason) => {
+            setCameraOpen(false);
+            setToast(`${reason} Opening the phone's camera instead.`);
+            setTimeout(() => setToast(''), 3500);
+            cameraInputRef.current?.click();
+          }}
+        />
+      )}
       {attachOpen && attachDrafts && attachDrafts.length > 0 && activeRoom && (
         <ChatAttachPreview
           drafts={attachDrafts}

@@ -471,3 +471,7 @@
 
 **প্রশ্ন: Employee ID দিয়ে sign-in কি নতুন কোনো পথ খোলে?**
 না। আগেও Login ID = Employee ID ছিল; শুধু যে কয়েকজনের username আলাদা (যেমন `abid`), তাঁদের Employee ID এখন সেই কর্মীর সাথে যুক্ত login-এ নিয়ে যায়। Password লাগে আগের মতোই, ৫ ভুলে লক-আউট একই, Employee ID দুবার থাকতে পারে না, একাধিক মিললে কিছুই মেলে না, আর Forgot password-এর উত্তর আগের মতোই সবসময় এক (কোন account আছে বোঝা যায় না)। (`EmployeeLoginId.ts` → `loginForEmployeeId`, `AuthRoutes.ts`, `PasswordResetRoutes.ts`)
+
+
+**প্রশ্ন: Chat-এর camera কি লুকিয়ে ছবি বা শব্দ নিতে পারে?**
+না। Camera শুধু Camera বোতাম চাপলে খোলে, browser/phone-এর permission লাগে, আর বন্ধ করলে camera ও mic দুটোই থামে। Mic শুধু video রেকর্ডের সময় চাওয়া হয়। তোলা ছবি বা video Send না চাপা পর্যন্ত কোথাও যায় না; video পাঠাতে আগের মতোই `can_send_chat_video` switch লাগে, server-ও যাচাই করে।
