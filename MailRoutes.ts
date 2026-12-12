@@ -2816,10 +2816,19 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
         if (!path) return null;
         const lock = await c.getMailboxLock(path);
         try {
-          const msg: any = await c.fetchOne(String(m.uid), { source: true }, { uid: true });
+          let msg: any = await c.fetchOne(String(m.uid), { source: true }, { uid: true }).catch(() => null);
+          // Its number on the server can change (moved back, folder rebuilt): find it by its Message-ID.
+          if (!msg?.source && m.message_id) {
+            const found: any = await c.search({ header: { "message-id": String(m.message_id) } }, { uid: true }).catch(() => []);
+            if (Array.isArray(found) && found.length) msg = await c.fetchOne(String(found[found.length - 1]), { source: true }, { uid: true }).catch(() => null);
+          }
           if (!msg?.source) return null;
           const parsed: any = await simpleParser(msg.source);
-          return parsed.attachments?.[idx] || null;
+          const list: any[] = parsed.attachments || [];
+          const nameOf = (x: any) => String(x?.filename || "");
+          // Same place and name as we listed it; else the one with that name.
+          if (list[idx] && (!meta.name || nameOf(list[idx]) === meta.name)) return list[idx];
+          return list.find((x) => nameOf(x) === meta.name) || list[idx] || null;
         } finally {
           lock.release();
         }
@@ -3176,9 +3185,10 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
          send_state = NULL, next_attempt_at = NULL, send_claimed_at = NULL WHERE id = ?`,
       [JSON.stringify(["Sent"]), sentUid, messageId, routed.external.length ? 0 : 1, Number(row.id)]
     );
-    // The server has the attachments now (Sent copy); keep ours only if it doesn't.
-    if (sentUid) await queryDB("DELETE FROM mail_files WHERE message_id = ?", [Number(row.id)]);
-    else if (routed.blobs.length) {
+    // Our copy of the attachments is kept even when the server has a Sent copy (12 Dec 2026): opening
+    // one from the server failed ("no longer on the mail server") when the Sent copy was moved, purged
+    // or renumbered, and Mail Administration then could not open it either.
+    if (routed.blobs.length) {
       // Kept here: point at the one shared copy instead of a second one.
       const ids = routed.blobs;
       for (let i = 0; i < ids.length; i++) await queryDB("UPDATE mail_files SET data = NULL, blob_id = ? WHERE message_id = ? AND idx = ?", [ids[i], Number(row.id), i]);
