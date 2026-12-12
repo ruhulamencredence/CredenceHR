@@ -35,6 +35,7 @@ import { LoadingBlock } from './LoadingBlock';
 
 import { SearchSelect } from './Combobox';
 import { TransferAccessPanel, type TransferAccess } from './TransferAccessPanel';
+import { TransferForm } from './TransferForm';
 interface HrAction {
   id: number;
   employee_id: number;
@@ -94,7 +95,7 @@ export const NewActionModal: React.FC<{
   initialType?: string;
   initialEffectiveDate?: string;
   onClose: () => void;
-  onSaved: (status: string) => void;
+  onSaved: (status: string, message?: string) => void;
 }> = ({ token, meta, employees, initialEmployeeId, initialType, initialEffectiveDate, onClose, onSaved }) => {
   const api = useHrApi(token);
   const [employeeId, setEmployeeId] = useState<number | null>(initialEmployeeId ?? null);
@@ -172,6 +173,11 @@ export const NewActionModal: React.FC<{
     contract_end_date: 'Contract extended until'
   };
   const chainNote = meta.action_types.find((a) => a.key === type)?.label;
+
+  // Transfer: the one Transfer form (also opened from Employees -> ⇄).
+  if (type === 'transfer' && employeeId) {
+    return <TransferForm token={token} employeeId={employeeId} source="hr_ops" onClose={onClose} onBack={() => setType('promotion')} onSaved={(m, st) => onSaved(st, m)} />;
+  }
 
   return (
     <Modal
@@ -539,9 +545,9 @@ export const HrOpsActions: React.FC<{ token: string; meta: HrOpsMeta; employees:
           meta={meta}
           employees={employees}
           onClose={() => setShowNew(false)}
-          onSaved={(st) => {
+          onSaved={(st, m) => {
             setShowNew(false);
-            setMsg({ type: 'success', text: st === 'approved' ? 'Saved — no approval chain is set, so it was approved right away.' : 'Submitted — the first approver has been notified.' });
+            setMsg({ type: 'success', text: m ? m : st === 'approved' ? 'Saved — no approval chain is set, so it was approved right away.' : 'Submitted — the first approver has been notified.' });
             load();
             onChanged();
           }}

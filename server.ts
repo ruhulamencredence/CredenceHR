@@ -3845,7 +3845,7 @@ async function startServer() {
   registerPayslipRoutes(app, { authenticateToken, queryDB });
   // Email a report PDF / Excel (ReportEmailRoutes.ts, users.can_email_reports).
   registerReportEmailRoutes(app, { authenticateToken, queryDB });
-  registerHROperationsRoutes(app, { authenticateToken, requireAdmin, requireModule, queryDB, getAdminModules, todayInDhaka, createAlert });
+  registerHROperationsRoutes(app, { authenticateToken, requireAdmin, requireModule, requireAnyModule, queryDB, getAdminModules, todayInDhaka, createAlert });
   registerOnboardingRoutes(app, { authenticateToken, requireModule, hasModuleLayer, queryDB, withTransaction: isMySQLConnected && dbPool ? withDbTransaction : undefined });
   // HR reminders (probation / contract / document / retirement / increment
   // dates) — alerts + push, hourly; HR Operations -> Dashboard lists them.
