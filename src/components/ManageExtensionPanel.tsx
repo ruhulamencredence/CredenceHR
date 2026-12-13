@@ -11,12 +11,12 @@
 // server tells the page which of the last three this account has
 // (GET /api/extensions -> can); a button without its tick is not shown, and
 // the server refuses the action anyway.
-import React, { useEffect, useMemo, useState } from 'react';
-import { PhoneCall, Plus, Pencil, Trash2, Download, Search, AlertTriangle, History, Loader2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PhoneCall, Plus, Pencil, Trash2, Download, Search, AlertTriangle, History, Loader2, FileText, FileSpreadsheet, ChevronDown } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { formatDate } from '../lib/formatDate';
 import { confirmDialog } from '../lib/confirmDialog';
-import { saveWorkbookCrossPlatform } from '../lib/saveFile';
+import { saveWorkbookCrossPlatform, savePdfCrossPlatform, openPdfTabNow, showPdfInTab } from '../lib/saveFile';
 import { SearchSelect } from './Combobox';
 import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn } from './mail/MailPopup';
 
@@ -61,6 +61,16 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [history, setHistory] = useState<{ row: Row; items: any[] | null } | null>(null);
+  const [letterhead, setLetterhead] = useState<{ name?: string; address?: string }>({});
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  // Rows drawn so far: the table grows as you scroll (a few hundred rows at
+  // once made the page slow), with the heading row pinned on top.
+  const PAGE = 60;
+  const [limit, setLimit] = useState(PAGE);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLTableRowElement | null>(null);
+  const tableRef = useRef<HTMLDivElement | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -71,6 +81,7 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
       if (!res.ok) throw new Error(data.error || 'Could not load extensions.');
       setRows(data.employees || []);
       setCan(data.can || { add: false, edit: false, delete: false });
+      setLetterhead(data.letterhead || {});
     } catch (e: any) {
       setError(e.message || 'Could not load extensions.');
     } finally {
@@ -118,6 +129,18 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, q, dept, show, usage]);
+  useEffect(() => {
+    setLimit(PAGE);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, dept, show]);
+  useEffect(() => {
+    const el = moreRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setLimit((n) => n + PAGE); }, { root: scrollRef.current, rootMargin: '300px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [limit, visible.length, loading]);
 
   // People who can be given an extension (Add): active, none yet.
   const addable = useMemo(() => rows.filter((r) => r.is_active && !r.extension_no), [rows]);
@@ -198,6 +221,28 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
     await saveWorkbookCrossPlatform(wb, `Extensions_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
+  // The printed notice: everyone shown here who has an extension (active),
+  // by office and department — see lib/extensionListPdf.ts.
+  const exportPdf = async () => {
+    setExportOpen(false);
+    const people = visible.filter((r) => r.is_active && r.extension_no).map((r) => ({ name: r.name, designation: r.designation, department: r.department, branch: r.branch, extension_no: r.extension_no as string }));
+    if (!people.length) return setToast('Nobody shown here has an extension.');
+    const tab = openPdfTabNow('Preparing the extension list…');
+    setExporting(true);
+    try {
+      const { buildExtensionListPdf } = await import('../lib/extensionListPdf');
+      const doc = await buildExtensionListPdf(people, letterhead);
+      const filename = `Extension_Numbers_${new Date().toISOString().slice(0, 10)}.pdf`;
+      if (tab) showPdfInTab(tab, doc, filename);
+      else await savePdfCrossPlatform(doc, filename);
+    } catch (e: any) {
+      tab?.close();
+      setToast(e?.message || 'Could not build the PDF.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const chip = (key: Show, label: string) => (
     <button
       key={key}
@@ -222,9 +267,26 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
           <p className="text-sm text-slate-500">Office desk phone extensions — what the Employee Directory shows.</p>
         </div>
         <div className="flex gap-2">
-          <button type="button" onClick={() => void exportExcel()} disabled={!visible.length} className={`${ghostBtn} inline-flex items-center gap-1.5`}>
-            <Download className="w-4 h-4" /> Export
-          </button>
+          <div className="relative">
+            <button type="button" onClick={() => setExportOpen((o) => !o)} disabled={!visible.length || exporting} aria-haspopup="menu" aria-expanded={exportOpen} className={`${ghostBtn} inline-flex items-center gap-1.5`}>
+              {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+            {exportOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setExportOpen(false)} aria-hidden="true" />
+                <div role="menu" className="absolute right-0 mt-1 z-40 w-64 bg-white border border-slate-200 rounded-xl shadow-lg p-1">
+                  <button type="button" role="menuitem" onClick={() => void exportPdf()} className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-50 flex gap-2">
+                    <FileText className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                    <span><span className="block text-sm font-semibold text-slate-800">PDF — extension list</span><span className="block text-xs text-slate-500">One page, by office and department, to print</span></span>
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => { setExportOpen(false); void exportExcel(); }} className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-50 flex gap-2">
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span><span className="block text-sm font-semibold text-slate-800">Excel</span><span className="block text-xs text-slate-500">The rows shown, one per person</span></span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
           {can.add && (
             <button type="button" onClick={() => { setFormError(''); setForm({ mode: 'add', id: '', value: '' }); }} className={`${primaryBtn} inline-flex items-center gap-1.5`}>
               <Plus className="w-4 h-4" /> Add Extension
@@ -234,20 +296,27 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {[
-          { n: stats.with, l: 'Have an extension' },
-          { n: stats.without, l: 'Without one (active)' },
-          { n: stats.shared, l: 'Extensions on 2+ people', warn: stats.shared > 0 },
-          { n: stats.inUse, l: 'Extensions in use' }
-        ].map((s) => (
-          <div key={s.l} className="bg-white border border-slate-200 rounded-2xl px-4 py-3">
+        {([
+          { n: stats.with, l: 'Have an extension', to: 'with' },
+          { n: stats.without, l: 'Without one (active)', to: 'without' },
+          { n: stats.shared, l: 'Extensions on 2+ people', warn: stats.shared > 0, to: 'shared' },
+          { n: stats.inUse, l: 'Extensions in use', to: 'all' }
+        ] as { n: number; l: string; warn?: boolean; to: Show }[]).map((s) => (
+          <button
+            key={s.l}
+            type="button"
+            onClick={() => { setShow(s.to); tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+            aria-pressed={show === s.to}
+            title={`Show: ${s.l}`}
+            className={`text-left bg-white border rounded-2xl px-4 py-3 transition-colors hover:border-orange-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${show === s.to ? 'border-orange-400 ring-1 ring-orange-300 bg-orange-50/40' : 'border-slate-200'}`}
+          >
             <p className={`text-2xl font-bold tabular-nums ${s.warn ? 'text-red-600' : 'text-slate-900'}`}>{s.n.toLocaleString()}</p>
             <p className="text-xs text-slate-500">{s.l}</p>
-          </div>
+          </button>
         ))}
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4">
+      <div ref={tableRef} className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 scroll-mt-4">
         <div className="flex flex-wrap gap-2 items-center">
           <label className="relative flex-1 min-w-[220px]">
             <span className="sr-only">Search</span>
@@ -282,10 +351,10 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
             )}
           </div>
         ) : (
-          <div className="mt-3 overflow-x-auto">
+          <div ref={scrollRef} className="mt-3 overflow-auto max-h-[calc(100vh-220px)] min-h-[320px] rounded-xl border border-slate-100" data-testid="ext-scroll">
             <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50">
+              <thead className="sticky top-0 z-10">
+                <tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50 shadow-[0_1px_0_#e2e8f0]">
                   <th className="px-3 py-2 font-semibold">Employee</th>
                   <th className="px-3 py-2 font-semibold hidden md:table-cell">Designation</th>
                   <th className="px-3 py-2 font-semibold hidden lg:table-cell">Department</th>
@@ -296,7 +365,7 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
                 </tr>
               </thead>
               <tbody>
-                {visible.slice(0, 500).map((r) => (
+                {visible.slice(0, limit).map((r) => (
                   <tr key={r.id} className="border-t border-slate-100" data-testid={`ext-row-${r.id}`}>
                     <td className="px-3 py-2.5">
                       <p className="font-semibold text-slate-900">
@@ -315,10 +384,18 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
                             return (
                               <span
                                 key={p}
-                                title={others.length ? `Also: ${others.join(', ')}` : undefined}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold tabular-nums border ${others.length ? 'bg-red-50 text-red-700 border-red-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}
+                                tabIndex={others.length ? 0 : undefined}
+                                aria-label={others.length ? `${p}, also ${others.join(', ')}` : undefined}
+                                className={`group relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold tabular-nums border ${others.length ? 'bg-red-50 text-red-700 border-red-200 cursor-help focus:outline-none focus-visible:ring-2 focus-visible:ring-red-300' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}
                               >
-                                {p} {others.length > 0 && <AlertTriangle className="w-3 h-3" aria-label="Shared" />}
+                                {p} {others.length > 0 && <AlertTriangle className="w-3 h-3" aria-hidden="true" />}
+                                {others.length > 0 && (
+                                  // Shows at once on hover / tap (the browser's own tooltip waits ~1s).
+                                  <span role="tooltip" className="pointer-events-none invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus:visible group-focus:opacity-100 absolute left-0 top-full mt-1 z-20 w-max max-w-[260px] rounded-lg bg-slate-900 text-white text-[11px] font-medium px-2.5 py-1.5 shadow-lg">
+                                    <span className="block text-slate-300 mb-0.5">{p} is also:</span>
+                                    {others.map((n, k) => <span key={k} className="block">{n}</span>)}
+                                  </span>
+                                )}
                               </span>
                             );
                           })}
@@ -360,10 +437,17 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
                     </td>
                   </tr>
                 ))}
+                {limit < visible.length && (
+                  <tr ref={moreRef}>
+                    <td colSpan={7} className="px-3 py-3 text-center text-xs text-slate-400">Loading more…</td>
+                  </tr>
+                )}
               </tbody>
             </table>
-            {visible.length > 500 && <p className="text-xs text-slate-500 mt-2">Showing the first 500 of {visible.length} — search to narrow down.</p>}
           </div>
+        )}
+        {!loading && !error && visible.length > 0 && (
+          <p className="text-xs text-slate-500 mt-2">{Math.min(limit, visible.length).toLocaleString()} of {visible.length.toLocaleString()} shown{limit < visible.length ? ' — scroll for more' : ''}.</p>
         )}
       </div>
 

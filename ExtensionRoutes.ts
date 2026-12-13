@@ -23,6 +23,7 @@
 // The same number on two people is allowed (a shared front-desk line) — the
 // page only flags it.
 import type { Express } from "express";
+import { loadSettings } from "./HROperationsRoutes";
 
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 
@@ -136,8 +137,12 @@ export function registerExtensionRoutes(app: Express, deps: Deps) {
         hasModuleLayer(req.user, MOD, "ext_edit"),
         hasModuleLayer(req.user, MOD, "ext_delete")
       ]);
+      // The PDF list's heading: the company's letterhead name and address
+      // (HR Operations -> Settings), the same as on HR letters.
+      const st = await loadSettings(queryDB).catch(() => ({} as Record<string, string>));
       res.json({
         can: { add: canAdd, edit: canEdit, delete: canDelete },
+        letterhead: { name: st.company_name || "", address: st.company_address || "" },
         employees: rows.map((r) => ({
           id: Number(r.id),
           employee_id: r.employee_id || null,
