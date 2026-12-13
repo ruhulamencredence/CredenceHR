@@ -17,6 +17,7 @@ import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, FileDown, FileSpreadsheet, Filter, Calendar, ChevronDown, LayoutGrid, List } from 'lucide-react';
 import credenceLogo from '../assets/credence-logo.png';
 import { apiUrl } from '../lib/api';
+import { leaveCode, leaveTypeLabel } from '../lib/leaveCode';
 import { drawPdfLetterhead, finalizePdfPageNumbers, loadImageElement } from '../lib/pdfLetterhead';
 import { savePdfCrossPlatform, saveWorkbookCrossPlatform } from '../lib/saveFile';
 import { EmailReportButton, emailReport } from '../lib/reportEmail';
@@ -30,7 +31,7 @@ interface Row {
   employee_code: string;
   designation: string;
   department: string;
-  status: 'present' | 'absent' | 'leave' | 'holiday' | 'weekend' | 'off';
+  status: 'present' | 'absent' | 'leave' | 'leave_pending' | 'holiday' | 'weekend' | 'off';
   in_time: string | null;
   out_time: string | null;
   work_hours: number | null;
@@ -39,6 +40,7 @@ interface Row {
   source: string;
   project: string;
   leave_type: string;
+  leave_half?: boolean;
   holiday: string;
   remarks?: string;
 }
@@ -66,22 +68,25 @@ const statusOf = (r: Row): { label: string; cls: string } => {
     return { label: 'Present', cls: 'bg-emerald-50 text-emerald-700' };
   }
   if (r.status === 'absent') return { label: 'Absent', cls: 'bg-rose-50 text-rose-700' };
-  if (r.status === 'leave') return { label: r.leave_type ? `Leave · ${r.leave_type}` : 'Leave', cls: 'bg-cyan-50 text-cyan-700' };
+  if (r.status === 'leave') return { label: `Leave · ${leaveTypeLabel(r.leave_type)}${r.leave_half ? ' (half day)' : ''}`, cls: 'bg-cyan-50 text-cyan-700' };
+  // A leave application still waiting for approval — not Absent, not yet Leave.
+  if (r.status === 'leave_pending') return { label: `Leave · ${leaveTypeLabel(r.leave_type)}${r.leave_half ? ' (half day)' : ''} — pending`, cls: 'bg-amber-50 text-amber-800 border border-dashed border-amber-400' };
   if (r.status === 'weekend') return { label: 'Weekend', cls: 'bg-violet-50 text-violet-700' };
   if (r.status === 'off') return { label: 'Off (roster)', cls: 'bg-slate-100 text-slate-600' };
   return { label: r.holiday ? `Holiday · ${r.holiday}` : 'Holiday', cls: 'bg-orange-50 text-orange-700' };
 };
 const delayOf = (r: Row) => (r.status === 'present' && r.late !== 'none' && r.late_minutes > 0 ? String(r.late_minutes) : '—');
 
-interface Counts { people: number; present: number; absent: number; leave: number; delay: number }
+interface Counts { people: number; present: number; absent: number; leave: number; leavePending: number; delay: number }
 const countsOf = (rows: Row[]): Counts => ({
   people: new Set(rows.map((r) => r.user_id)).size,
   present: rows.filter((r) => r.status === 'present').length,
   absent: rows.filter((r) => r.status === 'absent').length,
   leave: rows.filter((r) => r.status === 'leave').length,
+  leavePending: rows.filter((r) => r.status === 'leave_pending').length,
   delay: rows.filter((r) => r.status === 'present' && r.late !== 'none').length
 });
-const countsText = (c: Counts) => `${c.people} ${c.people === 1 ? 'person' : 'people'} · Present ${c.present} · Absent ${c.absent} · Leave ${c.leave} · Delay ${c.delay}`;
+const countsText = (c: Counts) => `${c.people} ${c.people === 1 ? 'person' : 'people'} · Present ${c.present} · Absent ${c.absent} · Leave ${c.leave}${c.leavePending ? ` · Leave pending ${c.leavePending}` : ''} · Delay ${c.delay}`;
 
 // The groups to draw: outer header, inner header (range only), rows.
 type Block = { outer: string; outerCounts: Counts; inner: { title: string | null; counts: Counts | null; rows: Row[] }[] };
@@ -195,6 +200,7 @@ export const AttendanceDateWise: React.FC<{
         if (v.startsWith('Present')) d.cell.styles.textColor = [5, 150, 105];
         else if (v.startsWith('Absent') || v.startsWith('Extreme')) d.cell.styles.textColor = [225, 29, 72];
         else if (v.startsWith('Delay')) d.cell.styles.textColor = [180, 110, 0];
+        else if (v.startsWith('Leave') && v.endsWith('pending')) { d.cell.styles.textColor = [180, 83, 9]; d.cell.styles.fillColor = [254, 243, 199]; }
         else if (v.startsWith('Leave')) d.cell.styles.textColor = [14, 116, 144];
       },
       didDrawPage: () => {
@@ -248,13 +254,15 @@ export const AttendanceDateWise: React.FC<{
       const lines = [`Present : ${pres.length}`, `Absent : ${rs.filter((x) => x.status === 'absent').length}`];
       const lv = rs.filter((x) => x.status === 'leave').length;
       if (lv) lines.push(`Leave : ${lv}`);
+      const lp = rs.filter((x) => x.status === 'leave_pending').length;
+      if (lp) lines.push(`Leave pending : ${lp}`);
       const dl = pres.filter((x) => x.late !== 'none').length;
       if (dl) lines.push(`Delay : ${dl}`);
       lines.push(`Avg. Working Hours: ${worked.length ? (worked.reduce((a, b) => a + b, 0) / worked.length).toFixed(2) : '0'} (H)`);
       return lines.join('\n');
     };
     const symbol = (x: Row | undefined) =>
-      !x ? '' : x.status === 'weekend' ? 'W' : x.status === 'holiday' ? 'H' : x.status === 'leave' ? 'L' : x.status === 'off' ? 'O' : x.status === 'absent' ? 'A' : '';
+      !x ? '' : x.status === 'weekend' ? 'W' : x.status === 'holiday' ? 'H' : x.status === 'leave' ? leaveCode(x.leave_type, false, x.leave_half) : x.status === 'leave_pending' ? leaveCode(x.leave_type, true, x.leave_half) : x.status === 'off' ? 'O' : x.status === 'absent' ? 'A' : '';
     // Every date of a month fits across one landscape page; a longer range
     // (up to 92 days) is cut into blocks of 31.
     const CHUNK = 31;
@@ -329,7 +337,8 @@ export const AttendanceDateWise: React.FC<{
           if (v === 'A') d.cell.styles.textColor = [225, 29, 72];
           else if (v === 'W') d.cell.styles.textColor = [2, 132, 199];
           else if (v === 'H') d.cell.styles.textColor = [217, 119, 6];
-          else if (v === 'L') d.cell.styles.textColor = [13, 148, 136];
+          else if (v.endsWith('(P)')) { d.cell.styles.textColor = [180, 83, 9]; d.cell.styles.fillColor = [254, 243, 199]; d.cell.styles.fontSize = 4.4; }
+          else if (/^(C|S|LWP|[A-Z])½?$/.test(v) && v !== 'O') d.cell.styles.textColor = [13, 148, 136];
         },
         didDrawPage: () => {
           drawPdfLetterhead(doc, logoImg, letterheadOptions);
@@ -340,7 +349,7 @@ export const AttendanceDateWise: React.FC<{
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
     doc.setTextColor(100, 116, 139);
-    doc.text('W = Weekend   H = Holiday   L = Leave   A = Absent   O = Off (roster)   Orange / red In time = Delay / Extreme delay', 6, Math.min(y, doc.internal.pageSize.getHeight() - 14));
+    doc.text('W = Weekend   H = Holiday   C / S / LWP = Casual / Sick / Without pay leave   ½ = Half day   (P) = Leave pending approval   A = Absent   O = Off (roster)   Orange / red In time = Delay / Extreme delay', 6, Math.min(y, doc.internal.pageSize.getHeight() - 14));
     finalizePdfPageNumbers(doc);
     const fileName = `Attendance_In_Out_${data.from}_to_${data.to}.pdf`;
     if (mode === 'email') return emailReport(doc, { fileName, title: reportTitle });
@@ -462,15 +471,16 @@ export const AttendanceDateWise: React.FC<{
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
             {([
               ['Employees', totals.people, 'bg-white'],
               ['Present', totals.present, 'bg-emerald-50 text-emerald-800'],
               ['Absent', totals.absent, 'bg-rose-50 text-rose-800'],
               ['On leave', totals.leave, 'bg-cyan-50 text-cyan-800'],
+              ['Leave pending', totals.leavePending, 'bg-amber-50 text-amber-800 border-dashed border-amber-300'],
               ['Delay', totals.delay, 'bg-amber-50 text-amber-800']
             ] as [string, number, string][]).map(([l, v, c]) => (
-              <div key={l} className={`rounded-xl border border-slate-200 px-3.5 py-2.5 ${c}`}>
+              <div key={l} className={`rounded-xl border ${c.includes("border-") ? "" : "border-slate-200"} px-3.5 py-2.5 ${c}`}>
                 <p className="text-[11px] font-medium opacity-80">{l}</p>
                 <p className="text-xl font-bold">{v}</p>
               </div>

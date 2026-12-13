@@ -1702,21 +1702,32 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       }
     }
 
-    // Approved leave: a working day on leave with no check-in is Leave,
-    // not Absent.
+    // Leave: a working day on leave with no check-in is Leave, not Absent.
+    // Approved leave is leave_type (what payroll and every other count use);
+    // a Leave Application still waiting for approval (13 Dec 2026) is
+    // leave_pending — shown as e.g. "C(P)", counted on its own
+    // (leave_pending_days), never as Absent. An approved one wins a date
+    // both cover. leave_half: the last day of a half-day application.
     const leaveByUserDate = new Map<string, string>();
+    const pendingLeaveByUserDate = new Map<string, string>();
+    const halfLeaveDates = new Set<string>();
     if (relevantUsers.length) {
       const leaveRows = await queryDB(
-        `SELECT user_id, leave_type, start_date, end_date FROM leave_applications
-          WHERE status = 'approved' AND start_date <= ? AND end_date >= ? AND user_id IN (${relevantUsers.map(() => "?").join(",")})`,
+        `SELECT user_id, leave_type, start_date, end_date, status, is_half_day FROM leave_applications
+          WHERE status IN ('approved', 'pending') AND start_date <= ? AND end_date >= ? AND user_id IN (${relevantUsers.map(() => "?").join(",")})`,
         [monthEnd, monthStart, ...relevantUsers.map((u: any) => u.id)]
       );
       for (const l of leaveRows) {
-        const start = String(l.start_date).slice(0, 10);
-        const end = String(l.end_date).slice(0, 10);
+        const start = String(l.start_date instanceof Date ? l.start_date.toLocaleDateString("en-CA") : l.start_date).slice(0, 10);
+        const end = String(l.end_date instanceof Date ? l.end_date.toLocaleDateString("en-CA") : l.end_date).slice(0, 10);
+        const approved = l.status === "approved";
         for (let d = 1; d <= daysInMonth; d++) {
           const dateStr = `${prefix}-${String(d).padStart(2, "0")}`;
-          if (dateStr >= start && dateStr <= end) leaveByUserDate.set(`${l.user_id}|${dateStr}`, String(l.leave_type));
+          if (dateStr < start || dateStr > end) continue;
+          const k = `${l.user_id}|${dateStr}`;
+          if (approved) leaveByUserDate.set(k, String(l.leave_type));
+          else pendingLeaveByUserDate.set(k, String(l.leave_type));
+          if (Number(l.is_half_day) && dateStr === end) halfLeaveDates.add(`${k}|${approved ? "a" : "p"}`);
         }
       }
     }
@@ -1732,6 +1743,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
       let holidayDays = 0;
       let absentDays = 0;
       let leaveDays = 0;
+      let leavePendingDays = 0;
       const days: any[] = [];
       for (let d = 1; d <= daysInMonth; d++) {
         const dateStr = `${prefix}-${String(d).padStart(2, "0")}`;
@@ -1808,9 +1820,13 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           }
         }
         const leaveType = !holiday && !hasIn ? leaveByUserDate.get(`${u.id}|${dateStr}`) || siteLeave || null : null;
+        const leavePending = !holiday && !hasIn && !leaveType ? pendingLeaveByUserDate.get(`${u.id}|${dateStr}`) || null : null;
+        const leaveHalf = leaveType ? halfLeaveDates.has(`${u.id}|${dateStr}|a`) : leavePending ? halfLeaveDates.has(`${u.id}|${dateStr}|p`) : false;
         if (holiday) holidayDays++;
         else if (leaveType) leaveDays++;
-        else if (!hasIn && !isFuture && !beforeJoining) absentDays++;
+        else if (leavePending) {
+          if (!beforeJoining) leavePendingDays++;
+        } else if (!hasIn && !isFuture && !beforeJoining) absentDays++;
 
         if (hasIn) presentDays++;
         if (hasIn && hasOut) completeDays++;
@@ -1827,7 +1843,9 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           holiday_title: holiday ? holiday.title : null,
           future: isFuture,
           before_joining: beforeJoining,
-          leave_type: leaveType
+          leave_type: leaveType,
+          leave_pending: leavePending,
+          leave_half: leaveHalf
         });
       }
       return {
@@ -1842,6 +1860,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
         holiday_days: holidayDays,
         absent_days: absentDays,
         leave_days: leaveDays,
+        leave_pending_days: leavePendingDays,
         days
       };
     });
@@ -1865,7 +1884,7 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
           const d = u.days?.[i];
           if (!d) continue;
           if (d.present) present++;
-          else if (!d.day_type && !d.leave_type && !d.future && !d.before_joining) absent++;
+          else if (!d.day_type && !d.leave_type && !d.leave_pending && !d.future && !d.before_joining) absent++;
         }
         return { day: i + 1, present, absent };
       });

@@ -2587,7 +2587,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const outNext = !!(d.check_out_at && String(d.check_out_at).slice(0, 10) > d.date);
       const inM = minOf(inT);
       const outM = outT ? minOf(outT)! + (outNext ? 1440 : 0) : null;
-      const status = d.present ? "present" : d.day_type ? (d.day_type === "weekend" ? "weekend" : d.day_type === "off" ? "off" : "holiday") : d.leave_type ? "leave" : "absent";
+      // "leave_pending": a Leave Application not yet approved — neither Leave
+      // nor Absent, and left out of the working days for Attendance %.
+      const status = d.present ? "present" : d.day_type ? (d.day_type === "weekend" ? "weekend" : d.day_type === "off" ? "off" : "holiday") : d.leave_type ? "leave" : d.leave_pending ? "leave_pending" : "absent";
       const lateKind = d.present ? late.get(`${uid}|${d.date}`) || "none" : "none";
       const endAdj = endMin != null && startMin != null && endMin < startMin ? endMin + 1440 : endMin;
       // Worked on a rostered Off day / Weekend / Holiday: never late or
@@ -2616,7 +2618,8 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         shift_end: hmOf(endMin),
         source: d.source || "",
         project: d.project_name || "",
-        leave_type: d.leave_type || "",
+        leave_type: d.leave_type || d.leave_pending || "",
+        leave_half: !!d.leave_half,
         holiday: d.holiday_title || "",
         remarks: [d.check_in_remarks, d.check_out_remarks].filter(Boolean).join(" · ")
       };
@@ -2900,6 +2903,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
           else if (d.leave_type) {
             leave++;
             leaveType = d.leave_type;
+          } else if (d.leave_pending) {
+            // Applied, not yet approved: not Absent, not a working day counted.
+            working--;
           } else absent++;
         }
         return {
