@@ -380,13 +380,18 @@ const EmployeeContactCard: React.FC<{
                   </a>
                 </div>
               ))}
-              {emp.telephone && (
+              {emp.extension_no && (
                 <div className={row}>
                   <PhoneCall className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span className="text-sm text-slate-800">Ext: {emp.telephone}</span>
+                  <span className="min-w-0 flex-1 text-sm text-slate-800 tabular-nums">
+                    Ext. {emp.extension_no} <span className="text-[10px] text-slate-400 ml-1">Office extension</span>
+                  </span>
+                  <button type="button" onClick={() => void copy(emp.extension_no!, 'Extension')} className={`${iconBtn} text-slate-400 hover:bg-white/70`} aria-label="Copy extension">
+                    <Copy className="w-4 h-4" />
+                  </button>
                 </div>
               )}
-              {!emp.email && !phones.length && !emp.telephone && <p className="px-3.5 py-3 text-xs text-slate-400">No contact info on file.</p>}
+              {!emp.email && !phones.length && !emp.extension_no && <p className="px-3.5 py-3 text-xs text-slate-400">No contact info on file.</p>}
             </div>
           </div>
         </div>
@@ -547,7 +552,7 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({ token, use
       if (companyFilter && e.company_code !== companyFilter) return false;
       // Name, Employee ID, or the Branch / Project (and Division / Unit) they
       // work at — typing a project's name lists its people.
-      if (searchQ && ![e.name, e.employee_id, e.branch, e.division, e.unit].some((v) => String(v || '').toLowerCase().includes(searchQ))) return false;
+      if (searchQ && ![e.name, e.employee_id, e.branch, e.division, e.unit, e.extension_no].some((v) => String(v || '').toLowerCase().includes(searchQ))) return false;
       if (designationFilter && e.designation !== designationFilter) return false;
       return true;
     });
@@ -962,6 +967,12 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({ token, use
                             <Building2 className="w-3 h-3" /> {emp.department}
                           </span>
                         )}
+                        {/* Phone only — on a computer the extension is in the contact lines below. */}
+                        {emp.extension_no && (
+                          <span className="sm:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums bg-white/50 text-emerald-800 border border-white/60">
+                            <PhoneCall className="w-3 h-3" /> Ext. {emp.extension_no}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0 sm:hidden">
@@ -1007,7 +1018,12 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({ token, use
                           <Phone className="w-3 h-3 text-slate-400 shrink-0" /> {formatPhone(firstPhoneOf(emp))}
                         </a>
                       )}
-                      {!emp.email && !emp.phone && <p className="text-slate-400">No contact info on file</p>}
+                      {emp.extension_no && (
+                        <p className="flex items-center gap-1.5 tabular-nums">
+                          <PhoneCall className="w-3 h-3 text-slate-400 shrink-0" /> Ext. {emp.extension_no}
+                        </p>
+                      )}
+                      {!emp.email && !emp.phone && !emp.extension_no && <p className="text-slate-400">No contact info on file</p>}
                       {/* Where they work — the Branch / Project the search also looks at. */}
                       {emp.branch && (
                         <p className="flex items-center gap-1.5 truncate" title={officeLocationOf(emp) || emp.branch}>
@@ -1060,7 +1076,7 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({ token, use
                         <td className="px-3 py-2.5 text-xs text-slate-600 whitespace-nowrap">
                           {emp.phone ? <a href={telHref(firstPhoneOf(emp))} className="hover:text-blue-600">{formatPhone(firstPhoneOf(emp))}</a> : '—'}
                         </td>
-                        <td className="px-3 py-2.5 text-xs text-slate-600 whitespace-nowrap">{emp.telephone || '—'}</td>
+                        <td className="px-3 py-2.5 text-xs text-slate-600 whitespace-nowrap">{emp.extension_no || '—'}</td>
                         <td className="px-3 py-2.5 text-right">
                           <button
                             type="button"

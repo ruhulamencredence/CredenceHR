@@ -540,6 +540,9 @@ export interface Employee {
   employment_category_effective_date?: string | null;
   designation_effective_date?: string | null;
 
+  // Office desk phone extension(s) — Employee Info, shown in the Directory.
+  extension_no?: string | null;
+
   // --- Contact tab ---
   mobile?: string | null;
   telephone?: string | null;
@@ -571,7 +574,8 @@ export interface EmployeeDirectoryEntry {
   department_id: number | null;
   email: string | null;
   phone: string | null;
-  telephone: string | null;
+  // Office extension(s). The personal Telephone (Contact tab) is not here.
+  extension_no: string | null;
   branch: string | null;
   division: string | null;
   unit: string | null;

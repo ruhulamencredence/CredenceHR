@@ -694,6 +694,9 @@ const EMPLOYEE_TEXT_FIELDS = [
   // instead of a generic free-text ext field. See that function's comment.
   "division", "unit", "job_status", "job_base", "review_month", "employment_category",
   "mobile", "telephone", "personal_email",
+  // Office desk phone extension(s), e.g. "105" or "105, 210" — shown in
+  // the Employee Directory next to the office number.
+  "extension_no",
   "present_address", "present_country", "present_state", "present_city", "present_zip",
   "permanent_address", "permanent_country", "permanent_state", "permanent_city", "permanent_zip"
 ] as const;

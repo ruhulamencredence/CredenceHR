@@ -119,6 +119,7 @@ export const IMPORT_KINDS: Kind[] = [
       { key: "branch", label: "Branch", type: "text", example: "Head Office", note: "Matched to Admin Panel -> Branches by name" },
       { key: "email", label: "Email", type: "text", aliases: ["office email", "work email"], example: "rahim@company.com" },
       { key: "phone", label: "Phone", type: "text", aliases: ["phone no"], example: "01711000000" },
+      { key: "extension_no", label: "Extension No", type: "text", aliases: ["extension", "ext", "ext no", "extension number", "pabx"], example: "105", note: "Office desk phone extension; several: 105, 210" },
       { key: "mobile", label: "Mobile", type: "text", aliases: ["mobile no"] },
       { key: "personal_email", label: "Personal Email", type: "text" },
       { key: "joining_date", label: "Joining Date", type: "date", aliases: ["date of joining", "doj"], example: "2024-01-15" },
@@ -759,12 +760,12 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
         const set: Record<string, any> = { name: str(v.name) };
         const notes: string[] = [];
         const textKeys = [
-          "designation", "email", "phone", "mobile", "personal_email", "gender", "blood_group", "nid_ssn", "nationality",
+          "designation", "email", "phone", "extension_no", "mobile", "personal_email", "gender", "blood_group", "nid_ssn", "nationality",
           "religion", "marital_status", "job_status", "employment_category", "job_base", "division", "unit", "present_address", "permanent_address"
         ];
         // Column sizes on employees (schemaMigrations.ts) — a longer value would
         // fail the whole row on Import even though the preview passed.
-        const maxLen: Record<string, number> = { gender: 20, blood_group: 10, nid_ssn: 50, nationality: 100, marital_status: 30, religion: 50 };
+        const maxLen: Record<string, number> = { extension_no: 60, gender: 20, blood_group: 10, nid_ssn: 50, nationality: 100, marital_status: 30, religion: 50 };
         for (const k of textKeys) if (str(v[k])) set[k] = str(v[k]).slice(0, k.endsWith("_address") ? 2000 : maxLen[k] || 255);
         // Job Base is the kind of employment (Edit Employee's list), never a
         // place — "Head Office" / "Project" belong in Division / Branch.

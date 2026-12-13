@@ -65,7 +65,7 @@ export function registerEmployeeDirectoryRoutes(app: Express, deps: EmployeeDire
       }
       const load = () => queryDB(
         `SELECT e.id, e.employee_id, e.name, e.designation, e.department, e.department_id,
-                e.email, e.phone, e.telephone, COALESCE(NULLIF(TRIM(e.branch), ''), br.branch_name) AS branch, e.division, e.unit,
+                e.email, e.phone, e.extension_no, COALESCE(NULLIF(TRIM(e.branch), ''), br.branch_name) AS branch, e.division, e.unit,
                 e.is_active, e.user_id, e.company_id,
                 sup.name AS supervisor_name,
                 -- Admin Panel -> Designations: the designation's level (1 = most senior).
@@ -127,7 +127,7 @@ export function registerEmployeeDirectoryRoutes(app: Express, deps: EmployeeDire
           department_id: r.department_id,
           email: r.email,
           phone: r.phone,
-          telephone: r.telephone,
+          extension_no: r.extension_no,
           branch: r.branch,
           division: r.division,
           unit: r.unit,
