@@ -255,10 +255,22 @@ export const AttendanceDateWise: React.FC<{
     };
     const symbol = (x: Row | undefined) =>
       !x ? '' : x.status === 'weekend' ? 'W' : x.status === 'holiday' ? 'H' : x.status === 'leave' ? 'L' : x.status === 'off' ? 'O' : x.status === 'absent' ? 'A' : '';
-    const CHUNK = 16;
+    // Every date of a month fits across one landscape page; a longer range
+    // (up to 92 days) is cut into blocks of 31.
+    const CHUNK = 31;
     let startY = drawPdfLetterhead(doc, logoImg, letterheadOptions);
     for (let c = 0; c < dates.length; c += CHUNK) {
       const part = dates.slice(c, c + CHUNK);
+      const pageW = doc.internal.pageSize.getWidth();
+      const NAME_W = part.length > 20 ? 30 : 34;
+      const TOTAL_W = part.length > 20 ? 27 : 34;
+      const colW = Math.min(16, (pageW - 12 - NAME_W - 8 - TOTAL_W) / part.length);
+      // Narrow day columns: the time on two lines ("08:57" / "AM").
+      const tm = (t: string | null) => {
+        const v = t12(t).replace('—', '-');
+        return colW < 11.5 ? v.replace(' ', '\n') : v;
+      };
+      const fs = colW < 8 ? 5 : colW < 11.5 ? 5.4 : 5.8;
       const head = [[
         'Employee',
         'In/Out',
@@ -280,8 +292,8 @@ export const AttendanceDateWise: React.FC<{
             const x = p.days.get(d);
             if (x && x.status === 'present') {
               const late = x.late !== 'none';
-              inRow.push({ content: t12(x.in_time).replace('—', '-'), styles: late ? { textColor: x.late === 'extreme' ? [225, 29, 72] : [180, 110, 0] } : {} });
-              outRow.push(t12(x.out_time).replace('—', '-'));
+              inRow.push({ content: tm(x.in_time), styles: late ? { textColor: x.late === 'extreme' ? [225, 29, 72] : [180, 110, 0] } : {} });
+              outRow.push(tm(x.out_time));
             } else {
               inRow.push({ content: symbol(x), rowSpan: 2, styles: { valign: 'middle', fontStyle: 'bold' } });
             }
@@ -303,13 +315,13 @@ export const AttendanceDateWise: React.FC<{
         body,
         showHead: 'everyPage',
         rowPageBreak: 'avoid',
-        styles: { ...STD_STYLES, fontSize: 5.8, cellPadding: 0.9, halign: 'center', overflow: 'linebreak' },
-        headStyles: { ...STD_HEAD, fontSize: 6, halign: 'center' },
+        styles: { ...STD_STYLES, fontSize: fs, cellPadding: colW < 11.5 ? 0.5 : 0.9, halign: 'center', overflow: 'linebreak' },
+        headStyles: { ...STD_HEAD, fontSize: fs, halign: 'center', cellPadding: 0.6 },
         columnStyles: {
-          0: { cellWidth: 34, halign: 'left' },
-          1: { cellWidth: 9 },
-          ...Object.fromEntries(part.map((_, i) => [i + 2, { cellWidth: Math.min(16, (doc.internal.pageSize.getWidth() - 12 - 34 - 9 - 34) / part.length) }])),
-          [part.length + 2]: { cellWidth: 34, halign: 'right' }
+          0: { cellWidth: NAME_W, halign: 'left' },
+          1: { cellWidth: 8 },
+          ...Object.fromEntries(part.map((_, i) => [i + 2, { cellWidth: colW }])),
+          [part.length + 2]: { cellWidth: TOTAL_W, halign: 'right' }
         },
         didParseCell: (d: any) => {
           if (d.section !== 'body' || !dateCol.has(d.column.index)) return;
