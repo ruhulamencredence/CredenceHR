@@ -60,6 +60,8 @@ export const jobBaseOf = (v: unknown): string | null => {
 import { leaveDayCount } from "./leaveDayCount";
 import { employeeIdConflict } from "./EmployeeLoginId";
 import { createAlert } from "./Alerts";
+import { logExtensionChange } from "./ExtensionRoutes";
+import { clearEmployeeDirectoryCache } from "./EmployeeDirectoryRoutes";
 
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 
@@ -525,6 +527,7 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
         mode = req.body.mode;
       }
       const results = await runImport(kind, rows, dryRun, req.user, reason, mode);
+      if (!dryRun && kind.key === "employees") clearEmployeeDirectoryCache();
       const count = (s: string) => results.filter((r) => r.status === s).length;
       const summary = { total: results.length, create: count("create"), update: count("update"), skip: count("skip"), error: count("error") };
       let runId: number | null = null;
@@ -947,6 +950,7 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
             }).catch(() => undefined);
             await queryDB(`UPDATE all_employees SET ${changed.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...changed.map((k) => set[k]), Number(existing.id)]);
             await syncDivision(queryDB, { employeeIds: [Number(existing.id)] }).catch(() => {});
+            if (changed.includes("extension_no")) await logExtensionChange(queryDB, Number(existing.id), existing.extension_no, set.extension_no, Number(ctx.user.id) || null, "Data Import");
           }
           await createLogin(Number(existing.id));
           await addPayment(Number(existing.id));
@@ -977,6 +981,7 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
           const r = await queryDB(`INSERT INTO all_employees (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`, vals);
           ctx.byCode.set(codeKey, { id: r.insertId, employee_id: code, ...set, ...(relink ? { user_id: relink.id } : {}) });
           await syncDivision(queryDB, { employeeIds: [Number(r.insertId)] }).catch(() => {});
+          if (set.extension_no) await logExtensionChange(queryDB, Number(r.insertId), null, set.extension_no, Number(ctx.user.id) || null, "Data Import");
           await createLogin(Number(r.insertId));
           await addPayment(Number(r.insertId));
         }

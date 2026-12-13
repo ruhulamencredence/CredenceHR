@@ -480,4 +480,4 @@
 না। Directory দেখায় অফিসের Contact No. আর অফিসের Extension No.। Personal Contact-এর Telephone আগে "Ext" নামে দেখাত; ১৩ ডিসেম্বর থেকে সেটা আর Directory-র API-তেই আসে না। Extension বদলাতে Employees module লাগে।
 
 **প্রশ্ন: Manage Extension-এ কে কী করতে পারে, আর বদলের রেকর্ড থাকে কি?**
-Users → Module Access-এ Manage Extension-এর চারটা আলাদা টিক: View, Add, Edit / Update, Delete। Add / Edit / Delete নিজে থেকে কারো চালু হয় না, টিক দিতে হয়; যার টিক নেই তার বোতাম দেখায় না আর server-ও ৪০৩ দেয়। প্রতিটা যোগ / বদল / মোছা কে কখন করল, আগে-পরে কী ছিল — `extension_change_log`-এ থাকে, পাতার "Last changed" থেকে দেখা যায়।
+Users → Module Access-এ Manage Extension-এর চারটা আলাদা টিক: View, Add, Edit / Update, Delete। Add / Edit / Delete নিজে থেকে কারো চালু হয় না, টিক দিতে হয়; যার টিক নেই তার বোতাম দেখায় না আর server-ও ৪০৩ দেয়। প্রতিটা যোগ / বদল / মোছা কে কখন করল, আগে-পরে কী ছিল — `extension_change_log`-এ থাকে, পাতার "Last changed" থেকে দেখা যায়। Employees → Edit বা Data Import দিয়ে extension বদলালেও একই ইতিহাসে ওঠে, পাশে লেখা থাকে কোথা থেকে।

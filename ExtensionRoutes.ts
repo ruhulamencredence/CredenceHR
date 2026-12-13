@@ -78,6 +78,37 @@ interface Deps {
   onChanged?: () => void;
 }
 
+/**
+ * Log an extension change made somewhere else (Employees -> Edit / New
+ * Employee, Data Import) into the same history Manage Extension shows.
+ * Nothing is written when the value did not change. Never throws.
+ */
+export async function logExtensionChange(
+  queryDB: (sql: string, params?: any[]) => Promise<any>,
+  employeeId: number,
+  beforeRaw: any,
+  afterRaw: any,
+  actorId: number | null,
+  source?: string
+): Promise<boolean> {
+  try {
+    const before = String(beforeRaw ?? "").trim() || null;
+    const after = String(afterRaw ?? "").trim() || null;
+    if (before === after) return false;
+    const action = !before ? "add" : !after ? "delete" : "edit";
+    const me: any[] = actorId ? (await queryDB("SELECT name FROM users WHERE id = ?", [actorId]).catch(() => [])) || [] : [];
+    const who = me[0]?.name || null;
+    await queryDB(
+      "INSERT INTO extension_change_log (employee_id, action, old_value, new_value, actor_id, actor_name) VALUES (?, ?, ?, ?, ?, ?)",
+      [employeeId, action, before, after, actorId, who && source ? `${who} (${source})` : who || source || null]
+    );
+    return true;
+  } catch (e: any) {
+    console.warn("⚠️ extension log: " + (e?.message || e));
+    return false;
+  }
+}
+
 export function registerExtensionRoutes(app: Express, deps: Deps) {
   const { authenticateToken, requireAdmin, requireModuleLayer, hasModuleLayer, queryDB, onChanged } = deps;
   const MOD = "manage_extension";
