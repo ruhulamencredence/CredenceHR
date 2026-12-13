@@ -475,3 +475,6 @@
 
 **প্রশ্ন: Chat-এর camera কি লুকিয়ে ছবি বা শব্দ নিতে পারে?**
 না। Camera শুধু Camera বোতাম চাপলে খোলে, browser/phone-এর permission লাগে, আর বন্ধ করলে camera ও mic দুটোই থামে। Mic শুধু video রেকর্ডের সময় চাওয়া হয়। তোলা ছবি বা video Send না চাপা পর্যন্ত কোথাও যায় না; video পাঠাতে আগের মতোই `can_send_chat_video` switch লাগে, server-ও যাচাই করে।
+
+**প্রশ্ন: Employee Directory-তে কি কারো ব্যক্তিগত ফোন নম্বর দেখা যায়?**
+না। Directory দেখায় অফিসের Contact No. আর অফিসের Extension No.। Personal Contact-এর Telephone আগে "Ext" নামে দেখাত; ১৩ ডিসেম্বর থেকে সেটা আর Directory-র API-তেই আসে না। Extension বদলাতে Employees module লাগে।

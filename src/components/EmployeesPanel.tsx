@@ -70,6 +70,7 @@ interface EmployeeFormState {
   branch_id: number | null;
   email: string;
   phone: string;
+  extension_no: string;
   // Office Attendance (ZKTeco) device PIN — see checkZkDevicePin in server.ts.
   zk_device_pin: string;
   is_active: boolean;
@@ -138,6 +139,7 @@ const emptyForm: EmployeeFormState = {
   branch_id: null,
   email: '',
   phone: '',
+  extension_no: '',
   zk_device_pin: '',
   is_active: true,
   create_login: false,
@@ -667,6 +669,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
       branch_id: e.branch_id ?? matchByName(branches, (b) => b.branch_name, e.branch),
       email: e.email || '',
       phone: e.phone || '',
+      extension_no: e.extension_no || '',
       zk_device_pin: e.zk_device_pin || '',
       is_active: e.is_active,
       create_login: false,
@@ -963,6 +966,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
         ...(form.branch_id ? {} : { branch: form.branch.trim() || null }),
         email: form.email.trim() || null,
         phone: form.phone.trim() || null,
+        extension_no: form.extension_no.trim() || null,
         // Only when changed (or a new employee) — see loadedPin.
         ...(!editingId || form.zk_device_pin.trim() !== loadedPin.trim() ? { zk_device_pin: form.zk_device_pin.trim() || null } : {}),
         is_active: form.is_active,
@@ -1776,6 +1780,20 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                     placeholder="e.g. 01877772209"
                     className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
                   />
+                </div>
+                <div>
+                  <label htmlFor="emp-extension-no" className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Extension No.</label>
+                  <input
+                    id="emp-extension-no"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={60}
+                    value={form.extension_no}
+                    onChange={(e) => setForm((f) => ({ ...f, extension_no: e.target.value }))}
+                    placeholder="e.g. 105 (several: 105, 210)"
+                    className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">The office desk phone extension — shown in the Employee Directory.</p>
                 </div>
                 <div>
                   <DateField label="Joining Date" value={form.joining_date} onChange={(v) => setForm((f) => ({ ...f, joining_date: v }))} />
