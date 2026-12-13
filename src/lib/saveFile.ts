@@ -151,3 +151,63 @@ export async function saveBlobCrossPlatform(blob: Blob, filename: string): Promi
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+/**
+ * Opens a PDF in a new browser tab with its own Download button.
+ *
+ * Browsers block a tab opened after an `await`, so the tab is opened at the
+ * click (openPdfTabNow, before any fetch) and the PDF is put into it once it
+ * is built (showPdfInTab). The tab shows the PDF in the browser's viewer and
+ * a Download button that saves it under its real file name (a plain blob tab
+ * would save it as a random id). The PDF only lives in this browser's memory;
+ * nothing is uploaded, and it is gone when the tab is closed. In the Android / iPhone app there are no tabs, so
+ * openPdfTabNow returns null and the caller keeps the Share sheet
+ * (savePdfCrossPlatform); a blocked pop-up also returns null.
+ */
+export function openPdfTabNow(waitText = "Preparing the PDF…"): Window | null {
+  if ((window as any).Capacitor?.isNativePlatform?.()) return null;
+  const w = window.open("", "_blank");
+  if (!w) return null;
+  try {
+    w.document.title = waitText;
+    w.document.body.style.cssText = "margin:0;font:15px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;color:#475569;background:#f1f5f9";
+    w.document.body.textContent = waitText;
+  } catch {
+    /* the tab is still usable */
+  }
+  return w;
+}
+
+export function showPdfInTab(w: Window, doc: jsPDFType, filename: string): void {
+  // Made inside the new tab, so the PDF stays there even if this page is
+  // reloaded or closed.
+  const W = w as any;
+  const bytes = doc.output("arraybuffer") as ArrayBuffer;
+  const url: string = W.URL.createObjectURL(new W.Blob([bytes], { type: "application/pdf" }));
+  const d = w.document;
+  d.open();
+  d.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title></title>
+<style>html,body{margin:0;height:100%;font:14px system-ui,sans-serif;background:#e2e8f0}
+header{position:fixed;inset:0 0 auto 0;height:52px;display:flex;align-items:center;gap:12px;padding:0 16px;background:#0f172a;color:#fff;box-sizing:border-box}
+header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+a{display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:999px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;white-space:nowrap}
+iframe{position:fixed;top:52px;left:0;width:100%;height:calc(100% - 52px);border:0;background:#fff}</style></head>
+<body><header><span id="n"></span><a id="dl" href="#">Download PDF</a></header><iframe id="f" title="PDF"></iframe></body></html>`);
+  d.close();
+  d.title = filename;
+  (d.getElementById("n") as HTMLElement).textContent = filename;
+  const a = d.getElementById("dl") as HTMLAnchorElement;
+  a.href = url;
+  a.download = filename;
+  const frame = d.getElementById("f") as HTMLIFrameElement;
+  if ((w.navigator as any).pdfViewerEnabled === false) {
+    // Phone browsers (Android Chrome) can't show a PDF inside a page — say
+    // so, instead of a blank page; the Download button still works.
+    const note = d.createElement("p");
+    note.style.cssText = "margin:120px 16px 0;text-align:center;color:#334155";
+    note.textContent = "This browser can't show the PDF here. Tap Download PDF to save or open it.";
+    frame.replaceWith(note);
+  } else {
+    frame.src = url;
+  }
+}
