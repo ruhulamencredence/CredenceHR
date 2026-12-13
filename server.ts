@@ -103,7 +103,8 @@ import { ensurePayslipSchema, registerPayslipRoutes } from "./PayslipRoutes";
 import { ensureReportEmailSchema, registerReportEmailRoutes } from "./ReportEmailRoutes";
 import { registerWebPushRoutes, ensureWebPushSchema } from "./WebPushService";
 import { sendPushToUserIds } from "./PushNotificationService";
-import { registerEmployeeDirectoryRoutes } from "./EmployeeDirectoryRoutes";
+import { clearEmployeeDirectoryCache, registerEmployeeDirectoryRoutes } from "./EmployeeDirectoryRoutes";
+import { ensureExtensionSchema, registerExtensionRoutes } from "./ExtensionRoutes";
 import { registerExitOffboardingRoutes, ensureExitOffboardingSchema } from "./ExitOffboardingRoutes";
 import { registerPerformanceRoutes, ensurePerformanceSchema } from "./PerformanceRoutes";
 import { registerRecruitmentRoutes, ensureRecruitmentSchema } from "./RecruitmentRoutes";
@@ -340,6 +341,8 @@ async function initDB() {
     await ensureFeedbackSchema(dbPool);
     // Report a message to HR (ChatReportRoutes.ts).
     await ensureChatReportSchema(dbPool);
+    // Settings & Administration -> Manage Extension change log (ExtensionRoutes.ts).
+    await ensureExtensionSchema(dbPool);
     await ensureFingerprintSchema(dbPool);
     // 360 ERP -> CredenceHR sign-in: partner apps, one-time links, logs.
     await ensureErp360InboundSsoSchema(dbPool);
@@ -437,7 +440,7 @@ const BILL_CLAIM_CATEGORIES = ["Transport", "Fuel", "Toll", "Parking", "Others"]
 // running day-to-day without also giving them the full Admin Panel ->
 // Vehicle Management tab (fleet CRUD, the Approval Workflow's own queue,
 // etc.). See the two routes' own comments for what the bypass does.
-const ADMIN_MODULE_KEYS = ["projects", "branches", "mprs", "imports", "reports", "users", "attendance", "timesheet_corrections", "attendance_reports", "leave_applications", "recycle", "editlog", "notices", "claims", "approvals", "bill_claim", "disbursement", "employees", "departments", "designations", "tracking", "office_attendance", "holidays", "payroll", "asset_management", "vehicle_management", "vehicle_maintainer", "exit_offboarding", "performance_management", "recruitment", "grievance_disciplinary", "hr_analytics", "management_dashboard", "data_import", "document_vault", "hr_operations", "admin_dashboard", "task_management", "mobile_bill", "target_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports", "assistant_insights", "developer_options"] as const;
+const ADMIN_MODULE_KEYS = ["projects", "branches", "mprs", "imports", "reports", "users", "attendance", "timesheet_corrections", "attendance_reports", "leave_applications", "recycle", "editlog", "notices", "claims", "approvals", "bill_claim", "disbursement", "employees", "departments", "designations", "tracking", "office_attendance", "holidays", "payroll", "asset_management", "vehicle_management", "vehicle_maintainer", "exit_offboarding", "performance_management", "recruitment", "grievance_disciplinary", "hr_analytics", "management_dashboard", "data_import", "document_vault", "hr_operations", "admin_dashboard", "task_management", "mobile_bill", "target_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports", "assistant_insights", "developer_options", "manage_extension"] as const;
 
 // Granular per-module action layers — mirrors PermissionLayerKey/
 // PERMISSION_LAYERS in src/types.ts (single source of truth is duplicated
@@ -451,7 +454,7 @@ const PERMISSION_LAYER_KEYS = ["read", "edit_add", "entry_upload", "delete_trash
 const USERS_LAYER_KEYS = [...PERMISSION_LAYER_KEYS, "block_account", "password_requests", "merge_accounts"] as const;
 // Which modules currently enforce PERMISSION_LAYER_KEYS — mirrors
 // PERMISSION_LAYER_MODULES in src/types.ts. Rolled out module by module.
-const PERMISSION_LAYER_MODULES = ["editlog", "notices", "departments", "designations", "projects", "approvals", "users", "reports", "tracking", "payroll", "mobile_bill", "office_attendance", "bill_claim", "hr_operations", "exit_offboarding", "target_reports", "attendance_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports", "document_vault", "employees", "recruitment", "data_import", "vehicle_management", "management_dashboard", "disbursement", "developer_options"] as const;
+const PERMISSION_LAYER_MODULES = ["editlog", "notices", "departments", "designations", "projects", "approvals", "users", "reports", "tracking", "payroll", "mobile_bill", "office_attendance", "bill_claim", "hr_operations", "exit_offboarding", "target_reports", "attendance_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports", "document_vault", "employees", "recruitment", "data_import", "vehicle_management", "management_dashboard", "disbursement", "developer_options", "manage_extension"] as const;
 // Employee Tracking's layers: "read" = the live map, history and status
 // cards; "stay_report" = the Stay Report (TrackingStayReport.ts). Both are
 // reading, so an account with Employee Tracking and no saved layers has both.
@@ -645,6 +648,10 @@ const DATA_IMPORT_LAYER_KEYS = ["import_employees", "import_leave", "import_move
 // "api_client" = the partner APIs WE call (their keys, services, test runs).
 // Both hand out or hold secrets: explicit-only, the no-saved-layers default is none.
 const DEVELOPER_LAYER_KEYS = ["api_service", "api_client"] as const;
+// Settings & Administration -> Manage Extension (ExtensionRoutes.ts): View,
+// Add, Edit / Update, Delete — four separate ticks. Only "read" is in the
+// no-saved-layers default; the other three are explicit-only.
+const EXTENSION_LAYER_KEYS = ["read", "ext_add", "ext_edit", "ext_delete"] as const;
 const LEAVE_MANAGE_DEFAULT_LAYERS = LEAVE_MANAGE_LAYER_KEYS.filter((k) => k !== "leave_rules" && k !== "joiner_rules");
 
 // Every (module_key -> its allowed layer keys) the Module Access Layers PUT
@@ -687,6 +694,7 @@ const MODULE_LAYER_KEY_SETS: Record<string, readonly string[]> = {
   leave_manage: LEAVE_MANAGE_LAYER_KEYS,
   data_import: DATA_IMPORT_LAYER_KEYS,
   developer_options: DEVELOPER_LAYER_KEYS,
+  manage_extension: EXTENSION_LAYER_KEYS,
 };
 
 // Employee Directory extended profile fields (Admin Panel -> Employees ->
@@ -3292,7 +3300,7 @@ async function startServer() {
   // on for a module is never a silent regression; a Superadmin only actually
   // restricts anything once they explicitly save a narrower set in the
   // Module Access modal.
-  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete" | "md_approve" | "api_service" | "api_client") =>
+  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete" | "md_approve" | "api_service" | "api_client" | "ext_add" | "ext_edit" | "ext_delete") =>
     async (req: any, res: any, next: any) => {
       if (!req.user) return res.status(401).json({ error: "Access token required" });
       if (req.user.onb) return res.status(403).json({ error: "Admin access required" });
@@ -3329,7 +3337,7 @@ async function startServer() {
               ? ["read"]
             : moduleKey === "exit_offboarding"
               ? ["read", "exit_report"]
-            : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management"
+            : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management" || moduleKey === "manage_extension"
               ? ["read"]
               : moduleKey === "mobile_bill"
                 ? [...MOBILE_BILL_LAYER_KEYS]
@@ -3377,7 +3385,7 @@ async function startServer() {
           ? ["read"]
         : moduleKey === "exit_offboarding"
           ? ["read", "exit_report"]
-        : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management"
+        : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management" || moduleKey === "manage_extension"
           ? ["read"]
           : moduleKey === "mobile_bill"
             ? MOBILE_BILL_LAYER_KEYS
@@ -4220,6 +4228,8 @@ async function startServer() {
   registerFeedbackRoutes(app, { authenticateToken, requireAdmin, requireSuperAdmin, requireModule, requireModuleLayer, hasModuleLayer, queryDB });
   // Chat -> report a message; Admin Panel -> Chat Reports (ChatReportRoutes.ts).
   registerChatReportRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, hasModuleLayer, queryDB });
+  // Settings & Administration -> Manage Extension (module "manage_extension").
+  registerExtensionRoutes(app, { authenticateToken, requireAdmin, requireModuleLayer, hasModuleLayer, queryDB, onChanged: clearEmployeeDirectoryCache });
 
   // An /api address no route answered: 404 JSON; bad JSON / thrown errors:
   // JSON too (ApiErrors.ts). After every route, before the web app.

@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৮টি টেবিল, ৩২৪৬টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৯টি টেবিল, ৩২৫৫টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -3270,6 +3270,7 @@ Unique: `uniq_mobile_sim_number`(company_id,phone_number)
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
 | `department_id` | int(11) | হ্যাঁ |  | FK → `departments.id` |
 | `branch_id` | int(11) | হ্যাঁ |  | FK → `branches.id` |
+| `extension_no` | varchar(255) | হ্যাঁ |  | |
 | `joining_date` | date | হ্যাঁ |  | |
 | `gets_ot` | tinyint(1) | না | default 0 | |
 | `designation_id` | int(11) | হ্যাঁ |  | logical → `designations` |
@@ -3566,6 +3567,19 @@ Unique: `uniq_doc_verify_code`(verify_code)
 | `action_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `applied` | tinyint(1) | না | default 1 | |
+
+### `extension_change_log`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `employee_id` | int(11) | না |  | logical → `all_employees` |
+| `action` | varchar(10) | না |  | |
+| `old_value` | varchar(255) | হ্যাঁ |  | |
+| `new_value` | varchar(255) | হ্যাঁ |  | |
+| `actor_id` | int(11) | হ্যাঁ |  | |
+| `actor_name` | varchar(255) | হ্যাঁ |  | |
+| `created_at` | datetime | না | default current_timestamp() | |
 
 ### `holiday_calendar`
 

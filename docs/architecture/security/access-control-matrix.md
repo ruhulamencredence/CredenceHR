@@ -52,3 +52,4 @@
 | Chat Reports | `chat_reports` | `read` See reported messages<br>🔒`report_resolve` Resolve / dismiss / reopen reports |
 | Assistant Insights | `assistant_insights` | শুধু মডিউলের অনুমতি (layer নেই) |
 | Developer Options | `developer_options` | 🔒`api_service` API Service (partner apps we serve, their keys and logs)<br>🔒`api_client` API Client (partner APIs we call, their keys) |
+| Manage Extension | `manage_extension` | `read` View<br>🔒`ext_add` Add<br>🔒`ext_edit` Edit / Update<br>🔒`ext_delete` Delete |
