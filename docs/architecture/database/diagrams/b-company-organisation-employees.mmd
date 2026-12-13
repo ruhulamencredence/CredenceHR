@@ -57,7 +57,6 @@ erDiagram
     int supervisor_user_id
     tinyint everyone_else
     tinyint is_active
-    tinyint skip_head
   }
   departments {
     int id PK
@@ -145,6 +144,15 @@ erDiagram
     int action_by FK
     int from_department_id
     varchar from_department_name
+  }
+  extension_change_log {
+    int id PK
+    int employee_id FK
+    varchar action
+    varchar old_value
+    varchar new_value
+    int actor_id
+    varchar actor_name
   }
   holiday_calendar {
     int id PK
@@ -261,6 +269,7 @@ erDiagram
   all_employees ||--o{ employee_transfers : "employee_id"
   all_employees ||--o{ employee_transfers : "from_supervisor_id"
   all_employees ||--o{ employee_transfers : "to_supervisor_id"
+  all_employees ||..o{ extension_change_log : "employee_id"
   all_employees ||--o{ hr_emp_education : "employee_id"
   all_employees ||--o{ hr_emp_experience : "employee_id"
   all_employees ||--o{ hr_emp_family : "employee_id"

@@ -33,6 +33,13 @@ interface EmployeeDirectoryRouteDeps {
   queryDB: (sql: string, params?: any[]) => Promise<any>;
 }
 
+const CACHE_MS = 60 * 1000;
+const cache = new Map<string, { at: number; body: string }>();
+// Manage Extension (ExtensionRoutes.ts) clears it so a new extension shows at once.
+export function clearEmployeeDirectoryCache(): void {
+  cache.clear();
+}
+
 export function registerEmployeeDirectoryRoutes(app: Express, deps: EmployeeDirectoryRouteDeps) {
   const { authenticateToken, queryDB } = deps;
 
@@ -41,8 +48,6 @@ export function registerEmployeeDirectoryRoutes(app: Express, deps: EmployeeDire
   // ~1,500 staff building it each time was one of the heaviest Dashboard
   // calls. Kept for a minute per company / group, so a new or edited
   // Employee shows up here within a minute.
-  const CACHE_MS = 60 * 1000;
-  const cache = new Map<string, { at: number; body: string }>();
 
   // Multi-company: normally the roster of the company being worked in. An
   // account allowed the whole group's directory (users.can_view_group_directory,

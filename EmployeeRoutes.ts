@@ -16,6 +16,8 @@ import { createAlert } from "./Alerts";
 import { isSeparatedJobStatus } from "./AccountBlock";
 import { EMPLOYEE_BOOL_FIELDS } from "./memoryDbFallback";
 import bcrypt from "bcryptjs";
+import { logExtensionChange } from "./ExtensionRoutes";
+import { clearEmployeeDirectoryCache } from "./EmployeeDirectoryRoutes";
 import type { Express } from "express";
 import { passwordProblem } from "./src/lib/passwordPolicy";
 import { employeeFieldProblem } from "./EmployeeValidation";
@@ -499,6 +501,10 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       if (zkPin.set && zkPin.pin) {
         await queryDB("UPDATE all_employees SET zk_device_pin = ? WHERE id = ?", [zkPin.pin, result.insertId]);
       }
+      {
+        const ext: any[] = (await queryDB("SELECT extension_no FROM all_employees WHERE id = ?", [result.insertId]).catch(() => [])) || [];
+        if (await logExtensionChange(queryDB, Number(result.insertId), null, ext[0]?.extension_no, Number(req.user?.id) || null, "New Employee")) clearEmployeeDirectoryCache();
+      }
       if (!newUserId && orphanLogin && (await autoLinkByEmployeeId(queryDB, Number(result.insertId)))) newUserId = orphanLogin;
       res.status(201).json({ id: result.insertId, user_id: newUserId, project_ids: grantedProjectIds, module_keys: grantedModuleKeys });
     } catch (err: any) {
@@ -597,6 +603,10 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       requestApprovalReconcile();
       if (zkPin.set && (existing[0].zk_device_pin ?? null) !== zkPin.pin) {
         await queryDB("UPDATE all_employees SET zk_device_pin = ? WHERE id = ?", [zkPin.pin, id]);
+      }
+      {
+        const ext: any[] = (await queryDB("SELECT extension_no FROM all_employees WHERE id = ?", [id]).catch(() => [])) || [];
+        if (await logExtensionChange(queryDB, id, existing[0].extension_no, ext[0]?.extension_no, Number(req.user?.id) || null, "Employees → Edit")) clearEmployeeDirectoryCache();
       }
       // A new Employee ID becomes the login's Login ID too.
       await syncEmployeeLoginId(queryDB, id, existing[0].employee_id);

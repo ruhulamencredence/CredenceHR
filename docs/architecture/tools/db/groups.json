@@ -229,6 +229,7 @@
   "employee_payment_accounts",
   "employee_supervisors",
   "employee_transfers",
+  "extension_change_log",
   "holiday_calendar",
   "hr_emp_education",
   "hr_emp_experience",

@@ -11,7 +11,8 @@ import {
   ChevronsLeft, ChevronsRight, ShieldAlert, Search, PieChart, FileUp,
   Target, UserPlus, Gavel, FolderLock, Sparkles, ExternalLink, Car, HandCoins,
   ClipboardList, BookOpen, ClipboardCheck, TrendingUp, Settings, Pencil, Check, Mail, CalendarRange, Timer, TimerReset, PenLine, ReceiptText,
-  Coffee, MessageSquareHeart, PlayCircle, Flag
+  Coffee, MessageSquareHeart, PlayCircle, Flag,
+  PhoneCall,
 } from 'lucide-react';
 import { openTutorials, useTutorialsState } from '../lib/tutorials';
 import { User, AdminModuleKey, chatAllowed, REPORTS_INSIGHTS_MODULES } from '../types';
@@ -691,6 +692,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
     { key: 'user_feedback', label: 'User Feedback', icon: MessageSquareHeart, onClick: () => onGoToAdminModule('user_feedback'), href: adminHref('user_feedback') },
     { key: 'chat_reports', label: 'Chat Reports', icon: Flag, onClick: () => onGoToAdminModule('chat_reports'), href: adminHref('chat_reports') },
     { key: 'assistant_insights', label: 'Assistant Insights', icon: Sparkles, onClick: () => onGoToAdminModule('assistant_insights'), href: adminHref('assistant_insights') },
+    { key: 'manage_extension', label: 'Manage Extension', icon: PhoneCall, onClick: () => onGoToAdminModule('manage_extension'), href: adminHref('manage_extension') },
   ].filter((i) => canSeeModule(i.key as AdminModuleKey));
 
   // Not part of MIS — Superadmin-only, but not "Users management", so kept
@@ -822,7 +824,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
       key: 'g_settings',
       label: 'Settings & Administration',
       icon: Server,
-      entries: pick('users', 'projects', 'branches', 'mail_admin', 'user_feedback', 'chat_reports', 'assistant_insights', 'companies', 'devices', 'active_users', 'chat_data', 'data_import', 'permanent_delete_log')
+      entries: pick('users', 'projects', 'branches', 'mail_admin', 'manage_extension', 'user_feedback', 'chat_reports', 'assistant_insights', 'companies', 'devices', 'active_users', 'chat_data', 'data_import', 'permanent_delete_log')
     },
     { key: 'g_pepm', label: 'PEPM Management', icon: BarChart3, entries: pick('reports', 'mprs', 'imports', 'recycle', 'editlog') }
   ]);
