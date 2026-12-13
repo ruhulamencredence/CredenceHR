@@ -9,7 +9,7 @@ import { apiUrl } from '../lib/api';
 import { formatDate, todayDateOnlyString } from '../lib/formatDate';
 import { finalizePdfPageNumbers } from '../lib/pdfLetterhead';
 import { drawStandardHeader, loadPdfCompany, pdfMoney, standardTable } from '../lib/pdfStandard';
-import { savePdfCrossPlatform } from '../lib/saveFile';
+import { openPdfTabNow, savePdfCrossPlatform, showPdfInTab } from '../lib/saveFile';
 import { EmailReportButton, emailReport, useCanEmailReports } from '../lib/reportEmail';
 import { Spinner } from './Spinner';
 import { PagerBar } from './PagerBar';
@@ -491,7 +491,7 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
   };
   // Several Bills' vouchers in one PDF, each starting on its own page — the
   // same voucher as printing them one by one.
-  const printVouchersTogether = async (billIds: number[]) => {
+  const buildVouchersDoc = async (billIds: number[]) => {
     const co = await loadPdfCompany(token);
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     let first = true;
@@ -505,7 +505,15 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
     }
     finalizePdfPageNumbers(doc);
     const stamp = todayDateOnlyString();
-    await savePdfCrossPlatform(doc, billIds.length === 1 && firstBill ? `Payment_Voucher_${firstBill.voucher_no || firstBill.id}.pdf` : `Payment_Vouchers_${billIds.length}_${stamp}.pdf`);
+    const one = billIds.length === 1 ? (firstBill as ConveyanceBill | null) : null;
+    const filename = one
+      ? `Payment_Voucher_${one.voucher_no || one.id}_${one.user_name?.replace(/\s+/g, '_') || 'user'}.pdf`
+      : `Payment_Vouchers_${billIds.length}_${stamp}.pdf`;
+    return { doc, filename };
+  };
+  const printVouchersTogether = async (billIds: number[]) => {
+    const { doc, filename } = await buildVouchersDoc(billIds);
+    await savePdfCrossPlatform(doc, filename);
   };
   // Draws one Bill's Payment Voucher, starting on the doc's current page.
   const drawVoucher = async (doc: any, bill: ConveyanceBill, co: Awaited<ReturnType<typeof loadPdfCompany>>) => {
@@ -645,6 +653,9 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
 
   const handleConfirmDisburse = async () => {
     if (!confirmingIds || confirmingIds.length === 0) return;
+    // Opened now, at the click — a tab opened after the awaits below would
+    // be blocked as a pop-up. The voucher PDF is shown in it once built.
+    const voucherTab = openPdfTabNow('Preparing the Payment Voucher…');
     setDisbursing(true);
     setDisburseError('');
     try {
@@ -675,16 +686,32 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
       // (already saved server-side) — it can always be reprinted later from
       // the per-row Printer button.
       setDownloadingVouchers(true);
-      for (const id of disbursedIds) {
+      if (voucherTab) {
+        // In a browser: every voucher just paid, in one PDF (one page each),
+        // opens in the new tab, which has its own Download button.
         try {
-          await buildAndSaveVoucherPdf(id);
+          const built = await buildVouchersDoc(disbursedIds);
+          showPdfInTab(voucherTab, built.doc, built.filename);
         } catch (pdfErr) {
-          console.error(`Failed to auto-download voucher for Bill CB-${id}`, pdfErr);
+          console.error('Failed to build the voucher PDF', pdfErr);
+          voucherTab.close();
+          alert('The bills are disbursed, but the voucher PDF could not be made. Print it again from the Printer button.');
+        }
+      } else {
+        // Android / iPhone app, or the pop-up was blocked: as before, each
+        // voucher is saved (the app's Share sheet / a browser download).
+        for (const id of disbursedIds) {
+          try {
+            await buildAndSaveVoucherPdf(id);
+          } catch (pdfErr) {
+            console.error(`Failed to auto-download voucher for Bill CB-${id}`, pdfErr);
+          }
         }
       }
       setDownloadingVouchers(false);
       setConfirmingIds(null);
     } catch (err: any) {
+      voucherTab?.close();
       setDisburseError(err.message || 'Failed to disburse.');
     } finally {
       setDisbursing(false);
@@ -1273,8 +1300,8 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
               {disburseError && <p className="text-xs text-rose-600">{disburseError}</p>}
               <p className="text-xs text-slate-500">
                 {confirmingIds.length === 1
-                  ? `Mark Bill CB-${confirmingIds[0]} as disbursed today (${formatDate(todayDateOnlyString())}). This records who paid it out and downloads a Payment Voucher PDF automatically.`
-                  : `Mark ${confirmingIds.length} selected bills as disbursed today (${formatDate(todayDateOnlyString())}). Each will get its own Voucher No. and its own Payment Voucher PDF downloaded automatically.`}
+                  ? `Mark Bill CB-${confirmingIds[0]} as disbursed today (${formatDate(todayDateOnlyString())}). This records who paid it out and opens its Payment Voucher PDF in a new tab, where you can download it.`
+                  : `Mark ${confirmingIds.length} selected bills as disbursed today (${formatDate(todayDateOnlyString())}). Each will get its own Voucher No.; their Payment Vouchers open together in one PDF in a new tab, where you can download it.`}
               </p>
               {confirmingIds.length === 1 && (
                 <div>
