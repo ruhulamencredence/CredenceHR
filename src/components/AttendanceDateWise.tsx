@@ -14,7 +14,7 @@
 // from the bar above. Access: the attendance_reports module, as before.
 
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, FileDown, FileSpreadsheet, Filter, Calendar } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileDown, FileSpreadsheet, Filter, Calendar, ChevronDown, LayoutGrid, List } from 'lucide-react';
 import credenceLogo from '../assets/credence-logo.png';
 import { apiUrl } from '../lib/api';
 import { drawPdfLetterhead, finalizePdfPageNumbers, loadImageElement } from '../lib/pdfLetterhead';
@@ -126,6 +126,7 @@ export const AttendanceDateWise: React.FC<{
   const [data, setData] = useState<{ from: string; to: string; rows: Row[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [pdfMenu, setPdfMenu] = useState(false);
 
   const load = async (f = from, t = range ? to : from) => {
     setLoading(true);
@@ -211,6 +212,129 @@ export const AttendanceDateWise: React.FC<{
     await savePdfCrossPlatform(doc, fileName);
   };
 
+  // Export PDF — "Day by day (In / Out)": the monthly sheet's layout for any
+  // range. One column per date, two lines per person (In, Out) — W / H / L /
+  // A / O for a day without punches — and a Total column (Present, Absent,
+  // Leave, Delay, Avg. working hours over the whole range). Department by
+  // Department; a long range is cut into blocks of 16 dates, each block
+  // listing everyone again.
+  const exportGridPdf = async (mode: 'save' | 'email' = 'save') => {
+    if (!data || !data.rows.length) return;
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('../lib/jspdf'), import('jspdf-autotable')]);
+    const logoImg = await loadImageElement(credenceLogo);
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const dates: string[] = [];
+    for (let d = data.from; d <= data.to; d = addDays(d, 1)) dates.push(d);
+    const reportTitle = `Attendance Report (${dmy(data.from)} To ${dmy(data.to)})`;
+    const letterheadOptions = { reportTitle, filters: filterLabels() };
+    // People, Department by Department, each with their day rows.
+    const people = new Map<number, { r: Row; days: Map<string, Row> }>();
+    for (const r of data.rows) {
+      if (!people.has(r.user_id)) people.set(r.user_id, { r, days: new Map() });
+      people.get(r.user_id)!.days.set(r.date, r);
+    }
+    const depts = new Map<string, { r: Row; days: Map<string, Row> }[]>();
+    for (const p of people.values()) {
+      const k = p.r.department || 'No department';
+      if (!depts.has(k)) depts.set(k, []);
+      depts.get(k)!.push(p);
+    }
+    const deptList = [...depts.entries()].sort((a, b) => byDeptName(a[0], b[0]));
+    for (const [, list] of deptList) list.sort((a, b) => a.r.employee_name.localeCompare(b.r.employee_name));
+    const total = (days: Map<string, Row>) => {
+      const rs = [...days.values()];
+      const pres = rs.filter((x) => x.status === 'present');
+      const worked = pres.map((x) => x.work_hours).filter((h): h is number => h != null && h > 0);
+      const lines = [`Present : ${pres.length}`, `Absent : ${rs.filter((x) => x.status === 'absent').length}`];
+      const lv = rs.filter((x) => x.status === 'leave').length;
+      if (lv) lines.push(`Leave : ${lv}`);
+      const dl = pres.filter((x) => x.late !== 'none').length;
+      if (dl) lines.push(`Delay : ${dl}`);
+      lines.push(`Avg. Working Hours: ${worked.length ? (worked.reduce((a, b) => a + b, 0) / worked.length).toFixed(2) : '0'} (H)`);
+      return lines.join('\n');
+    };
+    const symbol = (x: Row | undefined) =>
+      !x ? '' : x.status === 'weekend' ? 'W' : x.status === 'holiday' ? 'H' : x.status === 'leave' ? 'L' : x.status === 'off' ? 'O' : x.status === 'absent' ? 'A' : '';
+    const CHUNK = 16;
+    let startY = drawPdfLetterhead(doc, logoImg, letterheadOptions);
+    for (let c = 0; c < dates.length; c += CHUNK) {
+      const part = dates.slice(c, c + CHUNK);
+      const head = [[
+        'Employee',
+        'In/Out',
+        ...part.map((d) => `${Number(d.slice(8, 10))}\n${new Date(`${d}T00:00:00Z`).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })}`),
+        dates.length > CHUNK ? 'Total (whole range)' : 'Total'
+      ]];
+      const body: any[] = [];
+      const dateCol = new Map<number, string>();
+      for (const [dept, list] of deptList) {
+        body.push([{ content: `${dept} — ${list.length} ${list.length === 1 ? 'person' : 'people'}`, colSpan: part.length + 3, styles: { fillColor: [255, 233, 214], textColor: [154, 52, 18], fontStyle: 'bold', halign: 'left' } }]);
+        for (const p of list) {
+          const name = [p.r.employee_code, p.r.employee_name, p.r.designation].filter(Boolean).join('\n');
+          const inRow: any[] = [
+            { content: name, rowSpan: 2, styles: { halign: 'left', valign: 'middle' } },
+            'In'
+          ];
+          const outRow: any[] = ['Out'];
+          part.forEach((d) => {
+            const x = p.days.get(d);
+            if (x && x.status === 'present') {
+              const late = x.late !== 'none';
+              inRow.push({ content: t12(x.in_time).replace('—', '-'), styles: late ? { textColor: x.late === 'extreme' ? [225, 29, 72] : [180, 110, 0] } : {} });
+              outRow.push(t12(x.out_time).replace('—', '-'));
+            } else {
+              inRow.push({ content: symbol(x), rowSpan: 2, styles: { valign: 'middle', fontStyle: 'bold' } });
+            }
+          });
+          inRow.push({ content: total(p.days), rowSpan: 2, styles: { halign: 'right', valign: 'middle', fontStyle: 'bold' } });
+          body.push(inRow, outRow);
+        }
+      }
+      part.forEach((d, i) => dateCol.set(i + 2, d));
+      if (c > 0) {
+        doc.addPage();
+        startY = drawPdfLetterhead(doc, logoImg, letterheadOptions);
+      }
+      autoTable(doc, {
+        theme: 'grid',
+        startY,
+        margin: { top: startY, left: 6, right: 6, bottom: 12 },
+        head,
+        body,
+        showHead: 'everyPage',
+        rowPageBreak: 'avoid',
+        styles: { ...STD_STYLES, fontSize: 5.8, cellPadding: 0.9, halign: 'center', overflow: 'linebreak' },
+        headStyles: { ...STD_HEAD, fontSize: 6, halign: 'center' },
+        columnStyles: {
+          0: { cellWidth: 34, halign: 'left' },
+          1: { cellWidth: 9 },
+          ...Object.fromEntries(part.map((_, i) => [i + 2, { cellWidth: Math.min(16, (doc.internal.pageSize.getWidth() - 12 - 34 - 9 - 34) / part.length) }])),
+          [part.length + 2]: { cellWidth: 34, halign: 'right' }
+        },
+        didParseCell: (d: any) => {
+          if (d.section !== 'body' || !dateCol.has(d.column.index)) return;
+          const v = String(d.cell.raw?.content ?? d.cell.raw ?? '');
+          if (v === 'A') d.cell.styles.textColor = [225, 29, 72];
+          else if (v === 'W') d.cell.styles.textColor = [2, 132, 199];
+          else if (v === 'H') d.cell.styles.textColor = [217, 119, 6];
+          else if (v === 'L') d.cell.styles.textColor = [13, 148, 136];
+        },
+        didDrawPage: () => {
+          drawPdfLetterhead(doc, logoImg, letterheadOptions);
+        }
+      });
+    }
+    const y = (doc as any).lastAutoTable.finalY + 6;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text('W = Weekend   H = Holiday   L = Leave   A = Absent   O = Off (roster)   Orange / red In time = Delay / Extreme delay', 6, Math.min(y, doc.internal.pageSize.getHeight() - 14));
+    finalizePdfPageNumbers(doc);
+    const fileName = `Attendance_In_Out_${data.from}_to_${data.to}.pdf`;
+    if (mode === 'email') return emailReport(doc, { fileName, title: reportTitle });
+    await savePdfCrossPlatform(doc, fileName);
+  };
+
   const exportExcel = async () => {
     if (!data) return;
     const XLSX = await import('xlsx');
@@ -283,9 +407,33 @@ export const AttendanceDateWise: React.FC<{
           <Filter className="w-3.5 h-3.5" /> Apply
         </button>
         <span className="flex-1" />
-        <button type="button" onClick={() => void exportPdf()} disabled={!data || !data.rows.length} className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium whitespace-nowrap disabled:opacity-50">
-          <FileDown className="w-3.5 h-3.5" /> Export PDF
-        </button>
+        {isRange ? (
+          // A range: the day-by-day In / Out sheet (like the monthly one) or the list.
+          <div className="relative">
+            <button type="button" onClick={() => setPdfMenu((o) => !o)} disabled={!data || !data.rows.length} aria-haspopup="menu" aria-expanded={pdfMenu} className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium whitespace-nowrap disabled:opacity-50">
+              <FileDown className="w-3.5 h-3.5" /> Export PDF <ChevronDown className="w-3 h-3" />
+            </button>
+            {pdfMenu && (
+              <>
+                <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setPdfMenu(false)} />
+                <div role="menu" className="absolute right-0 mt-1 z-40 w-72 bg-white border border-slate-200 rounded-xl shadow-lg p-1">
+                  <button type="button" role="menuitem" onClick={() => { setPdfMenu(false); void exportGridPdf(); }} className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-50 flex gap-2">
+                    <LayoutGrid className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span><span className="block text-xs font-semibold text-slate-800">Day by day — In / Out</span><span className="block text-[11px] text-slate-500">A column per date, In and Out times, Present / Absent / Avg. hours</span></span>
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => { setPdfMenu(false); void exportPdf(); }} className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-50 flex gap-2">
+                    <List className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                    <span><span className="block text-xs font-semibold text-slate-800">List</span><span className="block text-[11px] text-slate-500">One line per person per day (as on screen)</span></span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        ) : (
+          <button type="button" onClick={() => void exportPdf()} disabled={!data || !data.rows.length} className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium whitespace-nowrap disabled:opacity-50">
+            <FileDown className="w-3.5 h-3.5" /> Export PDF
+          </button>
+        )}
         <button type="button" onClick={() => void exportExcel()} disabled={!data || !data.rows.length} className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-700 font-medium whitespace-nowrap disabled:opacity-50">
           <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
         </button>
