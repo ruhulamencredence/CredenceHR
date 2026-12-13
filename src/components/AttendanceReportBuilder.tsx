@@ -28,7 +28,7 @@ const FIELDS: { key: string; label: string; type: FieldType; values?: { v: strin
   { key: 'employee_code', label: 'Employee ID', type: 'text' },
   { key: 'designation', label: 'Designation', type: 'text' },
   { key: 'department', label: 'Department', type: 'text' },
-  { key: 'status', label: 'Status', type: 'enum', values: [{ v: 'present', l: 'Present' }, { v: 'absent', l: 'Absent' }, { v: 'leave', l: 'Leave' }, { v: 'holiday', l: 'Holiday' }, { v: 'weekend', l: 'Weekend' }, { v: 'off', l: 'Off (roster)' }] },
+  { key: 'status', label: 'Status', type: 'enum', values: [{ v: 'present', l: 'Present' }, { v: 'absent', l: 'Absent' }, { v: 'leave', l: 'Leave' }, { v: 'leave_pending', l: 'Leave (pending approval)' }, { v: 'holiday', l: 'Holiday' }, { v: 'weekend', l: 'Weekend' }, { v: 'off', l: 'Off (roster)' }] },
   { key: 'in_time', label: 'In time', type: 'time' },
   { key: 'out_time', label: 'Out time', type: 'time' },
   { key: 'work_hours', label: 'Work hours', type: 'number' },

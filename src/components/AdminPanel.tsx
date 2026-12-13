@@ -49,6 +49,7 @@ import { ProjectMatchPopup, type UnknownProject } from './ProjectMatchPopup';
 import { DepartmentTeamsEditor, type DepartmentTeamsEditorHandle } from './DepartmentTeamsEditor';
 import { Combobox } from './Combobox';
 import { personLabel } from '../lib/personLabel';
+import { leaveCode, leaveTypeLabel } from '../lib/leaveCode';
 import { DeptHeaderRow, GroupByBar, NO_DEPARTMENT, statsText, useDeptGrouping } from './DeptGroupRows';
 
 // Each module's page is downloaded only when it is opened, not all at once
@@ -1394,7 +1395,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   // Month Wise, Department by Department, for the PDF and Excel: a header line
   // per Department, its people (symbols per day + P/H/L/A), then its total.
   const monthlyGrouped = (rep: any) => {
-    const symbol = (d: any) => (d.present ? 'P' : d.day_type ? (d.day_type === 'weekend' ? 'W' : 'H') : d.leave_type ? 'L' : d.future || d.before_joining ? '' : '-');
+    // A leave day shows its type (C / S / LWP…, C½ for a half day); a leave
+    // application still waiting for approval shows C(P) instead of Absent.
+    const symbol = (d: any) => (d.present ? 'P' : d.day_type ? (d.day_type === 'weekend' ? 'W' : 'H') : d.leave_type ? leaveCode(d.leave_type, false, d.leave_half) : d.leave_pending ? leaveCode(d.leave_pending, true, d.leave_half) : d.future || d.before_joining ? '' : '-');
     const out: ({ kind: 'head'; text: string } | { kind: 'row'; cells: string[] } | { kind: 'total'; cells: string[] })[] = [];
     const users: any[] = rep.users || [];
     const deptOf = (u: any) => u?.department || 'No department';
@@ -1406,11 +1409,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
         out.push({ kind: 'head', text: `${dept} — ${n} ${n === 1 ? 'person' : 'people'}` });
       }
       const name = [u.user_name, [u.employee_code, u.designation].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
-      out.push({ kind: 'row', cells: [name, ...u.days.map(symbol), String(u.present_days), String(u.holiday_days ?? 0), String(u.leave_days ?? 0), String(u.absent_days)] });
+      out.push({ kind: 'row', cells: [name, ...u.days.map(symbol), String(u.present_days), String(u.holiday_days ?? 0), String(u.leave_days ?? 0), String(u.leave_pending_days ?? 0), String(u.absent_days)] });
       if (i === users.length - 1 || deptOf(users[i + 1]) !== dept) {
         const g = users.filter((x) => deptOf(x) === dept);
         const sum = (k: string) => String(g.reduce((n, x) => n + Number(x[k] || 0), 0));
-        out.push({ kind: 'total', cells: [`${dept} total`, ...Array(rep.days_in_month).fill(''), sum('present_days'), sum('holiday_days'), sum('leave_days'), sum('absent_days')] });
+        out.push({ kind: 'total', cells: [`${dept} total`, ...Array(rep.days_in_month).fill(''), sum('present_days'), sum('holiday_days'), sum('leave_days'), sum('leave_pending_days'), sum('absent_days')] });
       }
     }
     return out;
@@ -1443,18 +1446,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       theme: 'grid',
         startY: contentStartY,
         margin: { top: contentStartY, left: 6, right: 6 },
-        head: [['Employee', ...dayHeaders, 'P', 'H', 'L', 'A']],
+        head: [['Employee', ...dayHeaders, 'P', 'H', 'L', 'L(P)', 'A']],
         showHead: 'everyPage',
         // Department by Department: a header bar, the people, the total.
         body: monthlyGrouped(monthlyReport).map((g) =>
           g.kind === 'head'
-            ? [{ content: g.text, colSpan: monthlyReport.days_in_month + 5, styles: { halign: 'left', fillColor: [255, 233, 214], textColor: [154, 52, 18], fontStyle: 'bold', fontSize: 6.5 } }]
+            ? [{ content: g.text, colSpan: monthlyReport.days_in_month + 6, styles: { halign: 'left', fillColor: [255, 233, 214], textColor: [154, 52, 18], fontStyle: 'bold', fontSize: 6.5 } }]
             : g.kind === 'total'
               ? g.cells.map((c) => ({ content: c, styles: { fillColor: [241, 245, 249], fontStyle: 'bold' } }))
               : g.cells
         ),
         styles: { ...STD_STYLES, fontSize: 5.5, cellPadding: 0.8, halign: 'center', overflow: 'visible' },
-        columnStyles: { 0: { cellWidth: 30, halign: 'left', fontStyle: 'bold' } },
+        // Every day column the same width (a pending "LWP(P)" no longer
+        // widens its day), then P / H / L / L(P) / A.
+        columnStyles: {
+          0: { cellWidth: 30, halign: 'left', fontStyle: 'bold' },
+          ...Object.fromEntries(dayHeaders.map((_, i) => [i + 1, { cellWidth: (doc.internal.pageSize.getWidth() - 12 - 30 - 37) / monthlyReport.days_in_month }])),
+          [monthlyReport.days_in_month + 1]: { cellWidth: 7 },
+          [monthlyReport.days_in_month + 2]: { cellWidth: 7 },
+          [monthlyReport.days_in_month + 3]: { cellWidth: 7 },
+          [monthlyReport.days_in_month + 4]: { cellWidth: 9 },
+          [monthlyReport.days_in_month + 5]: { cellWidth: 7 }
+        },
         headStyles: { ...STD_HEAD, fontSize: 5.5 },
         // Same color convention as the on-screen grid: green Present, amber
         // Holiday, sky Weekend, slate Absent.
@@ -1464,7 +1477,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
             if (val === 'P') data.cell.styles.textColor = [5, 150, 105];
             else if (val === 'H') data.cell.styles.textColor = [217, 119, 6];
             else if (val === 'W') data.cell.styles.textColor = [2, 132, 199];
-            else if (val === 'L') data.cell.styles.textColor = [13, 148, 136];
+            else if (typeof val === 'string' && val.endsWith('(P)')) { data.cell.styles.textColor = [180, 83, 9]; data.cell.styles.fillColor = [254, 243, 199]; data.cell.styles.fontSize = 4.2; }
+            else if (/^(C|S|LWP|[A-Z])½?$/.test(String(val)) && val !== 'A') data.cell.styles.textColor = [13, 148, 136];
             else if (val === '-') data.cell.styles.textColor = [148, 163, 184];
           }
         },
@@ -1481,7 +1495,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
-      doc.text('P = Present   H = Holiday   W = Weekend   L = Leave   - = Absent', 6, finalY + 13);
+      doc.text('P = Present   H = Holiday   W = Weekend   C = Casual   S = Sick   LWP = Leave without pay   ½ = Half day   (P) = Leave pending approval   - = Absent', 6, finalY + 13);
 
       finalizePdfPageNumbers(doc);
       const filename = `Monthly_Attendance_Report_${monthlyReport.year}_${String(monthlyReport.month).padStart(2, '0')}.pdf`;
@@ -1508,7 +1522,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       if (!rep.users?.length) return;
       const XLSX = await import('xlsx');
       const monthLabel = new Date(rep.year, rep.month - 1, 1).toLocaleString('en-US', { month: 'long' });
-      const head = ['Employee', ...Array.from({ length: rep.days_in_month }, (_, i) => String(i + 1)), 'Present', 'Holiday', 'Leave', 'Absent'];
+      const head = ['Employee', ...Array.from({ length: rep.days_in_month }, (_, i) => String(i + 1)), 'Present', 'Holiday', 'Leave', 'Leave pending', 'Absent'];
       const aoa: any[][] = [[`Monthly Attendance Report — ${monthLabel} ${rep.year}`], ...activeReportFilters().map(([k, v]) => [k, v]), [], head];
       const merges: any[] = [];
       for (const g of monthlyGrouped(rep)) {
@@ -1517,10 +1531,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
           aoa.push([g.text]);
         } else aoa.push(g.cells.map((c, i) => (i === 0 ? c.replace('\n', ' — ') : i > rep.days_in_month && c !== '' ? Number(c) : c)));
       }
-      aoa.push([], [`Total employees: ${rep.users.length}`], ['P = Present   H = Holiday   W = Weekend   L = Leave   - = Absent']);
+      aoa.push([], [`Total employees: ${rep.users.length}`], ['P = Present   H = Holiday   W = Weekend   C = Casual   S = Sick   LWP = Leave without pay   ½ = Half day   (P) = Leave pending approval   - = Absent']);
       const ws = XLSX.utils.aoa_to_sheet(aoa);
       ws['!merges'] = merges;
-      ws['!cols'] = [{ wch: 42 }, ...Array(rep.days_in_month).fill({ wch: 3.5 }), { wch: 8 }, { wch: 8 }, { wch: 7 }, { wch: 7 }];
+      ws['!cols'] = [{ wch: 42 }, ...Array(rep.days_in_month).fill({ wch: 5 }), { wch: 8 }, { wch: 8 }, { wch: 7 }, { wch: 13 }, { wch: 7 }];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Month Wise');
       await saveWorkbookCrossPlatform(wb, `Monthly_Attendance_Report_${rep.year}_${String(rep.month).padStart(2, '0')}.xlsx`);
@@ -5208,6 +5222,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                       <th className="px-2 py-2.5 text-center">Present</th>
                       <th className="px-2 py-2.5 text-center">Holiday</th>
                       <th className="px-2 py-2.5 text-center">Leave</th>
+                      <th className="px-2 py-2.5 text-center whitespace-nowrap" title="Leave applied for, still waiting for approval — not counted as Absent">Leave pending</th>
                       <th className="px-2 py-2.5 text-center">Absent</th>
                     </tr>
                   </thead>
@@ -5224,7 +5239,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                       const inDept = Number(monthlyReport.dept_counts?.[dept] || 0);
                       const onPage = ends ? all.filter((x) => deptOf(x) === dept) : [];
                       const sum = (k: string) => onPage.reduce((n, x) => n + Number(x[k] || 0), 0);
-                      const span = Number(monthlyReport.days_in_month || 0) + 5;
+                      const span = Number(monthlyReport.days_in_month || 0) + 6;
                       return (
                       <React.Fragment key={u.user_id}>
                       {starts && (
@@ -5241,12 +5256,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                           // A Global Calendar date (Admin Panel -> Holidays) is never
                           // shown as Absent, whether or not this person checked in.
                           const isHoliday = !!d.day_type;
-                          const label = d.present ? 'P' : isHoliday ? (d.day_type === 'weekend' ? 'W' : 'H') : d.leave_type ? 'L' : d.future || d.before_joining ? '' : '·';
+                          // A leave day shows its type (C / S / LWP…, C½ for a half
+                          // day); a leave application still waiting for approval
+                          // shows C(P) in amber instead of Absent.
+                          const label = d.present ? 'P' : isHoliday ? (d.day_type === 'weekend' ? 'W' : 'H') : d.leave_type ? leaveCode(d.leave_type, false, d.leave_half) : d.leave_pending ? leaveCode(d.leave_pending, true, d.leave_half) : d.future || d.before_joining ? '' : '·';
+                          const pendingCls = 'inline-block px-0.5 rounded border border-dashed border-amber-400 bg-amber-50 text-amber-700 text-[8px] leading-tight';
                           const colorClass = d.present
                             ? d.source === 'office' ? 'text-sky-600' : d.source === 'site' ? 'text-orange-600' : 'text-emerald-600'
                             : isHoliday
                               ? d.day_type === 'weekend' ? 'text-violet-500' : 'text-amber-500'
-                              : d.leave_type ? 'text-teal-600' : 'text-slate-300';
+                              : d.leave_type ? 'text-teal-600' : d.leave_pending ? 'text-amber-700' : 'text-slate-300';
                           // "Which way" attendance was given (GPS via Remote
                           // Attendance, or ZKT via the office biometric device),
                           // plus either Check In/Out remarks, in the tooltip.
@@ -5267,8 +5286,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                               : isHoliday
                                 ? `${d.date} — ${d.holiday_title || (d.day_type === 'weekend' ? 'Weekend' : 'Holiday')}`
                                 : d.leave_type
-                                  ? `${d.date} — ${d.leave_type} leave`
-                                  : d.date;
+                                  ? `${d.date} — ${leaveTypeLabel(d.leave_type)} leave${d.leave_half ? ' (half day)' : ''} — approved`
+                                  : d.leave_pending
+                                    ? `${d.date} — ${leaveTypeLabel(d.leave_pending)} leave${d.leave_half ? ' (half day)' : ''} — applied, waiting for approval`
+                                    : d.date;
                           // Attendance Reports layer "attendance_edit": tap a day to give / fix In / Out.
                           const editable = canEditAttendance && !d.future && !d.before_joining;
                           const editProps = editable
@@ -5292,7 +5313,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                                     <div>{outTime || '—'}</div>
                                   </div>
                                 ) : (
-                                  <span className={`text-[10px] font-bold ${colorClass}`}>{label}</span>
+                                  <span className={`text-[10px] font-bold ${colorClass}`}>{d.leave_pending && !d.present && !isHoliday && !d.leave_type ? <span className={pendingCls}>{label}</span> : label}</span>
                                 )}
                               </td>
                             );
@@ -5304,13 +5325,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                               {...editProps}
                               className={`px-1 py-3 text-center text-[10px] font-bold ${colorClass}${editCls}`}
                             >
-                              {label}
+                              {d.leave_pending && !d.present && !isHoliday && !d.leave_type ? <span className={pendingCls}>{label}</span> : label}
                             </td>
                           );
                         })}
                         <td className="px-2 py-3 text-center text-xs font-semibold text-emerald-700">{u.present_days}</td>
                         <td className="px-2 py-3 text-center text-xs font-semibold text-amber-600">{u.holiday_days ?? 0}</td>
                         <td className="px-2 py-3 text-center text-xs font-semibold text-teal-600">{u.leave_days ?? 0}</td>
+                        <td className="px-2 py-3 text-center text-xs font-semibold text-amber-600">{u.leave_pending_days ?? 0}</td>
                         <td className="px-2 py-3 text-center text-xs font-semibold text-rose-600">{u.absent_days}</td>
                       </tr>
                       {ends && (
@@ -5322,6 +5344,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                           <td className="px-2 py-2 text-center text-emerald-700">{sum('present_days')}</td>
                           <td className="px-2 py-2 text-center text-amber-600">{sum('holiday_days')}</td>
                           <td className="px-2 py-2 text-center text-teal-600">{sum('leave_days')}</td>
+                          <td className="px-2 py-2 text-center text-amber-600">{sum('leave_pending_days')}</td>
                           <td className="px-2 py-2 text-center text-rose-600">{sum('absent_days')}</td>
                         </tr>
                       )}
