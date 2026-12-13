@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৮টি টেবিল, ৩২৪৬টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৮টি টেবিল, ৩২৪৭টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -3270,6 +3270,7 @@ Unique: `uniq_mobile_sim_number`(company_id,phone_number)
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
 | `department_id` | int(11) | হ্যাঁ |  | FK → `departments.id` |
 | `branch_id` | int(11) | হ্যাঁ |  | FK → `branches.id` |
+| `extension_no` | varchar(255) | হ্যাঁ |  | |
 | `joining_date` | date | হ্যাঁ |  | |
 | `gets_ot` | tinyint(1) | না | default 0 | |
 | `designation_id` | int(11) | হ্যাঁ |  | logical → `designations` |
