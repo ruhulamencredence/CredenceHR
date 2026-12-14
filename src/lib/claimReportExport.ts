@@ -11,6 +11,7 @@ import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { finalizePdfPageNumbers } from './pdfLetterhead';
 import { drawStandardHeader, loadPdfCompany, standardTable } from './pdfStandard';
+import { savePdfCrossPlatform, showPdfInTab } from './saveFile';
 
 export interface ClaimRow {
   id: number;
@@ -136,7 +137,10 @@ function departmentTables(rows: ClaimRow[], spec: ReportSpec, f: Fmt = amt) {
   return { deptHead, deptBody, deptTotal, head, blocks, grand: ['Grand total', '', '', '', '', '', '', ...money4(all, f), ...(spec.sign ? [''] : [])] };
 }
 
-export async function downloadClaimPdf(token: string, rows: ClaimRow[], spec: ReportSpec) {
+// `tab`: a tab opened at the click (openPdfTabNow) — the PDF opens there with
+// its own Download button, like the Payment Voucher. Without one (phone app,
+// blocked pop-up) it is saved / shared as before.
+export async function downloadClaimPdf(token: string, rows: ClaimRow[], spec: ReportSpec, tab: Window | null = null) {
   const co = await loadPdfCompany(token);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const title = spec.mode === 'department' ? 'Claim Report — Department wise' : spec.mode === 'details' ? 'Claim Report — Details' : 'Claim Report';
@@ -182,7 +186,8 @@ export async function downloadClaimPdf(token: string, rows: ClaimRow[], spec: Re
     });
   }
   finalizePdfPageNumbers(doc);
-  doc.save(`${spec.fileName}.pdf`);
+  if (tab) showPdfInTab(tab, doc, `${spec.fileName}.pdf`);
+  else await savePdfCrossPlatform(doc, `${spec.fileName}.pdf`);
 }
 
 export function downloadClaimExcel(rows: ClaimRow[], spec: ReportSpec, companyName: string) {

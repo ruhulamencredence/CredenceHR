@@ -14,6 +14,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, FileText, RotateCcw } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { loadPdfCompany } from '../lib/pdfStandard';
+import { openPdfTabNow } from '../lib/saveFile';
 import { SearchSelect } from './Combobox';
 import { LoadingBlock } from './LoadingBlock';
 import {
@@ -178,11 +179,17 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
   ];
   const exportAs = async (kind: 'pdf' | 'excel') => {
     if (!rows?.length) return;
+    // The PDF tab is opened now, at the click — one opened after an await is
+    // blocked as a pop-up. The report is shown in it once built.
+    const tab = kind === 'pdf' ? openPdfTabNow('Preparing the Claim Report…') : null;
     setExporting(kind);
     try {
       const spec = { mode: effMode, one, sign: sign && !one, meta, fileName: `Claim Report ${dmy(from)} to ${dmy(to)}${one && person ? ` — ${person.name}` : ''}` };
-      if (kind === 'pdf') await downloadClaimPdf(token, rows, spec);
+      if (kind === 'pdf') await downloadClaimPdf(token, rows, spec, tab);
       else downloadClaimExcel(rows, spec, (await loadPdfCompany(token)).name);
+    } catch (e) {
+      tab?.close();
+      throw e;
     } finally {
       setExporting('');
     }
