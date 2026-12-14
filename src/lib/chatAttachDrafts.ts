@@ -68,7 +68,7 @@ const run = async <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
   }
 };
 
-type Row = { key: string; userId: number; roomId: number; at: number; items: { key: string; file: File; caption: string }[] };
+type Row = { key: string; userId: number; roomId: number; at: number; items: { key: string; file: File; caption: string; rotation?: number }[] };
 
 /** Reads which of this account's chats have files waiting (once per account), for the chat list. */
 export async function loadAttachDraftIndex(userId: number) {
@@ -94,7 +94,7 @@ export async function getAttachDrafts(userId: number, roomId: number): Promise<A
   if (mem.has(k)) return mem.get(k) || null;
   const row = await run<Row | undefined>('readonly', (s) => s.get(k) as IDBRequest<Row | undefined>);
   if (!row || !row.items?.length || Date.now() - Number(row.at || 0) > MAX_AGE_MS) return null;
-  const items = row.items.filter((x) => x.file instanceof Blob).map((x) => ({ key: x.key, file: x.file, caption: x.caption || '' }));
+  const items = row.items.filter((x) => x.file instanceof Blob).map((x) => ({ key: x.key, file: x.file, caption: x.caption || '', rotation: Number(x.rotation) || 0 }));
   if (!mem.has(k)) mem.set(k, items); // a pick made meanwhile wins
   return mem.get(k) || null;
 }
@@ -120,7 +120,7 @@ export function saveAttachDrafts(userId: number, roomId: number, drafts: AttachD
       timers.delete(k);
       const cur = mem.get(k);
       if (cur && cur.length) {
-        const row: Row = { key: k, userId, roomId, at: Date.now(), items: cur.map((d) => ({ key: d.key, file: d.file, caption: d.caption })) };
+        const row: Row = { key: k, userId, roomId, at: Date.now(), items: cur.map((d) => ({ key: d.key, file: d.file, caption: d.caption, rotation: d.rotation || 0 })) };
         void run('readwrite', (s) => void s.put(row));
       } else void run('readwrite', (s) => void s.delete(k));
     }, list ? 600 : 0)

@@ -143,15 +143,16 @@ const Thumb: React.FC<{ token: string; id: number; on: boolean; onClick: () => v
   );
 };
 
-// One photo, with its own zoom / pan.
+// One photo. Its zoom / pan transform is written straight onto the <img> by
+// the viewer (applyView) while a finger or the mouse moves — not through
+// React state, which re-rendered every photo and thumbnail on each move and
+// made zooming lag behind the finger (14 Dec 2026).
 const Slide: React.FC<{
   token: string;
   id: number;
   active: boolean;
-  scale: number;
-  pan: { x: number; y: number };
   rot: number;
-}> = ({ token, id, active, scale, pan, rot }) => {
+}> = React.memo(({ token, id, active, rot }) => {
   const url = useChatImageUrl(token, id);
   // Turned sideways, the photo fits the box with width and height swapped.
   const boxRef = useRef<HTMLDivElement>(null);
@@ -172,11 +173,12 @@ const Slide: React.FC<{
           alt=""
           draggable={false}
           data-viewer-photo
-          className={`object-contain select-none ${side ? '' : 'max-w-full max-h-full'} ${scale > 1 ? '' : 'cursor-zoom-in'}`}
+          data-active-photo={active ? '1' : undefined}
+          className={`object-contain select-none ${side ? '' : 'max-w-full max-h-full'}`}
           style={{
             ...(side ? { maxWidth: box.h, maxHeight: box.w } : {}),
-            transform: active ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale}) rotate(${rot}deg)` : 'none',
-            transition: 'transform .18s ease-out',
+            transform: active ? undefined : 'none',
+            willChange: active ? 'transform' : undefined,
             touchAction: 'none'
           }}
         />
@@ -185,7 +187,7 @@ const Slide: React.FC<{
       )}
     </div>
   );
-};
+});
 
 export const ChatImageViewer: React.FC<{
   token: string;
@@ -197,8 +199,10 @@ export const ChatImageViewer: React.FC<{
   onSendMarked?: (blob: Blob, filename: string, replyToId: number) => void;
 }> = ({ token, images, startId, onClose, onSendMarked }) => {
   const [index, setIndex] = useState(() => Math.max(0, images.findIndex((i) => i.id === startId)));
-  const [scale, setScale] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  // Zoom / pan of the current photo: kept in a ref and written onto the <img>
+  // directly (applyView); React only hears whether it is zoomed (icons, cursor).
+  const view = useRef({ scale: 1, x: 0, y: 0 });
+  const [zoomed, setZoomed] = useState(false);
   const [drag, setDrag] = useState(0); // swipe offset in px while a finger moves
   const [saving, setSaving] = useState(false);
   const [rot, setRot] = useState(0);
@@ -207,16 +211,66 @@ export const ChatImageViewer: React.FC<{
   const cur = images[index];
   const many = images.length > 1;
 
+  const stageRef = useRef<HTMLDivElement>(null);
+  const rotRef = useRef(0);
+  rotRef.current = rot;
+  const photoEl = () => stageRef.current?.querySelector('img[data-active-photo]') as HTMLImageElement | null;
+  // How far the zoomed photo may move: up to its own edges, never off the
+  // screen (before, a drag could take it right out of view).
+  const clampPan = (s: number, x: number, y: number) => {
+    const el = photoEl();
+    const stage = stageRef.current;
+    if (!el || !stage || s <= 1) return { x: 0, y: 0 };
+    const side = rotRef.current % 180 !== 0;
+    const w = (side ? el.offsetHeight : el.offsetWidth) * s;
+    const h = (side ? el.offsetWidth : el.offsetHeight) * s;
+    const mx = Math.max(0, (w - stage.clientWidth) / 2);
+    const my = Math.max(0, (h - stage.clientHeight) / 2);
+    return { x: Math.min(mx, Math.max(-mx, x)), y: Math.min(my, Math.max(-my, y)) };
+  };
+  // Write the zoom onto the photo. animate: a short ease (double-tap, buttons);
+  // without it the photo follows the finger / mouse / wheel with no delay.
+  const applyView = (s: number, x: number, y: number, animate = false) => {
+    s = Math.min(4, Math.max(1, s));
+    const p = clampPan(s, x, y);
+    view.current = { scale: s, x: p.x, y: p.y };
+    const el = photoEl();
+    if (el) {
+      el.style.transition = animate ? 'transform .2s ease-out' : 'none';
+      el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0) scale(${s}) rotate(${rotRef.current}deg)`;
+    }
+    const z = s > 1.01;
+    setZoomed((cur) => (cur === z ? cur : z));
+  };
+  const resetView = (animate = false) => applyView(1, 0, 0, animate);
+
   const go = useCallback(
     (to: number) => {
       if (to < 0 || to >= images.length) return;
       setIndex(to);
-      setScale(1);
-      setPan({ x: 0, y: 0 });
+      view.current = { scale: 1, x: 0, y: 0 };
+      setZoomed(false);
       setRot(0);
     },
     [images.length]
   );
+  // A new photo (or a turn): its transform is written once it is the active one.
+  useEffect(() => {
+    const t = requestAnimationFrame(() => applyView(view.current.scale, view.current.x, view.current.y, true));
+    return () => cancelAnimationFrame(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, rot]);
+  // The photo arrives after the viewer opens: write the transform once it has a size.
+  useEffect(() => {
+    const st = stageRef.current;
+    if (!st) return;
+    const onLoad = (e: Event) => {
+      if ((e.target as HTMLElement).dataset?.activePhoto) applyView(view.current.scale, view.current.x, view.current.y);
+    };
+    st.addEventListener('load', onLoad, true);
+    return () => st.removeEventListener('load', onLoad, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -244,12 +298,21 @@ export const ChatImageViewer: React.FC<{
   // Touch: one finger swipes (or pans when zoomed), two fingers pinch.
   // dx: the swipe so far, kept here (not only in state) so a quick flick that
   // ends before React has re-rendered still counts.
-  const touch = useRef<{ x: number; y: number; dist: number; scale: number; pan: { x: number; y: number }; moved: boolean; dx: number } | null>(null);
+  // Pinch zooms around the point between the two fingers.
+  const touch = useRef<{ x: number; y: number; dist: number; mx: number; my: number; scale: number; pan: { x: number; y: number }; moved: boolean; dx: number } | null>(null);
   const lastTap = useRef(0);
   const dist = (t: React.TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  // A point on the screen, measured from the middle of the photo area.
+  const fromCentre = (cx: number, cy: number) => {
+    const r = stageRef.current!.getBoundingClientRect();
+    return { x: cx - (r.left + r.width / 2), y: cy - (r.top + r.height / 2) };
+  };
   const onTouchStart = (e: React.TouchEvent) => {
     const t = e.touches;
-    touch.current = { x: t[0].clientX, y: t[0].clientY, dist: t.length > 1 ? dist(t) : 0, scale, pan, moved: false, dx: 0 };
+    const v = view.current;
+    const two = t.length > 1;
+    const m = two ? fromCentre((t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2) : { x: 0, y: 0 };
+    touch.current = { x: t[0].clientX, y: t[0].clientY, dist: two ? dist(t) : 0, mx: m.x, my: m.y, scale: v.scale, pan: { x: v.x, y: v.y }, moved: !!touch.current?.moved, dx: 0 };
   };
   const onTouchMove = (e: React.TouchEvent) => {
     const s = touch.current;
@@ -257,13 +320,17 @@ export const ChatImageViewer: React.FC<{
     const t = e.touches;
     if (t.length > 1 && s.dist) {
       s.moved = true;
-      setScale(Math.min(4, Math.max(1, (s.scale * dist(t)) / s.dist)));
+      const s2 = Math.min(4, Math.max(1, (s.scale * dist(t)) / s.dist));
+      // Keep the spot that was under the fingers under them.
+      const m = fromCentre((t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+      const k = s2 / s.scale;
+      applyView(s2, m.x - (s.mx - s.pan.x) * k, m.y - (s.my - s.pan.y) * k);
       return;
     }
     const dx = t[0].clientX - s.x;
     const dy = t[0].clientY - s.y;
     if (Math.abs(dx) > 6 || Math.abs(dy) > 6) s.moved = true;
-    if (scale > 1) setPan({ x: s.pan.x + dx, y: s.pan.y + dy });
+    if (view.current.scale > 1) applyView(view.current.scale, s.pan.x + dx, s.pan.y + dy);
     else if (many) {
       s.dx = dx;
       setDrag(dx);
@@ -271,11 +338,13 @@ export const ChatImageViewer: React.FC<{
   };
   const onTouchEnd = (e: React.TouchEvent) => {
     const s = touch.current;
-    touch.current = null;
-    if (scale <= 1.02 && scale !== 1) {
-      setScale(1);
-      setPan({ x: 0, y: 0 });
+    // One finger lifted from a pinch: carry on with the other from here.
+    if (e.touches.length > 0) {
+      onTouchStart(e);
+      return;
     }
+    touch.current = null;
+    if (view.current.scale <= 1.05 && view.current.scale !== 1) resetView(true);
     const dx = s?.dx || 0;
     if (dx) {
       const w = window.innerWidth;
@@ -288,16 +357,19 @@ export const ChatImageViewer: React.FC<{
     if (s && !s.moved && e.touches.length === 0) {
       const now = Date.now();
       if (now - lastTap.current < 300) {
-        toggleZoom();
+        const ct = e.changedTouches[0];
+        toggleZoom(ct?.clientX, ct?.clientY);
         lastTap.current = 0;
       } else lastTap.current = now;
     }
   };
-  const toggleZoom = () => {
-    if (scale > 1) {
-      setScale(1);
-      setPan({ x: 0, y: 0 });
-    } else setScale(2.5);
+  // Double tap / double click: zoom in at that spot, or back to normal.
+  const toggleZoom = (cx?: number, cy?: number) => {
+    if (view.current.scale > 1) return resetView(true);
+    const s2 = 2.5;
+    if (cx == null || cy == null || !stageRef.current) return applyView(s2, 0, 0, true);
+    const m = fromCentre(cx, cy);
+    applyView(s2, -m.x * (s2 - 1), -m.y * (s2 - 1), true);
   };
 
   // Mouse drag to look around while zoomed (computer). `moved`: it was a drag, not a click.
@@ -306,29 +378,21 @@ export const ChatImageViewer: React.FC<{
   const pointerKind = useRef('');
 
   // Mouse wheel: zoom in / out around the pointer (a native listener, so the page behind doesn't scroll).
-  const stageRef = useRef<HTMLDivElement>(null);
-  const zoomRef = useRef({ scale, pan });
-  zoomRef.current = { scale, pan };
   useEffect(() => {
     const el = stageRef.current;
     if (!el || marking) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const { scale: s1, pan: p1 } = zoomRef.current;
+      const { scale: s1, x: px, y: py } = view.current;
       const s2 = Math.min(4, Math.max(1, s1 * Math.exp(-e.deltaY * 0.0015)));
       if (s2 === s1) return;
-      if (s2 <= 1.01) {
-        setScale(1);
-        setPan({ x: 0, y: 0 });
-        return;
-      }
+      if (s2 <= 1.01) return resetView();
       // Keep the point under the pointer where it is.
       const r = el.getBoundingClientRect();
-      const dx = e.clientX - (r.left + r.width / 2) - p1.x;
-      const dy = e.clientY - (r.top + r.height / 2) - p1.y;
+      const dx = e.clientX - (r.left + r.width / 2) - px;
+      const dy = e.clientY - (r.top + r.height / 2) - py;
       const k = 1 - s2 / s1;
-      setScale(s2);
-      setPan({ x: p1.x + dx * k, y: p1.y + dy * k });
+      applyView(s2, px + dx * k, py + dy * k);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -379,8 +443,8 @@ export const ChatImageViewer: React.FC<{
             {index + 1} / {images.length}
           </span>
         )}
-        <button type="button" onClick={toggleZoom} aria-label={scale > 1 ? 'Zoom out' : 'Zoom in'} className="hidden md:flex w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 items-center justify-center shrink-0">
-          {scale > 1 ? <ZoomOut className="w-5 h-5" /> : <ZoomIn className="w-5 h-5" />}
+        <button type="button" onClick={() => toggleZoom()} aria-label={zoomed ? 'Zoom out' : 'Zoom in'} className="hidden md:flex w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 items-center justify-center shrink-0">
+          {zoomed ? <ZoomOut className="w-5 h-5" /> : <ZoomIn className="w-5 h-5" />}
         </button>
         <button type="button" onClick={() => setRot((r) => (r + 90) % 360)} aria-label="Rotate" title="Rotate" className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0">
           <RotateCw className="w-5 h-5" />
@@ -402,17 +466,17 @@ export const ChatImageViewer: React.FC<{
         ref={stageRef}
         onPointerDown={(e) => (pointerKind.current = e.pointerType)}
         onDoubleClick={(e) => {
-          if ((e.target as HTMLElement).closest('[data-viewer-photo]')) toggleZoom();
+          if ((e.target as HTMLElement).closest('[data-viewer-photo]')) toggleZoom(e.clientX, e.clientY);
         }}
         onMouseDown={(e) => {
           dragged.current = false;
-          mouse.current = { x: e.clientX, y: e.clientY, pan };
+          mouse.current = { x: e.clientX, y: e.clientY, pan: { x: view.current.x, y: view.current.y } };
         }}
         onMouseMove={(e) => {
           const m = mouse.current;
           if (!m) return;
           if (Math.abs(e.clientX - m.x) + Math.abs(e.clientY - m.y) > 4) m.moved = dragged.current = true;
-          if (scale > 1) setPan({ x: m.pan.x + e.clientX - m.x, y: m.pan.y + e.clientY - m.y });
+          if (view.current.scale > 1) applyView(view.current.scale, m.pan.x + e.clientX - m.x, m.pan.y + e.clientY - m.y);
         }}
         onMouseUp={() => (mouse.current = null)}
         onMouseLeave={() => (mouse.current = null)}
@@ -424,11 +488,11 @@ export const ChatImageViewer: React.FC<{
           if (e.detail > 1) return;
           onClose();
         }}
-        style={{ touchAction: 'none', cursor: scale > 1 ? 'grab' : 'default' }}
+        style={{ touchAction: 'none', cursor: zoomed ? 'grab' : 'zoom-in' }}
       >
         <div className="flex h-full" style={trackStyle} data-testid="chat-viewer-track">
           {images.map((im, i) => (
-            <Slide key={im.id} token={token} id={im.id} active={i === index} scale={i === index ? scale : 1} pan={i === index ? pan : { x: 0, y: 0 }} rot={i === index ? rot : 0} />
+            <Slide key={im.id} token={token} id={im.id} active={i === index} rot={i === index ? rot : 0} />
           ))}
         </div>
         {many && index > 0 && (
