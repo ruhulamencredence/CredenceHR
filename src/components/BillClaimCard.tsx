@@ -255,7 +255,7 @@ useLiveRefresh(() => fetchClaims(true));
                   tone={tone}
                   lead={<Wallet className="w-[18px] h-[18px]" />}
                   title={`৳${Number(c.amount).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                  sub={`${claimNo(c.id)} · ${formatDate(c.claim_date)} · ${c.category}`}
+                  sub={`${claimNo(c.id, (c as any).ref_no)} · ${formatDate(c.claim_date)} · ${c.category}`}
                   chips={[
                     { label: c.status === 'approved' ? 'Approved' : c.status === 'rejected' ? 'Rejected' : 'Pending', tone },
                     ...(c.has_file ? [{ label: 'File', icon: <Paperclip className="w-2.5 h-2.5" /> }] : [])
@@ -302,7 +302,7 @@ useLiveRefresh(() => fetchClaims(true));
                   >
                     <td className="px-4 py-3 whitespace-nowrap font-medium text-slate-900 text-xs">{formatDate(c.claim_date)}</td>
                     <td className="px-4 py-3 text-slate-700 text-xs">
-                      <span className="block font-semibold text-slate-900 tabular-nums">{claimNo(c.id)}</span>
+                      <span className="block font-semibold text-slate-900 tabular-nums">{claimNo(c.id, (c as any).ref_no)}</span>
                       {c.category}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-slate-700 text-xs">

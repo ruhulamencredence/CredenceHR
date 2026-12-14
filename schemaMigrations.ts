@@ -1876,6 +1876,18 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
       if (err.code !== "ER_DUP_FIELDNAME") console.warn(`⚠️ Could not add bill_claims.${col} column: ` + err.message);
     }
   }
+  // A claim's reference number, 26120001 (billClaimRef.ts) — new claims only;
+  // older ones stay NULL and show BC-<id>. UNIQUE: never given twice.
+  try {
+    await dbPool.query(`ALTER TABLE bill_claims ADD COLUMN ref_no VARCHAR(16) NULL`);
+  } catch (err: any) {
+    if (err.code !== "ER_DUP_FIELDNAME") console.warn("⚠️ Could not add bill_claims.ref_no column: " + err.message);
+  }
+  try {
+    await dbPool.query(`ALTER TABLE bill_claims ADD UNIQUE INDEX uq_bill_claims_ref_no (ref_no)`);
+  } catch (err: any) {
+    if (err.code !== "ER_DUP_KEYNAME") console.warn("⚠️ Could not add bill_claims.ref_no index: " + err.message);
+  }
   // Every submit / edit / return / reject / resubmit of a Conveyance Bill
   // Claim, with the claim as it stood afterwards (snapshot_json) — what the
   // approvers' "changed since you last saw it" is worked out from.
