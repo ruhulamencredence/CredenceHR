@@ -2772,6 +2772,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 showFloatDay(t);
               }}
               className="chat-thread flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
+              data-wallpaper={activeRoom.wallpaper || 'soft'}
               style={{ background: wallpaperCss(activeRoom.wallpaper) }}
               onDragOver={(e) => {
                 if (!cannotSend && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
