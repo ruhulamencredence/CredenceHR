@@ -1269,6 +1269,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   // linked to an Employee record included, within this account's Department
   // scope. Not the Users list, which hides Superadmins from HR.
   const [reportPeople, setReportPeople] = useState<User[]>([]);
+  // Until that list has loaded (or if it can't — an older server without the
+  // route), fall back to the shared people list as before, so the picker is
+  // never left empty.
+  const reportPickerPeople: User[] = reportPeople.length
+    ? reportPeople
+    : people
+        .filter((u) => u.role !== 'superadmin' || !!u.employee_code)
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name));
   const [reportDepartmentFilter, setReportDepartmentFilter] = useState<string[]>([]);
   const [reportDepartments, setReportDepartments] = useState<string[]>([]);
   // Active / Inactive employees (by their Employee record); '' = everyone.
@@ -1383,7 +1392,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       filters.push(['Branch', reportBranchFilter.map((id) => (branches as any[]).find((b) => String(b.id) === id)?.branch_name || id).join(', ')]);
     }
     if (reportEmployeeFilter) {
-      const emp = reportPeople.find((u) => String(u.id) === reportEmployeeFilter);
+      const emp = reportPickerPeople.find((u) => String(u.id) === reportEmployeeFilter);
       filters.push(['Employee', emp?.name || reportEmployeeFilter]);
     }
     if (reportDepartmentFilter.length) filters.push(['Department', reportDepartmentFilter.join(', ')]);
@@ -5089,7 +5098,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   className="text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none max-w-[160px]"
                 >
                   <option value="">All Employees</option>
-                  {reportPeople
+                  {reportPickerPeople
                     .map((u) => (
                       <option key={u.id} value={u.id}>{personLabel(u)}</option>
                     ))}
