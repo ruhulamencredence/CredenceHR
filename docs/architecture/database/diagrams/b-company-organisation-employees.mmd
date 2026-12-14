@@ -216,6 +216,23 @@ erDiagram
     varchar method
     varchar reference
   }
+  office_extension_log {
+    int id PK
+    int office_ext_id
+    varchar action
+    varchar old_value
+    varchar new_value
+    int actor_id
+    varchar actor_name
+  }
+  office_extensions {
+    int id PK
+    int branch_id FK
+    int company_id
+    varchar section
+    varchar label
+    varchar extension_no
+  }
   project_merge_log {
     int id PK
     int from_project_id
@@ -275,3 +292,4 @@ erDiagram
   all_employees ||--o{ hr_emp_family : "employee_id"
   all_employees ||--o{ hr_emp_training : "employee_id"
   all_employees ||--o{ hr_employee_service : "employee_id"
+  branches ||..o{ office_extensions : "branch_id"

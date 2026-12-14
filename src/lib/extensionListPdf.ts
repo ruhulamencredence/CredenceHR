@@ -10,6 +10,9 @@
 // first. The font shrinks until every office fits its column on one page;
 // when even the smallest readable font does not fit A4, the paper grows
 // (A3, then A2). More than 6 offices: four columns, offices flow on.
+// At the foot of each office: "Administrative Support" — the office's
+// numbers that belong to no person (Reception, Kitchen…), section by
+// section, from Manage Extension -> Office numbers.
 import type jsPDF from 'jspdf';
 import { loadImageElement } from './pdfLetterhead';
 import credenceLogo from '../assets/credence-logo.png';
@@ -67,34 +70,77 @@ const rankOf = (short: string) => {
   return i < 0 ? RANK.length : i;
 };
 
+export interface ExtensionPdfOffice {
+  branch: string | null;
+  section: string;
+  label: string;
+  extension_no: string;
+}
+
 type Item =
   | { kind: 'branch'; text: string }
-  | { kind: 'dept'; text: string }
+  | { kind: 'dept'; text: string; sub?: string }
+  | { kind: 'section'; text: string }
   | { kind: 'line'; name: string; desig: string; ext: string };
 
-export function extensionPdfItems(people: ExtensionPdfPerson[]): { items: Item[]; branches: number } {
+const officeName = (b: string) => b.replace(/^[A-Z]{2,5}\s*-\s*/, '');
+
+export function extensionPdfItems(people: ExtensionPdfPerson[], office: ExtensionPdfOffice[] = []): { items: Item[]; branches: number } {
   const byBranch = new Map<string, Map<string, ExtensionPdfPerson[]>>();
+  // Offices matched by name without the "CHL-" prefix or capitals, so an
+  // employee's "CHL-Corporate Office" and the office list's "Corporate
+  // Office" are one column.
+  const keyOf = (raw: string | null) => {
+    const b = (raw || '').trim();
+    return b ? officeName(b).trim().toLowerCase() : 'other';
+  };
+  const shown = new Map<string, string>();
+  const note = (raw: string | null) => {
+    const k = keyOf(raw);
+    if (!shown.has(k)) shown.set(k, k === 'other' ? 'Other' : (raw || '').trim());
+    return k;
+  };
   for (const p of people) {
-    const b = (p.branch || '').trim() || 'Other';
+    const b = note(p.branch);
     const d = (p.department || '').trim() || 'Other';
     if (!byBranch.has(b)) byBranch.set(b, new Map());
     const m = byBranch.get(b)!;
     if (!m.has(d)) m.set(d, []);
     m.get(d)!.push(p);
   }
+  // Office numbers, by office then section (sections in the order first added).
+  const support = new Map<string, Map<string, ExtensionPdfOffice[]>>();
+  for (const o of office) {
+    const b = note(o.branch);
+    if (!byBranch.has(b)) byBranch.set(b, new Map());
+    if (!support.has(b)) support.set(b, new Map());
+    const m = support.get(b)!;
+    if (!m.has(o.section)) m.set(o.section, []);
+    m.get(o.section)!.push(o);
+  }
   const sortPeople = (list: ExtensionPdfPerson[]) =>
     [...list].sort((a, b) => rankOf(shortDesignation(a.designation)) - rankOf(shortDesignation(b.designation)) || a.name.localeCompare(b.name));
   const bestRank = (list: ExtensionPdfPerson[]) => Math.min(...list.map((p) => rankOf(shortDesignation(p.designation))));
   const branchCount = (m: Map<string, ExtensionPdfPerson[]>) => Array.from(m.values()).reduce((n, l) => n + l.length, 0);
-  const branches = Array.from(byBranch.entries()).sort((a, b) => (a[0] === 'Other' ? 1 : b[0] === 'Other' ? -1 : branchCount(b[1]) - branchCount(a[1]) || a[0].localeCompare(b[0])));
+  const extOf = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean).join(',');
+  const branches = Array.from(byBranch.entries()).sort((a, b) => (a[0] === 'other' ? 1 : b[0] === 'other' ? -1 : branchCount(b[1]) - branchCount(a[1]) || a[0].localeCompare(b[0])));
   const items: Item[] = [];
   for (const [b, depts] of branches) {
     // "CHL-Corporate Office" -> "CORPORATE OFFICE".
-    items.push({ kind: 'branch', text: b.replace(/^[A-Z]{2,5}\s*-\s*/, '').toUpperCase() });
+    const name = shown.get(b) || b;
+    items.push({ kind: 'branch', text: officeName(name).toUpperCase() });
     const ds = Array.from(depts.entries()).sort((x, y) => (x[0] === 'Other' ? 1 : y[0] === 'Other' ? -1 : bestRank(x[1]) - bestRank(y[1]) || x[0].localeCompare(y[0])));
     for (const [d, list] of ds) {
       items.push({ kind: 'dept', text: d });
-      for (const p of sortPeople(list)) items.push({ kind: 'line', name: p.name.trim(), desig: shortDesignation(p.designation), ext: p.extension_no.split(',').map((s) => s.trim()).filter(Boolean).join(',') });
+      for (const p of sortPeople(list)) items.push({ kind: 'line', name: p.name.trim(), desig: shortDesignation(p.designation), ext: extOf(p.extension_no) });
+    }
+    const sup = support.get(b);
+    if (sup && sup.size) {
+      items.push({ kind: 'dept', text: 'Administrative Support', sub: b === 'other' ? '' : officeName(name) });
+      for (const [sec, list] of sup) {
+        items.push({ kind: 'section', text: sec });
+        for (const o of list) items.push({ kind: 'line', name: o.label.trim(), desig: '', ext: extOf(o.extension_no) });
+      }
     }
   }
   return { items, branches: branches.length };
@@ -116,7 +162,7 @@ const ORANGE: [number, number, number] = [234, 88, 12];
 const BAR: [number, number, number] = [71, 85, 105];
 
 // Heights (mm) of each item at font size f (pt).
-const heights = (f: number) => ({ branch: f * 0.62 + 4.2, dept: f * 0.5 + 2.2, line: f * 0.46 + 0.55 });
+const heights = (f: number) => ({ branch: f * 0.62 + 4.2, dept: f * 0.5 + 2.2, section: f * 0.5 + 1.2, line: f * 0.46 + 0.55 });
 
 interface Grid {
   cols: number;
@@ -145,20 +191,20 @@ function place(items: Item[], f: number, topFirst: number, topOther: number, new
   };
   items.forEach((it, i) => {
     if (it.kind === 'branch' && i > 0 && newColPerBranch) nextCol();
-    const need = it.kind === 'line' ? h.line : it.kind === 'dept' ? h.dept + h.line : h.branch + h.dept + h.line; // keep a heading with its first line
+    const need = it.kind === 'line' ? h.line : it.kind === 'dept' ? h.dept + h.line : it.kind === 'section' ? h.section + h.line : h.branch + h.dept + h.line; // keep a heading with its first line
     if (y + need > bottom && y > top() + 0.1) {
       if (newColPerBranch) overflow = true;
       nextCol();
     }
     out.push({ page, col, y });
-    y += it.kind === 'line' ? h.line : it.kind === 'dept' ? h.dept + 0.6 : h.branch + 1;
+    y += it.kind === 'line' ? h.line : it.kind === 'dept' ? h.dept + 0.6 : it.kind === 'section' ? h.section : h.branch + 1;
   });
   return { at: out, pages: page + 1, overflow };
 }
 
-export async function buildExtensionListPdf(people: ExtensionPdfPerson[], letterhead: { name?: string; address?: string }): Promise<jsPDF> {
+export async function buildExtensionListPdf(people: ExtensionPdfPerson[], letterhead: { name?: string; address?: string }, office: ExtensionPdfOffice[] = []): Promise<jsPDF> {
   const { default: JsPDF } = await import('./jspdf');
-  const { items, branches } = extensionPdfItems(people);
+  const { items, branches } = extensionPdfItems(people, office);
   const perOffice = branches >= 1 && branches <= MAX_OFFICE_COLS;
   const cols = perOffice ? Math.max(1, branches) : FLOW_COLS;
 
@@ -281,7 +327,20 @@ export async function buildExtensionListPdf(people: ExtensionPdfPerson[], letter
       doc.setFontSize(f + 0.3);
       doc.setTextColor(255, 255, 255);
       const t = doc.splitTextToSize(it.text, COL_W - 2)[0];
-      doc.text(t, x + 0.8, iy + h.dept / 2 + (f + 0.3) * 0.12);
+      const ty = iy + h.dept / 2 + (f + 0.3) * 0.12;
+      doc.text(t, x + 0.8, ty);
+      if (it.sub) {
+        // "Administrative Support  Corporate Office" — the office in small type.
+        const tw = doc.getTextWidth(t);
+        doc.setFontSize(f * 0.72);
+        const room = COL_W - tw - 3;
+        if (room > 4) doc.text(doc.splitTextToSize(it.sub, room)[0], x + 0.8 + tw + 1.2, ty);
+      }
+    } else if (it.kind === 'section') {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(f + 0.6);
+      doc.setTextColor(20, 20, 20);
+      doc.text(doc.splitTextToSize(it.text, COL_W)[0], x, iy + h.section * 0.8);
     } else {
       const base = iy + h.line * 0.78;
       doc.setTextColor(20, 20, 20);

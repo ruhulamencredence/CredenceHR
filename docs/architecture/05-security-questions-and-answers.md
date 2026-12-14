@@ -483,3 +483,6 @@
 
 **প্রশ্ন: Manage Extension-এ কে কী করতে পারে, আর বদলের রেকর্ড থাকে কি?**
 Manage Extension-এর PDF / Excel export কি আলাদা অনুমতি চায়? না — View যার আছে সে যে তালিকা দেখে, export-এ শুধু সেটাই যায় (অন্য কোম্পানির কেউ নয়, ব্যক্তিগত ফোন নয়)। Users → Module Access-এ Manage Extension-এর চারটা আলাদা টিক: View, Add, Edit / Update, Delete। Add / Edit / Delete নিজে থেকে কারো চালু হয় না, টিক দিতে হয়; যার টিক নেই তার বোতাম দেখায় না আর server-ও ৪০৩ দেয়। প্রতিটা যোগ / বদল / মোছা কে কখন করল, আগে-পরে কী ছিল — `extension_change_log`-এ থাকে, পাতার "Last changed" থেকে দেখা যায়। Employees → Edit বা Data Import দিয়ে extension বদলালেও একই ইতিহাসে ওঠে, পাশে লেখা থাকে কোথা থেকে।
+
+**প্রশ্ন: Manage Extension-এর "Office numbers" (Reception, Kitchen…) কে দেখতে আর বদলাতে পারে?**
+এগুলো কোনো কর্মীর নম্বর নয়, অফিসের। Module Access-এ দুটো আলাদা টিক: "Office numbers — View" আর "Office numbers — Add / Edit / Delete"। বদলানোর টিক নিজে থেকে কারো চালু হয় না; যার নেই তার বোতাম দেখায় না, server-ও 403 দেয়। View টিক না থাকলে পাতায় অংশটা দেখায় না আর PDF / Excel-এ যায় না। প্রতিটা কোম্পানির নম্বর আলাদা — অন্য কোম্পানির নম্বর দেখা যায় না। প্রতিটা যোগ / বদল / মোছা কে কখন করল, আগে-পরে কী — `office_extension_log`-এ থাকে।

@@ -22,6 +22,16 @@
 //
 // The same number on two people is allowed (a shared front-desk line) — the
 // page only flags it.
+//
+// Office numbers (14 Dec 2026): extensions that belong to no person —
+// Reception, Conference Room, Kitchen, Security Guard Post… — kept per
+// office (branch) in office_extensions, each as Section ("Kitchen") + Name /
+// place ("Ground Floor") + number; printed at the foot of that office's
+// column in the PDF as "Administrative Support". Two more ticks:
+//   office_view    View — the list on the page and in the PDF / Excel
+//                  (on by default for accounts with no saved ticks)
+//   office_manage  Add / Edit / Delete — explicit-only
+// Changes go to office_extension_log (same shape as extension_change_log).
 import type { Express } from "express";
 import { loadSettings } from "./HROperationsRoutes";
 
@@ -42,6 +52,33 @@ export async function ensureExtensionSchema(dbPool: { query: (sql: string) => Pr
         actor_name VARCHAR(255) NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         KEY idx_ext_log_emp (employee_id, id)
+      )
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS office_extensions (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        company_id INT NOT NULL DEFAULT 1,
+        branch_id INT NULL,
+        section VARCHAR(120) NOT NULL,
+        label VARCHAR(160) NOT NULL,
+        extension_no VARCHAR(60) NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_office_ext_branch (branch_id),
+        KEY idx_office_extensions_company (company_id)
+      )
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS office_extension_log (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        office_ext_id INT NOT NULL,
+        action VARCHAR(10) NOT NULL,
+        old_value VARCHAR(400) NULL,
+        new_value VARCHAR(400) NULL,
+        actor_id INT NULL,
+        actor_name VARCHAR(255) NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_office_ext_log (office_ext_id, id)
       )
     `);
   } catch (err: any) {
@@ -132,16 +169,17 @@ export function registerExtensionRoutes(app: Express, deps: Deps) {
            ) l ON l.employee_id = e.id
            ORDER BY e.name ASC`
         )) || [];
-      const [canAdd, canEdit, canDelete] = await Promise.all([
+      const [canAdd, canEdit, canDelete, canOffice] = await Promise.all([
         hasModuleLayer(req.user, MOD, "ext_add"),
         hasModuleLayer(req.user, MOD, "ext_edit"),
-        hasModuleLayer(req.user, MOD, "ext_delete")
+        hasModuleLayer(req.user, MOD, "ext_delete"),
+        hasModuleLayer(req.user, MOD, "office_view")
       ]);
       // The PDF list's heading: the company's letterhead name and address
       // (HR Operations -> Settings), the same as on HR letters.
       const st = await loadSettings(queryDB).catch(() => ({} as Record<string, string>));
       res.json({
-        can: { add: canAdd, edit: canEdit, delete: canDelete },
+        can: { add: canAdd, edit: canEdit, delete: canDelete, office: canOffice },
         letterhead: { name: st.company_name || "", address: st.company_address || "" },
         employees: rows.map((r) => ({
           id: Number(r.id),
@@ -159,6 +197,135 @@ export function registerExtensionRoutes(app: Express, deps: Deps) {
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Could not load extensions." });
+    }
+  });
+
+  // ---- Office numbers (not a person). Registered before /:employeeId so
+  // POST /api/extensions/office is not taken for an employee id.
+  const OFFICE_TEXT_MAX = { section: 120, label: 160 };
+  const describe = (r: any) => (r ? `${r.branch_name || "No office"} › ${r.section} › ${r.label}: ${r.extension_no}` : null);
+  const loadOffice = async (id: number) =>
+    ((await queryDB(
+      `SELECT o.id, o.branch_id, br.branch_name, o.section, o.label, o.extension_no
+       FROM office_extensions o LEFT JOIN branches br ON br.id = o.branch_id WHERE o.id = ?`,
+      [id]
+    )) || [])[0] || null;
+  const logOffice = async (req: any, id: number, action: string, before: any, after: any) => {
+    const me: any[] = (await queryDB("SELECT name FROM users WHERE id = ?", [req.user.id]).catch(() => [])) || [];
+    await queryDB(
+      "INSERT INTO office_extension_log (office_ext_id, action, old_value, new_value, actor_id, actor_name) VALUES (?, ?, ?, ?, ?, ?)",
+      [id, action, describe(before), describe(after), req.user.id, me[0]?.name || null]
+    ).catch((e: any) => console.warn("⚠️ office extension log: " + e.message));
+  };
+  // Checks and cleans what the form sent; { error } when something is wrong.
+  const readOfficeBody = async (body: any) => {
+    const section = String(body?.section ?? "").trim().replace(/\s+/g, " ");
+    const label = String(body?.label ?? "").trim().replace(/\s+/g, " ");
+    if (!section) return { error: "Write the section (e.g. Reception, Kitchen)." };
+    if (!label) return { error: "Write the name or place (e.g. Ground Floor)." };
+    if (section.length > OFFICE_TEXT_MAX.section || label.length > OFFICE_TEXT_MAX.label) return { error: "Too long — keep it short." };
+    const n = normalizeExtension(body?.extension_no);
+    if (n.error) return { error: n.error };
+    if (!n.value) return { error: "Write the extension number." };
+    let branchId: number | null = null;
+    if (body?.branch_id !== undefined && body?.branch_id !== null && String(body.branch_id) !== "") {
+      branchId = Number(body.branch_id);
+      if (!Number.isInteger(branchId) || branchId <= 0) return { error: "Pick an office." };
+      const br: any[] = (await queryDB("SELECT id FROM branches WHERE id = ?", [branchId])) || [];
+      if (!br.length) return { error: "That office no longer exists." };
+    } else return { error: "Pick an office." };
+    return { section, label, extension_no: n.value, branch_id: branchId };
+  };
+
+  app.get("/api/extensions/office", authenticateToken, requireAdmin, requireModuleLayer(MOD, "office_view"), async (req: any, res) => {
+    try {
+      const rows: any[] =
+        (await queryDB(
+          `SELECT o.id, o.branch_id, br.branch_name, o.section, o.label, o.extension_no, o.updated_at,
+                  l.actor_name AS changed_by, l.created_at AS changed_at
+           FROM office_extensions o
+           LEFT JOIN branches br ON br.id = o.branch_id
+           LEFT JOIN (
+             SELECT x.office_ext_id, x.created_at, x.actor_name
+             FROM office_extension_log x
+             INNER JOIN (SELECT office_ext_id, MAX(id) AS max_id FROM office_extension_log GROUP BY office_ext_id) m ON m.max_id = x.id
+           ) l ON l.office_ext_id = o.id
+           ORDER BY br.branch_name ASC, o.id ASC`
+        )) || [];
+      const branches: any[] = (await queryDB("SELECT id, branch_name FROM branches ORDER BY branch_name ASC")) || [];
+      res.json({
+        can: { manage: await hasModuleLayer(req.user, MOD, "office_manage") },
+        branches: branches.map((b) => ({ id: Number(b.id), name: b.branch_name })),
+        items: rows.map((r) => ({
+          id: Number(r.id),
+          branch_id: r.branch_id == null ? null : Number(r.branch_id),
+          branch: r.branch_name || null,
+          section: r.section,
+          label: r.label,
+          extension_no: r.extension_no,
+          changed_at: r.changed_at || null,
+          changed_by: r.changed_by || null
+        }))
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Could not load office numbers." });
+    }
+  });
+
+  app.post("/api/extensions/office", authenticateToken, requireAdmin, requireModuleLayer(MOD, "office_manage"), async (req: any, res) => {
+    try {
+      const b: any = await readOfficeBody(req.body);
+      if (b.error) return res.status(400).json({ error: b.error });
+      const r: any = await queryDB("INSERT INTO office_extensions (branch_id, section, label, extension_no) VALUES (?, ?, ?, ?)", [b.branch_id, b.section, b.label, b.extension_no]);
+      const id = Number(r?.insertId);
+      await logOffice(req, id, "add", null, await loadOffice(id));
+      res.json({ success: true, id });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Could not save the office number." });
+    }
+  });
+
+  app.put("/api/extensions/office/:id", authenticateToken, requireAdmin, requireModuleLayer(MOD, "office_manage"), async (req: any, res) => {
+    try {
+      const id = Number(req.params.id);
+      const before = Number.isInteger(id) && id > 0 ? await loadOffice(id) : null;
+      if (!before) return res.status(404).json({ error: "Office number not found." });
+      const b: any = await readOfficeBody(req.body);
+      if (b.error) return res.status(400).json({ error: b.error });
+      if (b.branch_id === (before.branch_id == null ? null : Number(before.branch_id)) && b.section === before.section && b.label === before.label && b.extension_no === before.extension_no) {
+        return res.json({ success: true, unchanged: true });
+      }
+      await queryDB("UPDATE office_extensions SET branch_id = ?, section = ?, label = ?, extension_no = ? WHERE id = ?", [b.branch_id, b.section, b.label, b.extension_no, id]);
+      await logOffice(req, id, "edit", before, await loadOffice(id));
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Could not save the office number." });
+    }
+  });
+
+  app.delete("/api/extensions/office/:id", authenticateToken, requireAdmin, requireModuleLayer(MOD, "office_manage"), async (req: any, res) => {
+    try {
+      const id = Number(req.params.id);
+      const before = Number.isInteger(id) && id > 0 ? await loadOffice(id) : null;
+      if (!before) return res.status(404).json({ error: "Office number not found." });
+      await queryDB("DELETE FROM office_extensions WHERE id = ?", [id]);
+      await logOffice(req, id, "delete", before, null);
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Could not delete the office number." });
+    }
+  });
+
+  app.get("/api/extensions/office/:id/history", authenticateToken, requireAdmin, requireModuleLayer(MOD, "office_view"), async (req: any, res) => {
+    try {
+      const id = Number(req.params.id);
+      // Only a number of the active company (office_extensions is company-scoped).
+      if (!Number.isInteger(id) || id <= 0 || !(await loadOffice(id))) return res.status(404).json({ error: "Office number not found." });
+      const rows: any[] =
+        (await queryDB("SELECT action, old_value, new_value, actor_name, created_at FROM office_extension_log WHERE office_ext_id = ? ORDER BY id DESC LIMIT 50", [id])) || [];
+      res.json(rows);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
   });
 
