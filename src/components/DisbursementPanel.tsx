@@ -421,7 +421,8 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
     if (userFilter && String(c.user_id) !== userFilter) return false;
     if (department && c.department !== department) return false;
     if (designation && c.designation !== designation) return false;
-    if (place && c.place !== place) return false;
+    // A picked Branch decides on its own; Head Office / Project only narrows without one.
+    if (place && !branch && c.place !== place) return false;
     if (branch) {
       const u: any = plainUsers.find((x) => x.id === c.user_id);
       if (!u || u.branch !== branch) return false;

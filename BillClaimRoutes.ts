@@ -265,8 +265,11 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
         // The Branch by name — from Branches when only its id was saved.
         const BRANCH = `(SELECT COALESCE(NULLIF(TRIM(e.branch), ''), (SELECT bb.branch_name FROM branches bb WHERE bb.id = e.branch_id)) FROM all_employees e WHERE e.user_id = b.user_id ORDER BY e.id LIMIT 1)`;
         // Head Office / Project: the type of the employee's Branch (Admin Panel
-        // -> Branches; by id, else by name), else their Division text — the
-        // same reading as Employees -> Office / Project (EmployeeFilters.ts).
+        // -> Branches) — read the same way as BRANCH above (by its written
+        // name, else by id), else their Division text. A picked Branch
+        // decides on its own: with one, Head Office / Project filters nothing
+        // more (a Branch missing from Branches, or of a sister company, has
+        // no type here and would otherwise hide every bill — 14 Dec 2026).
         const PLACE = `(SELECT CASE
             WHEN br.branch_type = 'project_site' THEN 'project'
             WHEN br.id IS NOT NULL THEN 'head_office'
@@ -274,8 +277,8 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
             WHEN LOWER(COALESCE(pe.division, '')) REGEXP 'head|corporate|office' THEN 'head_office'
             ELSE 'none' END
           FROM all_employees pe
-          LEFT JOIN branches br ON br.id = pe.branch_id OR (pe.branch_id IS NULL AND LOWER(TRIM(br.branch_name)) = LOWER(TRIM(pe.branch)))
-          WHERE pe.user_id = b.user_id ORDER BY pe.id, (br.id = pe.branch_id) DESC LIMIT 1)`;
+          LEFT JOIN branches br ON (NULLIF(TRIM(pe.branch), '') IS NOT NULL AND LOWER(TRIM(br.branch_name)) = LOWER(TRIM(pe.branch))) OR (NULLIF(TRIM(pe.branch), '') IS NULL AND br.id = pe.branch_id)
+          WHERE pe.user_id = b.user_id ORDER BY pe.id LIMIT 1)`;
         // When the Bill came to Disbursement: the last approval of its Bill
         // Claim(s) (the Layer before the one who pays it), else when the Bill
         // was made (Check In/Out and typed-in Bills). afrom/ato filter on it.
@@ -314,7 +317,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
           where.push("b.disbursed_by = ?");
           params.push(Number(req.query.disbursed_by));
         }
-        if (qs("place") === "head_office" || qs("place") === "project") {
+        if (!qs("branch") && (qs("place") === "head_office" || qs("place") === "project")) {
           where.push(`${PLACE} = ?`);
           params.push(qs("place"));
         }
@@ -538,8 +541,8 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
           WHEN LOWER(COALESCE(pe.division, '')) REGEXP 'head|corporate|office' THEN 'head_office'
           ELSE 'none' END
         FROM all_employees pe
-        LEFT JOIN branches br ON br.id = pe.branch_id OR (pe.branch_id IS NULL AND LOWER(TRIM(br.branch_name)) = LOWER(TRIM(pe.branch)))
-        WHERE pe.user_id = ${u} ORDER BY pe.id, (br.id = pe.branch_id) DESC LIMIT 1)`;
+        LEFT JOIN branches br ON (NULLIF(TRIM(pe.branch), '') IS NOT NULL AND LOWER(TRIM(br.branch_name)) = LOWER(TRIM(pe.branch))) OR (NULLIF(TRIM(pe.branch), '') IS NULL AND br.id = pe.branch_id)
+        WHERE pe.user_id = ${u} ORDER BY pe.id LIMIT 1)`;
       const both = (sqlOf: (u: string) => string, value: any) => {
         billWhere.push(sqlOf("b.user_id"));
         billParams.push(value);
@@ -548,7 +551,8 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
       };
       for (const col of ["department", "designation"]) if (qs(col)) both((u) => `${EMP(u, col)} = ?`, qs(col));
       if (qs("branch")) both((u) => `${BRANCH(u)} = ?`, qs("branch"));
-      if (qs("place") === "head_office" || qs("place") === "project") both((u) => `${PLACE(u)} = ?`, qs("place"));
+      // A picked Branch decides on its own (see GET /api/conveyance-bills).
+      if (!qs("branch") && (qs("place") === "head_office" || qs("place") === "project")) both((u) => `${PLACE(u)} = ?`, qs("place"));
       // Status: Pending / Approved / Rejected / Returned — a Claim's; Bills have none.
       const st = qs("status");
       if (["pending", "approved", "rejected", "returned"].includes(st)) {
