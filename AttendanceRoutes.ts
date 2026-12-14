@@ -1437,6 +1437,49 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
     }
   });
 
+  // The Employee picker of the Monthly Attendance Report (Month Wise and Date
+  // Wise): exactly the people the report itself counts — Users and Admins,
+  // and a Superadmin whose login is linked to an Employee record — inside
+  // the caller's Department scope. Its own list, not /api/users: that one
+  // hides every Superadmin from a non-Superadmin (Users page rule) and needs
+  // the Users module, so HR could not pick a Superadmin who is also an
+  // employee, though their row was in the report. Same gate as the report.
+  app.get("/api/attendance/report/people", authenticateToken, requireAdmin, requireModule("attendance_reports"), async (req: any, res) => {
+    try {
+      const users: any[] = await queryDB("SELECT id, name, email, role, COALESCE(is_blocked, 0) AS is_blocked FROM users");
+      const emps: any[] = await queryDB("SELECT user_id, department, is_active, employee_id, designation FROM all_employees WHERE user_id IS NOT NULL");
+      // One Employee record per login: the active one wins (as in the report).
+      const byUser = new Map<number, any>();
+      for (const e of emps) {
+        const id = Number(e.user_id);
+        const cur = byUser.get(id);
+        if (!cur || (Number(cur.is_active) === 0 && Number(e.is_active) !== 0)) byUser.set(id, e);
+      }
+      const scope = req.user.role === "superadmin" ? null : await getAttendanceReportDeptScope(req.user.id);
+      const out = users
+        .filter((u) => u.role === "user" || u.role === "admin" || (u.role === "superadmin" && byUser.has(Number(u.id))))
+        .map((u) => {
+          const e = byUser.get(Number(u.id));
+          return {
+            id: Number(u.id),
+            name: u.name,
+            email: u.email,
+            role: u.role,
+            is_blocked: Number(u.is_blocked) ? 1 : 0,
+            employee_active: !e || Number(e.is_active) !== 0,
+            employee_code: e?.employee_id || null,
+            designation: e?.designation || null,
+            department: e?.department || null
+          };
+        })
+        .filter((u) => !scope || scope.includes(u.department || ""))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      res.json(out);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // The Monthly Attendance Report's numbers (one person per row, each day's
   // status) — shared by GET /api/attendance/report/monthly and the
   // Department Summary (PayrollRoutes.ts), so both count the same way.

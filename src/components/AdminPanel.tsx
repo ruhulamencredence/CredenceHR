@@ -1264,6 +1264,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   const [reportBranchFilter, setReportBranchFilter] = useState<string[]>([]);
   const [reportBranchType, setReportBranchType] = useState<'' | 'head_office' | 'project_site'>('');
   const [reportEmployeeFilter, setReportEmployeeFilter] = useState('');
+  // The Employee picker's list — the report's own (GET
+  // /api/attendance/report/people): everyone the report counts, a Superadmin
+  // linked to an Employee record included, within this account's Department
+  // scope. Not the Users list, which hides Superadmins from HR.
+  const [reportPeople, setReportPeople] = useState<User[]>([]);
   const [reportDepartmentFilter, setReportDepartmentFilter] = useState<string[]>([]);
   const [reportDepartments, setReportDepartments] = useState<string[]>([]);
   // Active / Inactive employees (by their Employee record); '' = everyone.
@@ -1378,7 +1383,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       filters.push(['Branch', reportBranchFilter.map((id) => (branches as any[]).find((b) => String(b.id) === id)?.branch_name || id).join(', ')]);
     }
     if (reportEmployeeFilter) {
-      const emp = people.find((u) => String(u.id) === reportEmployeeFilter);
+      const emp = reportPeople.find((u) => String(u.id) === reportEmployeeFilter);
       filters.push(['Employee', emp?.name || reportEmployeeFilter]);
     }
     if (reportDepartmentFilter.length) filters.push(['Department', reportDepartmentFilter.join(', ')]);
@@ -1627,11 +1632,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     }
   };
 
+  const fetchReportPeople = async () => {
+    try {
+      const res = await fetch(apiUrl('/api/attendance/report/people'), { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) setReportPeople(await res.json());
+    } catch (err) {
+      console.error('Failed to load the employee list', err);
+    }
+  };
+
   useEffect(() => {
     if (activeTab !== 'attendance_reports') return;
     if (attendanceReportView === 'month') fetchMonthlyReport();
     // Date Wise loads itself (AttendanceDateWise).
     if (reportDepartments.length === 0) fetchReportDepartments();
+    if (reportPeople.length === 0) void fetchReportPeople();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, attendanceReportView]);
 
@@ -5074,10 +5089,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   className="text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none max-w-[160px]"
                 >
                   <option value="">All Employees</option>
-                  {people
-                    .filter((u) => u.role !== 'superadmin' || !!u.employee_code)
-                    .slice()
-                    .sort((a, b) => a.name.localeCompare(b.name))
+                  {reportPeople
                     .map((u) => (
                       <option key={u.id} value={u.id}>{personLabel(u)}</option>
                     ))}
