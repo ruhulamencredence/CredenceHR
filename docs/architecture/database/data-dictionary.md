@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৬টি টেবিল, ৩২২২টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৮টি টেবিল, ৩২৩৯টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -2976,6 +2976,9 @@ Unique: `claim_id`(claim_id)
 | `edit_state` | varchar(20) | হ্যাঁ |  | |
 | `return_reason` | text | হ্যাঁ |  | |
 | `reclaim_allowed` | tinyint(1) | না | default 0 | |
+| `ref_no` | varchar(16) | হ্যাঁ | UNI  | |
+
+Unique: `uq_bill_claims_ref_no`(ref_no)
 
 ### `claim_approval_signatures`
 
@@ -3672,6 +3675,32 @@ Unique: `employee_id`(employee_id)
 | `note` | varchar(500) | হ্যাঁ |  | |
 | `created_by` | int(11) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `office_extension_log`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `office_ext_id` | int(11) | না |  | |
+| `action` | varchar(10) | না |  | |
+| `old_value` | varchar(400) | হ্যাঁ |  | |
+| `new_value` | varchar(400) | হ্যাঁ |  | |
+| `actor_id` | int(11) | হ্যাঁ |  | |
+| `actor_name` | varchar(255) | হ্যাঁ |  | |
+| `created_at` | datetime | না | default current_timestamp() | |
+
+### `office_extensions`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
+| `branch_id` | int(11) | হ্যাঁ |  | logical → `branches` |
+| `section` | varchar(120) | না |  | |
+| `label` | varchar(160) | না |  | |
+| `extension_no` | varchar(60) | না |  | |
+| `created_at` | datetime | না | default current_timestamp() | |
+| `updated_at` | datetime | না | default current_timestamp() on update current_timestamp() | |
 
 ### `project_merge_log`
 

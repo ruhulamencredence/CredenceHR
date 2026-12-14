@@ -643,7 +643,7 @@ const DATA_IMPORT_LAYER_KEYS = ["import_employees", "import_leave", "import_move
 // Settings & Administration -> Manage Extension (ExtensionRoutes.ts): View,
 // Add, Edit / Update, Delete — four separate ticks. Only "read" is in the
 // no-saved-layers default; the other three are explicit-only.
-const EXTENSION_LAYER_KEYS = ["read", "ext_add", "ext_edit", "ext_delete"] as const;
+const EXTENSION_LAYER_KEYS = ["read", "ext_add", "ext_edit", "ext_delete", "office_view", "office_manage"] as const;
 const LEAVE_MANAGE_DEFAULT_LAYERS = LEAVE_MANAGE_LAYER_KEYS.filter((k) => k !== "leave_rules" && k !== "joiner_rules");
 
 // Every (module_key -> its allowed layer keys) the Module Access Layers PUT
@@ -3328,7 +3328,9 @@ async function startServer() {
               ? ["read"]
             : moduleKey === "exit_offboarding"
               ? ["read", "exit_report"]
-            : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management" || moduleKey === "manage_extension"
+            : moduleKey === "manage_extension"
+              ? ["read", "office_view"]
+            : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management"
               ? ["read"]
               : moduleKey === "mobile_bill"
                 ? [...MOBILE_BILL_LAYER_KEYS]
@@ -3376,7 +3378,9 @@ async function startServer() {
           ? ["read"]
         : moduleKey === "exit_offboarding"
           ? ["read", "exit_report"]
-        : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management" || moduleKey === "manage_extension"
+        : moduleKey === "manage_extension"
+          ? ["read", "office_view"]
+        : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management"
           ? ["read"]
           : moduleKey === "mobile_bill"
             ? MOBILE_BILL_LAYER_KEYS

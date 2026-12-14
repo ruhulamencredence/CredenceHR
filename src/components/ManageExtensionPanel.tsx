@@ -11,13 +11,18 @@
 // server tells the page which of the last three this account has
 // (GET /api/extensions -> can); a button without its tick is not shown, and
 // the server refuses the action anyway.
+//
+// Office numbers (below the people): extensions that belong to no person —
+// Reception, Kitchen, Conference Room… — per office, with two more ticks:
+// Office numbers — View (can.office) and — Add / Edit / Delete (officeCan).
+// They print at the foot of each office's column in the PDF.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PhoneCall, Plus, Pencil, Trash2, Download, Search, AlertTriangle, History, Loader2, FileText, FileSpreadsheet, ChevronDown } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { formatDate } from '../lib/formatDate';
 import { confirmDialog } from '../lib/confirmDialog';
 import { saveWorkbookCrossPlatform, savePdfCrossPlatform, openPdfTabNow, showPdfInTab } from '../lib/saveFile';
-import { SearchSelect } from './Combobox';
+import { SearchSelect, Combobox } from './Combobox';
 import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn } from './mail/MailPopup';
 
 interface Row {
@@ -37,7 +42,20 @@ interface Can {
   add: boolean;
   edit: boolean;
   delete: boolean;
+  office?: boolean;
 }
+interface OfficeItem {
+  id: number;
+  branch_id: number | null;
+  branch: string | null;
+  section: string;
+  label: string;
+  extension_no: string;
+  changed_at: string | null;
+  changed_by: string | null;
+}
+// Sections the old printed list used; any other can be typed.
+const SECTION_SUGGESTIONS = ['Reception', 'Conference Room', 'Kitchen', 'Security Guard Post', 'Photocopy Support', 'Vehicle Support', 'MD Sir Personal Assistant'];
 type Show = 'with' | 'without' | 'shared' | 'all';
 
 const partsOf = (v: string | null | undefined) =>
@@ -60,7 +78,13 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
   const [form, setForm] = useState<{ mode: 'add' | 'edit'; id: string; value: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
-  const [history, setHistory] = useState<{ row: Row; items: any[] | null } | null>(null);
+  const [history, setHistory] = useState<{ row: { name: string }; items: any[] | null } | null>(null);
+  // Office numbers (not a person).
+  const [office, setOffice] = useState<OfficeItem[]>([]);
+  const [officeCan, setOfficeCan] = useState(false);
+  const [branches, setBranches] = useState<{ id: number; name: string }[]>([]);
+  const [officeForm, setOfficeForm] = useState<{ id: number | null; branch_id: string; section: string; label: string; value: string } | null>(null);
+  const [officeError, setOfficeError] = useState('');
   const [letterhead, setLetterhead] = useState<{ name?: string; address?: string }>({});
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -82,10 +106,25 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
       setRows(data.employees || []);
       setCan(data.can || { add: false, edit: false, delete: false });
       setLetterhead(data.letterhead || {});
+      if (data.can?.office) await loadOffice();
+      else setOffice([]);
     } catch (e: any) {
       setError(e.message || 'Could not load extensions.');
     } finally {
       setLoading(false);
+    }
+  };
+  const loadOffice = async () => {
+    try {
+      const res = await fetch(apiUrl('/api/extensions/office'), { headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not load office numbers.');
+      setOffice(data.items || []);
+      setOfficeCan(!!data.can?.manage);
+      setBranches(data.branches || []);
+    } catch (e: any) {
+      setOffice([]);
+      setToast(e.message || 'Could not load office numbers.');
     }
   };
   useEffect(() => {
@@ -205,6 +244,67 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
     }
   };
 
+  const officeGroups = useMemo(() => {
+    const m = new Map<string, Map<string, OfficeItem[]>>();
+    for (const o of office) {
+      const b = o.branch || 'No office';
+      if (!m.has(b)) m.set(b, new Map());
+      const g = m.get(b)!;
+      if (!g.has(o.section)) g.set(o.section, []);
+      g.get(o.section)!.push(o);
+    }
+    return Array.from(m.entries());
+  }, [office]);
+  const sectionOptions = useMemo(() => Array.from(new Set([...SECTION_SUGGESTIONS, ...office.map((o) => o.section)])), [office]);
+
+  const saveOffice = async () => {
+    if (!officeForm) return;
+    if (!officeForm.branch_id) return setOfficeError('Pick an office.');
+    if (!officeForm.section.trim()) return setOfficeError('Write the section (e.g. Reception, Kitchen).');
+    if (!officeForm.label.trim()) return setOfficeError('Write the name or place (e.g. Ground Floor).');
+    if (!officeForm.value.trim()) return setOfficeError('Write the extension number.');
+    setSaving(true);
+    setOfficeError('');
+    try {
+      const res = await fetch(apiUrl(officeForm.id ? `/api/extensions/office/${officeForm.id}` : '/api/extensions/office'), {
+        method: officeForm.id ? 'PUT' : 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branch_id: officeForm.branch_id, section: officeForm.section, label: officeForm.label, extension_no: officeForm.value })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not save the office number.');
+      setOfficeForm(null);
+      setToast(data.unchanged ? 'No change.' : 'Office number saved.');
+      await loadOffice();
+    } catch (e: any) {
+      setOfficeError(e.message || 'Could not save the office number.');
+    } finally {
+      setSaving(false);
+    }
+  };
+  const removeOffice = async (o: OfficeItem) => {
+    if (!(await confirmDialog(`Delete ${o.section} — ${o.label} (${o.extension_no})? It will no longer print on the extension list.`, { tone: 'danger', confirmLabel: 'Delete' }))) return;
+    try {
+      const res = await fetch(apiUrl(`/api/extensions/office/${o.id}`), { method: 'DELETE', headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not delete the office number.');
+      setToast('Office number deleted.');
+      await loadOffice();
+    } catch (e: any) {
+      setToast(e.message || 'Could not delete the office number.');
+    }
+  };
+  const openOfficeHistory = async (o: OfficeItem) => {
+    const row = { name: `${o.section} — ${o.label}` };
+    setHistory({ row, items: null });
+    try {
+      const res = await fetch(apiUrl(`/api/extensions/office/${o.id}/history`), { headers });
+      setHistory({ row, items: res.ok ? await res.json() : [] });
+    } catch {
+      setHistory({ row, items: [] });
+    }
+  };
+
   const exportExcel = async () => {
     const XLSX = await import('xlsx');
     const data = visible.map((r) => ({
@@ -218,6 +318,13 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
     }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'Extensions');
+    if (office.length) {
+      XLSX.utils.book_append_sheet(
+        wb,
+        XLSX.utils.json_to_sheet(office.map((o) => ({ Office: o.branch || '', Section: o.section, 'Name / place': o.label, 'Extension No': o.extension_no }))),
+        'Office numbers'
+      );
+    }
     await saveWorkbookCrossPlatform(wb, `Extensions_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
@@ -226,12 +333,12 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
   const exportPdf = async () => {
     setExportOpen(false);
     const people = visible.filter((r) => r.is_active && r.extension_no).map((r) => ({ name: r.name, designation: r.designation, department: r.department, branch: r.branch, extension_no: r.extension_no as string }));
-    if (!people.length) return setToast('Nobody shown here has an extension.');
+    if (!people.length && !office.length) return setToast('Nobody shown here has an extension.');
     const tab = openPdfTabNow('Preparing the extension list…');
     setExporting(true);
     try {
       const { buildExtensionListPdf } = await import('../lib/extensionListPdf');
-      const doc = await buildExtensionListPdf(people, letterhead);
+      const doc = await buildExtensionListPdf(people, letterhead, office.map((o) => ({ branch: o.branch, section: o.section, label: o.label, extension_no: o.extension_no })));
       const filename = `Extension_Numbers_${new Date().toISOString().slice(0, 10)}.pdf`;
       if (tab) showPdfInTab(tab, doc, filename);
       else await savePdfCrossPlatform(doc, filename);
@@ -450,6 +557,106 @@ export const ManageExtensionPanel: React.FC<{ token: string }> = ({ token }) => 
           <p className="text-xs text-slate-500 mt-2">{Math.min(limit, visible.length).toLocaleString()} of {visible.length.toLocaleString()} shown{limit < visible.length ? ' — scroll for more' : ''}.</p>
         )}
       </div>
+
+      {can.office && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4" data-testid="office-numbers">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Office numbers</h3>
+              <p className="text-xs text-slate-500">Numbers that belong to no person — Reception, Kitchen, Conference Room… Printed as "Administrative Support" under each office.</p>
+            </div>
+            {officeCan && (
+              <button type="button" onClick={() => { setOfficeError(''); setOfficeForm({ id: null, branch_id: '', section: '', label: '', value: '' }); }} className={`${primaryBtn} inline-flex items-center gap-1.5`} data-testid="office-add">
+                <Plus className="w-4 h-4" /> Add office number
+              </button>
+            )}
+          </div>
+          {!officeGroups.length ? (
+            <p className="py-6 text-center text-sm text-slate-500">No office numbers yet.</p>
+          ) : (
+            <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {officeGroups.map(([b, secs]) => (
+                <div key={b} className="rounded-xl border border-slate-100">
+                  <p className="px-3 py-2 text-xs font-bold uppercase tracking-wider text-white bg-slate-600 rounded-t-xl">Administrative Support <span className="font-medium normal-case tracking-normal opacity-80">· {b}</span></p>
+                  <div className="p-2 space-y-2">
+                    {Array.from(secs.entries()).map(([sec, list]) => (
+                      <div key={sec}>
+                        <p className="px-1 text-sm font-bold text-slate-800">{sec}</p>
+                        <ul>
+                          {list.map((o) => (
+                            <li key={o.id} className="flex items-center gap-2 px-1 py-1 text-sm" data-testid={`office-row-${o.id}`}>
+                              <span className="flex-1 min-w-0 truncate text-slate-700">{o.label}</span>
+                              <span className="px-2 py-0.5 rounded-full text-xs font-bold tabular-nums border bg-emerald-50 text-emerald-700 border-emerald-200">{o.extension_no}</span>
+                              {o.changed_at && (
+                                <button type="button" onClick={() => void openOfficeHistory(o)} className={`${actionBtn} text-slate-500`} aria-label={`History of ${o.section} — ${o.label}`} title={`Last changed ${formatDate(o.changed_at)} · ${o.changed_by || '—'}`}>
+                                  <History className="w-4 h-4" />
+                                </button>
+                              )}
+                              {officeCan && (
+                                <>
+                                  <button type="button" onClick={() => { setOfficeError(''); setOfficeForm({ id: o.id, branch_id: o.branch_id ? String(o.branch_id) : '', section: o.section, label: o.label, value: o.extension_no }); }} className={`${actionBtn} text-slate-600`} aria-label={`Edit ${o.section} — ${o.label}`} title="Edit / Update">
+                                    <Pencil className="w-4 h-4" />
+                                  </button>
+                                  <button type="button" onClick={() => void removeOffice(o)} className={`${actionBtn} text-red-600`} aria-label={`Delete ${o.section} — ${o.label}`} title="Delete">
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {officeForm && (
+        <Popup
+          title={officeForm.id ? 'Edit office number' : 'Add office number'}
+          icon={<PhoneCall className="w-4 h-4 text-orange-500" />}
+          size="md"
+          onClose={() => setOfficeForm(null)}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setOfficeForm(null)} className={ghostBtn}>Cancel</button>
+              <button type="button" onClick={() => void saveOffice()} disabled={saving} className={primaryBtn} data-testid="office-save">
+                {saving ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          }
+        >
+          <div className="liquid-glass-inset rounded-2xl p-3 space-y-3">
+            <div>
+              <label htmlFor="office-branch" className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Office</label>
+              <SearchSelect id="office-branch" value={officeForm.branch_id} onChange={(e: any) => setOfficeForm((f) => (f ? { ...f, branch_id: e.target.value } : f))}>
+                <option value="">— Select office —</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={String(b.id)}>{b.name}</option>
+                ))}
+              </SearchSelect>
+            </div>
+            <div>
+              <label htmlFor="office-section" className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Section</label>
+              <Combobox free id="office-section" ariaLabel="Section" value={officeForm.section} onChange={(v) => setOfficeForm((f) => (f ? { ...f, section: v } : f))} options={sectionOptions} placeholder="e.g. Reception, Kitchen" />
+            </div>
+            <div>
+              <label htmlFor="office-label" className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Name / place</label>
+              <input id="office-label" maxLength={160} value={officeForm.label} onChange={(e) => setOfficeForm((f) => (f ? { ...f, label: e.target.value } : f))} placeholder="e.g. Ground Floor, Main Gate" className={inputCls} />
+            </div>
+            <div>
+              <label htmlFor="office-value" className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Extension No.</label>
+              <input id="office-value" inputMode="numeric" maxLength={60} value={officeForm.value} onChange={(e) => setOfficeForm((f) => (f ? { ...f, value: e.target.value } : f))} onKeyDown={(e) => { if (e.key === 'Enter') void saveOffice(); }} placeholder="e.g. 118" className={inputCls} />
+              <p className="text-xs text-slate-500 mt-1">Several? Separate with commas: 100, 101.</p>
+            </div>
+            {officeError && <p className="text-xs text-red-700 bg-red-50 rounded-xl px-3 py-2" role="alert">{officeError}</p>}
+          </div>
+        </Popup>
+      )}
 
       {form && (
         <Popup

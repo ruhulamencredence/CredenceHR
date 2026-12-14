@@ -4,11 +4,15 @@
  */
 // Manage Extension -> Export -> PDF: "Extension numbers of all department",
 // the one-page notice HR pins up. Company logo, address, title and date on
-// top; then four columns — one office (Branch) after another, each office a
-// boxed heading, inside it every Department as a dark bar and its people as
-// "Name. (Desig.) ........ 105", most senior first. The font shrinks until
-// everything fits on one A4 page (down to a readable minimum; past that it
-// runs on to a second page).
+// top; then one column per office (Branch) — an office never runs on into a
+// second column — each office a boxed heading, inside it every Department as
+// a dark bar and its people as "Name. (Desig.) ........ 105", most senior
+// first, "Management" always on top. The font shrinks until every office fits its column on one page;
+// when even the smallest readable font does not fit A4, the paper grows
+// (A3, then A2). More than 6 offices: four columns, offices flow on.
+// At the foot of each office: "Administrative Support" — the office's
+// numbers that belong to no person (Reception, Kitchen…), section by
+// section, from Manage Extension -> Office numbers.
 import type jsPDF from 'jspdf';
 import { loadImageElement } from './pdfLetterhead';
 import credenceLogo from '../assets/credence-logo.png';
@@ -66,63 +70,124 @@ const rankOf = (short: string) => {
   return i < 0 ? RANK.length : i;
 };
 
+export interface ExtensionPdfOffice {
+  branch: string | null;
+  section: string;
+  label: string;
+  extension_no: string;
+}
+
 type Item =
   | { kind: 'branch'; text: string }
-  | { kind: 'dept'; text: string }
+  | { kind: 'dept'; text: string; sub?: string }
+  | { kind: 'section'; text: string }
   | { kind: 'line'; name: string; desig: string; ext: string };
 
-export function extensionPdfItems(people: ExtensionPdfPerson[]): { items: Item[]; branches: number } {
+const officeName = (b: string) => b.replace(/^[A-Z]{2,5}\s*-\s*/, '');
+
+export function extensionPdfItems(people: ExtensionPdfPerson[], office: ExtensionPdfOffice[] = []): { items: Item[]; branches: number } {
   const byBranch = new Map<string, Map<string, ExtensionPdfPerson[]>>();
+  // Offices matched by name without the "CHL-" prefix or capitals, so an
+  // employee's "CHL-Corporate Office" and the office list's "Corporate
+  // Office" are one column.
+  const keyOf = (raw: string | null) => {
+    const b = (raw || '').trim();
+    return b ? officeName(b).trim().toLowerCase() : 'other';
+  };
+  const shown = new Map<string, string>();
+  const note = (raw: string | null) => {
+    const k = keyOf(raw);
+    if (!shown.has(k)) shown.set(k, k === 'other' ? 'Other' : (raw || '').trim());
+    return k;
+  };
   for (const p of people) {
-    const b = (p.branch || '').trim() || 'Other';
+    const b = note(p.branch);
     const d = (p.department || '').trim() || 'Other';
     if (!byBranch.has(b)) byBranch.set(b, new Map());
     const m = byBranch.get(b)!;
     if (!m.has(d)) m.set(d, []);
     m.get(d)!.push(p);
   }
+  // Office numbers, by office then section (sections in the order first added).
+  const support = new Map<string, Map<string, ExtensionPdfOffice[]>>();
+  for (const o of office) {
+    const b = note(o.branch);
+    if (!byBranch.has(b)) byBranch.set(b, new Map());
+    if (!support.has(b)) support.set(b, new Map());
+    const m = support.get(b)!;
+    if (!m.has(o.section)) m.set(o.section, []);
+    m.get(o.section)!.push(o);
+  }
   const sortPeople = (list: ExtensionPdfPerson[]) =>
     [...list].sort((a, b) => rankOf(shortDesignation(a.designation)) - rankOf(shortDesignation(b.designation)) || a.name.localeCompare(b.name));
   const bestRank = (list: ExtensionPdfPerson[]) => Math.min(...list.map((p) => rankOf(shortDesignation(p.designation))));
   const branchCount = (m: Map<string, ExtensionPdfPerson[]>) => Array.from(m.values()).reduce((n, l) => n + l.length, 0);
-  const branches = Array.from(byBranch.entries()).sort((a, b) => (a[0] === 'Other' ? 1 : b[0] === 'Other' ? -1 : branchCount(b[1]) - branchCount(a[1]) || a[0].localeCompare(b[0])));
+  const extOf = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean).join(',');
+  const branches = Array.from(byBranch.entries()).sort((a, b) => (a[0] === 'other' ? 1 : b[0] === 'other' ? -1 : branchCount(b[1]) - branchCount(a[1]) || a[0].localeCompare(b[0])));
   const items: Item[] = [];
   for (const [b, depts] of branches) {
     // "CHL-Corporate Office" -> "CORPORATE OFFICE".
-    items.push({ kind: 'branch', text: b.replace(/^[A-Z]{2,5}\s*-\s*/, '').toUpperCase() });
-    const ds = Array.from(depts.entries()).sort((x, y) => (x[0] === 'Other' ? 1 : y[0] === 'Other' ? -1 : bestRank(x[1]) - bestRank(y[1]) || x[0].localeCompare(y[0])));
+    const name = shown.get(b) || b;
+    items.push({ kind: 'branch', text: officeName(name).toUpperCase() });
+    // "Management" always heads the office's column; the rest most senior first.
+    const isMgmt = (d: string) => /^(top\s+)?management$/i.test(d.trim());
+    const ds = Array.from(depts.entries()).sort((x, y) =>
+      isMgmt(x[0]) !== isMgmt(y[0]) ? (isMgmt(x[0]) ? -1 : 1) : x[0] === 'Other' ? 1 : y[0] === 'Other' ? -1 : bestRank(x[1]) - bestRank(y[1]) || x[0].localeCompare(y[0])
+    );
     for (const [d, list] of ds) {
       items.push({ kind: 'dept', text: d });
-      for (const p of sortPeople(list)) items.push({ kind: 'line', name: p.name.trim(), desig: shortDesignation(p.designation), ext: p.extension_no.split(',').map((s) => s.trim()).filter(Boolean).join(',') });
+      for (const p of sortPeople(list)) items.push({ kind: 'line', name: p.name.trim(), desig: shortDesignation(p.designation), ext: extOf(p.extension_no) });
+    }
+    const sup = support.get(b);
+    if (sup && sup.size) {
+      items.push({ kind: 'dept', text: 'Administrative Support', sub: b === 'other' ? '' : officeName(name) });
+      for (const [sec, list] of sup) {
+        items.push({ kind: 'section', text: sec });
+        for (const o of list) items.push({ kind: 'line', name: o.label.trim(), desig: '', ext: extOf(o.extension_no) });
+      }
     }
   }
   return { items, branches: branches.length };
 }
 
-const PAGE_W = 210;
-const PAGE_H = 297;
 const MARGIN = 8;
-const COLS = 4;
 const GAP = 5;
-const COL_W = (PAGE_W - MARGIN * 2 - GAP * (COLS - 1)) / COLS;
+const MAX_OFFICE_COLS = 6;
+const FLOW_COLS = 4;
+const MIN_F = 5.5; // pt, smallest font that still reads on paper
+const MAX_F = 8.5;
+// Portrait paper, smallest first: [jsPDF format, width, height] in mm.
+const PAPERS: [string, number, number][] = [
+  ['a4', 210, 297],
+  ['a3', 297, 420],
+  ['a2', 420, 594]
+];
 const ORANGE: [number, number, number] = [234, 88, 12];
 const BAR: [number, number, number] = [71, 85, 105];
 
 // Heights (mm) of each item at font size f (pt).
-const heights = (f: number) => ({ branch: f * 0.62 + 4.2, dept: f * 0.5 + 2.2, line: f * 0.46 + 0.55 });
+const heights = (f: number) => ({ branch: f * 0.62 + 4.2, dept: f * 0.5 + 2.2, section: f * 0.5 + 1.2, line: f * 0.46 + 0.55 });
 
-/** Places items into columns; returns where each goes (page, col, y). */
-function place(items: Item[], f: number, topFirst: number, topOther: number, newColPerBranch: boolean) {
+interface Grid {
+  cols: number;
+  colW: number;
+  pageH: number;
+}
+
+/** Places items into columns; returns where each goes (page, col, y).
+ *  overflow: true when an office ran past the bottom of its own column. */
+function place(items: Item[], f: number, topFirst: number, topOther: number, newColPerBranch: boolean, g: Grid) {
   const h = heights(f);
-  const bottom = PAGE_H - MARGIN;
+  const bottom = g.pageH - MARGIN;
   const out: { page: number; col: number; y: number }[] = [];
   let page = 0;
   let col = 0;
   let y = topFirst;
+  let overflow = false;
   const top = () => (page === 0 ? topFirst : topOther);
   const nextCol = () => {
     col++;
-    if (col >= COLS) {
+    if (col >= g.cols) {
       col = 0;
       page++;
     }
@@ -130,32 +195,78 @@ function place(items: Item[], f: number, topFirst: number, topOther: number, new
   };
   items.forEach((it, i) => {
     if (it.kind === 'branch' && i > 0 && newColPerBranch) nextCol();
-    const need = it.kind === 'line' ? h.line : it.kind === 'dept' ? h.dept + h.line : h.branch + h.dept + h.line; // keep a heading with its first line
-    if (y + need > bottom && y > top() + 0.1) nextCol();
+    const need = it.kind === 'line' ? h.line : it.kind === 'dept' ? h.dept + h.line : it.kind === 'section' ? h.section + h.line : h.branch + h.dept + h.line; // keep a heading with its first line
+    if (y + need > bottom && y > top() + 0.1) {
+      if (newColPerBranch) overflow = true;
+      nextCol();
+    }
     out.push({ page, col, y });
-    y += it.kind === 'line' ? h.line : it.kind === 'dept' ? h.dept + 0.6 : h.branch + 1;
+    y += it.kind === 'line' ? h.line : it.kind === 'dept' ? h.dept + 0.6 : it.kind === 'section' ? h.section : h.branch + 1;
   });
-  return { at: out, pages: page + 1 };
+  return { at: out, pages: page + 1, overflow };
 }
 
-export async function buildExtensionListPdf(people: ExtensionPdfPerson[], letterhead: { name?: string; address?: string }): Promise<jsPDF> {
+export async function buildExtensionListPdf(people: ExtensionPdfPerson[], letterhead: { name?: string; address?: string }, office: ExtensionPdfOffice[] = []): Promise<jsPDF> {
   const { default: JsPDF } = await import('./jspdf');
-  const doc = new JsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-  const { items, branches } = extensionPdfItems(people);
+  const { items, branches } = extensionPdfItems(people, office);
+  const perOffice = branches >= 1 && branches <= MAX_OFFICE_COLS;
+  const cols = perOffice ? Math.max(1, branches) : FLOW_COLS;
 
-  // Heading: logo (or the company name), address, title, date.
   let logo: HTMLImageElement | null = null;
   try {
     logo = await loadImageElement(credenceLogo);
   } catch {
     logo = null;
   }
+
+  // Heading height does not depend on the paper; work it out once.
+  const logoH = logo ? (logo.height / logo.width) * 42 : 0;
+  const headH = (logo ? logoH + 2.5 : letterhead.name ? 9 : 0) + (letterhead.address ? 3.6 : 0) + 9;
+  const topFirst = MARGIN + headH;
+  const topOther = MARGIN + 6;
+
+  // Smallest paper on which every office fits its own column at a readable
+  // font; the largest font that does so on that paper.
+  let paper = PAPERS[0];
+  let grid: Grid = { cols, colW: 0, pageH: paper[2] };
+  let f = MAX_F;
+  let laid: ReturnType<typeof place> | null = null;
+  const gridFor = (pp: [string, number, number]): Grid => ({ cols, colW: (pp[1] - MARGIN * 2 - GAP * (cols - 1)) / cols, pageH: pp[2] });
+  const fits = (r: ReturnType<typeof place>) => r.pages === 1 && !r.overflow;
+  if (items.length) {
+    outer: for (const pp of perOffice ? PAPERS : [PAPERS[0]]) {
+      const g = gridFor(pp);
+      for (let ff = pp === PAPERS[0] ? 7.5 : MAX_F; ff >= MIN_F - 1e-9; ff = Math.round((ff - 0.25) * 100) / 100) {
+        const r = place(items, ff, topFirst, topOther, perOffice, g);
+        if (fits(r)) {
+          paper = pp;
+          grid = g;
+          f = ff;
+          laid = r;
+          break outer;
+        }
+      }
+    }
+    if (!laid) {
+      // Nothing fits even on A2: four flowing columns on A4, as many pages as it takes.
+      paper = PAPERS[0];
+      grid = { cols: FLOW_COLS, colW: (paper[1] - MARGIN * 2 - GAP * (FLOW_COLS - 1)) / FLOW_COLS, pageH: paper[2] };
+      f = MIN_F;
+      laid = place(items, f, topFirst, topOther, false, grid);
+    }
+  }
+  const PAGE_W = paper[1];
+  const PAGE_H = paper[2];
+  const COLS = grid.cols;
+  const COL_W = grid.colW;
+  const doc = new JsPDF({ unit: 'mm', format: paper[0], orientation: 'portrait' });
+
+  // Heading: logo (or the company name), address, title, date.
   let y = MARGIN;
   if (logo) {
     const w = 42;
-    const hh = (logo.height / logo.width) * w;
-    doc.addImage(logo, 'PNG', (PAGE_W - w) / 2, y, w, hh);
-    y += hh + 2.5;
+    doc.addImage(logo, 'PNG', (PAGE_W - w) / 2, y, w, logoH);
+    y += logoH + 2.5;
   } else if (letterhead.name) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(16);
@@ -179,26 +290,11 @@ export async function buildExtensionListPdf(people: ExtensionPdfPerson[], letter
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.text(`Date: ${dd}`, PAGE_W - MARGIN, y + 4, { align: 'right' });
-  const topFirst = y + 9;
-  const topOther = MARGIN + 6;
 
-  if (!items.length) {
+  if (!items.length || !laid) {
     doc.setFontSize(10);
     doc.text('No extensions to list.', PAGE_W / 2, topFirst + 10, { align: 'center' });
     return doc;
-  }
-
-  // Largest font that fits on one page (7.5pt … 5.5pt).
-  const newColPerBranch = branches <= COLS;
-  let f = 7.5;
-  let laid = place(items, f, topFirst, topOther, newColPerBranch);
-  while (laid.pages > 1 && f > 5.5) {
-    f = Math.round((f - 0.25) * 100) / 100;
-    laid = place(items, f, topFirst, topOther, newColPerBranch);
-  }
-  if (laid.pages > 1 && newColPerBranch) {
-    const flow = place(items, f, topFirst, topOther, false);
-    if (flow.pages < laid.pages) laid = flow;
   }
   const h = heights(f);
 
@@ -235,7 +331,20 @@ export async function buildExtensionListPdf(people: ExtensionPdfPerson[], letter
       doc.setFontSize(f + 0.3);
       doc.setTextColor(255, 255, 255);
       const t = doc.splitTextToSize(it.text, COL_W - 2)[0];
-      doc.text(t, x + 0.8, iy + h.dept / 2 + (f + 0.3) * 0.12);
+      const ty = iy + h.dept / 2 + (f + 0.3) * 0.12;
+      doc.text(t, x + 0.8, ty);
+      if (it.sub) {
+        // "Administrative Support  Corporate Office" — the office in small type.
+        const tw = doc.getTextWidth(t);
+        doc.setFontSize(f * 0.72);
+        const room = COL_W - tw - 3;
+        if (room > 4) doc.text(doc.splitTextToSize(it.sub, room)[0], x + 0.8 + tw + 1.2, ty);
+      }
+    } else if (it.kind === 'section') {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(f + 0.6);
+      doc.setTextColor(20, 20, 20);
+      doc.text(doc.splitTextToSize(it.text, COL_W)[0], x, iy + h.section * 0.8);
     } else {
       const base = iy + h.line * 0.78;
       doc.setTextColor(20, 20, 20);

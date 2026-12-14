@@ -237,6 +237,8 @@
   "hr_emp_training",
   "hr_employee_service",
   "loan_events",
+  "office_extension_log",
+  "office_extensions",
   "project_merge_log",
   "projects",
   "server_profiles"

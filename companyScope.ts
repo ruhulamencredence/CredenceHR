@@ -154,7 +154,9 @@ export const OWN_TABLES = new Set([
   "guard_posts",
   "break_settings",
   "esign_settings",
-  "esign_certificates"
+  "esign_certificates",
+  // Manage Extension -> Office numbers (Reception, Kitchen…), per company.
+  "office_extensions"
 ]);
 
 // Shared by every company of a group (PEPM budgets & rate file, chat…) but
