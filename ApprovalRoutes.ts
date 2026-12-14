@@ -1547,6 +1547,7 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
         out.push({
           approval_id: Number(r.id),
           bill_claim_id: Number(uc.id),
+          bill_claim_ref: uc.ref_no || null,
           user_id: Number(uc.user_id),
           user_name: owner.name || null,
           employee_code: owner.employee_code || "",

@@ -86,7 +86,7 @@ export const BillClaimDetailModal: React.FC<BillClaimDetailModalProps> = ({ clai
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 sticky top-0 bg-white z-10">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              <span className="tabular-nums">{claimNo(claim.id)}</span> · {claim.category} Claim
+              <span className="tabular-nums">{claimNo(claim.id, (claim as any).ref_no)}</span> · {claim.category} Claim
             </h3>
             <p className="text-xs text-slate-400">Submitted {formatDate(claim.created_at)}</p>
           </div>
