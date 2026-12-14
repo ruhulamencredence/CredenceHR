@@ -1563,7 +1563,8 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
           since: r.updated_at || r.created_at || null,
           arrived_at: lastApprove?.acted_at || r.updated_at || r.created_at || null,
           arrived_from: lastApprove?.approver_name || null,
-          branch: where.branch || "",
+          // Read like the Branch filter of the bill lists: the written name, else by id.
+          branch: String(owner.branch || "").trim() || where.branch || "",
           place: where.kind === "Project" ? "project" : where.kind === "Head Office" ? "head_office" : "none"
         });
       }

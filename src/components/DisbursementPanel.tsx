@@ -423,10 +423,8 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
     if (designation && c.designation !== designation) return false;
     // A picked Branch decides on its own; Head Office / Project only narrows without one.
     if (place && !branch && c.place !== place) return false;
-    if (branch) {
-      const u: any = plainUsers.find((x) => x.id === c.user_id);
-      if (!u || u.branch !== branch) return false;
-    }
+    // The claimant's Branch as the server reads it (the same as the bill list).
+    if (branch && String(c.branch || '').trim() !== branch) return false;
     const d = String(c.claim_date || '').slice(0, 10);
     if (billDates.from && d < billDates.from) return false;
     if (billDates.to && d > billDates.to) return false;
