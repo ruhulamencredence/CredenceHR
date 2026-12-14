@@ -6,13 +6,44 @@
 // (ChatPanel.tsx → POST /api/chat/rooms/:id/messages?caption=…).
 // Closing it (×, Esc, a tap outside) keeps the files as the chat's draft
 // (lib/chatAttachDrafts.ts); removing the last file ends it.
+// ⟳ Rotate (14 Dec 2026): a photo can be turned 90° at a time before it goes;
+// only the preview turns until Send, then the photo itself is turned on the
+// device (rotateImageFile) and the turned copy is what is sent.
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film } from 'lucide-react';
+import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw } from 'lucide-react';
 
 export interface AttachDraft {
   key: string;
   file: File;
   caption: string;
+  /** Degrees clockwise (0 / 90 / 180 / 270), applied when it is sent. */
+  rotation?: number;
+}
+
+/** A photo that can be turned here (not a GIF — it would lose its animation — or an SVG). */
+export const canRotate = (f: File) => /^image\/(jpeg|png|webp|bmp|heic|heif)$/i.test(f.type);
+
+/** The photo turned by `deg` clockwise, as a new file of the same kind (JPEG / PNG / WebP). */
+export async function rotateImageFile(file: File, deg: number): Promise<File> {
+  const d = ((deg % 360) + 360) % 360;
+  if (!d) return file;
+  // createImageBitmap honours the photo's own EXIF orientation, so the turn is
+  // from what the preview shows.
+  const bmp = await createImageBitmap(file);
+  const side = d % 180 !== 0;
+  const c = document.createElement('canvas');
+  c.width = side ? bmp.height : bmp.width;
+  c.height = side ? bmp.width : bmp.height;
+  const g = c.getContext('2d')!;
+  g.translate(c.width / 2, c.height / 2);
+  g.rotate((d * Math.PI) / 180);
+  g.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+  bmp.close?.();
+  const type = /png|webp/i.test(file.type) ? file.type : 'image/jpeg';
+  const blob: Blob | null = await new Promise((ok) => c.toBlob(ok, type, 0.92));
+  if (!blob) return file;
+  const name = type === 'image/jpeg' && !/\.jpe?g$/i.test(file.name) ? file.name.replace(/\.[^.]+$/, '') + '.jpg' : file.name;
+  return new File([blob], name, { type, lastModified: Date.now() });
 }
 
 export const MAX_ATTACH_FILES = 30;
@@ -116,10 +147,32 @@ export const ChatAttachPreview: React.FC<{
     if (key === active?.key) setActiveKey(next[Math.min(i, next.length - 1)].key);
   };
   const setCaption = (caption: string) => onChange(drafts.map((d) => (d.key === active?.key ? { ...d, caption } : d)));
-  const send = () => {
-    if (tooBig.length) return;
-    onSend(drafts);
+  const rotate = () => onChange(drafts.map((d) => (d.key === active?.key ? { ...d, rotation: ((d.rotation || 0) + 90) % 360 } : d)));
+  const [sending, setSending] = useState(false);
+  const send = async () => {
+    if (tooBig.length || sending) return;
+    // Turned photos are turned for real now, then sent like any other file.
+    if (!drafts.some((d) => d.rotation)) return onSend(drafts);
+    setSending(true);
+    try {
+      const out = await Promise.all(
+        drafts.map(async (d) => (d.rotation && canRotate(d.file) ? { ...d, file: await rotateImageFile(d.file, d.rotation).catch(() => d.file), rotation: 0 } : d))
+      );
+      onSend(out);
+    } finally {
+      setSending(false);
+    }
   };
+  // The well's size, so a photo turned sideways still fits inside it.
+  const wellRef = useRef<HTMLDivElement>(null);
+  const [well, setWell] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = wellRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWell({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   if (!active) return null;
   const url = urls.get(active.key);
@@ -157,9 +210,18 @@ export const ChatAttachPreview: React.FC<{
             short (keyboard open, or the small chat window on the dashboard), so
             the caption, the files and Send always stay in view. */}
         <div className="px-4 min-h-0 flex flex-col">
-          <div className="liquid-glass-inset rounded-[24px] h-[38vh] sm:h-[46vh] min-h-[72px] flex items-center justify-center overflow-hidden">
+          <div ref={wellRef} className="relative liquid-glass-inset rounded-[24px] h-[38vh] sm:h-[46vh] min-h-[72px] flex items-center justify-center overflow-hidden">
             {url ? (
-              <img src={url} alt={active.file.name} className="max-w-full max-h-full object-contain" />
+              <img
+                src={url}
+                alt={active.file.name}
+                data-testid="attach-preview-photo"
+                className={`object-contain transition-transform duration-200 ${(active.rotation || 0) % 180 ? '' : 'max-w-full max-h-full'}`}
+                style={{
+                  transform: active.rotation ? `rotate(${active.rotation}deg)` : undefined,
+                  ...((active.rotation || 0) % 180 && well.w ? { maxWidth: well.h, maxHeight: well.w } : {})
+                }}
+              />
             ) : (
               <div className="flex flex-col items-center text-center px-6">
                 <KindIcon file={active.file} className="w-16 h-16 text-slate-400" />
@@ -169,6 +231,17 @@ export const ChatAttachPreview: React.FC<{
                   {active.file.name.includes('.') ? ` · ${active.file.name.split('.').pop()!.toUpperCase()}` : ''}
                 </p>
               </div>
+            )}
+            {url && canRotate(active.file) && (
+              <button
+                type="button"
+                onClick={rotate}
+                className="liquid-glass-chip absolute top-3 right-3 w-10 h-10 rounded-full flex items-center justify-center text-slate-700 hover:text-slate-900"
+                aria-label="Rotate photo"
+                title="Rotate photo (90°)"
+              >
+                <RotateCw className="w-5 h-5" />
+              </button>
             )}
           </div>
           <p className="shrink-0 mt-1.5 text-[11px] text-slate-500 truncate text-center">
@@ -188,7 +261,7 @@ export const ChatAttachPreview: React.FC<{
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                send();
+                void send();
               }
             }}
             placeholder={drafts.length > 1 ? 'Add a caption for this file…' : 'Add a caption…'}
@@ -210,7 +283,7 @@ export const ChatAttachPreview: React.FC<{
                     title={d.caption ? `${d.file.name} — ${d.caption}` : d.file.name}
                     className={`liquid-glass-inset w-14 h-14 rounded-xl overflow-hidden flex items-center justify-center ${on ? 'ring-2 ring-orange-500' : ''} ${d.file.size > MAX_BYTES ? 'ring-2 ring-red-500' : ''}`}
                   >
-                    {u ? <img src={u} alt="" className="w-full h-full object-cover" /> : <KindIcon file={d.file} className="w-6 h-6 text-slate-500" />}
+                    {u ? <img src={u} alt="" className="w-full h-full object-cover" style={d.rotation ? { transform: `rotate(${d.rotation}deg)` } : undefined} /> : <KindIcon file={d.file} className="w-6 h-6 text-slate-500" />}
                   </button>
                   {d.caption && <span className="absolute bottom-0.5 left-0.5 w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white" aria-label="Has a caption" />}
                   <button
@@ -250,8 +323,8 @@ export const ChatAttachPreview: React.FC<{
           <div className="relative shrink-0">
             <button
               type="button"
-              onClick={send}
-              disabled={tooBig.length > 0}
+              onClick={() => void send()}
+              disabled={tooBig.length > 0 || sending}
               className="liquid-glass-button w-14 h-14 rounded-full flex items-center justify-center disabled:opacity-50"
               aria-label={`Send ${drafts.length} ${drafts.length === 1 ? 'file' : 'files'}`}
               title="Send"
