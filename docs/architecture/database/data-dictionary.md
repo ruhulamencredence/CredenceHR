@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৯টি টেবিল, ৩২৫৫টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ২৯৯টি টেবিল, ৩২৫৬টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -3028,6 +3028,9 @@ Unique: `claim_id`(claim_id)
 | `edit_state` | varchar(20) | হ্যাঁ |  | |
 | `return_reason` | text | হ্যাঁ |  | |
 | `reclaim_allowed` | tinyint(1) | না | default 0 | |
+| `ref_no` | varchar(16) | হ্যাঁ | UNI  | |
+
+Unique: `uq_bill_claims_ref_no`(ref_no)
 
 ### `claim_approval_signatures`
 
