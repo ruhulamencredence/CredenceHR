@@ -7,7 +7,7 @@
 // top; then one column per office (Branch) — an office never runs on into a
 // second column — each office a boxed heading, inside it every Department as
 // a dark bar and its people as "Name. (Desig.) ........ 105", most senior
-// first. The font shrinks until every office fits its column on one page;
+// first, "Management" always on top. The font shrinks until every office fits its column on one page;
 // when even the smallest readable font does not fit A4, the paper grows
 // (A3, then A2). More than 6 offices: four columns, offices flow on.
 // At the foot of each office: "Administrative Support" — the office's
@@ -129,7 +129,11 @@ export function extensionPdfItems(people: ExtensionPdfPerson[], office: Extensio
     // "CHL-Corporate Office" -> "CORPORATE OFFICE".
     const name = shown.get(b) || b;
     items.push({ kind: 'branch', text: officeName(name).toUpperCase() });
-    const ds = Array.from(depts.entries()).sort((x, y) => (x[0] === 'Other' ? 1 : y[0] === 'Other' ? -1 : bestRank(x[1]) - bestRank(y[1]) || x[0].localeCompare(y[0])));
+    // "Management" always heads the office's column; the rest most senior first.
+    const isMgmt = (d: string) => /^(top\s+)?management$/i.test(d.trim());
+    const ds = Array.from(depts.entries()).sort((x, y) =>
+      isMgmt(x[0]) !== isMgmt(y[0]) ? (isMgmt(x[0]) ? -1 : 1) : x[0] === 'Other' ? 1 : y[0] === 'Other' ? -1 : bestRank(x[1]) - bestRank(y[1]) || x[0].localeCompare(y[0])
+    );
     for (const [d, list] of ds) {
       items.push({ kind: 'dept', text: d });
       for (const p of sortPeople(list)) items.push({ kind: 'line', name: p.name.trim(), desig: shortDesignation(p.designation), ext: extOf(p.extension_no) });
