@@ -369,6 +369,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td><code>DataImportRoutes.ts</code></td>
 </tr>
 <tr>
+<td>Attendance Report-এর Employee তালিকা</td>
+<td><code>GET /api/attendance/report/people</code> — <code>requireAdmin</code> + <code>requireModule("attendance_reports")</code>, report-এর একই gate ও Department সীমা। শুধু নাম, email, Employee ID, Designation, Department (কোনো access switch নয়)। Superadmin আসেন শুধু তাঁর login Employee record-এ যুক্ত থাকলে — যাঁর হাজিরা report এমনিতেই দেখায়; Users তালিকা (<code>/api/users</code>) আগের মতো Superadmin লুকায়।</td>
+<td><code>AttendanceRoutes.ts</code></td>
+</tr>
+<tr>
 <td>HR হাতে হাজিরা বসানো</td>
 <td>Monthly Attendance Report থেকে In / Out বসানো শুধু Attendance Reports-এর explicit-only layer <code>attendance_edit</code> দিয়ে; কারণ বাধ্যতামূলক, সারিতে "HR edit: …" আর <code>attendance_admin_edits</code>-এ আগের / নতুন সময়, কে, কখন; বেতন বন্ধ মাসে হয় না; Department সীমার বাইরের কর্মী হয় না। অফিস মেশিনের punch মোছা যায় না — punch থাকা ZK machine delete আটকানো (মুছলে CASCADE-এ punch যেত)।</td>
 <td><code>AttendanceAdminEdit.ts</code>, <code>OfficeAttendanceRoutes.ts</code></td>
