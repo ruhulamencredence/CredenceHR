@@ -646,7 +646,7 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
                     type="search"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Name, Employee ID, Claim No. (BC-12) or bill description"
+                    placeholder="Name, Employee ID, Claim No. (26120001 / BC-12) or bill description"
                     className="w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none pl-8"
                   />
                 </div>
@@ -829,7 +829,7 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
                               : 'bg-violet-50 text-violet-700 border-violet-200'
                           }`}
                         >
-                          {row.kind === 'bill' ? `CB-${row.bill.id}` : claimNo(row.claim.id)}
+                          {row.kind === 'bill' ? `CB-${row.bill.id}` : claimNo(row.claim.id, (row.claim as any).ref_no)}
                         </span>
                       </div>
                       <p className="text-xs text-slate-700 font-semibold mt-1 truncate">{row.user_name || '—'}</p>
@@ -888,7 +888,7 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
                           `CB-${row.bill.id}`
                         ) : (
                           <>
-                            <span className="block text-[13px] font-bold tabular-nums">{claimNo(row.claim.id)}</span>
+                            <span className="block text-[13px] font-bold tabular-nums">{claimNo(row.claim.id, (row.claim as any).ref_no)}</span>
                             <span className="block text-[11px] font-normal text-slate-500 mt-0.5">{row.claim.category}</span>
                           </>
                         )}
@@ -1603,7 +1603,7 @@ const AdminBillClaimDetailModal: React.FC<{
         <div className="flex items-center justify-between gap-4 p-5 border-b border-slate-200">
           <div className="min-w-0">
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 flex-wrap">
-              <span className="tabular-nums">{claimNo(claim.id)}</span> · {claim.category} Claim
+              <span className="tabular-nums">{claimNo(claim.id, (claim as any).ref_no)}</span> · {claim.category} Claim
               {claim.has_file && <Paperclip className="w-3.5 h-3.5 text-slate-400" />}
               <BillClaimStatusBadge status={claim.status} />
             </h3>

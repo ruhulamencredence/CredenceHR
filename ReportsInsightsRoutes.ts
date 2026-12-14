@@ -16,6 +16,7 @@
 // source modules already enforce (Attendance Report, Leave Application,
 // Conveyance) apply here too. Reads only — nothing here writes.
 
+import { billClaimNo } from "./billClaimRef";
 import type { Express } from "express";
 import { leaveLabelFn, loadAttendanceData, computeAttendanceDays, summarizeDays } from "./HrOps360Routes";
 
@@ -377,7 +378,7 @@ const REPORTS: ReportDef[] = [
     async run({ from, to, queryDB, people, status }) {
       const [claims, items] = await Promise.all([
         queryDB(
-          "SELECT id, user_id, claim_date, from_date, to_date, category, amount, approved_amount, status, admin_remarks, reviewed_by, reviewed_at, created_at FROM bill_claims"
+          "SELECT id, ref_no, user_id, claim_date, from_date, to_date, category, amount, approved_amount, status, admin_remarks, reviewed_by, reviewed_at, created_at FROM bill_claims"
         ).catch(() => []),
         queryDB("SELECT bill_claim_id, category_name, amount FROM bill_claim_items").catch(() => [])
       ]);
@@ -393,7 +394,7 @@ const REPORTS: ReportDef[] = [
           const its = itemsBy.get(Number(c.id)) || [];
           const cats = its.length ? [...new Set(its.map((i: any) => i.category_name || ""))].filter(Boolean) : [c.category].filter(Boolean);
           return {
-            claim_no: `BC-${c.id}`,
+            claim_no: billClaimNo(c),
             claim_date: d10(c.claim_date || c.created_at),
             ...who(people, c.user_id),
             period_from: d10(c.from_date),

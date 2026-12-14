@@ -26,6 +26,7 @@
 // moved. conveyance_bills/conveyance_bill_items table creation stays behind
 // in server.ts's ensureSchemaMigrations(), same as every other table.
 
+import { assignBillClaimRef, billClaimNo } from "./billClaimRef";
 import { requestApprovalReconcile } from "./approvalReconcile";
 import type { Express } from "express";
 import { isAppSession } from "./SessionSecurity";
@@ -329,10 +330,12 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
           const cb = /^cb-?(\d+)$/i.exec(raw);
           // BC-1042: the Bill that holds that employee's Bill Claim.
           const bc = /^bc-?(\d+)$/i.exec(raw);
+          // 26120001: a claim's reference number (billClaimRef.ts).
+          const ref = /^\d{8,9}$/.test(raw) ? raw : null;
           where.push(
-            `(u.name LIKE ? OR ${EMP("employee_id")} LIKE ? OR b.voucher_no LIKE ?${cb ? " OR b.id = ?" : ""}${bc ? " OR EXISTS (SELECT 1 FROM conveyance_bill_items ci WHERE ci.bill_id = b.id AND ci.bill_claim_id = ?)" : ""})`
+            `(u.name LIKE ? OR ${EMP("employee_id")} LIKE ? OR b.voucher_no LIKE ?${cb ? " OR b.id = ?" : ""}${bc ? " OR EXISTS (SELECT 1 FROM conveyance_bill_items ci WHERE ci.bill_id = b.id AND ci.bill_claim_id = ?)" : ""}${ref ? " OR EXISTS (SELECT 1 FROM conveyance_bill_items ci JOIN bill_claims rc ON rc.id = ci.bill_claim_id WHERE ci.bill_id = b.id AND rc.ref_no = ?)" : ""})`
           );
-          params.push(like, like, like, ...(cb ? [Number(cb[1])] : []), ...(bc ? [Number(bc[1])] : []));
+          params.push(like, like, like, ...(cb ? [Number(cb[1])] : []), ...(bc ? [Number(bc[1])] : []), ...(ref ? [ref] : []));
         }
         if (qs("source") === "bill_claim") where.push("EXISTS (SELECT 1 FROM conveyance_bill_items i WHERE i.bill_id = b.id AND i.source = 'bill_claim')");
         else if (qs("source") === "checkin") where.push("EXISTS (SELECT 1 FROM conveyance_bill_items i WHERE i.bill_id = b.id AND i.source = 'movement_claim')");
@@ -373,6 +376,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
                 ${EMP("department")} AS department, ${BRANCH} AS branch,
                 (SELECT COUNT(*) FROM conveyance_bill_items i WHERE i.bill_id = b.id) AS item_count,
                 (SELECT GROUP_CONCAT(DISTINCT i.bill_claim_id ORDER BY i.bill_claim_id) FROM conveyance_bill_items i WHERE i.bill_id = b.id AND i.bill_claim_id IS NOT NULL) AS claim_ids,
+                (SELECT GROUP_CONCAT(DISTINCT CONCAT(i.bill_claim_id, ':', COALESCE(rc.ref_no, '')) ORDER BY i.bill_claim_id) FROM conveyance_bill_items i JOIN bill_claims rc ON rc.id = i.bill_claim_id WHERE i.bill_id = b.id) AS claim_refs,
                 ${TOTAL} AS total_amount, ${APPROVED} AS approved_at
              ${FROM}
              LEFT JOIN users du ON du.id = b.disbursed_by
@@ -401,7 +405,15 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
             item_count: Number(r.item_count),
             total_amount: Number(r.total_amount),
             // The employees' Bill Claims (BC-…) this Bill pays.
-            claim_ids: String(r.claim_ids || "").split(",").filter(Boolean).map(Number)
+            claim_ids: String(r.claim_ids || "").split(",").filter(Boolean).map(Number),
+            // id -> reference number (26120001) where the claim has one.
+            claim_refs: Object.fromEntries(
+              String(r.claim_refs || "")
+                .split(",")
+                .map((x) => x.split(":"))
+                .filter(([id, ref]) => id && ref)
+                .map(([id, ref]) => [id, ref])
+            )
           }))
         });
       }
@@ -553,13 +565,14 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
         const like = `%${raw.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
         const cb = /^cb-?(\d+)$/i.exec(raw);
         const num = /^(?:#|bc-?)?(\d+)$/i.exec(raw);
+        const refNo = /^\d{8,9}$/.test(raw) ? raw : null;
         billWhere.push(`(u.name LIKE ? OR ${EMP("b.user_id", "employee_id")} LIKE ? OR b.voucher_no LIKE ?
           OR EXISTS (SELECT 1 FROM conveyance_bill_items i WHERE i.bill_id = b.id AND i.particulars LIKE ?)${cb ? " OR b.id = ?" : ""})`);
         billParams.push(like, like, like, like, ...(cb ? [Number(cb[1])] : []));
         // A Claim by its number (#12), an imported PiHR Claim No., its text or its bills' text.
         claimWhere.push(`(u.name LIKE ? OR ${EMP("uc.user_id", "employee_id")} LIKE ? OR uc.description LIKE ? OR uc.admin_remarks LIKE ?
-          OR EXISTS (SELECT 1 FROM bill_claim_items bi WHERE bi.bill_claim_id = uc.id AND bi.description LIKE ?)${num ? " OR uc.id = ?" : ""})`);
-        claimParams.push(like, like, like, like, like, ...(num ? [Number(num[1])] : []));
+          OR EXISTS (SELECT 1 FROM bill_claim_items bi WHERE bi.bill_claim_id = uc.id AND bi.description LIKE ?)${num ? " OR uc.id = ?" : ""}${refNo ? " OR uc.ref_no = ?" : ""})`);
+        claimParams.push(like, like, like, like, like, ...(num ? [Number(num[1])] : []), ...(refNo ? [refNo] : []));
       }
       if (qs("category")) {
         // A category name, also inside a joined one ("Conveyance Bill, Food
@@ -695,7 +708,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
       if (claimIds.length) {
         const [claimRows, employees]: any[] = await Promise.all([
           queryDB(
-            `SELECT uc.id, uc.user_id, u.name AS user_name, uc.claim_date, uc.from_date, uc.to_date, uc.category, uc.amount,
+            `SELECT uc.id, uc.ref_no, uc.user_id, u.name AS user_name, uc.claim_date, uc.from_date, uc.to_date, uc.category, uc.amount,
                     uc.description, uc.file_name, uc.file_mimetype, (uc.file_data IS NOT NULL) AS has_file,
                     uc.status, uc.admin_remarks, uc.reviewed_by, r.name AS reviewed_by_name, uc.reviewed_at,
                     uc.created_at, uc.updated_at, i.id AS bill_item_id, i.bill_id, uc.filed_by, fb.name AS filed_by_name,
@@ -1590,12 +1603,12 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
       // One claim a day: two sent at the same moment both pass the check
       // above; the later one is taken back here (works across server workers).
       if (policyNow.one_claim_per_day) {
-        const rows: any[] = (await queryDB("SELECT id, claim_date FROM bill_claims WHERE user_id = ? AND id < ?", [claimant.id, result.insertId])) || [];
+        const rows: any[] = (await queryDB("SELECT id, claim_date, ref_no FROM bill_claims WHERE user_id = ? AND id < ?", [claimant.id, result.insertId])) || [];
         const earlier = rows.find((r: any) => dhakaDate(r.claim_date) === today);
         if (earlier) {
           await queryDB("DELETE FROM bill_claims WHERE id = ?", [result.insertId]);
           return res.status(400).json({
-            error: `A claim was already filed today (#${earlier.id}). One claim a day — edit that claim to add or change bills.`,
+            error: `A claim was already filed today (${billClaimNo(earlier)}). One claim a day — edit that claim to add or change bills.`,
             today_claim_id: Number(earlier.id)
           });
         }
@@ -1615,6 +1628,8 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
         await queryDB("DELETE FROM bill_claims WHERE id = ?", [result.insertId]);
         throw itemErr;
       }
+      // Its reference number (26120001 — billClaimRef.ts), once it is surely kept.
+      await assignBillClaimRef(queryDB, Number(result.insertId), today).catch((e) => console.warn("⚠️ Bill Claim reference number:", e?.message));
 
       if (refs.length > 0) {
         try {
@@ -1903,7 +1918,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
       const inApp = isAppSession(req.user, req);
       res.setHeader("X-History-Limited", inApp ? "3-months" : "none");
       const rows = await queryDB(
-        `SELECT uc.id, uc.user_id, uc.claim_date, uc.from_date, uc.to_date, uc.category, uc.amount, uc.description,
+        `SELECT uc.id, uc.ref_no, uc.user_id, uc.claim_date, uc.from_date, uc.to_date, uc.category, uc.amount, uc.description,
                 uc.file_name, uc.file_mimetype, (uc.file_data IS NOT NULL) AS has_file,
                 uc.status, uc.admin_remarks, uc.reviewed_by, r.name AS reviewed_by_name, uc.reviewed_at,
                 uc.created_at, uc.updated_at, i.id AS bill_item_id, i.bill_id, uc.filed_by, fb.name AS filed_by_name,
@@ -1945,7 +1960,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
       if (String(req.query.slim || "") === "1") {
         const [slimRows, slimEmployees] = await Promise.all([
           queryDB(
-            `SELECT c.id, c.user_id, u.name AS user_name, c.claim_date, c.category, c.amount, c.status
+            `SELECT c.id, c.ref_no, c.user_id, u.name AS user_name, c.claim_date, c.category, c.amount, c.status
                FROM bill_claims c LEFT JOIN users u ON u.id = c.user_id ${since ? "WHERE c.claim_date >= ?" : ""} ORDER BY c.id DESC`,
             since ? [since] : []
           ),
@@ -1989,7 +2004,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
       }
       const [rows, employees] = await Promise.all([
         queryDB(
-          `SELECT uc.id, uc.user_id, u.name AS user_name, uc.claim_date, uc.from_date, uc.to_date, uc.category, uc.amount,
+          `SELECT uc.id, uc.ref_no, uc.user_id, u.name AS user_name, uc.claim_date, uc.from_date, uc.to_date, uc.category, uc.amount,
                   uc.description, uc.file_name, uc.file_mimetype, (uc.file_data IS NOT NULL) AS has_file,
                   uc.status, uc.admin_remarks, uc.reviewed_by, r.name AS reviewed_by_name, uc.reviewed_at,
                   uc.created_at, uc.updated_at, i.id AS bill_item_id, i.bill_id, uc.filed_by, fb.name AS filed_by_name,

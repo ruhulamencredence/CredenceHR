@@ -1750,6 +1750,8 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 
 ## Bill Claim নম্বর BC-… (৬ ডিসেম্বর)
 
+**নতুন reference নম্বর 26120001 (১৪ ডিসেম্বর):** এখন থেকে জমা হওয়া প্রতিটা Bill Claim পায় `বছর(২)+মাস(২)+৪ অঙ্কের ক্রমিক` — যেমন ২০২৬ ডিসেম্বরের প্রথম claim **26120001**, পরেরটা 26120002; প্রতি মাসে আবার 0001 থেকে (এক মাসে ৯৯৯৯-এর বেশি হলে ৫ অঙ্ক)। নম্বর বসে claim জমা হওয়ার মুহূর্তে (Dhaka তারিখ, item-গুলো সফলভাবে জমা হওয়ার পর) আর আর বদলায় না (`billClaimRef.ts`, `bill_claims.ref_no`, UNIQUE)। পুরো group-এ (সব company) একটাই ক্রম, তাই একই নম্বর দু'বার পড়ে না; একসাথে কয়েকটা জমা হলেও ফাঁক বা দ্বিগুণ হয় না (পরীক্ষা: ২০টা একসাথে → 26120001–26120020)। আগের claim-গুলোর নম্বর নেই — সেগুলো আগের মতোই BC-<id>; Excel থেকে import করা পুরোনো claim-ও। যেখানে যেখানে claim নম্বর দেখায় (Bill Claim, My Bill Claim, Disbursement-এর অপেক্ষার দাবি ও Bill-এর claim চিপ, Claim Report ও তার PDF/Excel, Reports & Insights) নতুন claim-এ নতুন নম্বর; খোঁজার ঘরে 26120001 বা BC-12 দুটোই চলে। CB- (Bill) আর PV- (Voucher) নম্বর আগের মতোই।
+
 কর্মীর প্রতিটা Bill Claim-এর এখন সব জায়গায় একই নম্বর — **BC-<id>** (যেমন BC-1042; `src/lib/claimNo.ts`)। CB-… আগের মতো Disbursement-এর Bill-এর নম্বর, আলাদা জিনিস। আগে Admin Panel → Bill Claim-এর Reference-এ User Claim-এর সারিতে নম্বর নয়, শুধু খরচের ধরন দেখাত।
 
 - **Bill Claim (Admin):** Reference-এ উপরে BC-…, নিচে খরচের ধরন; claim-এর popup-এর শিরোনামেও। Search-এ "BC-1042", "bc1042", "#1042" বা "1042" (`GET /api/conveyance-bills/combined/list?q=`)।

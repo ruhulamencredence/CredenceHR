@@ -16,6 +16,7 @@
 // Access: Bill Disbursement's "Claim Report" layer (explicit-only), and the
 // account's Bill Claim department scope like every other claim list.
 
+import { billClaimNo } from "./billClaimRef";
 import type { Express } from "express";
 
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
@@ -113,7 +114,7 @@ export function registerBillClaimReportRoutes(app: Express, deps: Deps) {
       }
       const rows: any[] =
         (await queryDB(
-          `SELECT uc.id, uc.user_id, uc.claim_date, uc.category, uc.amount, uc.approved_amount, uc.description, uc.status, uc.edit_state,
+          `SELECT uc.id, uc.ref_no, uc.user_id, uc.claim_date, uc.category, uc.amount, uc.approved_amount, uc.description, uc.status, uc.edit_state,
                   uc.created_at, uc.updated_at, uc.reviewed_at,
                   COALESCE(e.name, u.name) AS name, e.employee_id AS code, e.designation, e.department, b2.branch_name AS branch,
                   cbi.amount AS bill_amount, cb.is_disbursed, cb.disbursed_at
@@ -147,7 +148,7 @@ export function registerBillClaimReportRoutes(app: Express, deps: Deps) {
           const statusDate = status === "Disbursed" ? ymd(r.disbursed_at) : ymd(r.reviewed_at || r.updated_at || r.created_at);
           return {
             id: Number(r.id),
-            claim_no: `BC-${r.id}`,
+            claim_no: billClaimNo(r),
             user_id: Number(r.user_id),
             name: r.name || "",
             code: r.code || "",
