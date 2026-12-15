@@ -301,6 +301,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const swipeRef = useRef<{ id: number; x: number; y: number; dx: number; el: HTMLElement | null } | null>(null);
   // WhatsApp-style message menu / who reacted / own About (chat/ChatExtras.tsx).
   const [menuMsg, setMenuMsg] = useState<ChatMessage | null>(null);
+  // Where the message menu opens on a computer (right-click point / the ⌄ button), like WhatsApp; null = the popup (phone long-press).
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   // Editing one of your own text messages (menu -> Edit): the box below
   // holds its text and Send saves the change instead of sending a new one.
   const [editing, setEditing] = useState<ChatMessage | null>(null);
@@ -2900,10 +2902,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   const id = Number((t as HTMLElement | null)?.closest?.('[data-album-member]')?.getAttribute('data-album-member'));
                   return album.find((m) => m.id === id) || msg;
                 };
-                const openMenu = (t?: EventTarget | null) => {
+                const openMenu = (t?: EventTarget | null, at?: { x: number; y: number } | null) => {
                   if (selecting) return;
                   const target = albumPick(t || null);
-                  if (!target._pending) setMenuMsg(target);
+                  if (target._pending) return;
+                  setMenuAt(at || null);
+                  setMenuMsg(target);
                 };
                 const cancelPress = () => {
                   if (longPressRef.current) clearTimeout(longPressRef.current);
@@ -2990,7 +2994,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       <div
                         onContextMenu={(e) => {
                           e.preventDefault();
-                          openMenu(e.target);
+                          openMenu(e.target, { x: e.clientX, y: e.clientY });
                         }}
                         onTouchStart={(e) => {
                           cancelPress();
@@ -3017,7 +3021,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       >
                         <button
                           type="button"
-                          onClick={() => openMenu()}
+                          onClick={(e) => {
+                            const r = e.currentTarget.getBoundingClientRect();
+                            openMenu(null, { x: isMe ? r.right : r.left, y: r.bottom + 4 });
+                          }}
                           className="hidden md:flex absolute top-1 right-1 w-6 h-6 items-center justify-center rounded-full bg-white/90 text-slate-500 shadow-sm opacity-0 group-hover:opacity-100 focus:opacity-100"
                           aria-label="Message menu"
                           title="React, reply, delete"
@@ -3916,6 +3923,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         <MessageMenu
           token={token}
           msg={menuMsg}
+          at={menuAt}
           meId={user.id}
           isRoomAdmin={activeRoom.type !== 'direct' && isRoomAdmin}
           confirm={(m) => confirmDialog(m, { tone: 'danger' })}
