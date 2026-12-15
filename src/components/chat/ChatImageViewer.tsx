@@ -18,6 +18,8 @@
 //     and ✎ Mark (ChatPhotoMarkup.tsx: draw on it, then send the marked copy
 //     to this chat, download it or throw it away) — 7 Dec 2026, for everyone
 //     who can see the photo;
+//   - the photo's caption (the words sent with it) under the photo, above the
+//     strip, like WhatsApp (15 Dec 2026); long ones scroll;
 //   - ✕, Esc or the phone's Back button closes it.
 // Photos come through chatAttachmentUrl (one fetch per photo, shared with the
 // bubbles, so opening the viewer doesn't download them again).
@@ -35,6 +37,8 @@ export interface ChatImageItem {
   sender_name?: string | null;
   created_at?: string | null;
   filename?: string | null;
+  // The words sent with the photo, shown under it in the viewer (like WhatsApp).
+  caption?: string | null;
 }
 
 // messageId -> object URL of the photo, for the whole session (the bubbles and
@@ -506,6 +510,17 @@ export const ChatImageViewer: React.FC<{
           </button>
         )}
       </div>
+
+      {/* The words sent with this photo. */}
+      {!!cur.caption?.trim() && (
+        <div
+          data-testid="chat-viewer-caption"
+          className="shrink-0 max-h-[22vh] overflow-y-auto px-4 pt-3 pb-1 text-center text-[15px] leading-snug text-white whitespace-pre-wrap break-words select-text"
+          style={many ? undefined : { paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)' }}
+        >
+          {cur.caption}
+        </div>
+      )}
 
       {/* Every photo of the conversation, small. */}
       {many && (

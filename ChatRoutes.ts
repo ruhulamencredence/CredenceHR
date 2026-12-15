@@ -3526,7 +3526,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       const media: any[] =
         (await queryDB(
-          `SELECT cm.id, cm.message_type, cm.attachment_filename, cm.created_at, u.name AS sender_name
+          `SELECT cm.id, cm.message_type, cm.attachment_filename, cm.content, cm.created_at, u.name AS sender_name
              FROM chat_messages cm JOIN users u ON u.id = cm.sender_id
             WHERE cm.room_id = ? AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND (cm.attachment_path IS NOT NULL OR cm.attachment_data IS NOT NULL)
               AND (cm.expires_at IS NULL OR cm.expires_at > NOW())

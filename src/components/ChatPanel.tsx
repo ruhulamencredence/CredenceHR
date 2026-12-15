@@ -125,7 +125,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     (): ChatImageItem[] =>
       messages
         .filter((m) => m.message_type === 'image' && m.has_attachment)
-        .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename })),
+        .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename, caption: m.content })),
     [messages]
   );
   // Select several messages (Module Access -> Chat: select several messages). null = not selecting.
@@ -3602,7 +3602,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       setPhotoViewer({
                         images: profile.media
                           .filter((m) => m.message_type === 'image')
-                          .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename })),
+                          .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename, caption: m.content })),
                         startId: id
                       })
                     }
