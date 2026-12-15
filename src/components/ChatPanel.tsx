@@ -1089,9 +1089,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
   }, [lastOwnMessageId, activeRoom, token, seenByRefreshTick]);
 
+  // After a scroll to the newest message, the list keeps following the bottom for a moment (below).
+  const stickBottomUntil = useRef(0);
   const scrollMessagesToBottom = useCallback((smooth: boolean) => {
     const el = messagesContainerRef.current;
     if (!el) return;
+    stickBottomUntil.current = Date.now() + 2500;
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   }, []);
 
@@ -1114,10 +1117,33 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       if (h < lastHeight && atBottom) el.scrollTop = el.scrollHeight;
       lastHeight = h;
     });
+    // A photo (or the small photo in a reply) that finishes loading after the list was scrolled down makes the
+    // list taller, and the newest message ended up under the bottom edge until scrolled by hand (15 Dec 2026).
+    // If the bottom was in view — or a new message has just scrolled it there — keep it there.
+    const onMediaLoad = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      if (!t || !/^(IMG|VIDEO)$/.test(t.tagName)) return;
+      if (atBottom || Date.now() < stickBottomUntil.current) {
+        el.scrollTop = el.scrollHeight;
+        atBottom = true;
+      }
+    };
+    // Scrolling by hand (wheel / finger) ends that at once, so a photo loading never pulls the list back down.
+    const handScroll = () => {
+      stickBottomUntil.current = 0;
+    };
+    el.addEventListener('wheel', handScroll, { passive: true });
+    el.addEventListener('touchstart', handScroll, { passive: true });
     el.addEventListener('scroll', onScroll, { passive: true });
+    el.addEventListener('load', onMediaLoad, true);
+    el.addEventListener('loadedmetadata', onMediaLoad, true);
     ro.observe(el);
     return () => {
+      el.removeEventListener('wheel', handScroll);
+      el.removeEventListener('touchstart', handScroll);
       el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('load', onMediaLoad, true);
+      el.removeEventListener('loadedmetadata', onMediaLoad, true);
       ro.disconnect();
     };
   }, [activeRoomId, loadingMessages]);
