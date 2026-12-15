@@ -4,8 +4,11 @@
  */
 
 // Chat photo viewer -> ✎ Mark (7 Dec 2026): draw on a photo for quick,
-// temporary work — Pen, Highlighter, Arrow, Box, Text, five colours, Undo,
-// Rotate. Everything stays on the screen; the original photo never changes.
+// temporary work — Pen, Highlighter, Line, Arrow, Box, Text, colours, Undo,
+// Rotate. 15 Dec 2026, like Lightshot: five line sizes (thin to thick — the
+// mouse wheel over the photo changes it too), Line, any colour (the colour
+// picker), Redo, Ctrl+Z / Ctrl+Y, and Shift keeps a line / arrow straight
+// (every 45°) and a box square. Everything stays on the screen; the original photo never changes.
 // At the end: send the marked copy into the same chat (as a reply to the
 // photo), download it, or throw it away. Anyone who can see the photo can do
 // this — no separate permission (owner's choice); sending follows the chat's
@@ -17,19 +20,23 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Download, Highlighter, Pencil, RotateCw, Send, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, Download, Highlighter, Minus, Pencil, Redo2, RotateCw, Send, Square, Type, Undo2, X } from 'lucide-react';
 import { confirmDialog, promptDialog } from '../../lib/confirmDialog';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 
-type Tool = 'pen' | 'hl' | 'arrow' | 'box' | 'text';
+type Tool = 'pen' | 'hl' | 'line' | 'arrow' | 'box' | 'text';
 type Pt = { x: number; y: number };
-type Mark = { t: Tool; c: string; p: Pt[]; s?: string };
+// w: line size (SIZES); marks made before 15 Dec have none = the old size.
+type Mark = { t: Tool; c: string; p: Pt[]; s?: string; w?: number };
 
-const COLORS = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ffffff'];
+const COLORS = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ffffff', '#000000'];
+// Line sizes, thin to thick (× the photo's unit); 1.4 was the only size before.
+const SIZES = [0.6, 1.4, 2.2, 3.2, 4.5];
 const TOOLS: { k: Tool; label: string; Icon: React.FC<{ className?: string }> }[] = [
   { k: 'pen', label: 'Pen', Icon: Pencil },
   { k: 'hl', label: 'Highlighter', Icon: Highlighter },
+  { k: 'line', label: 'Line', Icon: Minus },
   { k: 'arrow', label: 'Arrow', Icon: ArrowUpRight },
   { k: 'box', label: 'Box', Icon: Square },
   { k: 'text', label: 'Text', Icon: Type }
@@ -51,7 +58,9 @@ export const ChatPhotoMarkup: React.FC<{
   const [rot, setRot] = useState(((rotation % 360) + 360) % 360);
   const [tool, setTool] = useState<Tool>('pen');
   const [color, setColor] = useState(COLORS[0]);
+  const [size, setSize] = useState(1); // index in SIZES
   const [marks, setMarks] = useState<Mark[]>([]);
+  const [undone, setUndone] = useState<Mark[]>([]); // for Redo; a new mark clears it
   const cur = useRef<Mark | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -83,10 +92,11 @@ export const ChatPhotoMarkup: React.FC<{
       g.fillStyle = m.c;
       g.lineCap = 'round';
       g.lineJoin = 'round';
+      const w = m.w ?? 1.4;
       if (m.t === 'hl') {
         g.globalAlpha = 0.35;
-        g.lineWidth = u * 6;
-      } else g.lineWidth = u * 1.4;
+        g.lineWidth = u * w * 4.3;
+      } else g.lineWidth = u * w;
       const a = m.p[0];
       const b = m.p[m.p.length - 1];
       if (m.t === 'pen' || m.t === 'hl') {
@@ -95,10 +105,16 @@ export const ChatPhotoMarkup: React.FC<{
         if (m.p.length === 1) g.lineTo(a.x + 0.1, a.y);
         g.stroke();
       } else if (m.t === 'box') {
+        g.lineJoin = 'miter';
         g.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      } else if (m.t === 'line') {
+        g.beginPath();
+        g.moveTo(a.x, a.y);
+        g.lineTo(b.x, b.y);
+        g.stroke();
       } else if (m.t === 'arrow') {
         const an = Math.atan2(b.y - a.y, b.x - a.x);
-        const h = u * 6;
+        const h = u * Math.max(6, w * 3.2);
         g.beginPath();
         g.moveTo(a.x, a.y);
         g.lineTo(b.x, b.y);
@@ -107,9 +123,9 @@ export const ChatPhotoMarkup: React.FC<{
         g.lineTo(b.x - h * Math.cos(an + 0.45), b.y - h * Math.sin(an + 0.45));
         g.stroke();
       } else if (m.t === 'text' && m.s) {
-        g.font = `700 ${Math.round(u * 8)}px system-ui, sans-serif`;
+        g.font = `700 ${Math.round(u * (5 + w * 2.2))}px system-ui, sans-serif`;
         g.textBaseline = 'middle';
-        g.lineWidth = u * 1.5;
+        g.lineWidth = u * (0.8 + w * 0.5);
         g.strokeStyle = 'rgba(0,0,0,.55)';
         g.strokeText(m.s, a.x, a.y);
         g.fillText(m.s, a.x, a.y);
@@ -183,27 +199,72 @@ export const ChatPhotoMarkup: React.FC<{
     const q = toPhoto(e);
     if (tool === 'text') {
       const s = await promptDialog('What should the label say?', { title: 'Text on photo', placeholder: 'e.g. Crack here', confirmLabel: 'Add' });
-      if (s && s.trim()) setMarks((m) => [...m, { t: 'text', c: color, p: [q], s: s.trim().slice(0, 80) }]);
+      if (s && s.trim()) addMark({ t: 'text', c: color, p: [q], s: s.trim().slice(0, 80), w: SIZES[size] });
       return;
     }
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    cur.current = { t: tool, c: color, p: [q, q] };
+    cur.current = { t: tool, c: color, p: [q, q], w: SIZES[size] };
     if (tool === 'pen' || tool === 'hl') cur.current.p = [q];
     draw();
   };
   const onMove = (e: React.PointerEvent) => {
     const m = cur.current;
     if (!m) return;
-    const q = toPhoto(e);
+    let q = toPhoto(e);
     if (m.t === 'pen' || m.t === 'hl') m.p.push(q);
-    else m.p[1] = q;
+    else {
+      // Shift: a line / arrow snaps to every 45°, a box stays square.
+      if (e.shiftKey) {
+        const a = m.p[0];
+        const dx = q.x - a.x;
+        const dy = q.y - a.y;
+        if (m.t === 'box') {
+          const d = Math.max(Math.abs(dx), Math.abs(dy));
+          q = { x: a.x + Math.sign(dx || 1) * d, y: a.y + Math.sign(dy || 1) * d };
+        } else {
+          const an = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+          const r = Math.hypot(dx, dy);
+          q = { x: a.x + r * Math.cos(an), y: a.y + r * Math.sin(an) };
+        }
+      }
+      m.p[1] = q;
+    }
     draw();
   };
   const onUp = () => {
     const m = cur.current;
     cur.current = null;
-    if (m) setMarks((x) => [...x, m]);
+    if (m) addMark(m);
   };
+  const addMark = (m: Mark) => {
+    setMarks((x) => [...x, m]);
+    setUndone([]);
+  };
+  const undo = () => {
+    if (!marks.length) return;
+    setUndone([...undone, marks[marks.length - 1]]);
+    setMarks(marks.slice(0, -1));
+  };
+  const redo = () => {
+    if (!undone.length) return;
+    setMarks([...marks, undone[undone.length - 1]]);
+    setUndone(undone.slice(0, -1));
+  };
+  const undoRef = useRef(undo);
+  undoRef.current = undo;
+  const redoRef = useRef(redo);
+  redoRef.current = redo;
+  // Like Lightshot: the mouse wheel over the photo makes the line thinner / thicker.
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setSize((v) => Math.max(0, Math.min(SIZES.length - 1, v + (e.deltaY < 0 ? 1 : -1))));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   // The marked photo, turned as on screen.
   const exportBlob = (): Promise<Blob | null> => {
@@ -254,7 +315,16 @@ export const ChatPhotoMarkup: React.FC<{
   useBackButtonClose(true, () => void closeRef.current());
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.liquid-glass-backdrop')) void closeRef.current();
+      if (document.querySelector('.liquid-glass-backdrop')) return;
+      if (e.key === 'Escape') void closeRef.current();
+      // Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo (⌘ on a Mac).
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        (e.shiftKey ? redoRef : undoRef).current();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redoRef.current();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -271,8 +341,11 @@ export const ChatPhotoMarkup: React.FC<{
         <button type="button" onClick={() => setRot((r) => (r + 90) % 360)} aria-label="Rotate" className={iconBtn}>
           <RotateCw className="w-5 h-5" />
         </button>
-        <button type="button" onClick={() => setMarks((m) => m.slice(0, -1))} disabled={!marks.length} aria-label="Undo" className={iconBtn}>
+        <button type="button" onClick={undo} disabled={!marks.length} aria-label="Undo" title="Undo (Ctrl+Z)" className={iconBtn}>
           <Undo2 className="w-5 h-5" />
+        </button>
+        <button type="button" onClick={redo} disabled={!undone.length} aria-label="Redo" title="Redo (Ctrl+Y)" className={iconBtn}>
+          <Redo2 className="w-5 h-5" />
         </button>
       </div>
 
@@ -308,6 +381,23 @@ export const ChatPhotoMarkup: React.FC<{
             </button>
           ))}
           <span className="flex-1" />
+          {/* Line size, thin to thick (the mouse wheel over the photo too). */}
+          <div className="flex items-center gap-0.5 h-9 px-1.5 rounded-full bg-white/10" role="group" aria-label="Line size">
+            {SIZES.map((w, i) => (
+              <button
+                key={w}
+                type="button"
+                onClick={() => setSize(i)}
+                aria-label={`Line size ${i + 1} of ${SIZES.length}`}
+                aria-pressed={size === i}
+                title={`Line size ${i + 1}`}
+                data-testid={`markup-size-${i}`}
+                className={`w-7 h-7 rounded-full flex items-center justify-center ${size === i ? 'bg-white' : 'hover:bg-white/15'}`}
+              >
+                <span className="rounded-full" style={{ width: 4 + i * 3, height: 4 + i * 3, background: size === i ? '#0f172a' : color }} />
+              </button>
+            ))}
+          </div>
           {COLORS.map((c) => (
             <button
               key={c}
@@ -319,6 +409,14 @@ export const ChatPhotoMarkup: React.FC<{
               style={{ background: c }}
             />
           ))}
+          {/* Any other colour. */}
+          <label
+            title="Pick any colour"
+            className={`relative w-7 h-7 rounded-full border-2 cursor-pointer overflow-hidden ${!COLORS.includes(color) ? 'border-white ring-2 ring-white ring-offset-2 ring-offset-black' : 'border-white/30'}`}
+            style={{ background: COLORS.includes(color) ? 'conic-gradient(#ef4444, #facc15, #22c55e, #3b82f6, #a855f7, #ef4444)' : color }}
+          >
+            <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Pick any colour" data-testid="markup-color-picker" className="absolute inset-0 opacity-0 cursor-pointer" />
+          </label>
         </div>
         <div className="flex gap-2">
           {onSend && (
