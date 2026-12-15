@@ -2491,7 +2491,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // ---- The chat list, each account's own: Archive, Pin, Mark as unread,
   // Favorites, Delete chat and the account's own lists. Nothing here
   // changes anything for the other people in the chat.
-  const MAX_PINS = 3;
+  const MAX_PINS = 10;
   const ensureSettings = (userId: number, roomId: number) =>
     queryDB("INSERT IGNORE INTO chat_room_settings (user_id, room_id) VALUES (?, ?)", [userId, roomId]);
   // Body: any of { archived, pinned, marked_unread, favorite } (true / false).
