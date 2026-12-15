@@ -43,6 +43,18 @@ interface Row {
   leave_half?: boolean;
   holiday: string;
   remarks?: string;
+  shift_start?: string | null;
+  shift_end?: string | null;
+}
+type Arrange = 'date_dept' | 'dept_date' | 'employee';
+interface Report {
+  from: string;
+  to: string;
+  rows: Row[];
+  // For "Employee wise": Join Date / Branch per login, and each day's break
+  // minutes ("uid|date") — null when this account may not see Break Time.
+  employees?: Record<number, { joining_date: string | null; branch: string }>;
+  breaks?: Record<string, number> | null;
 }
 
 // Names in order, "No department" last.
@@ -90,7 +102,7 @@ const countsText = (c: Counts) => `${c.people} ${c.people === 1 ? 'person' : 'pe
 
 // The groups to draw: outer header, inner header (range only), rows.
 type Block = { outer: string; outerCounts: Counts; inner: { title: string | null; counts: Counts | null; rows: Row[] }[] };
-const groupRows = (rows: Row[], arrange: 'date_dept' | 'dept_date', range: boolean): Block[] => {
+const groupRows = (rows: Row[], arrange: Arrange, range: boolean): Block[] => {
   const by = (xs: Row[], key: (r: Row) => string) => {
     const m = new Map<string, Row[]>();
     for (const r of xs) {
@@ -115,6 +127,86 @@ const groupRows = (rows: Row[], arrange: 'date_dept' | 'dept_date', range: boole
   }));
 };
 
+// ---- Employee wise (one section per person, as the old PiHR report) -------
+// Status as a short code: P Present, D Delay, ED Extreme delay, A Absent,
+// L:CL / L:SL / L:LWP Leave (½ half day, (P) waiting for approval),
+// W Weekend, H Holiday, OFF Roster off.
+const empCode = (r: Row): string => {
+  if (r.status === 'present') return r.late === 'extreme' ? 'ED' : r.late === 'delay' ? 'D' : 'P';
+  if (r.status === 'absent') return 'A';
+  if (r.status === 'leave' || r.status === 'leave_pending') {
+    const t = String(r.leave_type || '').toLowerCase();
+    const base = t === 'casual' ? 'CL' : t === 'sick' ? 'SL' : t === 'without_pay' ? 'LWP' : leaveCode(t);
+    return `L:${base}${r.leave_half ? '½' : ''}${r.status === 'leave_pending' ? ' (P)' : ''}`;
+  }
+  if (r.status === 'weekend') return 'W';
+  if (r.status === 'off') return 'OFF';
+  return 'H';
+};
+const EMP_CODE_CLS: Record<string, string> = {
+  P: 'bg-emerald-50 text-emerald-700',
+  D: 'bg-amber-50 text-amber-700',
+  ED: 'bg-rose-50 text-rose-700',
+  A: 'bg-rose-50 text-rose-700',
+  W: 'bg-violet-50 text-violet-700',
+  H: 'bg-orange-50 text-orange-700',
+  OFF: 'bg-slate-100 text-slate-600'
+};
+const empCodeCls = (c: string) => (c.endsWith('(P)') ? 'bg-amber-50 text-amber-800 border border-dashed border-amber-400' : c.startsWith('L:') ? 'bg-cyan-50 text-cyan-700' : EMP_CODE_CLS[c] || 'bg-slate-100 text-slate-600');
+const EMP_LEGEND = 'P = Present · D = Delay · ED = Extreme delay · A = Absent · L:CL / L:SL / L:LWP = Leave (½ = half day) · (P) = leave waiting for approval · W = Weekend · H = Holiday · OFF = Roster off';
+const breakText = (m: number | undefined) => (m == null ? '' : `${String(Math.floor(m / 60)).padStart(2, '0')} hr ${String(m % 60).padStart(2, '0')} min`);
+const empRemarks = (r: Row) =>
+  [
+    r.status === 'holiday' && r.holiday ? `Holiday · ${r.holiday}` : '',
+    r.status === 'leave' ? `${leaveTypeLabel(r.leave_type)} leave${r.leave_half ? ' (half day)' : ''}` : '',
+    r.status === 'leave_pending' ? `${leaveTypeLabel(r.leave_type)} leave — waiting for approval` : '',
+    r.remarks || ''
+  ]
+    .filter(Boolean)
+    .join(' · ');
+interface Person {
+  r: Row;
+  joining: string;
+  branch: string;
+  shift: string;
+  rows: Row[];
+  summary: string;
+}
+const personsOf = (data: Report): Person[] => {
+  const m = new Map<number, Row[]>();
+  for (const r of data.rows) {
+    if (!m.has(r.user_id)) m.set(r.user_id, []);
+    m.get(r.user_id)!.push(r);
+  }
+  const out: Person[] = [];
+  for (const [uid, rs] of m) {
+    rs.sort((a, b) => a.date.localeCompare(b.date));
+    const r = rs[0];
+    const e = data.employees?.[uid];
+    // The shift most of the days had.
+    const tally = new Map<string, number>();
+    for (const x of rs) if (x.shift_start && x.shift_end && x.status !== 'off') tally.set(`${t12(x.shift_start)} – ${t12(x.shift_end)}`, (tally.get(`${t12(x.shift_start)} – ${t12(x.shift_end)}`) || 0) + 1);
+    const shift = [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '—';
+    const pres = rs.filter((x) => x.status === 'present');
+    const worked = pres.map((x) => x.work_hours).filter((h): h is number => h != null && h > 0);
+    const n = (s: Row['status']) => rs.filter((x) => x.status === s).length;
+    const parts = [
+      `Present ${pres.length}`,
+      `Delay ${pres.filter((x) => x.late !== 'none').length}`,
+      `Absent ${n('absent')}`,
+      `Leave ${n('leave')}`,
+      n('leave_pending') ? `Leave pending ${n('leave_pending')}` : '',
+      `Weekend ${n('weekend')}`,
+      `Holiday ${n('holiday')}`,
+      n('off') ? `Off ${n('off')}` : '',
+      `Avg. work ${worked.length ? hours(worked.reduce((a, b) => a + b, 0) / worked.length) : '—'}`,
+      `Total delay ${pres.reduce((a, x) => a + (x.late !== 'none' ? x.late_minutes : 0), 0)} min`
+    ].filter(Boolean);
+    out.push({ r, joining: e?.joining_date ? dmy(e.joining_date) : '—', branch: e?.branch || '—', shift, rows: rs, summary: parts.join(' · ') });
+  }
+  return out.sort((a, b) => byDeptName(a.r.department, b.r.department) || a.r.employee_name.localeCompare(b.r.employee_name));
+};
+
 export const AttendanceDateWise: React.FC<{
   token: string;
   // Adds the report's filters (Office / Project, Branch, Project, Employee,
@@ -127,8 +219,8 @@ export const AttendanceDateWise: React.FC<{
   const [range, setRange] = useState(false);
   const [from, setFrom] = useState(dhakaToday());
   const [to, setTo] = useState(dhakaToday());
-  const [arrange, setArrange] = useState<'date_dept' | 'dept_date'>('date_dept');
-  const [data, setData] = useState<{ from: string; to: string; rows: Row[] } | null>(null);
+  const [arrange, setArrange] = useState<Arrange>('date_dept');
+  const [data, setData] = useState<Report | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [pdfMenu, setPdfMenu] = useState(false);
@@ -162,12 +254,32 @@ export const AttendanceDateWise: React.FC<{
   const blocks = useMemo(() => (data ? groupRows(data.rows, arrange, isRange) : []), [data, arrange, isRange]);
   const totals = useMemo(() => countsOf(data?.rows || []), [data]);
   const title = data ? (isRange ? `${dmy(data.from)} to ${dmy(data.to)}` : dmy(data.from)) : '';
+  const byEmployee = isRange && arrange === 'employee';
+  const persons = useMemo(() => (data && byEmployee ? personsOf(data) : []), [data, byEmployee]);
+  const showBreak = !!data?.breaks;
+  const EMP_HEAD = ['Date', 'Status', 'In Time', 'Out Time', 'Work hours', ...(showBreak ? ['Break Time'] : []), 'Delay (min)', 'Source / Project', 'Remarks'];
+  const empCells = (r: Row) => {
+    const none = r.status !== 'present';
+    const br = data?.breaks ? data.breaks[`${r.user_id}|${r.date}`] ?? (r.status === 'present' ? 0 : undefined) : undefined;
+    return [
+      `${dmy(r.date)} (${r.weekday.slice(0, 3)})`,
+      empCode(r),
+      none ? '-' : t12(r.in_time),
+      none ? '-' : t12(r.out_time),
+      none ? '-' : hours(r.work_hours),
+      ...(showBreak ? [none && br == null ? '-' : breakText(br)] : []),
+      delayOf(r) === '—' ? '' : delayOf(r),
+      none ? '' : sourceLabel(r),
+      empRemarks(r)
+    ];
+  };
 
   const HEAD = ['Emp. ID', 'Employee', 'Designation', 'In', 'Out', 'Work hours', 'Delay (min)', 'Status', 'Source / Project', 'Remarks'];
   const cells = (r: Row) => [r.employee_code || '—', r.employee_name, r.designation || '—', t12(r.in_time), t12(r.out_time), hours(r.work_hours), delayOf(r), statusOf(r).label, sourceLabel(r), r.remarks || ''];
 
-  const exportPdf = async (mode: 'save' | 'email' = 'save') => {
+  const exportPdf = async (mode: 'save' | 'email' = 'save'): Promise<any> => {
     if (!data) return;
+    if (byEmployee) return exportEmployeePdf(mode);
     const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('../lib/jspdf'), import('jspdf-autotable')]);
     const logoImg = await loadImageElement(credenceLogo);
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -356,8 +468,106 @@ export const AttendanceDateWise: React.FC<{
     await savePdfCrossPlatform(doc, fileName);
   };
 
+  // Export PDF — Employee wise: A4 portrait, each person from a new page —
+  // the info box (Code, Name, Join Date, Designation, Branch, Department),
+  // one line per date, then the person's summary and the code legend.
+  const exportEmployeePdf = async (mode: 'save' | 'email' = 'save') => {
+    if (!data || !persons.length) return;
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('../lib/jspdf'), import('jspdf-autotable')]);
+    const logoImg = await loadImageElement(credenceLogo);
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const reportTitle = `Attendance Report (${dmy(data.from)} To ${dmy(data.to)})`;
+    const letterheadOptions = { reportTitle, filters: [] as [string, string][] };
+    const statusCol = 1;
+    persons.forEach((p, i) => {
+      if (i > 0) doc.addPage();
+      const startY = drawPdfLetterhead(doc, logoImg, letterheadOptions);
+      autoTable(doc, {
+        theme: 'grid',
+        startY,
+        margin: { top: startY, left: 10, right: 10 },
+        body: [
+          ['Employee Code', p.r.employee_code || '—', 'Designation', p.r.designation || '—'],
+          ['Employee Name', p.r.employee_name, 'Branch', p.branch],
+          ['Join Date', p.joining, 'Department', p.r.department || '—'],
+          ['Shift', p.shift, 'Period', `${dmy(data.from)} to ${dmy(data.to)}`]
+        ],
+        styles: { ...STD_STYLES, fontSize: 8, cellPadding: 1.6 },
+        columnStyles: { 0: { fontStyle: 'bold', cellWidth: 32 }, 2: { fontStyle: 'bold', cellWidth: 30 } }
+      });
+      autoTable(doc, {
+        theme: 'grid',
+        startY: (doc as any).lastAutoTable.finalY + 4,
+        margin: { top: startY, left: 10, right: 10, bottom: 14 },
+        head: [EMP_HEAD],
+        body: p.rows.map(empCells),
+        showHead: 'everyPage',
+        styles: { ...STD_STYLES, fontSize: 7, cellPadding: 1.2, overflow: 'linebreak' },
+        headStyles: { ...STD_HEAD, fontSize: 7 },
+        columnStyles: { 0: { cellWidth: 23 }, [statusCol]: { halign: 'center', fontStyle: 'bold' }, [EMP_HEAD.length - 1]: { cellWidth: 46 } },
+        didParseCell: (d: any) => {
+          if (d.section !== 'body' || d.column.index !== statusCol) return;
+          const v = String(d.cell.raw || '');
+          if (v === 'P') d.cell.styles.textColor = [5, 150, 105];
+          else if (v === 'A' || v === 'ED') d.cell.styles.textColor = [225, 29, 72];
+          else if (v === 'D') d.cell.styles.textColor = [180, 110, 0];
+          else if (v.endsWith('(P)')) { d.cell.styles.textColor = [180, 83, 9]; d.cell.styles.fillColor = [254, 243, 199]; }
+          else if (v.startsWith('L:')) d.cell.styles.textColor = [14, 116, 144];
+          else if (v === 'W') d.cell.styles.textColor = [109, 40, 217];
+          else if (v === 'H') d.cell.styles.textColor = [194, 65, 12];
+        },
+        didDrawPage: () => {
+          drawPdfLetterhead(doc, logoImg, letterheadOptions);
+        }
+      });
+      let y = (doc as any).lastAutoTable.finalY + 5;
+      if (y > doc.internal.pageSize.getHeight() - 22) {
+        doc.addPage();
+        y = drawPdfLetterhead(doc, logoImg, letterheadOptions) + 2;
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(doc.splitTextToSize(p.summary, doc.internal.pageSize.getWidth() - 20), 10, y);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text(doc.splitTextToSize(EMP_LEGEND, doc.internal.pageSize.getWidth() - 20), 10, y + 8);
+    });
+    finalizePdfPageNumbers(doc);
+    const fileName = `Attendance_Employee_Wise_${data.from}_to_${data.to}.pdf`;
+    if (mode === 'email') return emailReport(doc, { fileName, title: reportTitle });
+    await savePdfCrossPlatform(doc, fileName);
+  };
+
+  const exportEmployeeExcel = async () => {
+    if (!data) return;
+    const XLSX = await import('xlsx');
+    const aoa: any[][] = [[`Attendance Report (${dmy(data.from)} To ${dmy(data.to)}) — Employee wise`], ...filterLabels().map(([k, v]) => [k, v]), []];
+    const merges: any[] = [];
+    for (const p of persons) {
+      merges.push({ s: { r: aoa.length, c: 0 }, e: { r: aoa.length, c: EMP_HEAD.length - 1 } });
+      aoa.push([`${p.r.employee_name} — ${p.r.employee_code || ''}`]);
+      aoa.push(['Employee Code', p.r.employee_code || '—', 'Designation', p.r.designation || '—']);
+      aoa.push(['Employee Name', p.r.employee_name, 'Branch', p.branch]);
+      aoa.push(['Join Date', p.joining, 'Department', p.r.department || '—']);
+      aoa.push(['Shift', p.shift]);
+      aoa.push(EMP_HEAD);
+      for (const r of p.rows) aoa.push(empCells(r));
+      aoa.push([p.summary], []);
+    }
+    aoa.push([EMP_LEGEND]);
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = merges;
+    ws['!cols'] = [18, 12, 12, 12, 11, ...(showBreak ? [14] : []), 11, 26, 40].map((w) => ({ wch: w }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Employee wise');
+    await saveWorkbookCrossPlatform(wb, `Attendance_Employee_Wise_${data.from}_to_${data.to}.xlsx`);
+  };
+
   const exportExcel = async () => {
     if (!data) return;
+    if (byEmployee) return exportEmployeeExcel();
     const XLSX = await import('xlsx');
     const aoa: any[][] = [[`Date Wise Attendance — ${title}`], ...filterLabels().map(([k, v]) => [k, v]), [], HEAD];
     const merges: any[] = [];
@@ -421,6 +631,7 @@ export const AttendanceDateWise: React.FC<{
             <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
               <button type="button" className={seg(arrange === 'date_dept')} onClick={() => setArrange('date_dept')}>Date › Department</button>
               <button type="button" className={seg(arrange === 'dept_date')} onClick={() => setArrange('dept_date')}>Department › Date</button>
+              <button type="button" className={seg(arrange === 'employee')} onClick={() => setArrange('employee')}>Employee wise</button>
             </div>
           </div>
         )}
@@ -428,7 +639,7 @@ export const AttendanceDateWise: React.FC<{
           <Filter className="w-3.5 h-3.5" /> Apply
         </button>
         <span className="flex-1" />
-        {isRange ? (
+        {isRange && !byEmployee ? (
           // A range: the day-by-day In / Out sheet (like the monthly one) or the list.
           <div className="relative">
             <button type="button" onClick={() => setPdfMenu((o) => !o)} disabled={!data || !data.rows.length} aria-haspopup="menu" aria-expanded={pdfMenu} className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium whitespace-nowrap disabled:opacity-50">
@@ -489,6 +700,57 @@ export const AttendanceDateWise: React.FC<{
           <h4 className="text-sm font-bold text-slate-900">Attendance · {title}</h4>
           {data.rows.length === 0 ? (
             <p className="text-xs text-slate-400 text-center py-8">Nobody matches these filters.</p>
+          ) : byEmployee ? (
+            <div className="space-y-4">
+              {persons.map((p) => (
+                <div key={p.r.user_id} className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="grid grid-cols-2 lg:grid-cols-4 bg-slate-50 border-b border-slate-200 text-xs">
+                    {([
+                      ['Employee Code', p.r.employee_code || '—'],
+                      ['Employee Name', p.r.employee_name],
+                      ['Designation', p.r.designation || '—'],
+                      ['Department', p.r.department || '—'],
+                      ['Join Date', p.joining],
+                      ['Branch', p.branch],
+                      ['Shift', p.shift],
+                      ['Period', title]
+                    ] as [string, string][]).map(([k, v]) => (
+                      <div key={k} className="px-3 py-2 border-r border-b border-slate-200/70">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{k}</p>
+                        <p className="font-semibold text-slate-900">{v}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full text-xs">
+                      <thead className="bg-white text-slate-500 text-[11px] uppercase tracking-wider">
+                        <tr>{EMP_HEAD.map((h) => <th key={h} className={`px-3 py-2.5 whitespace-nowrap ${h === 'Status' ? 'text-center' : 'text-left'}`}>{h}</th>)}</tr>
+                      </thead>
+                      <tbody>
+                        {p.rows.map((r) => {
+                          const c = empCells(r);
+                          const code = c[1];
+                          const quiet = r.status === 'weekend' || r.status === 'holiday' || r.status === 'off';
+                          return (
+                            <tr key={r.date} className={`border-t border-slate-100 ${quiet ? 'bg-slate-50/60 text-slate-400' : 'hover:bg-slate-50/70'}`}>
+                              {c.map((v, i) =>
+                                i === 1 ? (
+                                  <td key={i} className="px-3 py-2 text-center whitespace-nowrap"><span className={`inline-block min-w-[34px] rounded-md px-1.5 py-0.5 text-[11px] font-bold ${empCodeCls(code)}`}>{code}</span></td>
+                                ) : (
+                                  <td key={i} className={`px-3 py-2 ${i === c.length - 1 ? 'text-slate-500 max-w-[280px]' : 'whitespace-nowrap'}`}>{v}</td>
+                                )
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="px-3 py-2 bg-slate-50 border-t border-slate-200 text-[11.5px] text-slate-700"><span className="font-semibold">Summary · </span>{p.summary}</div>
+                </div>
+              ))}
+              <p className="text-[11px] text-slate-500"><span className="font-semibold">Status codes:</span> {EMP_LEGEND}</p>
+            </div>
           ) : (
             <div className="overflow-x-auto border border-slate-200 rounded-xl">
               <table className="min-w-full text-xs">

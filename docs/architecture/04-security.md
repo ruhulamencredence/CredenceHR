@@ -545,3 +545,8 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - **বাইরে call (SSRF):** শুধু সেই app-এর Base URL (https, বা অফিস network-এ http) + service path; path `/` দিয়ে শুরু, `//`, `..`, `\\`, `://`, `?`/`#` নিষেধ; redirect মানা হয় না; ১৫ সেকেন্ড সীমা; উত্তর ১ MB-র বেশি হলে কেটে দেয়। Base URL নিজে যেকোনো host হতে পারে (LAN-এর 192.168.x-ও) — তাই `api_client` tick শুধু বিশ্বস্ত MIS লোককে দিন। Run Test-এর data সর্বোচ্চ ২০ KB JSON object।
 - **Access Logs:** `api_access_logs`-এ এখন method, path (query সহ — secret header-এ থাকে, path-এ নয়), ms; `sso_login_requests`-এ partner যে email / Employee ID পাঠিয়েছে আর তার IP। পড়তে `api_service` tick লাগে।
 
+## Attendance Date Wise — Employee wise ও Break Time (১৫ ডিসেম্বর)
+
+- `GET /api/attendance/report/date-wise` আগের মতোই `attendance_reports` module আর Department সীমা চায়। নতুন `employees` (Join Date, Branch) শুধু যে কর্মীরা report-এ এসেছেন তাঁদের।
+- প্রতিদিনের break মিনিট (`breaks`) Break Time module-এর তথ্য, তাই আলাদা যাচাই: `hasModuleLayer(user, "break_time", "read")` না থাকলে server `breaks: null` পাঠায় — শুধু UI-তে লুকানো নয়। Superadmin সবসময় পান।
+
