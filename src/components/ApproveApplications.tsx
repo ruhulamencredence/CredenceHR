@@ -4,7 +4,8 @@
  */
 
 import { useLiveRefresh } from '../lib/liveRefresh';
-import { RequestDetailsInline } from './RequestDetails';
+import { RequestDetailsInline, RequestDetailsPopup } from './RequestDetails';
+import { RowDetailCells, colsFor } from './ApprovalRowCells';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
@@ -358,6 +359,35 @@ export const ApproveApplications: React.FC<ApproveApplicationsProps> = ({ token,
   const [fWho, setFWho] = useState('');
   const [fSort, setFSort] = useState<'oldest' | 'newest'>('oldest');
   const [filterSheet, setFilterSheet] = useState(false);
+  // "One row" (a table per kind of request, one line each) or "Detailed"
+  // (the cards); remembered on this device. Phones always get the cards.
+  const LAYOUT_KEY = 'chr_approvals_layout';
+  const [layout, setLayoutState] = useState<'row' | 'card'>(() => {
+    try {
+      return localStorage.getItem(LAYOUT_KEY) === 'card' ? 'card' : 'row';
+    } catch {
+      return 'row';
+    }
+  });
+  const setLayout = (v: 'row' | 'card') => {
+    setLayoutState(v);
+    try {
+      localStorage.setItem(LAYOUT_KEY, v);
+    } catch {
+      // storage unavailable — the choice lasts until the page is left
+    }
+  };
+  // Rows opened to show their full card underneath.
+  const [openRows, setOpenRows] = useState<Set<string>>(new Set());
+  const toggleRow = (k: string) =>
+    setOpenRows((cur) => {
+      const n = new Set(cur);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+  // The details popup opened from a row.
+  const [detailsOf, setDetailsOf] = useState<MyApprovalItem | null>(null);
   // Pending queue, or this account's own approve / reject history.
   const [view, setView] = useState<'pending' | 'history'>('pending');
   const [loading, setLoading] = useState(true);
@@ -799,239 +829,225 @@ useLiveRefresh(() => load(true));
     }
   };
 
-  return (
-    // Phone: no page colour of its own (the header's glow shows through)
-    // and the title sits in the header (usePhoneHeaderTitle).
-    <div className="w-full min-h-[calc(100vh-4rem)] text-slate-900">
-      {tripFor && <ChangeTripPopup r={tripFor} onClose={() => setTripFor(null)} onDone={() => { setTripFor(null); void load(true); }} />}
-      <div className="w-full px-4 sm:px-6 lg:px-8 pt-3 pb-8">
-        {!isNativeApp && (
-          <div className="hidden md:block">
-            <ModulePath path={['Self Service', 'Approve Application']} onBack={onBack} />
-          </div>
-        )}
-
-        <ApproverSignatureCard token={token} />
-        <div className={isPhone ? '' : 'bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden'}>
-          <div className="flex items-center justify-between gap-3 px-4 py-3 md:px-6 md:py-5 border-b border-slate-100 flex-wrap">
-            <div className="hidden md:flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-5 h-5 text-blue-600" />
-              </div>
-              <div>
-                <h1 className="text-base font-bold text-slate-900">
-                  Approve Application
-                  {items.length > 0 && (
-                    <span className="ml-2 inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1.5 rounded-full bg-blue-600 text-white text-[11px] font-bold align-middle">
-                      {items.length}
+  // ---- One row view ------------------------------------------------------
+  // A table per kind of request (ApprovalRowCells.tsx picks the columns);
+  // each request one line with its details, the Layer and the decision. The
+  // requests that need a form first (assign a vehicle, fulfil, disburse) or
+  // more room open their full card underneath with ▾.
+  const formOnly = (item: MyApprovalItem) => !!(item.vehicle_maintainer_bypass || item.asset_fulfiller_bypass || item.conveyance_disburser_bypass);
+  const renderRow = (item: MyApprovalItem, idx: number) => {
+    const key = keyFor(item);
+    const tk = typeKeyOf(item.source_type);
+    const cols = colsFor(tk);
+    const open = openRows.has(key);
+    const days = ageDays(item.created_at);
+    const money = (n: number) => `৳${n.toLocaleString('en-BD', { minimumFractionDigits: 2 })}`;
+    const claimAmount = item.source_amount != null ? Number(item.source_amount) : null;
+    const running = item.source_approved_amount != null ? Number(item.source_approved_amount) : claimAmount;
+    const slots =
+      item.source_type === 'bill_claim'
+        ? {
+            bill_lines:
+              item.claim_items && item.claim_items.length ? (
+                <div className="flex flex-wrap gap-1">
+                  {item.claim_items.slice(0, 3).map((b, i) => (
+                    <span key={i} className="px-1.5 py-0.5 rounded-md bg-slate-50 border border-slate-200 font-semibold text-slate-800 whitespace-nowrap" title={[formatDate(b.bill_date), b.description].filter(Boolean).join(' · ')}>
+                      {b.category_name} ৳{Number(b.amount).toLocaleString('en-BD')}
                     </span>
+                  ))}
+                  {item.claim_items.length > 3 && (
+                    <button type="button" onClick={() => toggleRow(key)} className="px-1.5 py-0.5 rounded-md border border-violet-200 bg-violet-50 text-violet-700 font-semibold">+{item.claim_items.length - 3} ▸</button>
                   )}
-                </h1>
-                <p className="text-xs text-slate-500">Requests waiting on your approval, across every workflow you're a part of.</p>
+                  <span className="block w-full text-[10.5px] text-slate-400">
+                    {item.claim_items.length} line{item.claim_items.length === 1 ? '' : 's'}
+                    {(() => {
+                      const n = item.claim_items.reduce((a, b) => a + (b.files?.length || 0), 0);
+                      return n ? ` · 📎 ${n} receipt${n === 1 ? '' : 's'}` : '';
+                    })()}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-slate-300">—</span>
+              ),
+            claim_refs:
+              item.claim_refs && item.claim_refs.length ? (
+                <div className="space-y-0.5">
+                  {item.claim_refs.slice(0, 2).map((r) => (
+                    <button
+                      key={r.claim_id}
+                      type="button"
+                      onClick={() => setViewingRef({ ref: r, item })}
+                      title="View check-in/out location"
+                      className="block w-full text-left px-1.5 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-900 hover:bg-blue-100 text-[11px] leading-snug"
+                    >
+                      <MapPin className="w-3 h-3 inline -mt-0.5 mr-0.5 text-blue-500" />
+                      {r.purpose} · {formatDate(r.check_in_at)} · {new Date(r.check_in_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {r.check_out_at ? ` → ${new Date(r.check_out_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                      {!r.check_out_at && <span className="text-rose-600"> → not checked out</span>}
+                      {r.distance_km != null ? ` · ${r.distance_km} km` : ''} · <b>৳{Number(r.amount).toLocaleString('en-BD')}</b>
+                    </button>
+                  ))}
+                  {item.claim_refs.length > 2 && (
+                    <button type="button" onClick={() => toggleRow(key)} className="text-[11px] font-semibold text-violet-700">+{item.claim_refs.length - 2} more ▸</button>
+                  )}
+                  <span className="block text-[10.5px] text-slate-400">
+                    {item.claim_refs.length} check-in{item.claim_refs.length === 1 ? '' : 's'} · ৳{item.claim_refs.reduce((a, r) => a + Number(r.amount || 0), 0).toLocaleString('en-BD')}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-slate-300">—</span>
+              ),
+            amount: (
+              <div>
+                <div className="font-bold text-slate-900">{claimAmount != null ? money(claimAmount) : '—'}</div>
+                {!item.adhoc && running != null ? (
+                  <label className="block text-[10.5px] text-slate-500 mt-0.5">
+                    Approve
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={running}
+                      value={approvedAmountDraft[key] ?? String(running)}
+                      onChange={(e) => setApprovedAmountDraft((prev) => ({ ...prev, [key]: e.target.value }))}
+                      className="ml-1 w-[84px] text-[11px] px-1.5 py-0.5 bg-white border border-slate-200 rounded-md focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                    />
+                  </label>
+                ) : null}
+                {item.source_approved_amount != null && <div className="text-[10.5px] text-slate-500">Earlier Layer: {money(Number(item.source_approved_amount))}</div>}
               </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="inline-flex rounded-full bg-slate-100 p-0.5" role="tablist" aria-label="Approve Application">
-                {(
-                  [
-                    ['pending', 'Pending'],
-                    ['history', 'History']
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={view === key}
-                    onClick={() => setView(key)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                      view === key ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {label}
-                    {/* Phone: the count sits here, the title row is hidden. */}
-                    {key === 'pending' && items.length > 0 && (
-                      <span className={`md:hidden ml-1.5 px-1.5 rounded-full text-[11px] ${view === key ? 'bg-white/25' : 'bg-blue-100 text-blue-700'}`}>{items.length}</span>
-                    )}
-                  </button>
-                ))}
-              </div>
-              {view === 'pending' && (
-                <button
-                  type="button"
-                  onClick={load}
-                  disabled={loading}
-                  className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-                </button>
+            )
+          }
+        : {};
+    const trailTip = (item.trail || []).map((t) => `${t.step ? `Layer ${t.step} · ` : ''}${t.who || 'Someone'} — ${t.action}${t.at ? ` · ${whenOf(t.at)}` : ''}${t.remarks ? ` — “${t.remarks}”` : ''}`).join('\n');
+    return (
+      <React.Fragment key={key}>
+        <tr
+          className={`group bg-white hover:bg-slate-50/80 cursor-pointer ${open ? '[&>td]:border-b-0' : ''}`}
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest('button, a, input, select, label, textarea')) return;
+            setDetailsOf(item);
+          }}
+          title="Click for the full details"
+        >
+          <td className="pl-3 pr-2 py-2 align-top min-w-[200px]">
+            <div className="flex items-start gap-2">
+              {bulkable(item) ? (
+                <input type="checkbox" className="mt-0.5 w-4 h-4 accent-emerald-600 cursor-pointer" checked={picked.has(key)} onChange={() => togglePick(item)} aria-label={`Select ${sourceTitle(item.source_type)} from ${item.requested_by_name || 'this person'}`} />
+              ) : (
+                <span className="w-4" />
               )}
-            </div>
-          </div>
-
-          {view === 'history' ? (
-            <ApprovalHistory token={token} />
-          ) : (
-          <>
-          {message && (
-            <div
-              className={`mx-6 mt-4 flex items-center gap-2 text-xs px-3 py-2.5 rounded-xl ${
-                message.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-              }`}
-            >
-              {message.type === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <XCircle className="w-3.5 h-3.5 shrink-0" />}
-              <span>{message.text}</span>
-            </div>
-          )}
-
-          {!loading && items.length > 0 && (
-            <div className={`flex flex-col gap-2.5 ${isPhone ? 'pt-3' : 'px-6 py-3.5 border-b border-slate-100'}`}>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className={`relative ${isPhone ? 'flex-1 min-w-0' : 'flex-1 min-w-[240px]'}`}>
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={fq}
-                    onChange={(e) => setFq(e.target.value)}
-                    placeholder="Search name, Employee ID, department…"
-                    aria-label="Search requests"
-                    className="w-full h-9 pl-8 pr-3 text-xs rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300"
-                  />
-                </span>
-                {isPhone ? (
-                  <button
-                    type="button"
-                    onClick={() => setFilterSheet(true)}
-                    className="shrink-0 h-9 inline-flex items-center gap-1.5 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" /> Filters{extraFilters ? ` · ${extraFilters}` : ''}
-                  </button>
-                ) : (
-                  <>
-                    {whenSelect}
-                    {customDates}
-                    {whoSelect}
-                    {sortSelect}
-                  </>
-                )}
-              </div>
-              <div className={`flex gap-1.5 ${isPhone ? 'overflow-x-auto pb-0.5 -mx-1 px-1' : 'flex-wrap'}`}>
-                <FilterChip label="All" n={items.length} on={fType === 'all'} onClick={() => setFType('all')} />
-                {typeCounts.map(([k, n]) => (
-                  <FilterChip key={k} label={typeLabelOf(k)} n={n} on={fType === k} onClick={() => setFType(fType === k ? 'all' : k)} />
-                ))}
-              </div>
-              <div className={`flex gap-1.5 items-center ${isPhone ? 'overflow-x-auto pb-0.5 -mx-1 px-1' : 'flex-wrap'}`}>
-                <span className="shrink-0 text-[11px] font-semibold text-slate-500 mr-0.5">Waiting:</span>
-                <FilterChip label="Today" n={ageCounts.today} dot="bg-emerald-500" on={fAge === 'today'} onClick={() => setFAge(fAge === 'today' ? 'all' : 'today')} />
-                <FilterChip label="1–2 days" n={ageCounts.mid} dot="bg-amber-500" on={fAge === 'mid'} onClick={() => setFAge(fAge === 'mid' ? 'all' : 'mid')} />
-                <FilterChip label="3+ days" n={ageCounts.old} dot="bg-rose-500" on={fAge === 'old'} onClick={() => setFAge(fAge === 'old' ? 'all' : 'old')} />
-                {anyFilter && (
-                  <button type="button" onClick={clearFilters} className="shrink-0 ml-1 text-xs font-semibold text-blue-600 hover:underline">
-                    Clear filters
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {filterSheet &&
-            createPortal(
-              <div className="liquid-glass-backdrop fixed inset-0 z-[1300] flex items-end sm:items-center justify-center p-3" onClick={() => setFilterSheet(false)}>
-                <div className="w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
-                  <div role="dialog" aria-modal="true" aria-label="Filters" className="liquid-glass liquid-glass-in rounded-[32px] p-5 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-base font-bold text-slate-900">Filters</h3>
-                      <button type="button" onClick={() => setFilterSheet(false)} aria-label="Close" className="liquid-glass-chip w-9 h-9 rounded-full flex items-center justify-center text-slate-600">
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <div className="liquid-glass-inset rounded-2xl p-3 space-y-2.5 [&_select]:w-full">
-                      {whenSelect}
-                      {customDates}
-                      <div className="[&>*]:w-full">{whoSelect}</div>
-                      {sortSelect}
-                    </div>
-                    <div className="flex gap-2">
-                      <button type="button" onClick={clearFilters} className="liquid-glass-chip flex-1 rounded-full py-2.5 text-sm font-semibold text-slate-700">
-                        Clear
-                      </button>
-                      <button type="button" onClick={() => setFilterSheet(false)} className="liquid-glass-button flex-1 rounded-full py-2.5 text-sm font-semibold">
-                        Show {shown.length}
-                      </button>
-                    </div>
+              <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full bg-slate-900 text-white text-[10px] font-bold">{idx + 1}</span>
+              <div className="min-w-0">
+                <div className="font-bold text-slate-900 text-[12.5px] whitespace-nowrap">{item.requested_by_name || `User #${item.requested_by}`}</div>
+                <div className="text-[11px] text-slate-500">{[item.requested_by_code, item.requested_by_designation, item.requested_by_department].filter(Boolean).join(' · ')}</div>
+                {item.source_type === 'leave_reliever' && <span className="inline-block mt-0.5 text-[10px] font-semibold px-1.5 rounded bg-violet-50 text-violet-700">You are asked to relieve</span>}
+                {item.adhoc && <span className="inline-block mt-0.5 text-[10px] font-semibold px-1.5 rounded bg-violet-50 text-violet-700" title={item.adhoc.note || ''}>Asked by {item.adhoc.added_by_name || 'someone'}</span>}
+                {(item.no_approver || item.layer_stuck) && <span className="inline-block mt-0.5 text-[10px] font-semibold px-1.5 rounded bg-rose-50 text-rose-700">{item.no_approver ? 'No approver set' : 'Nobody on this Layer'}</span>}
+                {/* Stage & submitted (earlier steps on hover). */}
+                <div className="mt-1" title={trailTip || undefined}>
+                  <div className="flex flex-wrap gap-1">
+                    {item.total_steps ? <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10.5px] font-semibold">Layer {item.current_step}/{item.total_steps}</span> : null}
+                    <span className={`px-1.5 py-0.5 rounded-md border text-[10.5px] font-semibold ${ageChip(days)}`}>{ageText(days)}</span>
+                  </div>
+                  <div className="text-[10.5px] text-slate-500 mt-0.5 whitespace-nowrap">
+                    {whenOf(item.created_at)}
+                    {item.trail && item.trail.length > 0 ? ` · ${item.trail.length} earlier step${item.trail.length === 1 ? '' : 's'}` : ''}
                   </div>
                 </div>
-              </div>,
-              document.body
-            )}
-
-          {!loading && pickable.length > 0 && (
-            <div className={`flex items-center justify-between gap-3 flex-wrap ${isPhone ? 'pt-3 pb-1' : 'px-6 py-3 border-b border-slate-100'}`}>
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  className="w-4 h-4 accent-emerald-600"
-                  checked={allPicked}
-                  onChange={() => setPicked(allPicked ? new Set() : new Set(pickable.map(keyFor)))}
-                />
-                {allPicked ? 'Unselect all' : `Select all (${pickable.length})`}
-              </label>
-              <button
-                type="button"
-                onClick={() => void approvePicked()}
-                disabled={!pickedItems.length || bulkBusy}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                {bulkBusy ? <Spinner size={12} /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                Approve selected{pickedItems.length ? ` (${pickedItems.length})` : ''}
-              </button>
-            </div>
-          )}
-
-          {/* While something is ticked, the action also floats at the bottom,
-              so it is at hand however far down the list you are. */}
-          {!loading && pickedItems.length > 0 && (
-            <div className="fixed inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom))] md:bottom-6 z-40 flex justify-center px-4 pointer-events-none">
-              <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-slate-900/90 backdrop-blur px-2 py-2 shadow-xl">
-                <button
-                  type="button"
-                  onClick={() => setPicked(new Set())}
-                  className="px-3 py-1.5 rounded-full text-xs font-semibold text-white/80 hover:text-white"
-                >
-                  Clear
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void approvePicked()}
-                  disabled={bulkBusy}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-full bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-50"
-                >
-                  {bulkBusy ? <Spinner size={12} /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                  Approve {pickedItems.length} selected
-                </button>
               </div>
             </div>
-          )}
-
-          {loading ? (
-            <SelfBodySkeleton shape="requests" />
-          ) : items.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 text-center py-14 px-5 text-slate-400">
-              <Inbox className="w-6 h-6 text-slate-300" />
-              <p className="text-sm">Nothing waiting on you right now.</p>
-            </div>
-          ) : shown.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 text-center py-12 px-5 text-slate-400">
-              <Search className="w-6 h-6 text-slate-300" />
-              <p className="text-sm">No request matches these filters.</p>
-              <button type="button" onClick={clearFilters} className="text-xs font-semibold text-blue-600 hover:underline">
-                Clear filters
+          </td>
+          <RowDetailCells token={token} type={item.source_type} id={item.source_id} typeKey={tk} slots={slots} onOpen={() => setDetailsOf(item)} />
+          <td className="pl-2.5 pr-3 py-2 align-top sticky right-0 bg-white group-hover:bg-slate-50 shadow-[-8px_0_12px_-10px_rgba(15,23,42,0.25)]">
+            <div className="flex items-center justify-end gap-1.5">
+              {formOnly(item) ? (
+                <button type="button" onClick={() => toggleRow(key)} className="flex items-center whitespace-nowrap gap-1 text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">
+                  {item.vehicle_maintainer_bypass ? 'Assign vehicle' : item.asset_fulfiller_bypass ? 'Fulfill' : 'Disburse'} {open ? '▴' : '▾'}
+                </button>
+              ) : (
+                <>
+                  {item.can_edit_asset_items && item.asset_requisition_details && (
+                    <button type="button" onClick={() => setEditingItems(item)} className="text-xs px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 font-semibold">Edit items</button>
+                  )}
+                  <input
+                    type="text"
+                    aria-label="Remarks"
+                    placeholder={item.source_type === 'bill_claim' ? 'Remarks (to Return / Reject)' : item.source_type === 'vehicle_requisition' ? 'Remarks (to Reject)' : 'Remarks (optional)'}
+                    value={remarksDraft[key] || ''}
+                    onChange={(e) => setRemarksDraft((prev) => ({ ...prev, [key]: e.target.value }))}
+                    className="w-[130px] text-xs px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                  />
+                  <button type="button" disabled={actingKey === key} onClick={() => handleAct(item, 'rejected')} className="flex items-center whitespace-nowrap gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 font-semibold disabled:opacity-50">
+                    <XCircle className="w-3.5 h-3.5" /> Reject
+                  </button>
+                  {item.source_type === 'bill_claim' && !item.adhoc && <ReturnButton item={item} compact disabled={actingKey === key} onClick={() => handleAct(item, 'returned')} />}
+                  {item.can_add_adhoc && (
+                    <button type="button" disabled={actingKey === key} onClick={() => setAdhocFor(item)} title="Ask one more person to approve before you decide" className="flex items-center whitespace-nowrap gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-violet-50 text-violet-700 hover:bg-violet-100 font-semibold disabled:opacity-50">
+                      <UserPlus className="w-3.5 h-3.5" /> Add approver
+                    </button>
+                  )}
+                  <button type="button" disabled={actingKey === key} onClick={() => handleApprove(item)} className="flex items-center whitespace-nowrap gap-1 text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50">
+                    {actingKey === key ? <Spinner size={14} /> : <CheckCircle2 className="w-3.5 h-3.5" />} Approve
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={() => toggleRow(key)} aria-expanded={open} title={open ? 'Hide the full card' : 'Show the full card (bills, earlier steps, every option)'} className="w-7 h-7 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 text-xs">
+                {open ? '▴' : '▾'}
               </button>
             </div>
-          ) : (
-            <div className={isPhone ? 'space-y-3.5 pt-2' : 'p-5 space-y-4 bg-slate-50/60'}>
-              {shown.map((item, idx) => {
+            {item.source_type === 'bill_claim' && <ClaimChangesNotice item={item} className="mt-1.5" />}
+          </td>
+        </tr>
+        {open && (
+          <tr>
+            <td colSpan={cols.length + 2} className="px-3 pb-3 bg-white">
+              <div className="sticky left-3 w-[min(1180px,calc(100vw-8rem))]">{renderCard(item, idx)}</div>
+            </td>
+          </tr>
+        )}
+      </React.Fragment>
+    );
+  };
+  const renderRowTables = () => {
+    const groups: [string, MyApprovalItem[]][] = [];
+    for (const it of shown) {
+      const k = typeKeyOf(it.source_type);
+      const g = groups.find((x) => x[0] === k);
+      if (g) g[1].push(it);
+      else groups.push([k, [it]]);
+    }
+    let n = 0;
+    return (
+      <div className="space-y-5">
+        {groups.map(([k, list]) => (
+          <section key={k}>
+            <h3 className="text-sm font-bold text-slate-900 mb-1.5 flex items-center gap-2">
+              {typeLabelOf(k)}
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700">{list.length} pending</span>
+            </h3>
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-[0_6px_18px_-12px_rgba(15,23,42,0.25)]">
+              <table className="min-w-full text-xs [&>tbody>tr>td]:border-t [&>tbody>tr>td]:border-slate-100">
+                <thead className="bg-slate-50/80 text-[10px] uppercase tracking-wider text-slate-500 text-left">
+                  <tr>
+                    <th className="pl-3 pr-2 py-2 whitespace-nowrap">Employee · stage</th>
+                    {colsFor(k).map((c) => (
+                      <th key={c.title} className="px-2.5 py-2 whitespace-nowrap">{c.title}</th>
+                    ))}
+                    <th className="pl-2.5 pr-3 py-2 text-right whitespace-nowrap sticky right-0 bg-slate-50">Remarks &amp; decision</th>
+                  </tr>
+                </thead>
+                <tbody>{list.map((it) => renderRow(it, n++))}</tbody>
+              </table>
+            </div>
+          </section>
+        ))}
+      </div>
+    );
+  };
+
+  // One request as its card (the Detailed view, and the open part under a row).
+  const renderCard = (item: MyApprovalItem, idx: number) => {
                 const key = keyFor(item);
                 // Editable on EVERY Layer now (Supervisor auto-layer included),
                 // not just the last one — see the state comment above.
@@ -1404,7 +1420,261 @@ useLiveRefresh(() => load(true));
                     )}
                   </div>
                 );
-              })}
+  };
+
+  return (
+    // Phone: no page colour of its own (the header's glow shows through)
+    // and the title sits in the header (usePhoneHeaderTitle).
+    <div className="w-full min-h-[calc(100vh-4rem)] text-slate-900">
+      {tripFor && <ChangeTripPopup r={tripFor} onClose={() => setTripFor(null)} onDone={() => { setTripFor(null); void load(true); }} />}
+      <div className="w-full px-4 sm:px-6 lg:px-8 pt-3 pb-8">
+        {!isNativeApp && (
+          <div className="hidden md:block">
+            <ModulePath path={['Self Service', 'Approve Application']} onBack={onBack} />
+          </div>
+        )}
+
+        <ApproverSignatureCard token={token} />
+        <div className={isPhone ? '' : 'bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden'}>
+          <div className="flex items-center justify-between gap-3 px-4 py-3 md:px-6 md:py-5 border-b border-slate-100 flex-wrap">
+            <div className="hidden md:flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5 text-blue-600" />
+              </div>
+              <div>
+                <h1 className="text-base font-bold text-slate-900">
+                  Approve Application
+                  {items.length > 0 && (
+                    <span className="ml-2 inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1.5 rounded-full bg-blue-600 text-white text-[11px] font-bold align-middle">
+                      {items.length}
+                    </span>
+                  )}
+                </h1>
+                <p className="text-xs text-slate-500">Requests waiting on your approval, across every workflow you're a part of.</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-full bg-slate-100 p-0.5" role="tablist" aria-label="Approve Application">
+                {(
+                  [
+                    ['pending', 'Pending'],
+                    ['history', 'History']
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === key}
+                    onClick={() => setView(key)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                      view === key ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                    {/* Phone: the count sits here, the title row is hidden. */}
+                    {key === 'pending' && items.length > 0 && (
+                      <span className={`md:hidden ml-1.5 px-1.5 rounded-full text-[11px] ${view === key ? 'bg-white/25' : 'bg-blue-100 text-blue-700'}`}>{items.length}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+              {view === 'pending' && !isPhone && (
+                <div className="inline-flex rounded-full bg-slate-100 p-0.5" role="group" aria-label="Layout">
+                  {(
+                    [
+                      ['row', 'One row'],
+                      ['card', 'Detailed']
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={layout === k}
+                      onClick={() => setLayout(k)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${layout === k ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {view === 'pending' && (
+                <button
+                  type="button"
+                  onClick={load}
+                  disabled={loading}
+                  className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+                </button>
+              )}
+            </div>
+          </div>
+
+          {view === 'history' ? (
+            <ApprovalHistory token={token} />
+          ) : (
+          <>
+          {message && (
+            <div
+              className={`mx-6 mt-4 flex items-center gap-2 text-xs px-3 py-2.5 rounded-xl ${
+                message.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+              }`}
+            >
+              {message.type === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <XCircle className="w-3.5 h-3.5 shrink-0" />}
+              <span>{message.text}</span>
+            </div>
+          )}
+
+          {!loading && items.length > 0 && (
+            <div className={`flex flex-col gap-2.5 ${isPhone ? 'pt-3' : 'px-6 py-3.5 border-b border-slate-100'}`}>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className={`relative ${isPhone ? 'flex-1 min-w-0' : 'flex-1 min-w-[240px]'}`}>
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={fq}
+                    onChange={(e) => setFq(e.target.value)}
+                    placeholder="Search name, Employee ID, department…"
+                    aria-label="Search requests"
+                    className="w-full h-9 pl-8 pr-3 text-xs rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300"
+                  />
+                </span>
+                {isPhone ? (
+                  <button
+                    type="button"
+                    onClick={() => setFilterSheet(true)}
+                    className="shrink-0 h-9 inline-flex items-center gap-1.5 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" /> Filters{extraFilters ? ` · ${extraFilters}` : ''}
+                  </button>
+                ) : (
+                  <>
+                    {whenSelect}
+                    {customDates}
+                    {whoSelect}
+                    {sortSelect}
+                  </>
+                )}
+              </div>
+              <div className={`flex gap-1.5 ${isPhone ? 'overflow-x-auto pb-0.5 -mx-1 px-1' : 'flex-wrap'}`}>
+                <FilterChip label="All" n={items.length} on={fType === 'all'} onClick={() => setFType('all')} />
+                {typeCounts.map(([k, n]) => (
+                  <FilterChip key={k} label={typeLabelOf(k)} n={n} on={fType === k} onClick={() => setFType(fType === k ? 'all' : k)} />
+                ))}
+              </div>
+              <div className={`flex gap-1.5 items-center ${isPhone ? 'overflow-x-auto pb-0.5 -mx-1 px-1' : 'flex-wrap'}`}>
+                <span className="shrink-0 text-[11px] font-semibold text-slate-500 mr-0.5">Waiting:</span>
+                <FilterChip label="Today" n={ageCounts.today} dot="bg-emerald-500" on={fAge === 'today'} onClick={() => setFAge(fAge === 'today' ? 'all' : 'today')} />
+                <FilterChip label="1–2 days" n={ageCounts.mid} dot="bg-amber-500" on={fAge === 'mid'} onClick={() => setFAge(fAge === 'mid' ? 'all' : 'mid')} />
+                <FilterChip label="3+ days" n={ageCounts.old} dot="bg-rose-500" on={fAge === 'old'} onClick={() => setFAge(fAge === 'old' ? 'all' : 'old')} />
+                {anyFilter && (
+                  <button type="button" onClick={clearFilters} className="shrink-0 ml-1 text-xs font-semibold text-blue-600 hover:underline">
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {filterSheet &&
+            createPortal(
+              <div className="liquid-glass-backdrop fixed inset-0 z-[1300] flex items-end sm:items-center justify-center p-3" onClick={() => setFilterSheet(false)}>
+                <div className="w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
+                  <div role="dialog" aria-modal="true" aria-label="Filters" className="liquid-glass liquid-glass-in rounded-[32px] p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-base font-bold text-slate-900">Filters</h3>
+                      <button type="button" onClick={() => setFilterSheet(false)} aria-label="Close" className="liquid-glass-chip w-9 h-9 rounded-full flex items-center justify-center text-slate-600">
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="liquid-glass-inset rounded-2xl p-3 space-y-2.5 [&_select]:w-full">
+                      {whenSelect}
+                      {customDates}
+                      <div className="[&>*]:w-full">{whoSelect}</div>
+                      {sortSelect}
+                    </div>
+                    <div className="flex gap-2">
+                      <button type="button" onClick={clearFilters} className="liquid-glass-chip flex-1 rounded-full py-2.5 text-sm font-semibold text-slate-700">
+                        Clear
+                      </button>
+                      <button type="button" onClick={() => setFilterSheet(false)} className="liquid-glass-button flex-1 rounded-full py-2.5 text-sm font-semibold">
+                        Show {shown.length}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )}
+
+          {!loading && pickable.length > 0 && (
+            <div className={`flex items-center justify-between gap-3 flex-wrap ${isPhone ? 'pt-3 pb-1' : 'px-6 py-3 border-b border-slate-100'}`}>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 accent-emerald-600"
+                  checked={allPicked}
+                  onChange={() => setPicked(allPicked ? new Set() : new Set(pickable.map(keyFor)))}
+                />
+                {allPicked ? 'Unselect all' : `Select all (${pickable.length})`}
+              </label>
+              <button
+                type="button"
+                onClick={() => void approvePicked()}
+                disabled={!pickedItems.length || bulkBusy}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                {bulkBusy ? <Spinner size={12} /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                Approve selected{pickedItems.length ? ` (${pickedItems.length})` : ''}
+              </button>
+            </div>
+          )}
+
+          {/* While something is ticked, the action also floats at the bottom,
+              so it is at hand however far down the list you are. */}
+          {!loading && pickedItems.length > 0 && (
+            <div className="fixed inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom))] md:bottom-6 z-40 flex justify-center px-4 pointer-events-none">
+              <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-slate-900/90 backdrop-blur px-2 py-2 shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => setPicked(new Set())}
+                  className="px-3 py-1.5 rounded-full text-xs font-semibold text-white/80 hover:text-white"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void approvePicked()}
+                  disabled={bulkBusy}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-full bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-50"
+                >
+                  {bulkBusy ? <Spinner size={12} /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                  Approve {pickedItems.length} selected
+                </button>
+              </div>
+            </div>
+          )}
+
+          {loading ? (
+            <SelfBodySkeleton shape="requests" />
+          ) : items.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 text-center py-14 px-5 text-slate-400">
+              <Inbox className="w-6 h-6 text-slate-300" />
+              <p className="text-sm">Nothing waiting on you right now.</p>
+            </div>
+          ) : shown.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 text-center py-12 px-5 text-slate-400">
+              <Search className="w-6 h-6 text-slate-300" />
+              <p className="text-sm">No request matches these filters.</p>
+              <button type="button" onClick={clearFilters} className="text-xs font-semibold text-blue-600 hover:underline">
+                Clear filters
+              </button>
+            </div>
+          ) : (
+            <div className={isPhone ? 'space-y-3.5 pt-2' : 'p-5 space-y-4 bg-slate-50/60'}>
+              {layout === 'row' && !isPhone ? renderRowTables() : shown.map((item, idx) => renderCard(item, idx))}
             </div>
           )}
           </>
@@ -1457,6 +1727,8 @@ useLiveRefresh(() => load(true));
           }}
         />
       )}
+
+      {detailsOf && <RequestDetailsPopup token={token} type={detailsOf.source_type} id={Number(detailsOf.source_id)} onClose={() => setDetailsOf(null)} />}
 
       {viewingRef && (
         <ClaimLocationMap claim={refToClaimRecord(viewingRef.ref, viewingRef.item)} onClose={() => setViewingRef(null)} />
