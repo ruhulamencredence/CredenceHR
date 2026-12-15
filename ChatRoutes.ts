@@ -1115,7 +1115,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // the app's push registration carries every other notification too).
   const requireChat = async (req: any, res: any, next: any) => {
     if (await canUseChat(queryDB, Number(req.user?.id))) return next();
-    res.status(403).json({ error: "ChatBox is not turned on for your account. Ask your Superadmin.", code: "CHAT_OFF" });
+    res.status(403).json({ error: "Chatbox is not turned on for your account. Ask your Superadmin.", code: "CHAT_OFF" });
   };
   // Of these accounts, the ones that have Chat.
   const withChat = async (ids: number[]): Promise<number[]> => {
@@ -1320,7 +1320,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const asked: number[] = Array.isArray(memberIds) ? memberIds.map(Number).filter((n) => Number.isFinite(n) && n !== userId) : [];
       // Only accounts that have Chat can be chatted with or added.
       const ids = await withChat(asked);
-      if (ids.length < asked.length && type === "direct") return res.status(400).json({ error: "ChatBox is not turned on for that account." });
+      if (ids.length < asked.length && type === "direct") return res.status(400).json({ error: "Chatbox is not turned on for that account." });
 
       if (type === "direct") {
         if (ids.length !== 1) return res.status(400).json({ error: "Direct chat needs exactly one other member." });
@@ -3083,7 +3083,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     if (!row) return;
     try {
       const who: any = ((await queryDB("SELECT role FROM users WHERE id = ?", [row.sender_id])) || [])[0];
-      if (!(await canUseChat(queryDB, Number(row.sender_id)))) throw new Error("ChatBox is not turned on for this account any more.");
+      if (!(await canUseChat(queryDB, Number(row.sender_id)))) throw new Error("Chatbox is not turned on for this account any more.");
       const rules = await roomRules(queryDB, Number(row.room_id), { id: Number(row.sender_id), role: String(who?.role || "") });
       if (!rules?.member) throw new Error("No longer in this chat.");
       if (!rules.canSend) throw new Error(SEND_ADMINS_ONLY);
@@ -3751,7 +3751,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
       async (data: { roomId: number; content: string; replyToId?: number | null; clientId?: string; mentionIds?: number[] }, ack?: (res: any) => void) => {
         try {
           const roomId = Number(data?.roomId);
-          if (!(await chatOn())) throw new Error("ChatBox is not turned on for your account.");
+          if (!(await chatOn())) throw new Error("Chatbox is not turned on for your account.");
           const member = await queryDB("SELECT id FROM chat_room_members WHERE room_id = ? AND user_id = ?", [roomId, userId]);
           if (member.length === 0) throw new Error("Not a member of this room.");
           if (!(await roomRules(queryDB, roomId, { id: userId, role: String(user.role || "") }))?.canSend) throw new Error(SEND_ADMINS_ONLY);

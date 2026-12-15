@@ -102,7 +102,7 @@ export const FloatingChatButton: React.FC<FloatingChatButtonProps> = ({ token, o
       <button
         type="button"
         onClick={onOpenChat}
-        title="ChatBox"
+        title="Chatbox"
         aria-label="Open chat"
         className={`hidden md:flex fixed bottom-6 right-6 z-50 w-14 h-14 items-center justify-center rounded-full hover:scale-105 active:scale-95 transition-transform ${attention ? 'chr-chat-nudge' : ''}`}
         style={{ color: 'var(--g-accent)' }}
