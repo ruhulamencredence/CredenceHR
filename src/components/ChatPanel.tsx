@@ -3050,7 +3050,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             const r = e.currentTarget.getBoundingClientRect();
                             openMenu(null, { x: isMe ? r.right : r.left, y: r.bottom + 4 });
                           }}
-                          className="hidden md:flex absolute top-1 right-1 w-6 h-6 items-center justify-center rounded-full bg-white/90 text-slate-500 shadow-sm opacity-0 group-hover:opacity-100 focus:opacity-100"
+                          // Above the time / ticks (z-10) and in the bubble's own colour: on a one-line message the ⌄ sat
+                          // under the time and its tick, which took the click (15 Dec 2026); now it covers that corner while
+                          // the pointer is on the message, like WhatsApp.
+                          className="hidden md:flex absolute z-10 top-1 right-1 w-6 h-6 items-center justify-center rounded-full text-slate-500 opacity-0 group-hover:opacity-100 focus:opacity-100"
+                          style={{
+                            background: isMe && !jumbo ? 'linear-gradient(rgba(var(--g-accent-rgb,127,0,255),0.14), rgba(var(--g-accent-rgb,127,0,255),0.14)), #ffffff' : '#ffffff'
+                          }}
                           aria-label="Message menu"
                           title="React, reply, delete"
                         >
