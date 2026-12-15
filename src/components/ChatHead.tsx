@@ -237,7 +237,7 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean; o
   return createPortal(
     <>
       {open && (
-        <div className="md:hidden fixed inset-0 z-[62]" role="dialog" aria-modal="true" aria-label="Chat Box">
+        <div className="md:hidden fixed inset-0 z-[62]" role="dialog" aria-modal="true" aria-label="ChatBox">
           <div className="absolute inset-0 liquid-glass-backdrop" onClick={() => setOpen(false)} />
           <div
             className="absolute left-2 right-2"
@@ -318,7 +318,7 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean; o
       <button
         type="button"
         data-tour="nav-chat"
-        aria-label={open ? 'Close chat' : unread > 0 ? `Chat Box, ${unread} unread — drag to move` : 'Chat Box — drag to move'}
+        aria-label={open ? 'Close chat' : unread > 0 ? `ChatBox, ${unread} unread — drag to move` : 'ChatBox — drag to move'}
         aria-expanded={open}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

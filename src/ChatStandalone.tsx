@@ -66,7 +66,7 @@ export default function ChatStandalone() {
         }}
       >
         <p style={{ color: '#5f6368', fontSize: 14 }}>
-          You need to sign in to CredenceHR first before opening Chat Box.
+          You need to sign in to CredenceHR first before opening ChatBox.
         </p>
         <a href="/" style={{ color: 'var(--g-accent, #7F00FF)', fontWeight: 600, fontSize: 14 }}>
           Go to CredenceHR
@@ -79,7 +79,7 @@ export default function ChatStandalone() {
   if (!chatAllowed(user)) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, fontFamily: 'system-ui, sans-serif', padding: 24, textAlign: 'center' }}>
-        <p style={{ color: '#5f6368', fontSize: 14 }}>Chat Box is not turned on for your account. Ask your Superadmin.</p>
+        <p style={{ color: '#5f6368', fontSize: 14 }}>ChatBox is not turned on for your account. Ask your Superadmin.</p>
         <a href="/" style={{ color: 'var(--g-accent, #7F00FF)', fontWeight: 600, fontSize: 14 }}>
           Go to CredenceHR
         </a>
