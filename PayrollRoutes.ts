@@ -51,6 +51,7 @@ import { activeCompanyId } from "./companyContext";
 import { isMailerConfigured, sendMail } from "./mailer";
 import { computePayLines, savePayLines, loadPayLines } from "./PayrollItemsRoutes";
 import { payableOt } from "./OvertimeRoutes";
+import { setLateMarksProvider, type LateMarks } from "./lateMarks";
 
 interface PayrollRouteDeps {
   authenticateToken: any;
@@ -63,7 +64,7 @@ interface PayrollRouteDeps {
   // Payroll's permission layers (server.ts PAYROLL_LAYER_KEYS) — used for
   // the salary month setting, which needs "salary_month" ticked.
   requireModuleLayer: (moduleKey: "payroll", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "loans_manage" | "bonus_manage" | "payroll_calculate") => any;
-  hasModuleLayer: (user: any, moduleKey: "payroll" | "attendance_reports", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "late_list" | "dept_summary" | "custom_report" | "hrd_review" | "read" | "payroll_calculate" | "bonus_manage" | "salary_amounts") => Promise<boolean>;
+  hasModuleLayer: (user: any, moduleKey: "payroll" | "attendance_reports" | "break_time", layer: "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "late_list" | "dept_summary" | "custom_report" | "hrd_review" | "read" | "payroll_calculate" | "bonus_manage" | "salary_amounts") => Promise<boolean>;
   // The Monthly Attendance Report's per-person month (AttendanceRoutes.ts) —
   // the Department Summary adds it up so both always agree.
   computeMonthlyReport: (user: any, query: any) => Promise<any>;
@@ -2703,6 +2704,39 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
     });
   };
 
+  // Delay / Extreme delay per login and date (lateMarks.ts), the same rule as
+  // the Department Summary below, for the Month Wise In/Out Times grid.
+  setLateMarksProvider(async (userIds, from, to) => {
+    const marks: LateMarks = new Map();
+    const emps: any[] = ((await queryDB(
+      `SELECT id, user_id, zk_device_pin, company_id FROM all_employees WHERE user_id IN (${userIds.map(() => "?").join(",")})`,
+      userIds
+    )) || []).filter((e: any) => Number(e.company_id ?? 1) === activeCompanyId());
+    if (!emps.length) return marks;
+    const holidayMapsByGroup = await getHolidayMapsByGroup(queryDB, from, to);
+    const branchTypeByUserId = await getEmployeeBranchTypeMap(queryDB);
+    let monthYear = await salaryMonthOf(from);
+    for (let i = 0; i < 3; i++) {
+      const period = await getSalaryPeriod(monthYear);
+      if (period.start > to) break;
+      const a = period.start < from ? from : period.start;
+      const b = period.end > to ? to : period.end;
+      if (a <= b) {
+        const policy = await getLatePolicyForMonth(monthYear);
+        const { lateDatesByEmployee, extremeLateDatesByEmployee } = await computeLateDatesByEmployee(emps, a, b, holidayMapsByGroup, branchTypeByUserId, policy);
+        for (const e of emps) {
+          const uid = Number(e.user_id);
+          if (!marks.has(uid)) marks.set(uid, new Map());
+          const m = marks.get(uid)!;
+          for (const d of lateDatesByEmployee.get(Number(e.id)) || []) m.set(d, "delay");
+          for (const d of extremeLateDatesByEmployee.get(Number(e.id)) || []) m.set(d, "extreme");
+        }
+      }
+      monthYear = shiftMonthYear(monthYear, 1);
+    }
+    return marks;
+  });
+
   const crGate = async (req: any, res: any) => {
     if (await hasModuleLayer(req.user, "attendance_reports", "custom_report")) return true;
     res.status(403).json({ error: "You don't have access to the Attendance Report Builder. Ask your Superadmin to grant it." });
@@ -2732,7 +2766,33 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       for (const k of ["departments", "department", "branch_ids", "project_ids", "branch_type", "user_id", "status"]) if (pick(k) !== undefined) filters[k] = pick(k);
       const rows = await attendanceCustomRows(req.user, from, to, "18:00", filters);
       rows.sort((a, c) => a.department.localeCompare(c.department) || a.date.localeCompare(c.date) || a.employee_name.localeCompare(c.employee_name));
-      res.json({ from, to, rows });
+      // For the "Employee wise" arrangement (one section per person, as the
+      // old PiHR report): each person's Join Date and Branch, and each day's
+      // break minutes — the breaks only for an account that may see the Break
+      // Time report (module break_time, layer "read"), else left out.
+      const uids = [...new Set(rows.map((r) => Number(r.user_id)))];
+      const employees: Record<number, { joining_date: string | null; branch: string }> = {};
+      let breaks: Record<string, number> | null = null;
+      if (uids.length) {
+        const ph = uids.map(() => "?").join(",");
+        const emps: any[] =
+          (await queryDB(`SELECT e.user_id, e.joining_date, b.branch_name FROM all_employees e LEFT JOIN branches b ON b.id = e.branch_id WHERE e.user_id IN (${ph})`, uids).catch(() => [])) || [];
+        for (const e of emps) {
+          const jd = e.joining_date instanceof Date ? e.joining_date.toISOString().slice(0, 10) : e.joining_date ? String(e.joining_date).slice(0, 10) : null;
+          employees[Number(e.user_id)] = { joining_date: jd, branch: e.branch_name || "" };
+        }
+        if (await hasModuleLayer(req.user, "break_time", "read")) {
+          breaks = {};
+          const br: any[] =
+            (await queryDB(
+              `SELECT user_id, DATE_FORMAT(break_date, '%Y-%m-%d') AS d, SUM(COALESCE(minutes, TIMESTAMPDIFF(MINUTE, started_at, COALESCE(ended_at, NOW())))) AS m
+                 FROM employee_breaks WHERE user_id IN (${ph}) AND break_date BETWEEN ? AND ? GROUP BY user_id, break_date`,
+              [...uids, from, to]
+            ).catch(() => [])) || [];
+          for (const b of br) breaks[`${b.user_id}|${b.d}`] = Math.max(0, Number(b.m) || 0);
+        }
+      }
+      res.json({ from, to, rows, employees, breaks });
     } catch (err: any) {
       res.status(err?.statusCode || 500).json({ error: err.message });
     }

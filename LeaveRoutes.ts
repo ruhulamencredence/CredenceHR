@@ -24,6 +24,7 @@ import type { Express } from "express";
 import { companyStore, activeGroupId, DEFAULT_COMPANY_ID, DEFAULT_GROUP_ID } from "./companyContext";
 import { runsBackgroundJobs } from "./jobRunner";
 import { leaveDayCount } from "./leaveDayCount";
+import { leaveDaysFrom, refundableLeaveDays } from "./leaveYearSplit";
 import { JOINER_KEYS, isProbation, joinerRulesOn, joinerValue, loadJoinerRules, monthsLeftFrom, prorata, type JoinerKey } from "./LeaveJoiner";
 import { recordEmployeeEditHistory } from "./EmployeeTransferRoutes";
 
@@ -176,15 +177,19 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
   // a later year (taken off the balance when it was sent). Before 6 Dec 2026
   // this read the calendar year and left out leave booked for next year, so
   // a Set Balance in December gave those days back.
+  // A leave that crosses into this year from the last one (24–27 Dec with the
+  // year starting 26 Dec) counts only its days from the first day on
+  // (leaveYearSplit.ts); before 15 Dec 2026 it counted wholly in the year it
+  // started in.
   async function getUsedThisYear(userId: number): Promise<{ casual: number; sick: number; without_pay: number; custom: Record<string, number> }> {
     const { start } = await currentLeaveYear();
     const rows: any = await queryDB(
-      "SELECT leave_type, day_count FROM leave_applications WHERE user_id = ? AND status IN ('pending', 'approved') AND start_date >= ?",
+      "SELECT user_id, leave_type, start_date, end_date, day_count FROM leave_applications WHERE user_id = ? AND status IN ('pending', 'approved') AND end_date >= ?",
       [userId, start]
     );
     const used = { casual: 0, sick: 0, without_pay: 0, custom: {} as Record<string, number> };
     for (const r of rows) {
-      const dc = Number(r.day_count) || 0;
+      const dc = await leaveDaysFrom(queryDB, r, start);
       if (r.leave_type === "casual") used.casual += dc;
       else if (r.leave_type === "sick") used.sick += dc;
       else if (r.leave_type === "without_pay") used.without_pay += dc;
@@ -451,14 +456,16 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     }
     // Leave already booked in the new Leave Year came off the OLD balance when
     // it was sent; the new year's balance takes it (getUsedThisYear), so it is
-    // added back here — otherwise it would come off twice.
+    // added back here — otherwise it would come off twice. A leave crossing
+    // the boundary gives back only its new-year days (leaveYearSplit.ts).
     const { start } = await currentLeaveYear();
     const booked: any[] =
-      (await queryDB("SELECT user_id, leave_type, SUM(day_count) AS d FROM leave_applications WHERE status IN ('pending', 'approved') AND start_date >= ? AND leave_type <> 'without_pay' GROUP BY user_id, leave_type", [start])) || [];
+      (await queryDB("SELECT user_id, leave_type, start_date, end_date, day_count FROM leave_applications WHERE status IN ('pending', 'approved') AND end_date >= ? AND leave_type <> 'without_pay'", [start])) || [];
     for (const b of booked) {
       const key = balanceKeyOf(String(b.leave_type));
       if (max[key] === undefined) continue;
-      put(Number(b.user_id), key, (prev.get(Number(b.user_id))?.[key] || 0) + (Number(b.d) || 0));
+      const d = await leaveDaysFrom(queryDB, b, start);
+      if (d > 0) put(Number(b.user_id), key, (prev.get(Number(b.user_id))?.[key] || 0) + d);
     }
     return { max, prev };
   }
@@ -1569,7 +1576,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       [actor.id, reason, id]
     );
     if (typeof upd?.affectedRows === "number" && upd.affectedRows === 0) return { status: 409, error: "Someone acted on this leave a moment ago — reload to see what happened." };
-    if (a.leave_type !== "without_pay") await adjustLeaveTypeBalance(Number(a.user_id), a.leave_type, Number(a.day_count));
+    if (a.leave_type !== "without_pay") await adjustLeaveTypeBalance(Number(a.user_id), a.leave_type, await refundableLeaveDays(queryDB, a, dhakaToday()));
     for (const r of reqs) {
       let trail: any[] = [];
       try {
@@ -2180,7 +2187,8 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       }
 
       if (action === "reject" && application.leave_type !== "without_pay") {
-        await adjustLeaveTypeBalance(application.user_id, application.leave_type, Number(application.day_count));
+        // Only the current Leave Year's days go back (leaveYearSplit.ts).
+        await adjustLeaveTypeBalance(application.user_id, application.leave_type, await refundableLeaveDays(queryDB, application, dhakaToday()));
       }
 
       await queryDB(

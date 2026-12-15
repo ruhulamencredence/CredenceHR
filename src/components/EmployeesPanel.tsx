@@ -25,6 +25,7 @@ import { UnlinkedLoginsPopup } from './UnlinkedLoginsPopup';
 import { EmployeeHeadcountSheet, employeeLayer, exportEmployees } from './EmployeeHeadcountSheet';
 import { DeptHeaderRow, GroupByBar, statsText, useDeptGrouping } from './DeptGroupRows';
 import { EmployeeFilterBar } from './EmployeeFilterBar';
+import { EmployeeViewPopup } from './EmployeeViewPopup';
 // Add/Edit Employee modal tabs — Basic + Employee Info fields live under
 // "info", the rest mirror the reference HR system's own tab split (Status /
 // Contact / Supervisor), just restyled to this app's own design. "payment"
@@ -389,6 +390,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  // Row click -> read-only View (EmployeeViewPopup); the pencil still opens Edit.
+  const [viewEmp, setViewEmp] = useState<Employee | null>(null);
   // The Device PIN the edited employee had when the form opened — the PIN is
   // sent on Save only when it was actually changed, so editing anything else
   // (status, branch…) can never wipe it (Office Attendance would then ask to
@@ -1443,7 +1446,15 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                     />
                   )}
                   {!folded && (
-                  <tr className="group hover:bg-slate-50 transition-colors">
+                  <tr
+                    className="group hover:bg-slate-50 transition-colors cursor-pointer"
+                    title="Click to view"
+                    onClick={(ev) => {
+                      // The row's own buttons (Edit, Transfer, Login…) keep their job.
+                      if ((ev.target as HTMLElement).closest('button, a, input, select, label, textarea')) return;
+                      setViewEmp(emp);
+                    }}
+                  >
                     <td className="px-2.5 py-3 min-w-[160px]">
                       <div className="flex items-center gap-2.5">
                       {/* Their profile photo (Self Service -> Personal Data), or
@@ -1647,17 +1658,32 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
         </div>
       )}
 
-      {/* --- Create / Edit Modal --- */}
+      {viewEmp && (
+        <EmployeeViewPopup
+          token={token}
+          emp={viewEmp}
+          branches={branches}
+          onClose={() => setViewEmp(null)}
+          onEdit={() => {
+            const e = viewEmp;
+            setViewEmp(null);
+            openEditForm(e);
+          }}
+        />
+      )}
+
+      {/* --- Create / Edit Modal --- (wide, three columns on a big screen,
+          full screen on a phone; house-style liquid glass) */}
       {showForm && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl">
-            <div className="p-5 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10 rounded-t-2xl">
+        <div className="fixed inset-0 z-50 liquid-glass-backdrop flex items-stretch sm:items-center justify-center sm:p-4">
+          <div className="liquid-glass liquid-glass-in w-full max-w-6xl h-full sm:h-auto sm:max-h-[92vh] overflow-y-auto rounded-none sm:rounded-[32px]">
+            <div className="p-5 border-b border-slate-900/5 flex items-center justify-between sticky top-0 bg-white/75 backdrop-blur-md z-10">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Contact className="w-4.5 h-4.5 text-blue-600" />
                 {editingId ? 'Edit Employee' : 'New Employee'}
               </h3>
-              <button onClick={closeForm} className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors">
-                <X className="w-4.5 h-4.5" />
+              <button type="button" onClick={closeForm} aria-label="Close" className="liquid-glass-chip w-9 h-9 rounded-full grid place-items-center text-slate-600">
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -1665,7 +1691,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                 to this app's own look (not the reference screenshots' purple
                 sidebar). Supervisor is disabled until the employee has been
                 saved once (it needs a real employee id to attach rows to). */}
-            <div className="grid grid-cols-4 sm:grid-cols-7 gap-1 px-3 sm:px-5 pt-2 border-b border-slate-200 sticky top-[65px] bg-white z-10">
+            <div className="grid grid-cols-4 sm:grid-cols-7 gap-1 px-3 sm:px-5 pt-2 border-b border-slate-900/5 sticky top-[77px] bg-white/75 backdrop-blur-md z-10">
               {FORM_TABS.map((t) => {
                 const disabled = (t.key === 'supervisor' || t.key === 'payment' || t.key === 'history') && !editingId;
                 const active = formTab === t.key;
@@ -1695,7 +1721,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
             <form onSubmit={handleSubmit} className="p-5 space-y-4">
               {formTab === 'info' && (
               <>
-              <div className="grid sm:grid-cols-2 gap-4">
+              <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-3 lg:gap-4">
+              <div className="grid sm:grid-cols-2 gap-4 lg:contents">
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Employee ID</label>
                   <input
@@ -1719,7 +1746,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                 </div>
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-4">
+              <div className="grid sm:grid-cols-2 gap-4 lg:contents">
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Designation</label>
                   <Combobox
@@ -1760,7 +1787,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                 </div>
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-4">
+              <div className="grid sm:grid-cols-2 gap-4 lg:contents">
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Email</label>
                   <input
@@ -1812,9 +1839,11 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                 </div>
               </div>
 
+              </div>
+
               <div className="pt-1">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Personal Details</p>
-                <div className="grid sm:grid-cols-2 gap-4">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   <TextField label="Middle Name" value={form.middle_name} onChange={(v) => setForm((f) => ({ ...f, middle_name: v }))} placeholder="Middle name" />
                   <SelectField label="Gender" value={form.gender} onChange={(v) => setForm((f) => ({ ...f, gender: v }))} options={GENDER_OPTIONS} />
                   <DateField label="Date of Birth" value={form.date_of_birth} onChange={(v) => setForm((f) => ({ ...f, date_of_birth: v }))} />
@@ -1881,7 +1910,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   </label>
 
                   {form.create_login && (
-                    <div className="grid sm:grid-cols-2 gap-3 pl-11">
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 pl-11">
                       <div>
                         <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Login ID</label>
                         {form.employee_id.trim() ? (
@@ -1906,14 +1935,14 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                           className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
                         />
                       </div>
-                      <p className="sm:col-span-2 text-[11px] text-slate-400">
+                      <p className="sm:col-span-2 lg:col-span-3 text-[11px] text-slate-400">
                         Signs in with the Employee ID as Login ID (the Email above works too) + this password, as a regular User.
                       </p>
 
                       {/* Project Access — same user_project_permissions grant Admin Panel ->
                           Users -> Project Access sets, just applied the moment the login is
                           created instead of as a separate follow-up trip. */}
-                      <div className="sm:col-span-2 rounded-xl border border-slate-200 p-3 space-y-2">
+                      <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 p-3 space-y-2">
                         <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                           <FolderKanban className="w-3.5 h-3.5 text-slate-400" /> Project Access
                         </p>
@@ -1941,7 +1970,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                           Admin Panel -> Users -> Module Access sets. Hidden entirely for a
                           plain Admin, same as that dedicated action already is. */}
                       {isSuperAdmin && (
-                        <div className="sm:col-span-2 rounded-xl border border-slate-200 p-3 space-y-2">
+                        <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 p-3 space-y-2">
                           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                             <LayoutGrid className="w-3.5 h-3.5 text-slate-400" /> Module Access
                           </p>
@@ -1962,7 +1991,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                         </div>
                       )}
 
-                      <p className="sm:col-span-2 text-[11px] text-slate-400">
+                      <p className="sm:col-span-2 lg:col-span-3 text-[11px] text-slate-400">
                         Role and any further access can still be adjusted afterward from Admin Panel → Users.
                       </p>
                     </div>
@@ -1976,7 +2005,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                 <div className="space-y-4">
                   <div>
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Division, Department &amp; Branch</p>
-                    <div className="grid sm:grid-cols-2 gap-4">
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                       {/* Division is the Branch's type, set by the system (BranchDivision.ts). */}
                       {(() => {
                         const picked = form.branch_id ? branches.find((b) => b.id === form.branch_id) : null;
@@ -2020,7 +2049,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   </div>
                   <div>
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Job Status &amp; Base</p>
-                    <div className="grid sm:grid-cols-2 gap-4">
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                       <SelectField
                         label="Job Status"
                         value={form.job_status}
@@ -2035,7 +2064,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   </div>
                   <div>
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Category, Review &amp; Designation</p>
-                    <div className="grid sm:grid-cols-2 gap-4">
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                       <SelectField label="Employment Category" value={form.employment_category} onChange={(v) => setForm((f) => ({ ...f, employment_category: v }))} options={EMPLOYMENT_CATEGORY_OPTIONS} />
                       <DateField label="Employment Category Effective Date" value={form.employment_category_effective_date} onChange={(v) => setForm((f) => ({ ...f, employment_category_effective_date: v }))} />
                       <SelectField label="Review Month" value={form.review_month} onChange={(v) => setForm((f) => ({ ...f, review_month: v }))} options={REVIEW_MONTH_OPTIONS} />
@@ -2051,7 +2080,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                     {/* The person's own numbers / email / addresses; the office email
                         and phone are on Employee Info. */}
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Personal Contact</p>
-                    <div className="grid sm:grid-cols-2 gap-4">
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                       <TextField label="Personal Mobile" value={form.mobile} onChange={(v) => setForm((f) => ({ ...f, mobile: v }))} placeholder="e.g. 01896055404" />
                       <TextField label="Telephone" value={form.telephone} onChange={(v) => setForm((f) => ({ ...f, telephone: v }))} placeholder="Landline" />
                       <TextField label="Personal Email" value={form.personal_email} onChange={(v) => setForm((f) => ({ ...f, personal_email: v }))} placeholder="name@gmail.com" type="email" />
@@ -2061,7 +2090,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Present Address</p>
                     <div className="space-y-3">
                       <TextField label="Address" value={form.present_address} onChange={(v) => setForm((f) => ({ ...f, present_address: v }))} placeholder="House, Road, Area" />
-                      <div className="grid sm:grid-cols-2 gap-4">
+                      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                         <TextField label="Country" value={form.present_country} onChange={(v) => setForm((f) => ({ ...f, present_country: v }))} />
                         <TextField label="State / Division" value={form.present_state} onChange={(v) => setForm((f) => ({ ...f, present_state: v }))} />
                         <TextField label="City" value={form.present_city} onChange={(v) => setForm((f) => ({ ...f, present_city: v }))} />
@@ -2073,7 +2102,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Permanent Address</p>
                     <div className="space-y-3">
                       <TextField label="Address" value={form.permanent_address} onChange={(v) => setForm((f) => ({ ...f, permanent_address: v }))} placeholder="House, Road, Area" />
-                      <div className="grid sm:grid-cols-2 gap-4">
+                      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                         <TextField label="Country" value={form.permanent_country} onChange={(v) => setForm((f) => ({ ...f, permanent_country: v }))} />
                         <TextField label="State / Division" value={form.permanent_state} onChange={(v) => setForm((f) => ({ ...f, permanent_state: v }))} />
                         <TextField label="City" value={form.permanent_city} onChange={(v) => setForm((f) => ({ ...f, permanent_city: v }))} />
@@ -2187,7 +2216,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                       <Users2 className="w-3.5 h-3.5 text-slate-400" /> {editingSupervisorRowId ? 'Edit Supervisor' : 'Add Supervisor'}
                     </p>
-                    <div className="grid sm:grid-cols-2 gap-3">
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Employee (Supervisor) *</label>
                         <EmployeeSearchSelect
@@ -2293,7 +2322,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                         </label>
                       ))}
                     </div>
-                    <div className="grid sm:grid-cols-2 gap-3">
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Label{paymentAccountForm.account_type === 'cash' ? '' : ' *'}</label>
                         <input
@@ -2319,7 +2348,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                       </div>
                     </div>
                     {paymentAccountForm.account_type === 'bank' ? (
-                      <div className="grid sm:grid-cols-2 gap-3">
+                      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                         <div>
                           <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Bank Name</label>
                           <input

@@ -538,3 +538,9 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 ## Chat — ফাইলের draft (৯ ডিসেম্বর)
 - বাছা কিন্তু না-পাঠানো ফাইল এই ডিভাইসের IndexedDB-তে (`chr_chat_attach_drafts_v1`) থাকে, account-এর id আর chat-এর id দিয়ে আলাদা; সার্ভারে Send-এর আগে কিছু যায় না, তাই সার্ভারের কোনো নতুন পথ বা অনুমতি নেই — পাঠানোর সময় আগের সব যাচাই (chat-এর সদস্য, admin-only group, ভিডিও switch, ৫০ MB) আগের মতোই।
 - ঝুঁকি: ভাগ করা ফোন / কম্পিউটারে ফাইল ৭ দিন পর্যন্ত ডিভাইসে থাকে (অর্ধেক লেখা text-এর মতোই); অন্য account-এ ঢুকলে সে দেখতে পায় না (key-তে account id), কিন্তু ডিভাইসের browser storage যে পড়তে পারে সে পারে। Send বা Discard করলে সাথে সাথে মোছে।
+
+## Attendance Date Wise — Employee wise ও Break Time (১৫ ডিসেম্বর)
+
+- `GET /api/attendance/report/date-wise` আগের মতোই `attendance_reports` module আর Department সীমা চায়। নতুন `employees` (Join Date, Branch) শুধু যে কর্মীরা report-এ এসেছেন তাঁদের।
+- প্রতিদিনের break মিনিট (`breaks`) Break Time module-এর তথ্য, তাই আলাদা যাচাই: `hasModuleLayer(user, "break_time", "read")` না থাকলে server `breaks: null` পাঠায় — শুধু UI-তে লুকানো নয়। Superadmin সবসময় পান।
+

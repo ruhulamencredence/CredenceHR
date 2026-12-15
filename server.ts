@@ -147,6 +147,7 @@ import { runsBackgroundJobs } from "./jobRunner";
 import { resolveJwtSecret } from "./JwtSecret";
 import { installWebSecurity, socketCorsOrigin } from "./WebSecurity";
 import { getStartupMarker, setStartupMarker } from "./startupOnce";
+import { refundableLeaveDays } from "./leaveYearSplit";
 
 
 // Never a key written in the code: a weak or missing JWT_SECRET is replaced
@@ -2666,7 +2667,12 @@ async function rejectLeaveApplicationRecord(leaveId: number, rejectedBy: number 
   if (application.status !== "pending") throw new Error("This Leave Application has already been reviewed.");
 
   // Leave Without Pay has no balance (nothing was taken off), so nothing goes back.
-  if (application.leave_type !== "without_pay") await adjustLeaveTypeBalance(application.user_id, application.leave_type, Number(application.day_count));
+  // Only the current Leave Year's days go back (leaveYearSplit.ts): days of
+  // an earlier year came off a balance the rollover already replaced.
+  if (application.leave_type !== "without_pay") {
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
+    await adjustLeaveTypeBalance(application.user_id, application.leave_type, await refundableLeaveDays(queryDB, application, today));
+  }
 
   await queryDB("UPDATE leave_applications SET status = 'rejected', remarks = ?, decided_by = ?, decided_at = NOW() WHERE id = ?", [
     remarks,
