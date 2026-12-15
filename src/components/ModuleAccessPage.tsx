@@ -143,7 +143,7 @@ interface FlagDef {
 
 const FLAGS: FlagDef[] = [
   { key: 'can_access_user_panel', label: 'User Panel access', desc: 'This Admin also gets the User Panel (attendance, claims, job entry).', section: 'general', endpoint: 'user-panel-access', adminOnly: true },
-  { key: 'can_use_chat', label: 'Chat', desc: 'Messages with other accounts (one-to-one, groups). On by default.', section: 'general', endpoint: 'chat-access', defaultOn: true },
+  { key: 'can_use_chat', label: 'Chat Box', desc: 'Messages with other accounts (one-to-one, groups). On by default.', section: 'general', endpoint: 'chat-access', defaultOn: true },
   { key: 'can_use_calls', label: 'Audio / Video Calls', desc: 'Call, and be called by, other accounts from a one-to-one Chat (needs Chat).', section: 'general', endpoint: 'calls-access' },
   { key: 'can_use_disappearing', label: 'Disappearing messages', desc: 'May turn on disappearing messages in a chat (group: as its admin). Such messages and their files are deleted for good — no record is kept.', section: 'general', endpoint: 'disappearing-access', parent: 'can_use_chat' },
   { key: 'can_send_chat_video', label: 'Chat: send videos', desc: 'May send videos (up to 50 MB each) in Chat. Everyone in the chat can watch them; photos, files and voice messages need no switch.', section: 'general', endpoint: 'chat-video-access', parent: 'can_use_chat' , defaultOn: true },
