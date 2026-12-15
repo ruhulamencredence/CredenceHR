@@ -14,7 +14,7 @@
 // see profileRoutes.ts). Either path ends up broadcasting the same
 // 'receive_message' socket event to every member's open ChatPanel.
 
-import { ChatImageViewer, type ChatImageItem } from './chat/ChatImageViewer';
+import { ChatImageViewer, type ChatImageItem, type ChatViewerActions } from './chat/ChatImageViewer';
 import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
 import { MultiSelectFilter } from './MultiSelectFilter';
@@ -125,7 +125,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     (): ChatImageItem[] =>
       messages
         .filter((m) => m.message_type === 'image' && m.has_attachment)
-        .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename, caption: m.content })),
+        .map((m) => ({ id: m.id, sender_id: m.sender_id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename, caption: m.content })),
     [messages]
   );
   // Select several messages (Module Access -> Chat: select several messages). null = not selecting.
@@ -1804,6 +1804,94 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     return [...others, ...(mine ? ['You'] : [])].join(', ');
   }, [activeRoom, members, membersRoomId, user.id]);
   const cannotSend = !!activeRoom && activeRoom.type !== 'direct' && !!Number(activeRoom.send_admins_only) && !isRoomAdmin && user.role !== 'superadmin';
+  // The photo viewer's Reply / React / Star / Pin / Forward / Delete (WhatsApp-style, 15 Dec 2026):
+  // the same API calls as the message menu, on a photo whose message is loaded in this chat.
+  const viewerPost = async (path: string, body?: unknown) => {
+    const res = await fetch(apiUrl(path), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body || {})
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (!res || !res.ok) {
+      setToast(data?.error || 'Something went wrong');
+      setTimeout(() => setToast(''), 2500);
+      return null;
+    }
+    return data;
+  };
+  const viewerMsg = (id: number) => messages.find((m) => m.id === id && !m.unsent_at) || null;
+  const viewerActions: ChatViewerActions = {
+    state: (id) => {
+      const m = viewerMsg(id);
+      if (!m) return null;
+      const mine = m.sender_id === user.id;
+      const roomAdmin = activeRoom?.type !== 'direct' && isRoomAdmin;
+      return {
+        starred: !!m.starred,
+        pinned: pins.some((p) => p.message.id === id),
+        myReaction: (m.reactions || []).find((r) => r.user_id === user.id)?.emoji,
+        canUnsend: (mine && Date.now() - new Date(m.created_at).getTime() < 48 * 60 * 60 * 1000) || !!roomAdmin,
+        unsendLabel: mine ? 'Delete for everyone' : 'Delete for everyone (as admin)',
+        canReport: canReport && !mine
+      };
+    },
+    showInChat: (id) => {
+      setPhotoViewer(null);
+      if (window.innerWidth < 768) setShowInfoPanel(false);
+      void jumpToMessage(id, 60);
+    },
+    reply: (id) => {
+      const m = viewerMsg(id);
+      if (!m) return;
+      setPhotoViewer(null);
+      setEditing(null);
+      setReplyTo(m);
+      setTimeout(() => messageInputRef.current?.focus(), 50);
+    },
+    forward: (id) => {
+      const m = viewerMsg(id);
+      if (!m) return;
+      setPhotoViewer(null);
+      setForwardMsg(m);
+    },
+    pin: (id) => {
+      const m = viewerMsg(id);
+      if (!m) return;
+      setPhotoViewer(null);
+      setPinMsg(m);
+    },
+    unpin: async (id) => {
+      const res = await fetch(apiUrl(`/api/chat/messages/${id}/pin`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+      if (res?.ok && activeRoom) await fetchPins(activeRoom.id);
+    },
+    star: async (id, starred) => {
+      const data = await viewerPost(`/api/chat/messages/${id}/star`, { starred });
+      if (data) patchMessage(id, { starred: !!data.starred });
+    },
+    react: async (id, emoji) => {
+      const data = await viewerPost(`/api/chat/messages/${id}/react`, { emoji });
+      if (data) patchMessage(id, { reactions: data.reactions || [] });
+    },
+    report: (id) => {
+      const m = viewerMsg(id);
+      if (!m) return;
+      setPhotoViewer(null);
+      setReportMsg(m);
+    },
+    deleteForMe: async (id) => {
+      if (!(await confirmDialog('Delete this photo for you? Others still see it.', { tone: 'danger' }))) return false;
+      if (!(await viewerPost('/api/chat/messages/hide', { messageIds: [id] }))) return false;
+      setMessages((prev) => prev.filter((m) => m.id !== id));
+      return true;
+    },
+    deleteForEveryone: async (id) => {
+      if (!(await confirmDialog('Delete this photo for everyone? It is replaced by "This message was deleted".', { tone: 'danger' }))) return false;
+      if (!(await viewerPost(`/api/chat/messages/${id}/unsend`))) return false;
+      patchMessage(id, unsentPatch);
+      return true;
+    }
+  };
 
   // Files waiting in the attach preview belong to the chat they were picked in:
   // opening a chat brings back its own (closed — the bar offers Open).
@@ -3747,7 +3835,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       setPhotoViewer({
                         images: profile.media
                           .filter((m) => m.message_type === 'image')
-                          .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename, caption: m.content })),
+                          .map((m) => ({ id: m.id, sender_id: m.sender_id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename, caption: m.content })),
                         startId: id
                       })
                     }
@@ -4199,7 +4287,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         />
       )}
       {toast && (
-        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[80] px-4 py-2 rounded-full bg-slate-900/85 text-white text-xs shadow-lg">{toast}</div>
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[100] px-4 py-2 rounded-full bg-slate-900/85 text-white text-xs shadow-lg">{toast}</div>
       )}
       {showMyAbout && <MyAboutPopup token={token} onClose={() => setShowMyAbout(false)} privacyEnabled={canPrivacy} onPrivacyChanged={reloadPrivacy} />}
 
@@ -4260,6 +4348,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           images={photoViewer.images}
           startId={photoViewer.startId}
           onClose={() => setPhotoViewer(null)}
+          actions={viewerActions}
           // ✎ Mark -> the marked copy goes into this chat as a reply to the photo (only where this account may send).
           onSendMarked={
             cannotSend

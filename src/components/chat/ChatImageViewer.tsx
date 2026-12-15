@@ -21,12 +21,22 @@
 //   - the photo's caption (the words sent with it) under the photo, above the
 //     strip, like WhatsApp (15 Dec 2026); long ones scroll;
 //   - ✕, Esc or the phone's Back button closes it.
+// Like WhatsApp's viewer (15 Dec 2026): a light screen, the sender's picture
+// and name at the top left, ✕ at the far right, Zoom out / Zoom in, Show in
+// chat, Reply, React, Star, Pin, Forward, Download and a ⋮ menu (Copy caption,
+// Report to HR, Delete for me / for everyone), and a full-width strip of larger
+// thumbnails with a green frame round the one shown. Our own extras stay:
+// Rotate, Mark on photo, the "3 / 12" count and the caption. The message
+// actions come from the chat (`actions`) and appear only for a photo whose
+// message is loaded there; each one is the same API call (and the same
+// permission) as in the message menu. On a phone the less used ones sit in ⋮.
 // Photos come through chatAttachmentUrl (one fetch per photo, shared with the
 // bubbles, so opening the viewer doesn't download them again).
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Download, Pencil, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Download, Flag, Ban, Forward, MessageSquareShare, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { UserAvatar } from '../UserAvatar';
 import { apiUrl } from '../../lib/api';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
@@ -34,6 +44,7 @@ import { ChatPhotoMarkup } from './ChatPhotoMarkup';
 
 export interface ChatImageItem {
   id: number;
+  sender_id?: number | null;
   sender_name?: string | null;
   created_at?: string | null;
   filename?: string | null;
@@ -41,13 +52,40 @@ export interface ChatImageItem {
   caption?: string | null;
 }
 
+// What the viewer may do with the photo's message (supplied by the chat).
+export interface ChatViewerMsgState {
+  starred: boolean;
+  pinned: boolean;
+  myReaction?: string;
+  canUnsend: boolean;
+  unsendLabel: string;
+  canReport: boolean;
+}
+export interface ChatViewerActions {
+  // null: this photo's message is not loaded in the chat — only Show in chat, Download and our tools then.
+  state: (id: number) => ChatViewerMsgState | null;
+  showInChat: (id: number) => void;
+  reply: (id: number) => void;
+  forward: (id: number) => void;
+  pin: (id: number) => void; // opens the Pin popup (the viewer closes first)
+  unpin: (id: number) => Promise<void>;
+  star: (id: number, starred: boolean) => Promise<void>;
+  react: (id: number, emoji: string) => Promise<void>;
+  report: (id: number) => void;
+  deleteForMe: (id: number) => Promise<boolean>;
+  deleteForEveryone: (id: number) => Promise<boolean>;
+}
+const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+
 // messageId -> object URL of the photo, for the whole session (the bubbles and
 // the viewer use the same one; nothing is downloaded twice).
 const urlCache = new Map<number, Promise<string | null>>();
 export function chatAttachmentUrl(token: string, messageId: number): Promise<string | null> {
   let p = urlCache.get(messageId);
   if (!p) {
-    p = fetch(apiUrl(`/api/chat/messages/${messageId}/attachment`), { headers: { Authorization: `Bearer ${token}` } })
+    p = fetch(apiUrl(`/api/chat/messages/${messageId}/attachment`), {
+      headers: { Authorization: `Bearer ${token}` }
+    })
       .then(async (res) => (res.ok ? URL.createObjectURL(await res.blob()) : null))
       .catch(() => null);
     // A failed fetch may be tried again next time.
@@ -70,10 +108,11 @@ const thumbSlot = () =>
     if (thumbRunning < 4) {
       thumbRunning++;
       go();
-    } else thumbQueue.push(() => {
-      thumbRunning++;
-      go();
-    });
+    } else
+      thumbQueue.push(() => {
+        thumbRunning++;
+        go();
+      });
   });
 const thumbDone = () => {
   thumbRunning--;
@@ -83,7 +122,9 @@ export function chatThumbUrl(token: string, messageId: number): Promise<string |
   let p = thumbCache.get(messageId);
   if (!p) {
     p = thumbSlot().then(() =>
-      fetch(apiUrl(`/api/chat/messages/${messageId}/attachment?thumb=1`), { headers: { Authorization: `Bearer ${token}` } })
+      fetch(apiUrl(`/api/chat/messages/${messageId}/attachment?thumb=1`), {
+        headers: { Authorization: `Bearer ${token}` }
+      })
         .then(async (res) => (res.ok ? URL.createObjectURL(await res.blob()) : null))
         .catch(() => null)
         .finally(thumbDone)
@@ -129,10 +170,22 @@ const when = (s?: string | null) => {
   const d = new Date(s);
   return Number.isNaN(d.getTime())
     ? ''
-    : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}, ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
+    : `${d.toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+      })}, ${d.toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit'
+      })}`;
 };
 
-const Thumb: React.FC<{ token: string; id: number; on: boolean; onClick: () => void }> = ({ token, id, on, onClick }) => {
+const Thumb: React.FC<{
+  token: string;
+  id: number;
+  on: boolean;
+  onClick: () => void;
+}> = ({ token, id, on, onClick }) => {
   const url = useChatThumbUrl(token, id);
   return (
     <button
@@ -140,7 +193,7 @@ const Thumb: React.FC<{ token: string; id: number; on: boolean; onClick: () => v
       onClick={onClick}
       aria-label="Show this photo"
       aria-current={on}
-      className={`shrink-0 w-12 h-12 rounded-xl overflow-hidden bg-white/10 transition-all ${on ? 'ring-2 ring-white opacity-100' : 'opacity-55 hover:opacity-90'}`}
+      className={`shrink-0 w-14 h-14 md:w-[72px] md:h-[72px] rounded-lg overflow-hidden bg-slate-100 transition-all ${on ? 'ring-[3px] ring-emerald-500 ring-offset-2 ring-offset-white' : 'opacity-80 hover:opacity-100'}`}
     >
       {url && <img src={url} alt="" className="w-full h-full object-cover" draggable={false} />}
     </button>
@@ -187,7 +240,7 @@ const Slide: React.FC<{
           }}
         />
       ) : (
-        <div className="w-10 h-10 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+        <div className="w-10 h-10 rounded-full border-2 border-slate-200 border-t-emerald-500 animate-spin" />
       )}
     </div>
   );
@@ -201,8 +254,21 @@ export const ChatImageViewer: React.FC<{
   // Marked copy -> this chat as a reply to the photo. Left out when this
   // account can't send here; then Mark offers only Download.
   onSendMarked?: (blob: Blob, filename: string, replyToId: number) => void;
-}> = ({ token, images, startId, onClose, onSendMarked }) => {
-  const [index, setIndex] = useState(() => Math.max(0, images.findIndex((i) => i.id === startId)));
+  // Reply / React / Star / Pin / Forward / Show in chat / Delete… (left out: only our own tools).
+  actions?: ChatViewerActions;
+}> = ({ token, images: given, startId, onClose, onSendMarked, actions }) => {
+  // A photo deleted from here leaves the viewer at once.
+  const [gone, setGone] = useState<number[]>([]);
+  const images = useMemo(() => given.filter((i) => !gone.includes(i.id)), [given, gone]);
+  const [index, setIndex] = useState(() =>
+    Math.max(
+      0,
+      given.findIndex((i) => i.id === startId)
+    )
+  );
+  const [menu, setMenu] = useState(false); // ⋮
+  const [reactOpen, setReactOpen] = useState(false);
+  const [busy, setBusy] = useState('');
   // Zoom / pan of the current photo: kept in a ref and written onto the <img>
   // directly (applyView); React only hears whether it is zoomed (icons, cursor).
   const view = useRef({ scale: 1, x: 0, y: 0 });
@@ -212,8 +278,27 @@ export const ChatImageViewer: React.FC<{
   const [rot, setRot] = useState(0);
   const [marking, setMarking] = useState<string | null>(null); // object URL of the photo being marked
   useBackButtonClose(true, onClose);
-  const cur = images[index];
+  const cur = images[Math.min(index, images.length - 1)];
   const many = images.length > 1;
+  const st = cur && actions ? actions.state(cur.id) : null;
+  useEffect(() => {
+    if (!images.length) onClose();
+    else if (index > images.length - 1) setIndex(images.length - 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [images.length]);
+  useEffect(() => {
+    setMenu(false);
+    setReactOpen(false);
+  }, [index]);
+  const run = async (key: string, fn: () => Promise<unknown>) => {
+    setBusy(key);
+    try {
+      await fn();
+    } finally {
+      setBusy('');
+    }
+  };
+  const remove = (id: number) => setGone((g) => [...g, id]);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const rotRef = useRef(0);
@@ -230,7 +315,10 @@ export const ChatImageViewer: React.FC<{
     const h = (side ? el.offsetWidth : el.offsetHeight) * s;
     const mx = Math.max(0, (w - stage.clientWidth) / 2);
     const my = Math.max(0, (h - stage.clientHeight) / 2);
-    return { x: Math.min(mx, Math.max(-mx, x)), y: Math.min(my, Math.max(-my, y)) };
+    return {
+      x: Math.min(mx, Math.max(-mx, x)),
+      y: Math.min(my, Math.max(-my, y))
+    };
   };
   // Write the zoom onto the photo. animate: a short ease (double-tap, buttons);
   // without it the photo follows the finger / mouse / wheel with no delay.
@@ -247,6 +335,13 @@ export const ChatImageViewer: React.FC<{
     setZoomed((cur) => (cur === z ? cur : z));
   };
   const resetView = (animate = false) => applyView(1, 0, 0, animate);
+  // The − / + buttons: a step out / in around the middle of the screen.
+  const zoomStep = (f: number) => {
+    const { scale: s1, x, y } = view.current;
+    const s2 = Math.min(4, Math.max(1, s1 * f));
+    if (s2 <= 1.01) return resetView(true);
+    applyView(s2, (x * s2) / s1, (y * s2) / s1, true);
+  };
 
   const go = useCallback(
     (to: number) => {
@@ -279,13 +374,18 @@ export const ChatImageViewer: React.FC<{
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (marking) return; // the markup screen has its own keys
-      if (e.key === 'Escape') onClose();
-      else if (e.key === 'ArrowLeft') go(index - 1);
+      if (document.querySelector('.liquid-glass-backdrop')) return; // a confirm on top
+      if (e.key === 'Escape') {
+        if (menu || reactOpen) {
+          setMenu(false);
+          setReactOpen(false);
+        } else onClose();
+      } else if (e.key === 'ArrowLeft') go(index - 1);
       else if (e.key === 'ArrowRight') go(index + 1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [go, index, onClose, marking]);
+  }, [go, index, onClose, marking, menu, reactOpen]);
 
   // The neighbours load before they are needed.
   useEffect(() => {
@@ -296,14 +396,28 @@ export const ChatImageViewer: React.FC<{
   const stripRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = stripRef.current?.children[index] as HTMLElement | undefined;
-    el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    el?.scrollIntoView({
+      block: 'nearest',
+      inline: 'center',
+      behavior: 'smooth'
+    });
   }, [index]);
 
   // Touch: one finger swipes (or pans when zoomed), two fingers pinch.
   // dx: the swipe so far, kept here (not only in state) so a quick flick that
   // ends before React has re-rendered still counts.
   // Pinch zooms around the point between the two fingers.
-  const touch = useRef<{ x: number; y: number; dist: number; mx: number; my: number; scale: number; pan: { x: number; y: number }; moved: boolean; dx: number } | null>(null);
+  const touch = useRef<{
+    x: number;
+    y: number;
+    dist: number;
+    mx: number;
+    my: number;
+    scale: number;
+    pan: { x: number; y: number };
+    moved: boolean;
+    dx: number;
+  } | null>(null);
   const lastTap = useRef(0);
   const dist = (t: React.TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   // A point on the screen, measured from the middle of the photo area.
@@ -316,7 +430,17 @@ export const ChatImageViewer: React.FC<{
     const v = view.current;
     const two = t.length > 1;
     const m = two ? fromCentre((t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2) : { x: 0, y: 0 };
-    touch.current = { x: t[0].clientX, y: t[0].clientY, dist: two ? dist(t) : 0, mx: m.x, my: m.y, scale: v.scale, pan: { x: v.x, y: v.y }, moved: !!touch.current?.moved, dx: 0 };
+    touch.current = {
+      x: t[0].clientX,
+      y: t[0].clientY,
+      dist: two ? dist(t) : 0,
+      mx: m.x,
+      my: m.y,
+      scale: v.scale,
+      pan: { x: v.x, y: v.y },
+      moved: !!touch.current?.moved,
+      dx: 0
+    };
   };
   const onTouchMove = (e: React.TouchEvent) => {
     const s = touch.current;
@@ -377,7 +501,12 @@ export const ChatImageViewer: React.FC<{
   };
 
   // Mouse drag to look around while zoomed (computer). `moved`: it was a drag, not a click.
-  const mouse = useRef<{ x: number; y: number; pan: { x: number; y: number }; moved?: boolean } | null>(null);
+  const mouse = useRef<{
+    x: number;
+    y: number;
+    pan: { x: number; y: number };
+    moved?: boolean;
+  } | null>(null);
   const dragged = useRef(false);
   const pointerKind = useRef('');
 
@@ -431,34 +560,283 @@ export const ChatImageViewer: React.FC<{
   );
 
   if (!cur) return null;
+  const id = cur.id;
+  const btn = 'w-10 h-10 rounded-full text-slate-600 hover:bg-slate-100 hover:text-slate-900 flex items-center justify-center shrink-0 disabled:opacity-35 disabled:hover:bg-transparent';
+  // Every tool once: shown as a button on a computer; on a phone either in the bar ('bar'),
+  // in ⋮ ('menu') or not at all ('none' — a phone pinches to zoom).
+  type Tool = {
+    key: string;
+    label: string;
+    icon: React.ReactNode;
+    onClick: () => void;
+    phone: 'bar' | 'menu' | 'none';
+    on?: boolean;
+    disabled?: boolean;
+  };
+  const tools: Tool[] = [
+    {
+      key: 'zoom-out',
+      label: 'Zoom out',
+      icon: <ZoomOut className="w-5 h-5" />,
+      onClick: () => zoomStep(1 / 1.6),
+      phone: 'none',
+      disabled: !zoomed
+    },
+    {
+      key: 'zoom-in',
+      label: 'Zoom in',
+      icon: <ZoomIn className="w-5 h-5" />,
+      onClick: () => zoomStep(1.6),
+      phone: 'none'
+    },
+    {
+      key: 'rotate',
+      label: 'Rotate',
+      icon: <RotateCw className="w-5 h-5" />,
+      onClick: () => setRot((r) => (r + 90) % 360),
+      phone: 'bar'
+    },
+    {
+      key: 'mark',
+      label: 'Mark on photo',
+      icon: <Pencil className="w-5 h-5" />,
+      onClick: () => void openMarkup(),
+      phone: 'menu'
+    },
+    ...(actions
+      ? [
+          {
+            key: 'show',
+            label: 'Show in chat',
+            icon: <MessageSquareShare className="w-5 h-5" />,
+            onClick: () => actions.showInChat(id),
+            phone: 'menu' as const
+          }
+        ]
+      : []),
+    ...(actions && st
+      ? [
+          {
+            key: 'reply',
+            label: 'Reply',
+            icon: <Reply className="w-5 h-5" />,
+            onClick: () => actions.reply(id),
+            phone: 'menu' as const
+          },
+          {
+            key: 'react',
+            label: 'React',
+            icon: <Smile className="w-5 h-5" />,
+            onClick: () => {
+              setMenu(false);
+              setReactOpen((v) => !v);
+            },
+            phone: 'menu' as const,
+            on: reactOpen
+          },
+          {
+            key: 'star',
+            label: st.starred ? 'Unstar' : 'Star',
+            icon: <Star className={`w-5 h-5 ${st.starred ? 'fill-amber-400 text-amber-500' : ''}`} />,
+            onClick: () => void run('star', () => actions.star(id, !st.starred)),
+            phone: 'bar' as const,
+            on: st.starred,
+            disabled: busy === 'star'
+          },
+          st.pinned
+            ? {
+                key: 'unpin',
+                label: 'Unpin',
+                icon: <PinOff className="w-5 h-5" />,
+                onClick: () => void run('pin', () => actions.unpin(id)),
+                phone: 'menu' as const,
+                disabled: busy === 'pin'
+              }
+            : {
+                key: 'pin',
+                label: 'Pin',
+                icon: <Pin className="w-5 h-5" />,
+                onClick: () => actions.pin(id),
+                phone: 'menu' as const
+              },
+          {
+            key: 'forward',
+            label: 'Forward',
+            icon: <Forward className="w-5 h-5" />,
+            onClick: () => actions.forward(id),
+            phone: 'bar' as const
+          }
+        ]
+      : []),
+    {
+      key: 'download',
+      label: 'Download',
+      icon: <Download className="w-5 h-5" />,
+      onClick: () => void download(),
+      phone: 'menu',
+      disabled: saving
+    }
+  ];
+  // ⋮ on every screen: Copy caption, Report to HR, Delete…
+  const extra: Tool[] = [
+    ...(cur.caption?.trim()
+      ? [
+          {
+            key: 'copy',
+            label: 'Copy caption',
+            icon: <Copy className="w-4 h-4" />,
+            onClick: () => void navigator.clipboard?.writeText(cur.caption || '').catch(() => {}),
+            phone: 'menu' as const
+          }
+        ]
+      : []),
+    ...(actions && st?.canReport
+      ? [
+          {
+            key: 'report',
+            label: 'Report to HR',
+            icon: <Flag className="w-4 h-4" />,
+            onClick: () => actions.report(id),
+            phone: 'menu' as const
+          }
+        ]
+      : []),
+    ...(actions && st
+      ? [
+          {
+            key: 'hide',
+            label: 'Delete for me',
+            icon: <Trash2 className="w-4 h-4" />,
+            onClick: () => void run('hide', async () => (await actions.deleteForMe(id)) && remove(id)),
+            phone: 'menu' as const,
+            on: true
+          },
+          ...(st.canUnsend
+            ? [
+                {
+                  key: 'unsend',
+                  label: st.unsendLabel,
+                  icon: <Ban className="w-4 h-4" />,
+                  onClick: () => void run('unsend', async () => (await actions.deleteForEveryone(id)) && remove(id)),
+                  phone: 'menu' as const,
+                  on: true
+                }
+              ]
+            : [])
+        ]
+      : [])
+  ];
+  const phoneMenu = tools.filter((t) => t.phone === 'menu');
+  const menuItem = (t: Tool, phoneOnly: boolean, danger = false) => (
+    <button
+      key={t.key}
+      type="button"
+      role="menuitem"
+      disabled={t.disabled || !!busy}
+      onClick={() => {
+        setMenu(false);
+        t.onClick();
+      }}
+      className={`w-full items-center gap-3 px-4 py-2.5 text-sm text-left hover:bg-black/5 disabled:opacity-50 ${phoneOnly ? 'flex md:hidden' : 'flex'} ${danger ? 'text-rose-600' : 'text-slate-800'}`}
+    >
+      <span className="w-4 h-4 flex items-center justify-center [&>svg]:w-4 [&>svg]:h-4">{t.icon}</span>
+      {t.label}
+    </button>
+  );
   return createPortal(
-    <div className="fixed inset-0 z-[95] flex flex-col bg-black/90 backdrop-blur-md text-white select-none" role="dialog" aria-modal="true" aria-label="Photo viewer">
-      {/* Top: close, who / when, count, zoom, download */}
-      <div className="flex items-center gap-2 px-3 shrink-0" style={{ paddingTop: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 0.6rem)', paddingBottom: '0.6rem' }}>
-        <button type="button" onClick={onClose} aria-label="Close" className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0">
+    <div className="fixed inset-0 z-[95] flex flex-col bg-white text-slate-800 select-none" role="dialog" aria-modal="true" aria-label="Photo viewer" data-testid="chat-photo-viewer">
+      {/* Top: who / when on the left; the tools, ⋮ and ✕ on the right (like WhatsApp). */}
+      <div
+        className="relative flex items-center gap-1 px-2 md:px-3 shrink-0 border-b border-slate-200 bg-white"
+        style={{
+          paddingTop: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 0.5rem)',
+          paddingBottom: '0.5rem'
+        }}
+      >
+        <div className="min-w-0 flex-1 flex items-center gap-2.5 px-1" data-testid="chat-viewer-sender">
+          {cur.sender_id ? <UserAvatar userId={cur.sender_id} name={cur.sender_name || ''} token={token} className="w-9 h-9 text-xs" /> : null}
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-slate-900 truncate">{cur.sender_name || 'Photo'}</p>
+            <p className="text-[11px] text-slate-500 flex items-center gap-2 min-w-0">
+              <span className="truncate">{when(cur.created_at)}</span>
+              {many && (
+                <span data-testid="chat-viewer-count" className="shrink-0 tabular-nums font-semibold text-slate-600">
+                  {index + 1} / {images.length}
+                </span>
+              )}
+            </p>
+          </div>
+        </div>
+        {tools.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={t.onClick}
+            disabled={t.disabled}
+            aria-label={t.label}
+            title={t.label}
+            aria-pressed={t.key === 'star' || t.key === 'react' ? !!t.on : undefined}
+            className={`${btn} ${t.phone === 'bar' ? '' : 'max-md:hidden'} ${t.on && t.key === 'react' ? 'bg-slate-100 text-slate-900' : ''}`}
+          >
+            {t.icon}
+          </button>
+        ))}
+        {(extra.length > 0 || phoneMenu.length > 0) && (
+          <button
+            type="button"
+            onClick={() => {
+              setReactOpen(false);
+              setMenu((v) => !v);
+            }}
+            aria-label="More options"
+            title="More options"
+            aria-expanded={menu}
+            className={`${btn} ${menu ? 'bg-slate-100 text-slate-900' : ''} ${extra.length ? '' : 'md:hidden'}`}
+          >
+            <MoreVertical className="w-5 h-5" />
+          </button>
+        )}
+        <button type="button" onClick={onClose} aria-label="Close" title="Close" className={btn}>
           <X className="w-5 h-5" />
         </button>
-        <div className="min-w-0 flex-1 px-1">
-          <p className="text-sm font-semibold truncate">{cur.sender_name || 'Photo'}</p>
-          <p className="text-[11px] text-white/60 truncate">{when(cur.created_at)}</p>
-        </div>
-        {many && (
-          <span data-testid="chat-viewer-count" className="text-xs font-semibold text-white/80 tabular-nums px-2">
-            {index + 1} / {images.length}
-          </span>
+
+        {/* React: the six quick reactions under the bar. */}
+        {reactOpen && st && actions && (
+          <div className="absolute right-3 top-full mt-2 z-20">
+            <div className="liquid-glass liquid-glass-in rounded-full px-2 py-1.5 flex items-center gap-1" data-testid="chat-viewer-reactions">
+              {QUICK.map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() =>
+                    void run('react', async () => {
+                      await actions.react(id, e);
+                      setReactOpen(false);
+                    })
+                  }
+                  aria-label={`React ${e}`}
+                  className={`w-10 h-10 rounded-full text-2xl leading-none flex items-center justify-center hover:scale-110 transition-transform ${st.myReaction === e ? 'bg-emerald-100 ring-1 ring-emerald-400' : ''}`}
+                >
+                  {e}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
-        <button type="button" onClick={() => toggleZoom()} aria-label={zoomed ? 'Zoom out' : 'Zoom in'} className="hidden md:flex w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 items-center justify-center shrink-0">
-          {zoomed ? <ZoomOut className="w-5 h-5" /> : <ZoomIn className="w-5 h-5" />}
-        </button>
-        <button type="button" onClick={() => setRot((r) => (r + 90) % 360)} aria-label="Rotate" title="Rotate" className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0">
-          <RotateCw className="w-5 h-5" />
-        </button>
-        <button type="button" onClick={() => void openMarkup()} aria-label="Mark on photo" title="Mark on photo" className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0">
-          <Pencil className="w-5 h-5" />
-        </button>
-        <button type="button" onClick={download} disabled={saving} aria-label="Download" className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0 disabled:opacity-50">
-          <Download className="w-5 h-5" />
-        </button>
+        {/* ⋮ */}
+        {menu && (
+          <>
+            <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
+            <div className="absolute right-2 top-full mt-1 z-20 w-60">
+              <div className="liquid-glass liquid-glass-in rounded-2xl overflow-hidden py-1.5" role="menu" aria-label="Photo options">
+                {phoneMenu.map((t) => menuItem(t, true))}
+                {phoneMenu.length > 0 && extra.length > 0 && <div className="my-1 mx-3 border-t border-slate-200/70 md:hidden" />}
+                {extra.map((t) => menuItem(t, false, t.key === 'hide' || t.key === 'unsend'))}
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* The photos side by side; the track slides to the current one. */}
@@ -474,7 +852,11 @@ export const ChatImageViewer: React.FC<{
         }}
         onMouseDown={(e) => {
           dragged.current = false;
-          mouse.current = { x: e.clientX, y: e.clientY, pan: { x: view.current.x, y: view.current.y } };
+          mouse.current = {
+            x: e.clientX,
+            y: e.clientY,
+            pan: { x: view.current.x, y: view.current.y }
+          };
         }}
         onMouseMove={(e) => {
           const m = mouse.current;
@@ -500,12 +882,22 @@ export const ChatImageViewer: React.FC<{
           ))}
         </div>
         {many && index > 0 && (
-          <button type="button" onClick={() => go(index - 1)} aria-label="Previous photo" className="hidden md:flex absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/15 hover:bg-white/30 items-center justify-center">
+          <button
+            type="button"
+            onClick={() => go(index - 1)}
+            aria-label="Previous photo"
+            className="hidden md:flex absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white text-slate-700 border border-slate-200 shadow-md hover:bg-slate-50 items-center justify-center"
+          >
             <ChevronLeft className="w-6 h-6" />
           </button>
         )}
         {many && index < images.length - 1 && (
-          <button type="button" onClick={() => go(index + 1)} aria-label="Next photo" className="hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/15 hover:bg-white/30 items-center justify-center">
+          <button
+            type="button"
+            onClick={() => go(index + 1)}
+            aria-label="Next photo"
+            className="hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white text-slate-700 border border-slate-200 shadow-md hover:bg-slate-50 items-center justify-center"
+          >
             <ChevronRight className="w-6 h-6" />
           </button>
         )}
@@ -515,19 +907,28 @@ export const ChatImageViewer: React.FC<{
       {!!cur.caption?.trim() && (
         <div
           data-testid="chat-viewer-caption"
-          className="shrink-0 max-h-[22vh] overflow-y-auto px-4 pt-3 pb-1 text-center text-[15px] leading-snug text-white whitespace-pre-wrap break-words select-text"
-          style={many ? undefined : { paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)' }}
+          className="shrink-0 max-h-[22vh] overflow-y-auto px-4 pt-3 pb-1 text-center text-[15px] leading-snug text-slate-800 border-t border-slate-100 whitespace-pre-wrap break-words select-text"
+          style={
+            many
+              ? undefined
+              : {
+                  paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)'
+                }
+          }
         >
           {cur.caption}
         </div>
       )}
 
-      {/* Every photo of the conversation, small. */}
+      {/* Every photo of the conversation: a full-width strip from the left, the one shown framed in green. */}
       {many && (
         <div
           ref={stripRef}
-          className="flex gap-2 overflow-x-auto no-scrollbar px-3 pt-2 shrink-0 justify-start md:justify-center"
-          style={{ paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)' }}
+          data-testid="chat-viewer-strip"
+          className="flex gap-2.5 overflow-x-auto no-scrollbar px-3 md:px-4 pt-3 shrink-0 justify-start border-t border-slate-200 bg-white"
+          style={{
+            paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)'
+          }}
         >
           {images.map((im, i) => (
             <Thumb key={im.id} token={token} id={im.id} on={i === index} onClick={() => go(i)} />
