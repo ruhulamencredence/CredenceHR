@@ -1078,7 +1078,7 @@ Mail Administration → Internal delivery → **"A colleague not using Credence 
 
 WhatsApp-এর মতো, প্রত্যেকের নিজের — অন্য কারো chat-এ কিছু বদলায় না, Chat module যাঁর আছে তিনিই পান (নতুন permission নেই, `requireChat` আর room-এর সদস্য হওয়া যাচাই)। Computer-এ chat-এর সারির উপর mouse নিলে ⌄ (বা right-click), ফোনে সারি আধা সেকেন্ড চেপে ধরলে নিচ থেকে liquid-glass sheet (`src/components/chat/ChatListActions.tsx`):
 
-- **Archive / Unarchive** — তালিকার উপরে "Archived" সারিতে যায় (পাশে না-পড়া chat-এর সংখ্যা), নতুন মেসেজ এলেও সেখানেই থাকে; search করলে archive-এর chat-ও পাওয়া যায়। Archive করলে Pin ওঠে।
+- **Archive / Unarchive** — তালিকার উপরে "Archived" সারিতে যায় — ১৫ ডিসেম্বর থেকে লেখা **Archived (N)**, N = কয়টা chat (group বা একজনের) archive-এ; ডানে সবুজ গোলে archive-এর সব chat মিলিয়ে **না-পড়া মেসেজের মোট সংখ্যা** (শুধু "Mark as unread" করা chat ১ ধরা হয়, ৯৯-এর বেশি হলে 99+), না-পড়া না থাকলে গোল দেখায় না। আগে ডানে না-পড়া chat-এর সংখ্যা, না থাকলে মোট chat দেখাত, নতুন মেসেজ এলেও সেখানেই থাকে; search করলে archive-এর chat-ও পাওয়া যায়। Archive করলে Pin ওঠে।
 - **Pin / Unpin** — তালিকার উপরে, পাশে 📌, সর্বোচ্চ ১০টা (server-ও আটকায়; ১৫ ডিসেম্বর পর্যন্ত ৩টা ছিল)। Chat-এর ভেতরে message pin আগের মতো ৩টা।
 - **Mark as unread / read** — সবুজ বিন্দু; chat খুললে (`POST /api/chat/rooms/:id/read`) নিজে থেকে মোছে।
 - **Favorites আর নিজের List** — উপরের chip: All · Unread · Favorites · নিজের list-গুলো · "+ List"; "Add to list"-এ টিক দিয়ে যোগ / বাদ, সেখানেই "New list"। List মুছলে chat থাকে। প্রতিজনের সর্বোচ্চ ২০টা list, একই নাম দুবার নয়।

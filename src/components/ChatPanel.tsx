@@ -1693,6 +1693,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   }, [rooms, roomSearch, user.id, listTab, roomDepts, roomPlaces, directory, showArchived, chip]);
   const archivedRooms = rooms.filter((r) => r.archived);
   const archivedUnread = archivedRooms.filter(isUnread).length;
+  // The Archived row (15 Dec 2026): "Archived (N)" = how many chats are archived; the badge on the right = all
+  // unread messages in them together (a chat only marked as unread counts as 1), like a chat's own badge.
+  const archivedUnreadMsgs = archivedRooms.reduce((n, r) => n + (r.unread_count > 0 ? r.unread_count : r.marked_unread ? 1 : 0), 0);
   const pinnedCount = rooms.filter((r) => r.pinned).length;
   const startCall = (room: ChatRoom, kind: 'audio' | 'video') =>
     window.dispatchEvent(
@@ -2040,8 +2043,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <span className="w-11 flex justify-center shrink-0">
                 <Archive className="w-5 h-5 text-slate-500" />
               </span>
-              <span className="flex-1 text-sm font-semibold text-slate-700">Archived</span>
-              <span className={`text-xs font-bold ${archivedUnread ? 'text-emerald-600' : 'text-slate-400'}`}>{archivedUnread || archivedRooms.length}</span>
+              <span className="flex-1 text-sm font-semibold text-slate-700" data-testid="chat-archived-row">
+                Archived <span className="font-normal text-slate-500">({archivedRooms.length})</span>
+              </span>
+              {archivedUnreadMsgs > 0 && (
+                <span
+                  data-testid="chat-archived-unread"
+                  title={`${archivedUnreadMsgs} unread message${archivedUnreadMsgs === 1 ? '' : 's'} in ${archivedUnread} archived chat${archivedUnread === 1 ? '' : 's'}`}
+                  className="bg-emerald-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
+                >
+                  {archivedUnreadMsgs > 99 ? '99+' : archivedUnreadMsgs}
+                </span>
+              )}
             </button>
           )}
           {filteredRooms.length === 0 && showArchived && <div className="p-8 text-center text-sm text-slate-400">No archived chats.</div>}
