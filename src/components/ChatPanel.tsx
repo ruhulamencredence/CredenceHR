@@ -125,7 +125,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     (): ChatImageItem[] =>
       messages
         .filter((m) => m.message_type === 'image' && m.has_attachment)
-        .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename })),
+        .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename, caption: m.content })),
     [messages]
   );
   // Select several messages (Module Access -> Chat: select several messages). null = not selecting.
@@ -301,6 +301,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const swipeRef = useRef<{ id: number; x: number; y: number; dx: number; el: HTMLElement | null } | null>(null);
   // WhatsApp-style message menu / who reacted / own About (chat/ChatExtras.tsx).
   const [menuMsg, setMenuMsg] = useState<ChatMessage | null>(null);
+  // Where the message menu opens on a computer (right-click point / the ⌄ button), like WhatsApp; null = the popup (phone long-press).
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   // Editing one of your own text messages (menu -> Edit): the box below
   // holds its text and Send saves the change instead of sending a new one.
   const [editing, setEditing] = useState<ChatMessage | null>(null);
@@ -1087,9 +1089,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
   }, [lastOwnMessageId, activeRoom, token, seenByRefreshTick]);
 
+  // After a scroll to the newest message, the list keeps following the bottom for a moment (below).
+  const stickBottomUntil = useRef(0);
   const scrollMessagesToBottom = useCallback((smooth: boolean) => {
     const el = messagesContainerRef.current;
     if (!el) return;
+    stickBottomUntil.current = Date.now() + 2500;
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   }, []);
 
@@ -1112,10 +1117,33 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       if (h < lastHeight && atBottom) el.scrollTop = el.scrollHeight;
       lastHeight = h;
     });
+    // A photo (or the small photo in a reply) that finishes loading after the list was scrolled down makes the
+    // list taller, and the newest message ended up under the bottom edge until scrolled by hand (15 Dec 2026).
+    // If the bottom was in view — or a new message has just scrolled it there — keep it there.
+    const onMediaLoad = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      if (!t || !/^(IMG|VIDEO)$/.test(t.tagName)) return;
+      if (atBottom || Date.now() < stickBottomUntil.current) {
+        el.scrollTop = el.scrollHeight;
+        atBottom = true;
+      }
+    };
+    // Scrolling by hand (wheel / finger) ends that at once, so a photo loading never pulls the list back down.
+    const handScroll = () => {
+      stickBottomUntil.current = 0;
+    };
+    el.addEventListener('wheel', handScroll, { passive: true });
+    el.addEventListener('touchstart', handScroll, { passive: true });
     el.addEventListener('scroll', onScroll, { passive: true });
+    el.addEventListener('load', onMediaLoad, true);
+    el.addEventListener('loadedmetadata', onMediaLoad, true);
     ro.observe(el);
     return () => {
+      el.removeEventListener('wheel', handScroll);
+      el.removeEventListener('touchstart', handScroll);
       el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('load', onMediaLoad, true);
+      el.removeEventListener('loadedmetadata', onMediaLoad, true);
       ro.disconnect();
     };
   }, [activeRoomId, loadingMessages]);
@@ -1693,6 +1721,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   }, [rooms, roomSearch, user.id, listTab, roomDepts, roomPlaces, directory, showArchived, chip]);
   const archivedRooms = rooms.filter((r) => r.archived);
   const archivedUnread = archivedRooms.filter(isUnread).length;
+  // The Archived row (15 Dec 2026): "Archived (N)" = how many chats are archived; the badge on the right = all
+  // unread messages in them together (a chat only marked as unread counts as 1), like a chat's own badge.
+  const archivedUnreadMsgs = archivedRooms.reduce((n, r) => n + (r.unread_count > 0 ? r.unread_count : r.marked_unread ? 1 : 0), 0);
   const pinnedCount = rooms.filter((r) => r.pinned).length;
   const startCall = (room: ChatRoom, kind: 'audio' | 'video') =>
     window.dispatchEvent(
@@ -2040,8 +2071,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <span className="w-11 flex justify-center shrink-0">
                 <Archive className="w-5 h-5 text-slate-500" />
               </span>
-              <span className="flex-1 text-sm font-semibold text-slate-700">Archived</span>
-              <span className={`text-xs font-bold ${archivedUnread ? 'text-emerald-600' : 'text-slate-400'}`}>{archivedUnread || archivedRooms.length}</span>
+              <span className="flex-1 text-sm font-semibold text-slate-700" data-testid="chat-archived-row">
+                Archived <span className="font-normal text-slate-500">({archivedRooms.length})</span>
+              </span>
+              {archivedUnreadMsgs > 0 && (
+                <span
+                  data-testid="chat-archived-unread"
+                  title={`${archivedUnreadMsgs} unread message${archivedUnreadMsgs === 1 ? '' : 's'} in ${archivedUnread} archived chat${archivedUnread === 1 ? '' : 's'}`}
+                  className="bg-emerald-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
+                >
+                  {archivedUnreadMsgs > 99 ? '99+' : archivedUnreadMsgs}
+                </span>
+              )}
             </button>
           )}
           {filteredRooms.length === 0 && showArchived && <div className="p-8 text-center text-sm text-slate-400">No archived chats.</div>}
@@ -2886,10 +2927,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   const id = Number((t as HTMLElement | null)?.closest?.('[data-album-member]')?.getAttribute('data-album-member'));
                   return album.find((m) => m.id === id) || msg;
                 };
-                const openMenu = (t?: EventTarget | null) => {
+                const openMenu = (t?: EventTarget | null, at?: { x: number; y: number } | null) => {
                   if (selecting) return;
                   const target = albumPick(t || null);
-                  if (!target._pending) setMenuMsg(target);
+                  if (target._pending) return;
+                  setMenuAt(at || null);
+                  setMenuMsg(target);
                 };
                 const cancelPress = () => {
                   if (longPressRef.current) clearTimeout(longPressRef.current);
@@ -2976,7 +3019,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       <div
                         onContextMenu={(e) => {
                           e.preventDefault();
-                          openMenu(e.target);
+                          openMenu(e.target, { x: e.clientX, y: e.clientY });
                         }}
                         onTouchStart={(e) => {
                           cancelPress();
@@ -3003,7 +3046,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       >
                         <button
                           type="button"
-                          onClick={() => openMenu()}
+                          onClick={(e) => {
+                            const r = e.currentTarget.getBoundingClientRect();
+                            openMenu(null, { x: isMe ? r.right : r.left, y: r.bottom + 4 });
+                          }}
                           className="hidden md:flex absolute top-1 right-1 w-6 h-6 items-center justify-center rounded-full bg-white/90 text-slate-500 shadow-sm opacity-0 group-hover:opacity-100 focus:opacity-100"
                           aria-label="Message menu"
                           title="React, reply, delete"
@@ -3035,7 +3081,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             {album && (
                               <div
                                 data-testid="chat-album"
-                                className={`grid gap-0.5 w-[240px] max-w-full rounded-lg overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
+                                className={`grid gap-0.5 w-[300px] max-w-full rounded-lg overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
                               >
                                 {album.slice(0, 4).map((m, i) => (
                                   <div
@@ -3601,7 +3647,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       setPhotoViewer({
                         images: profile.media
                           .filter((m) => m.message_type === 'image')
-                          .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename })),
+                          .map((m) => ({ id: m.id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename, caption: m.content })),
                         startId: id
                       })
                     }
@@ -3902,6 +3948,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         <MessageMenu
           token={token}
           msg={menuMsg}
+          at={menuAt}
           meId={user.id}
           isRoomAdmin={activeRoom.type !== 'direct' && isRoomAdmin}
           confirm={(m) => confirmDialog(m, { tone: 'danger' })}

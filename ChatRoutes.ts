@@ -1837,12 +1837,12 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   });
 
   // POST /api/chat/messages/:id/thumb — the sender's browser sends the small copy of a photo it just sent
-  // (JPEG, at most 200 KB). Only the sender, only a photo kept as a file, once per file.
+  // (JPEG, at most 300 KB — 200 KB until 15 Dec 2026, when the copy grew to 720 px). Only the sender, only a photo kept as a file, once per file.
   app.post(
     "/api/chat/messages/:id/thumb",
     authenticateToken,
     requireChat,
-    express.raw({ type: ["image/jpeg"], limit: "200kb" }),
+    express.raw({ type: ["image/jpeg"], limit: "300kb" }),
     async (req: any, res) => {
       try {
         const buf: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
@@ -2491,7 +2491,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // ---- The chat list, each account's own: Archive, Pin, Mark as unread,
   // Favorites, Delete chat and the account's own lists. Nothing here
   // changes anything for the other people in the chat.
-  const MAX_PINS = 3;
+  const MAX_PINS = 10;
   const ensureSettings = (userId: number, roomId: number) =>
     queryDB("INSERT IGNORE INTO chat_room_settings (user_id, room_id) VALUES (?, ?)", [userId, roomId]);
   // Body: any of { archived, pinned, marked_unread, favorite } (true / false).
@@ -3526,7 +3526,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       const media: any[] =
         (await queryDB(
-          `SELECT cm.id, cm.message_type, cm.attachment_filename, cm.created_at, u.name AS sender_name
+          `SELECT cm.id, cm.message_type, cm.attachment_filename, cm.content, cm.created_at, u.name AS sender_name
              FROM chat_messages cm JOIN users u ON u.id = cm.sender_id
             WHERE cm.room_id = ? AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND (cm.attachment_path IS NOT NULL OR cm.attachment_data IS NOT NULL)
               AND (cm.expires_at IS NULL OR cm.expires_at > NOW())

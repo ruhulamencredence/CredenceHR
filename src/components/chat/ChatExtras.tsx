@@ -14,7 +14,8 @@
 //   - Chat profile sections: About, work details, shared media, common
 //     groups, the wallpaper picker; and editing one's own About.
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
@@ -191,12 +192,14 @@ export const MessageMenu: React.FC<{
   onSelect?: () => void;
   // Report to HR (Module Access -> Chat: report a message): shown only when allowed, never on your own message.
   onReport?: () => void;
+  // Computer: where to open it beside the message (right-click point / the ⌄ button). Absent = the popup.
+  at?: { x: number; y: number } | null;
   onClose: () => void;
   onReacted: (reactions: ChatReaction[]) => void;
   onHidden: () => void;
   onUnsent: () => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSelect, onReport, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSelect, onReport, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // The "+" after the six quick reactions: any emoji.
@@ -232,18 +235,219 @@ export const MessageMenu: React.FC<{
       onClose();
     }
   };
+  // On a computer the menu opens beside the message (right-click point or the ⌄ button), like WhatsApp:
+  // the reactions on top, the actions under them, the chat still visible behind (15 Dec 2026). On a phone
+  // (long-press) it stays the popup.
+  const anchored = !!at && typeof window !== 'undefined' && window.innerWidth >= 768 && !!window.matchMedia?.('(pointer: fine)').matches;
   const item = (key: string, icon: React.ReactNode, label: string, onClick: () => void, danger = false) => (
     <button
       key={key}
       type="button"
+      role={anchored ? 'menuitem' : undefined}
       disabled={!!busy}
       onClick={onClick}
-      className={`w-full flex items-center gap-3 px-4 py-3 text-sm text-left hover:bg-black/5 disabled:opacity-50 ${danger ? 'text-rose-600' : 'text-slate-800'}`}
+      className={`w-full flex items-center gap-3 text-sm text-left hover:bg-black/5 disabled:opacity-50 ${anchored ? 'px-4 py-2' : 'px-4 py-3'} ${danger ? 'text-rose-600' : 'text-slate-800'}`}
     >
       {busy === key ? <Loader2 className="w-4 h-4 animate-spin" /> : icon} {label}
     </button>
   );
   const preview = unsent ? 'This message was deleted' : msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'video' ? '🎥 Video' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
+  const reactionBar = !unsent && (
+    <div className={`flex items-center justify-between gap-1 rounded-full px-2 py-1.5 ${anchored ? 'liquid-glass liquid-glass-in' : 'liquid-glass-inset'}`} data-testid="message-reactions">
+      {QUICK_REACTIONS.map((e) => (
+        <button
+          key={e}
+          type="button"
+          disabled={!!busy}
+          onClick={() => void reactWith(e)}
+          className={`${anchored ? 'w-9 h-9 text-[22px]' : 'w-10 h-10 text-2xl'} rounded-full leading-none flex items-center justify-center transition-transform hover:scale-110 ${myReaction === e ? 'bg-violet-100 ring-1 ring-violet-300' : ''}`}
+          aria-label={`React ${e}`}
+        >
+          {e}
+        </button>
+      ))}
+      <button
+        type="button"
+        disabled={!!busy}
+        onClick={() => setMoreReactions((v) => !v)}
+        className={`${anchored ? 'w-9 h-9' : 'w-10 h-10'} rounded-full text-xl leading-none flex items-center justify-center hover:bg-black/10 ${moreReactions ? 'bg-black/10' : ''}`}
+        aria-label="More reactions"
+        aria-expanded={moreReactions}
+        title="More reactions"
+        data-testid="more-reactions"
+      >
+        +
+      </button>
+    </div>
+  );
+  const moreBox = !unsent && moreReactions && (
+    <div className={`rounded-[20px] p-2 ${anchored ? 'liquid-glass liquid-glass-in' : 'liquid-glass-inset'}`}>
+      <EmojiPicker onPick={(e) => void reactWith(e)} />
+    </div>
+  );
+  // WhatsApp's order: everyday actions first, Report and Delete last, under a line.
+  const main = [
+    !unsent &&
+      item('reply', <Reply className="w-4 h-4" />, 'Reply', () => {
+        onReply();
+        onClose();
+      }),
+    !unsent &&
+      !!msg.content &&
+      item('copy', <Copy className="w-4 h-4" />, 'Copy', () => {
+        void navigator.clipboard?.writeText(msg.content || '').catch(() => {});
+        onClose();
+      }),
+    !unsent &&
+      item('forward', <Forward className="w-4 h-4" />, 'Forward', () => {
+        onForward();
+        onClose();
+      }),
+    !unsent &&
+      (isPinned
+        ? item('unpin', <PinOff className="w-4 h-4" />, 'Unpin', async () => {
+            setBusy('unpin');
+            try {
+              const res = await fetch(apiUrl(`/api/chat/messages/${msg.id}/pin`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+              if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not unpin');
+              onUnpin();
+              onClose();
+            } catch (e: any) {
+              setError(e.message);
+            } finally {
+              setBusy('');
+            }
+          })
+        : item('pin', <Pin className="w-4 h-4" />, 'Pin', () => {
+            onPin();
+            onClose();
+          })),
+    !unsent &&
+      item('star', <Star className={`w-4 h-4 ${msg.starred ? 'fill-amber-400 text-amber-500' : ''}`} />, msg.starred ? 'Unstar' : 'Star', async () => {
+        const data = await call('star', `/api/chat/messages/${msg.id}/star`, { starred: !msg.starred });
+        if (data) {
+          onStarred(!!data.starred);
+          onClose();
+        }
+      }),
+    canEdit &&
+      item('edit', <EditIcon className="w-4 h-4" />, 'Edit', () => {
+        onEdit();
+        onClose();
+      }),
+    !!onSelect &&
+      item('select', <CheckSquare className="w-4 h-4" />, 'Select', () => {
+        onSelect();
+        onClose();
+      }),
+    !unsent &&
+      !!onTranslate &&
+      !!msg.content &&
+      !['location', 'contact'].includes(msg.message_type) &&
+      item('translate', <Languages className="w-4 h-4" />, 'Translate', () => {
+        onTranslate();
+        onClose();
+      }),
+    !unsent &&
+      !!onTranscribe &&
+      msg.message_type === 'audio' &&
+      !!msg.has_attachment &&
+      item('transcribe', <Languages className="w-4 h-4" />, 'Transcribe', () => {
+        onTranscribe();
+        onClose();
+      })
+  ].filter(Boolean);
+  const last = [
+    !!onReport &&
+      !mine &&
+      !unsent &&
+      msg.message_type !== 'system' &&
+      item('report', <Flag className="w-4 h-4" />, 'Report to HR', () => {
+        onReport();
+        onClose();
+      }),
+    item('hide', <Trash2 className="w-4 h-4" />, 'Delete for me', async () => {
+      if (!(await confirm('Delete this message for you? Others still see it.'))) return;
+      if (await call('hide', '/api/chat/messages/hide', { messageIds: [msg.id] })) {
+        onHidden();
+        onClose();
+      }
+    }, true),
+    canUnsend &&
+      item('unsend', <Ban className="w-4 h-4" />, mine ? 'Delete for everyone (unsend)' : 'Delete for everyone (as admin)', async () => {
+        if (!(await confirm('Delete this message for everyone? It is replaced by "This message was deleted".'))) return;
+        if (await call('unsend', `/api/chat/messages/${msg.id}/unsend`)) {
+          onUnsent();
+          onClose();
+        }
+      }, true)
+  ].filter(Boolean);
+  const note = mine && !unsent && (!canEdit || !canUnsend) && (
+    <p className={`text-[11px] text-slate-500 ${anchored ? 'px-4 pt-1 pb-2' : ''}`}>
+      {msg.message_type === 'text' && !canEdit ? 'A message can be edited within 15 minutes of sending. ' : ''}
+      {!canUnsend ? 'Delete for everyone is only possible within 48 hours.' : ''}
+    </p>
+  );
+  const errorBox = error && <div className={`text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700 ${anchored ? 'mx-2 mb-2' : ''}`}>{error}</div>;
+
+  // Placed beside the pointer, kept inside the window (moved left / up when there is no room).
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!anchored || !at || !boxRef.current) return;
+    const W = boxRef.current.offsetWidth;
+    const H = boxRef.current.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const left = at.x + W + 8 > vw ? Math.max(8, at.x - W) : at.x;
+    const top = Math.max(8, Math.min(at.y, vh - H - 8));
+    setPos({ left, top });
+  }, [anchored, at, moreReactions, error]);
+  // Esc, or the window being resized / the chat scrolled, closes it (like WhatsApp).
+  useEffect(() => {
+    if (!anchored) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy && !document.querySelector('.liquid-glass-backdrop')) onClose();
+    };
+    const onResize = () => !busy && onClose();
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [anchored, busy, onClose]);
+
+  if (anchored) {
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[85]"
+        data-testid="message-menu-anchored"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget && !busy) onClose();
+        }}
+        onWheel={() => !busy && onClose()}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (e.target === e.currentTarget && !busy) onClose();
+        }}
+      >
+        <div ref={boxRef} className="fixed w-[268px] flex flex-col gap-2" style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
+          {reactionBar}
+          {moreBox}
+          <div className="liquid-glass liquid-glass-in rounded-2xl overflow-hidden py-1.5" role="menu" aria-label="Message actions">
+            {main}
+            {main.length > 0 && <div className="my-1 mx-3 border-t border-slate-200/70" />}
+            {last}
+            {note}
+            {errorBox}
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+  }
+
   return (
     <Popup title="Message" icon={<Smile className="w-4 h-4" />} size="md" onClose={busy ? () => {} : onClose}>
       <div className="space-y-3 text-left">
@@ -251,140 +455,14 @@ export const MessageMenu: React.FC<{
           <span className="font-semibold text-slate-800">{mine ? 'You' : msg.sender_name}: </span>
           {preview}
         </div>
-        {!unsent && (
-          <div className="flex items-center justify-between gap-1 liquid-glass-inset rounded-full px-2 py-1.5">
-            {QUICK_REACTIONS.map((e) => (
-              <button
-                key={e}
-                type="button"
-                disabled={!!busy}
-                onClick={() => void reactWith(e)}
-                className={`w-10 h-10 rounded-full text-2xl leading-none flex items-center justify-center transition-transform hover:scale-110 ${myReaction === e ? 'bg-violet-100 ring-1 ring-violet-300' : ''}`}
-                aria-label={`React ${e}`}
-              >
-                {e}
-              </button>
-            ))}
-            <button
-              type="button"
-              disabled={!!busy}
-              onClick={() => setMoreReactions((v) => !v)}
-              className={`w-10 h-10 rounded-full text-xl leading-none flex items-center justify-center hover:bg-black/10 ${moreReactions ? 'bg-black/10' : ''}`}
-              aria-label="More reactions"
-              aria-expanded={moreReactions}
-              title="More reactions"
-              data-testid="more-reactions"
-            >
-              +
-            </button>
-          </div>
-        )}
-        {!unsent && moreReactions && (
-          <div className="liquid-glass-inset rounded-[20px] p-2">
-            <EmojiPicker onPick={(e) => void reactWith(e)} />
-          </div>
-        )}
+        {reactionBar}
+        {moreBox}
         <div className="liquid-glass-inset rounded-[20px] overflow-hidden divide-y divide-slate-200/60">
-          {!unsent &&
-            item('reply', <Reply className="w-4 h-4" />, 'Reply', () => {
-              onReply();
-              onClose();
-            })}
-          {!unsent &&
-            (isPinned
-              ? item('unpin', <PinOff className="w-4 h-4" />, 'Unpin', async () => {
-                  setBusy('unpin');
-                  try {
-                    const res = await fetch(apiUrl(`/api/chat/messages/${msg.id}/pin`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-                    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not unpin');
-                    onUnpin();
-                    onClose();
-                  } catch (e: any) {
-                    setError(e.message);
-                  } finally {
-                    setBusy('');
-                  }
-                })
-              : item('pin', <Pin className="w-4 h-4" />, 'Pin', () => {
-                  onPin();
-                  onClose();
-                }))}
-          {!unsent &&
-            item('star', <Star className={`w-4 h-4 ${msg.starred ? 'fill-amber-400 text-amber-500' : ''}`} />, msg.starred ? 'Unstar' : 'Star', async () => {
-              const data = await call('star', `/api/chat/messages/${msg.id}/star`, { starred: !msg.starred });
-              if (data) {
-                onStarred(!!data.starred);
-                onClose();
-              }
-            })}
-          {!unsent &&
-            item('forward', <Forward className="w-4 h-4" />, 'Forward', () => {
-              onForward();
-              onClose();
-            })}
-          {!!onReport &&
-            !mine &&
-            !unsent &&
-            msg.message_type !== 'system' &&
-            item('report', <Flag className="w-4 h-4" />, 'Report to HR', () => {
-              onReport();
-              onClose();
-            })}
-          {!!onSelect &&
-            item('select', <CheckSquare className="w-4 h-4" />, 'Select', () => {
-              onSelect();
-              onClose();
-            })}
-          {canEdit &&
-            item('edit', <EditIcon className="w-4 h-4" />, 'Edit', () => {
-              onEdit();
-              onClose();
-            })}
-          {!unsent &&
-            !!onTranslate &&
-            !!msg.content &&
-            !['location', 'contact'].includes(msg.message_type) &&
-            item('translate', <Languages className="w-4 h-4" />, 'Translate', () => {
-              onTranslate();
-              onClose();
-            })}
-          {!unsent &&
-            !!onTranscribe &&
-            msg.message_type === 'audio' &&
-            !!msg.has_attachment &&
-            item('transcribe', <Languages className="w-4 h-4" />, 'Transcribe', () => {
-              onTranscribe();
-              onClose();
-            })}
-          {!unsent &&
-            !!msg.content &&
-            item('copy', <Copy className="w-4 h-4" />, 'Copy', () => {
-              void navigator.clipboard?.writeText(msg.content || '').catch(() => {});
-              onClose();
-            })}
-          {item('hide', <Trash2 className="w-4 h-4" />, 'Delete for me', async () => {
-            if (!(await confirm('Delete this message for you? Others still see it.'))) return;
-            if (await call('hide', '/api/chat/messages/hide', { messageIds: [msg.id] })) {
-              onHidden();
-              onClose();
-            }
-          }, true)}
-          {canUnsend &&
-            item('unsend', <Ban className="w-4 h-4" />, mine ? 'Delete for everyone (unsend)' : 'Delete for everyone (as admin)', async () => {
-              if (!(await confirm('Delete this message for everyone? It is replaced by "This message was deleted".'))) return;
-              if (await call('unsend', `/api/chat/messages/${msg.id}/unsend`)) {
-                onUnsent();
-                onClose();
-              }
-            }, true)}
+          {main}
+          {last}
         </div>
-        {mine && !unsent && (!canEdit || !canUnsend) && (
-          <p className="text-[11px] text-slate-500">
-            {msg.message_type === 'text' && !canEdit ? 'A message can be edited within 15 minutes of sending. ' : ''}
-            {!canUnsend ? 'Delete for everyone is only possible within 48 hours.' : ''}
-          </p>
-        )}
-        {error && <div className="text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>}
+        {note}
+        {errorBox}
       </div>
     </Popup>
   );
@@ -477,7 +555,7 @@ export interface ChatProfile {
   links?: { message_id: number; url: string; created_at: string; sender_name: string }[];
   person: null | { id: number; name: string; username: string; about: string; email: string; phone: string; designation: string; department: string; branch: string; employee_id: string };
   commonGroups: { id: number; type: string; title: string | null }[];
-  media: { id: number; message_type: 'image' | 'file' | 'audio' | 'video'; attachment_filename: string | null; created_at: string; sender_name: string }[];
+  media: { id: number; message_type: 'image' | 'file' | 'audio' | 'video'; attachment_filename: string | null; content?: string | null; created_at: string; sender_name: string }[];
   starredCount?: number;
 }
 

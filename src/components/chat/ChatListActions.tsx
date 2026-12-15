@@ -26,7 +26,7 @@ export interface ChatList {
 
 export type ChatChip = 'all' | 'unread' | 'favorites' | 'groups' | `list:${number}`;
 
-export const MAX_PINS = 3;
+export const MAX_PINS = 10;
 
 const call = async (token: string, path: string, method: string, body?: any) => {
   const res = await fetch(apiUrl(path), {
