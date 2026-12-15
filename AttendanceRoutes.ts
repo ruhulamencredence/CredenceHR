@@ -28,6 +28,7 @@ import type { Express } from "express";
 // already does for holidayRoutes.ts's getHolidayMap, since holidayRoutes.ts
 // has no dependency back on this file.
 import { getHolidayMapsByGroup, getEmployeeBranchTypeMap } from "./holidayRoutes";
+import { lateMarksFor } from "./lateMarks";
 import { loadRoster, NIGHT_SHIFT_EARLY_WINDOW_MIN, type RosterShift } from "./RosterRoutes";
 import { loadSiteEntries } from "./SiteAttendanceRoutes";
 import { restrictedAttendanceProjects } from "./AttendanceProjects";
@@ -1944,7 +1945,29 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
 
   app.get("/api/attendance/report/monthly", authenticateToken, requireAdmin, requireModule("attendance_reports"), async (req: any, res) => {
     try {
-      res.json(await computeMonthlyReport(req.user, req.query));
+      const report: any = await computeMonthlyReport(req.user, req.query);
+      // Each present day's Delay / Extreme delay ("late"), by payroll's late
+      // rule (lateMarks.ts) — the In/Out Times grid and its PDF colour them.
+      const users: any[] = report.users || [];
+      if (users.length) {
+        const prefix = `${report.year}-${String(report.month).padStart(2, "0")}`;
+        const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
+        const end = `${prefix}-${String(report.days_in_month).padStart(2, "0")}`;
+        const marks = await lateMarksFor(users.map((u) => Number(u.user_id)), `${prefix}-01`, end < today ? end : today).catch(() => new Map());
+        for (const u of users) {
+          const m = marks.get(Number(u.user_id));
+          let n = 0;
+          for (const d of u.days || []) {
+            const k = d.present ? m?.get(d.date) : undefined;
+            if (k) {
+              d.late = k;
+              n++;
+            }
+          }
+          u.delay_days = n;
+        }
+      }
+      res.json(report);
     } catch (err: any) {
       res.status(Number.isInteger(err?.statusCode) ? err.statusCode : 500).json({ error: err.message });
     }

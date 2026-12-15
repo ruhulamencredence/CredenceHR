@@ -1409,6 +1409,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   // symbols regardless of which mode the on-screen toggle is set to.
   // Month Wise, Department by Department, for the PDF and Excel: a header line
   // per Department, its people (symbols per day + P/H/L/A), then its total.
+  // Compact "8:58a" / "5:32p" — the Month Wise In/Out Times grid and its PDF.
+  const shortClock = (v: string | null | undefined) => {
+    if (!v) return null;
+    const full = new Date(v).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
+    return full.replace(' AM', 'a').replace(' PM', 'p');
+  };
   const monthlyGrouped = (rep: any) => {
     // A leave day shows its type (C / S / LWP…, C½ for a half day); a leave
     // application still waiting for approval shows C(P) instead of Absent.
@@ -1424,11 +1430,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
         out.push({ kind: 'head', text: `${dept} — ${n} ${n === 1 ? 'person' : 'people'}` });
       }
       const name = [u.user_name, [u.employee_code, u.designation].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
-      out.push({ kind: 'row', cells: [name, ...u.days.map(symbol), String(u.present_days), String(u.holiday_days ?? 0), String(u.leave_days ?? 0), String(u.leave_pending_days ?? 0), String(u.absent_days)] });
+      out.push({ kind: 'row', cells: [name, ...u.days.map(symbol), String(u.present_days), String(u.holiday_days ?? 0), String(u.leave_days ?? 0), String(u.leave_pending_days ?? 0), String(u.delay_days ?? 0), String(u.absent_days)] });
       if (i === users.length - 1 || deptOf(users[i + 1]) !== dept) {
         const g = users.filter((x) => deptOf(x) === dept);
         const sum = (k: string) => String(g.reduce((n, x) => n + Number(x[k] || 0), 0));
-        out.push({ kind: 'total', cells: [`${dept} total`, ...Array(rep.days_in_month).fill(''), sum('present_days'), sum('holiday_days'), sum('leave_days'), sum('leave_pending_days'), sum('absent_days')] });
+        out.push({ kind: 'total', cells: [`${dept} total`, ...Array(rep.days_in_month).fill(''), sum('present_days'), sum('holiday_days'), sum('leave_days'), sum('leave_pending_days'), sum('delay_days'), sum('absent_days')] });
       }
     }
     return out;
@@ -1456,37 +1462,72 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       const contentStartY = drawPdfLetterhead(doc, logoImg, letterheadOptions);
 
       const dayHeaders = Array.from({ length: monthlyReport.days_in_month }, (_, i) => String(i + 1));
+      // "In/Out Times" on screen -> the PDF shows the times too (In over Out),
+      // coloured as on screen: the dot is where it came from (blue ZKT, green
+      // GPS, orange Team sheet), a yellow / red cell a Delay / Extreme delay.
+      const times = monthlyCellDisplay === 'times';
+      const nDays = monthlyReport.days_in_month;
+      const dayAt = new Map<string, any>();
+      const grouped = monthlyGrouped(monthlyReport);
+      if (times) {
+        let ri = 0;
+        const rowsOnly = grouped.filter((g) => g.kind === 'row');
+        for (const u of monthlyReport.users) {
+          const g: any = rowsOnly[ri++];
+          u.days.forEach((d: any, di: number) => {
+            if (d.present) {
+              g.cells[di + 1] = `${shortClock(d.check_in_at) || ''}\n${shortClock(d.check_out_at) || '—'}`;
+              dayAt.set(`${ri - 1}|${di + 1}`, d);
+            }
+          });
+        }
+      }
+      const rowIndexOfBody: number[] = [];
+      { let ri = 0; grouped.forEach((g) => rowIndexOfBody.push(g.kind === 'row' ? ri++ : -1)); }
 
       autoTable(doc, {
       theme: 'grid',
         startY: contentStartY,
         margin: { top: contentStartY, left: 6, right: 6 },
-        head: [['Employee', ...dayHeaders, 'P', 'H', 'L', 'L(P)', 'A']],
+        head: [['Employee', ...dayHeaders, 'P', 'H', 'L', 'L(P)', 'D', 'A']],
         showHead: 'everyPage',
         // Department by Department: a header bar, the people, the total.
-        body: monthlyGrouped(monthlyReport).map((g) =>
+        body: grouped.map((g) =>
           g.kind === 'head'
-            ? [{ content: g.text, colSpan: monthlyReport.days_in_month + 6, styles: { halign: 'left', fillColor: [255, 233, 214], textColor: [154, 52, 18], fontStyle: 'bold', fontSize: 6.5 } }]
+            ? [{ content: g.text, colSpan: monthlyReport.days_in_month + 7, styles: { halign: 'left', fillColor: [255, 233, 214], textColor: [154, 52, 18], fontStyle: 'bold', fontSize: 6.5 } }]
             : g.kind === 'total'
               ? g.cells.map((c) => ({ content: c, styles: { fillColor: [241, 245, 249], fontStyle: 'bold' } }))
               : g.cells
         ),
-        styles: { ...STD_STYLES, fontSize: 5.5, cellPadding: 0.8, halign: 'center', overflow: 'visible' },
+        styles: { ...STD_STYLES, fontSize: 5.5, cellPadding: times ? 0.5 : 0.8, halign: 'center', overflow: 'visible' },
         // Every day column the same width (a pending "LWP(P)" no longer
         // widens its day), then P / H / L / L(P) / A.
         columnStyles: {
           0: { cellWidth: 30, halign: 'left', fontStyle: 'bold' },
-          ...Object.fromEntries(dayHeaders.map((_, i) => [i + 1, { cellWidth: (doc.internal.pageSize.getWidth() - 12 - 30 - 37) / monthlyReport.days_in_month }])),
+          ...Object.fromEntries(dayHeaders.map((_, i) => [i + 1, { cellWidth: (doc.internal.pageSize.getWidth() - 12 - 30 - 43) / monthlyReport.days_in_month }])),
           [monthlyReport.days_in_month + 1]: { cellWidth: 7 },
           [monthlyReport.days_in_month + 2]: { cellWidth: 7 },
           [monthlyReport.days_in_month + 3]: { cellWidth: 7 },
           [monthlyReport.days_in_month + 4]: { cellWidth: 9 },
-          [monthlyReport.days_in_month + 5]: { cellWidth: 7 }
+          [monthlyReport.days_in_month + 5]: { cellWidth: 6 },
+          [monthlyReport.days_in_month + 6]: { cellWidth: 7 }
         },
         headStyles: { ...STD_HEAD, fontSize: 5.5 },
         // Same color convention as the on-screen grid: green Present, amber
         // Holiday, sky Weekend, slate Absent.
         didParseCell: (data: any) => {
+          if (data.section === 'body' && data.column.index === nDays + 5) data.cell.styles.textColor = [180, 110, 0];
+          if (times && data.section === 'body' && data.column.index > 0 && data.column.index <= nDays) {
+            const d = dayAt.get(`${rowIndexOfBody[data.row.index]}|${data.column.index}`);
+            if (d) {
+              data.cell.styles.fontSize = 4.3;
+              data.cell.styles.fontStyle = 'bold';
+              data.cell.styles.textColor = d.late === 'extreme' ? [190, 18, 60] : d.late === 'delay' ? [180, 83, 9] : [51, 65, 85];
+              if (d.late === 'extreme') data.cell.styles.fillColor = [255, 228, 230];
+              else if (d.late === 'delay') data.cell.styles.fillColor = [254, 243, 199];
+              return;
+            }
+          }
           if (data.section === 'body' && data.column.index > 0 && data.column.index <= monthlyReport.days_in_month) {
             const val = data.cell.raw;
             if (val === 'P') data.cell.styles.textColor = [5, 150, 105];
@@ -1497,12 +1538,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
             else if (val === '-') data.cell.styles.textColor = [148, 163, 184];
           }
         },
+        // The source dot at the left edge of a time cell.
+        didDrawCell: (data: any) => {
+          if (!times || data.section !== 'body' || data.column.index < 1 || data.column.index > nDays) return;
+          const d = dayAt.get(`${rowIndexOfBody[data.row.index]}|${data.column.index}`);
+          if (!d) return;
+          const c = d.source === 'office' ? [2, 132, 199] : d.source === 'site' ? [234, 88, 12] : [5, 150, 105];
+          doc.setFillColor(c[0], c[1], c[2]);
+          doc.circle(data.cell.x + 0.75, data.cell.y + 0.9, 0.42, 'F');
+        },
         didDrawPage: () => {
           drawPdfLetterhead(doc, logoImg, letterheadOptions);
         }
       });
 
-      const finalY = (doc as any).lastAutoTable.finalY;
+      let finalY = (doc as any).lastAutoTable.finalY;
+      // Keep the totals and legend clear of the page footer.
+      if (finalY + 20 > doc.internal.pageSize.getHeight() - 12) {
+        doc.addPage();
+        finalY = drawPdfLetterhead(doc, logoImg, letterheadOptions) - 4;
+      }
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
       doc.setTextColor(15, 23, 42);
@@ -1510,10 +1565,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
-      doc.text('P = Present   H = Holiday   W = Weekend   C = Casual   S = Sick   LWP = Leave without pay   ½ = Half day   (P) = Leave pending approval   - = Absent', 6, finalY + 13);
+      doc.text('P = Present   H = Holiday   W = Weekend   C = Casual   S = Sick   LWP = Leave without pay   ½ = Half day   (P) = Leave pending approval   - = Absent   D = Delay days', 6, finalY + 13);
+      if (times) doc.text('Times: In over Out (— = no Out).   Dot: blue = ZKT, green = GPS, orange = Team sheet.   Yellow cell = Delay, red cell = Extreme delay.', 6, finalY + 17);
 
       finalizePdfPageNumbers(doc);
-      const filename = `Monthly_Attendance_Report_${monthlyReport.year}_${String(monthlyReport.month).padStart(2, '0')}.pdf`;
+      const filename = `Monthly_Attendance_Report_${monthlyReport.year}_${String(monthlyReport.month).padStart(2, '0')}${times ? '_In_Out' : ''}.pdf`;
       if (mode === 'email') {
         await emailReport(doc, { fileName: filename, title: letterheadOptions.reportTitle });
         return;
@@ -1537,7 +1593,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       if (!rep.users?.length) return;
       const XLSX = await import('xlsx');
       const monthLabel = new Date(rep.year, rep.month - 1, 1).toLocaleString('en-US', { month: 'long' });
-      const head = ['Employee', ...Array.from({ length: rep.days_in_month }, (_, i) => String(i + 1)), 'Present', 'Holiday', 'Leave', 'Leave pending', 'Absent'];
+      const head = ['Employee', ...Array.from({ length: rep.days_in_month }, (_, i) => String(i + 1)), 'Present', 'Holiday', 'Leave', 'Leave pending', 'Delay', 'Absent'];
       const aoa: any[][] = [[`Monthly Attendance Report — ${monthLabel} ${rep.year}`], ...activeReportFilters().map(([k, v]) => [k, v]), [], head];
       const merges: any[] = [];
       for (const g of monthlyGrouped(rep)) {
@@ -1549,7 +1605,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       aoa.push([], [`Total employees: ${rep.users.length}`], ['P = Present   H = Holiday   W = Weekend   C = Casual   S = Sick   LWP = Leave without pay   ½ = Half day   (P) = Leave pending approval   - = Absent']);
       const ws = XLSX.utils.aoa_to_sheet(aoa);
       ws['!merges'] = merges;
-      ws['!cols'] = [{ wch: 42 }, ...Array(rep.days_in_month).fill({ wch: 5 }), { wch: 8 }, { wch: 8 }, { wch: 7 }, { wch: 13 }, { wch: 7 }];
+      ws['!cols'] = [{ wch: 42 }, ...Array(rep.days_in_month).fill({ wch: 5 }), { wch: 8 }, { wch: 8 }, { wch: 7 }, { wch: 13 }, { wch: 7 }, { wch: 7 }];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Month Wise');
       await saveWorkbookCrossPlatform(wb, `Monthly_Attendance_Report_${rep.year}_${String(rep.month).padStart(2, '0')}.xlsx`);
@@ -5245,6 +5301,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                       <th className="px-2 py-2.5 text-center">Holiday</th>
                       <th className="px-2 py-2.5 text-center">Leave</th>
                       <th className="px-2 py-2.5 text-center whitespace-nowrap" title="Leave applied for, still waiting for approval — not counted as Absent">Leave pending</th>
+                      <th className="px-2 py-2.5 text-center" title="Days with a Delay or Extreme delay, by the payroll late rule">Delay</th>
                       <th className="px-2 py-2.5 text-center">Absent</th>
                     </tr>
                   </thead>
@@ -5261,7 +5318,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                       const inDept = Number(monthlyReport.dept_counts?.[dept] || 0);
                       const onPage = ends ? all.filter((x) => deptOf(x) === dept) : [];
                       const sum = (k: string) => onPage.reduce((n, x) => n + Number(x[k] || 0), 0);
-                      const span = Number(monthlyReport.days_in_month || 0) + 6;
+                      const span = Number(monthlyReport.days_in_month || 0) + 7;
                       return (
                       <React.Fragment key={u.user_id}>
                       {starts && (
@@ -5304,7 +5361,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                           };
                           const cellTitle =
                             d.present
-                              ? `${d.date}${d.project_name ? ' — ' + d.project_name : ''}${sourcePart}${remarksPart ? ' — ' + remarksPart : ''}`
+                              ? `${d.date}${d.project_name ? ' — ' + d.project_name : ''}${sourcePart}${d.late === 'extreme' ? ' — Extreme delay' : d.late === 'delay' ? ' — Delay' : ''}${remarksPart ? ' — ' + remarksPart : ''}`
                               : isHoliday
                                 ? `${d.date} — ${d.holiday_title || (d.day_type === 'weekend' ? 'Weekend' : 'Holiday')}`
                                 : d.leave_type
@@ -5330,9 +5387,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                             return (
                               <td key={d.date} title={titleWithEdit} {...editProps} className={`px-1 py-2 text-center align-middle${editCls}`}>
                                 {d.present ? (
-                                  <div className={`leading-tight text-[9px] font-bold ${colorClass}`}>
-                                    <div>{inTime}</div>
-                                    <div>{outTime || '—'}</div>
+                                  // The dot: where it came from (blue ZKT, green GPS, orange
+                                  // Team sheet); the cell: yellow Delay, red Extreme delay.
+                                  <div className={`inline-block rounded-md px-1 py-0.5 leading-tight text-[9px] font-bold ${d.late === 'extreme' ? 'bg-rose-100' : d.late === 'delay' ? 'bg-amber-100' : ''}`}>
+                                    <div className={`whitespace-nowrap ${d.late === 'extreme' ? 'text-rose-700' : d.late === 'delay' ? 'text-amber-700' : 'text-slate-700'}`}>
+                                      <span className={`inline-block w-1.5 h-1.5 rounded-full mr-0.5 align-middle ${d.source === 'office' ? 'bg-sky-600' : d.source === 'site' ? 'bg-orange-600' : 'bg-emerald-600'}`} />
+                                      {inTime}
+                                    </div>
+                                    <div className={`pl-2 ${outTime ? 'text-slate-500 font-semibold' : 'text-rose-600'}`}>{outTime || '—'}</div>
                                   </div>
                                 ) : (
                                   <span className={`text-[10px] font-bold ${colorClass}`}>{d.leave_pending && !d.present && !isHoliday && !d.leave_type ? <span className={pendingCls}>{label}</span> : label}</span>
@@ -5355,6 +5417,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                         <td className="px-2 py-3 text-center text-xs font-semibold text-amber-600">{u.holiday_days ?? 0}</td>
                         <td className="px-2 py-3 text-center text-xs font-semibold text-teal-600">{u.leave_days ?? 0}</td>
                         <td className="px-2 py-3 text-center text-xs font-semibold text-amber-600">{u.leave_pending_days ?? 0}</td>
+                        <td className="px-2 py-3 text-center text-xs font-semibold text-amber-700">{u.delay_days ?? 0}</td>
                         <td className="px-2 py-3 text-center text-xs font-semibold text-rose-600">{u.absent_days}</td>
                       </tr>
                       {ends && (
@@ -5367,6 +5430,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                           <td className="px-2 py-2 text-center text-amber-600">{sum('holiday_days')}</td>
                           <td className="px-2 py-2 text-center text-teal-600">{sum('leave_days')}</td>
                           <td className="px-2 py-2 text-center text-amber-600">{sum('leave_pending_days')}</td>
+                          <td className="px-2 py-2 text-center text-amber-700">{sum('delay_days')}</td>
                           <td className="px-2 py-2 text-center text-rose-600">{sum('absent_days')}</td>
                         </tr>
                       )}
@@ -5390,6 +5454,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   />
                 )}
                 <div className="flex flex-wrap items-center gap-4 px-4 py-3 text-[10px] text-slate-500 border-t border-slate-100">
+                  {monthlyCellDisplay === 'times' && (
+                    <>
+                      <span className="flex items-center gap-1.5"><span className="w-5 h-3 rounded bg-amber-100" /> <span className="font-semibold text-amber-700">Delay</span></span>
+                      <span className="flex items-center gap-1.5"><span className="w-5 h-3 rounded bg-rose-100" /> <span className="font-semibold text-rose-700">Extreme delay</span></span>
+                      <span className="flex items-center gap-1.5"><span className="font-bold text-rose-600">—</span> No Out</span>
+                      <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-orange-600" /> Team sheet</span>
+                    </>
+                  )}
                   <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Present — GPS (Remote Attendance)</span>
                   <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-sky-500" /> Present — ZKT (Office Attendance)</span>
                   <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-violet-500" /> W — Weekend</span>
