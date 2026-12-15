@@ -51,6 +51,7 @@ import { activeCompanyId } from "./companyContext";
 import { isMailerConfigured, sendMail } from "./mailer";
 import { computePayLines, savePayLines, loadPayLines } from "./PayrollItemsRoutes";
 import { payableOt } from "./OvertimeRoutes";
+import { setLateMarksProvider, type LateMarks } from "./lateMarks";
 
 interface PayrollRouteDeps {
   authenticateToken: any;
@@ -2702,6 +2703,39 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       };
     });
   };
+
+  // Delay / Extreme delay per login and date (lateMarks.ts), the same rule as
+  // the Department Summary below, for the Month Wise In/Out Times grid.
+  setLateMarksProvider(async (userIds, from, to) => {
+    const marks: LateMarks = new Map();
+    const emps: any[] = ((await queryDB(
+      `SELECT id, user_id, zk_device_pin, company_id FROM all_employees WHERE user_id IN (${userIds.map(() => "?").join(",")})`,
+      userIds
+    )) || []).filter((e: any) => Number(e.company_id ?? 1) === activeCompanyId());
+    if (!emps.length) return marks;
+    const holidayMapsByGroup = await getHolidayMapsByGroup(queryDB, from, to);
+    const branchTypeByUserId = await getEmployeeBranchTypeMap(queryDB);
+    let monthYear = await salaryMonthOf(from);
+    for (let i = 0; i < 3; i++) {
+      const period = await getSalaryPeriod(monthYear);
+      if (period.start > to) break;
+      const a = period.start < from ? from : period.start;
+      const b = period.end > to ? to : period.end;
+      if (a <= b) {
+        const policy = await getLatePolicyForMonth(monthYear);
+        const { lateDatesByEmployee, extremeLateDatesByEmployee } = await computeLateDatesByEmployee(emps, a, b, holidayMapsByGroup, branchTypeByUserId, policy);
+        for (const e of emps) {
+          const uid = Number(e.user_id);
+          if (!marks.has(uid)) marks.set(uid, new Map());
+          const m = marks.get(uid)!;
+          for (const d of lateDatesByEmployee.get(Number(e.id)) || []) m.set(d, "delay");
+          for (const d of extremeLateDatesByEmployee.get(Number(e.id)) || []) m.set(d, "extreme");
+        }
+      }
+      monthYear = shiftMonthYear(monthYear, 1);
+    }
+    return marks;
+  });
 
   const crGate = async (req: any, res: any) => {
     if (await hasModuleLayer(req.user, "attendance_reports", "custom_report")) return true;
