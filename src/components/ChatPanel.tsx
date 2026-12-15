@@ -22,7 +22,7 @@ import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatCamera } from './chat/ChatCamera';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -337,10 +337,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     openAttachment(token, `/api/chat/messages/${id}/attachment`, m?.attachment_filename || null);
   };
   // Brings a quoted message into view (tapping a reply's quote) and flashes it.
-  const jumpToMessage = async (id: number) => {
-    // Not loaded yet (older than what is on screen): load earlier pages until it is.
+  const jumpToMessage = async (id: number, pages = 10) => {
+    // Not loaded yet (older than what is on screen): load earlier pages until it is
+    // (a jump by date may go further back: it asks for more pages).
     let have = messages;
-    for (let i = 0; i < 10 && activeRoomId && !have.some((m) => m.id === id) && have.length; i++) {
+    for (let i = 0; i < pages && activeRoomId && !have.some((m) => m.id === id) && have.length; i++) {
       const res = await fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/messages?limit=100&beforeId=${have[0].id}`), { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
       const older: ChatMessage[] = res && res.ok ? await res.json() : [];
       if (!older.length) break;
@@ -434,6 +435,58 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     setMsgSearch('');
     setMsgResults(null);
     setMsgSearchErr(null);
+  };
+  const runMsgSearch = (q: string) => {
+    setMsgSearch(q);
+    const seq = ++msgSearchSeq.current;
+    if (q.trim().length < 2 || !activeRoomId) {
+      setMsgSearchErr(null);
+      return setMsgResults(null);
+    }
+    const roomId = activeRoomId;
+    const current = () => msgSearchSeq.current === seq && activeRoomIdRef.current === roomId;
+    fetch(apiUrl(`/api/chat/rooms/${roomId}/search?q=${encodeURIComponent(q.trim())}`), { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (r) => {
+        const d = await r.json().catch(() => null);
+        if (!current()) return;
+        if (!r.ok) {
+          setMsgSearchErr((d && d.error) || 'Search failed — try again.');
+          return setMsgResults([]);
+        }
+        setMsgSearchErr(null);
+        setMsgResults(Array.isArray(d) ? d : []);
+      })
+      .catch(() => {
+        if (!current()) return;
+        setMsgSearchErr('Could not reach the server — try again.');
+        setMsgResults([]);
+      });
+  };
+  // Search messages -> 📅 "Search by date": jump to the first message sent on (or after) that day.
+  const msgDateRef = useRef<HTMLInputElement>(null);
+  const [msgDateBusy, setMsgDateBusy] = useState(false);
+  const jumpToDate = async (ymd: string) => {
+    if (!ymd || !activeRoomId) return;
+    const [y, mo, d] = ymd.split('-').map(Number);
+    const from = new Date(y, mo - 1, d, 0, 0, 0, 0); // this device's midnight
+    setMsgDateBusy(true);
+    try {
+      const r = await fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/on-date?from=${encodeURIComponent(from.toISOString())}`), { headers: { Authorization: `Bearer ${token}` } });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j) throw new Error((j && j.error) || 'Could not go to that date — try again.');
+      if (!j.id) {
+        setToast('No messages on or after that date.');
+        setTimeout(() => setToast(''), 2500);
+        return;
+      }
+      if (window.innerWidth < 768) setMsgSearchOpen(false);
+      await jumpToMessage(Number(j.id), 60);
+    } catch (e: any) {
+      setToast(e?.message || 'Could not go to that date — try again.');
+      setTimeout(() => setToast(''), 2500);
+    } finally {
+      setMsgDateBusy(false);
+    }
   };
   // Search across every chat (the list's search box): messages, files or links.
   type GlobalHit = ChatMessage & { room_name: string; room_type: string };
@@ -660,6 +713,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     return () => clearTimeout(t);
   }, [showInfoPanel, infoFocus]);
   useEffect(() => setHeadMenu(null), [activeRoomId]);
+  useEffect(() => { setMsgSearchOpen(false); setMsgResults(null); setMsgSearch(''); }, [activeRoomId]);
+  useEffect(() => { if (showInfoPanel) setMsgSearchOpen(false); }, [showInfoPanel]);
   useBackButtonClose(!!menuMsg, () => setMenuMsg(null));
 
   const activeRoom = useMemo(() => rooms.find((r) => r.id === activeRoomId) || null, [rooms, activeRoomId]);
@@ -2364,11 +2419,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 setProfileTick((t) => t + 1);
                 if (activeRoom.type !== 'direct') fetchMembers(activeRoom.id);
               },
-              onSearch: () => {
-                setMsgSearchOpen(true);
-                setMsgSearch('');
-                setMsgResults(null);
-              },
+              onSearch: openChatSearch,
               onSelect: () => setSelectIds([]),
               onDisappearing: () => {
                 setShowInfoPanel(true);
@@ -2557,11 +2608,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setMsgSearchOpen((v) => !v);
-                  setMsgSearch('');
-                  setMsgResults(null);
-                }}
+                onClick={() => (msgSearchOpen ? setMsgSearchOpen(false) : openChatSearch())}
                 className="p-2 rounded-full text-slate-500 hover:bg-slate-100 shrink-0"
                 aria-label="Search in this chat"
                 title="Search in this chat"
@@ -2646,76 +2693,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 </button>
               </div>
             )}
-            {msgSearchOpen && (
-              <div className="relative px-3 py-2 bg-white border-b border-slate-200">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    autoFocus
-                    value={msgSearch}
-                    onChange={(e) => {
-                      const q = e.target.value;
-                      setMsgSearch(q);
-                      const seq = ++msgSearchSeq.current;
-                      if (q.trim().length < 2) {
-                        setMsgSearchErr(null);
-                        return setMsgResults(null);
-                      }
-                      const roomId = activeRoom.id;
-                      const current = () => msgSearchSeq.current === seq && activeRoomIdRef.current === roomId;
-                      fetch(apiUrl(`/api/chat/rooms/${roomId}/search?q=${encodeURIComponent(q.trim())}`), { headers: { Authorization: `Bearer ${token}` } })
-                        .then(async (r) => {
-                          const d = await r.json().catch(() => null);
-                          if (!current()) return;
-                          if (!r.ok) {
-                            setMsgSearchErr((d && d.error) || 'Search failed — try again.');
-                            return setMsgResults([]);
-                          }
-                          setMsgSearchErr(null);
-                          setMsgResults(Array.isArray(d) ? d : []);
-                        })
-                        .catch(() => {
-                          if (!current()) return;
-                          setMsgSearchErr('Could not reach the server — try again.');
-                          setMsgResults([]);
-                        });
-                    }}
-                    placeholder="Search messages and files…"
-                    aria-label="Search messages in this chat"
-                    className="w-full pl-8 pr-8 py-2 text-sm bg-slate-50 border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-violet-300"
-                  />
-                  <button type="button" onClick={() => setMsgSearchOpen(false)} className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400" aria-label="Close search">
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                {msgResults && (
-                  <div className="absolute left-3 right-3 top-full mt-1 z-20 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-72 overflow-y-auto divide-y divide-slate-100">
-                    {msgResults.length === 0 ? (
-                      <div className={`px-3 py-3 text-xs ${msgSearchErr ? 'text-rose-600' : 'text-slate-400'}`}>{msgSearchErr || 'No messages found.'}</div>
-                    ) : (
-                      msgResults.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => {
-                            setMsgResults(null);
-                            void jumpToMessage(m.id);
-                          }}
-                          className="w-full text-left px-3 py-2 hover:bg-slate-50"
-                        >
-                          <div className="flex justify-between gap-2 text-[11px] text-slate-500">
-                            <span className="font-semibold truncate">{m.sender_id === user.id ? 'You' : m.sender_name}</span>
-                            <span className="shrink-0">{formatDate(m.created_at)} {timeOnly(m.created_at)}</span>
-                          </div>
-                          <div className="text-sm text-slate-800 line-clamp-2 break-words">{m.content || `📎 ${m.attachment_filename || 'File'}`}</div>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
             {selectIds !== null && (
               <div data-testid="chat-select-bar" className="flex items-center gap-1 px-3 py-2 bg-white/90 border-b border-slate-200">
                 <button type="button" onClick={() => setSelectIds(null)} className="p-2 rounded-full text-slate-500 hover:bg-slate-100" aria-label="Stop selecting" title="Stop selecting">
@@ -3556,6 +3533,122 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       </div>
 
       {/* Contact info (a direct chat) / Group & Community info */}
+      {msgSearchOpen && activeRoom && !mailOpen && !showInfoPanel && (
+        // Search messages (WhatsApp's way): a side panel on a computer, the whole
+        // chat area on a phone. 📅 jumps to a date; typing lists matching messages.
+        <div data-testid="chat-search-panel" className="w-full md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[480px] shrink-0 border-l border-slate-200 bg-white solid-pop flex flex-col absolute md:relative inset-x-0 top-[var(--native-safe-area-inset-top,env(safe-area-inset-top,0px))] bottom-[var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px))] md:inset-auto z-10">
+          <div className="px-4 h-[60px] flex items-center gap-3 border-b border-slate-100">
+            <button type="button" onClick={() => setMsgSearchOpen(false)} aria-label="Close search" title="Close" className="p-1.5 -ml-1.5 text-slate-500 hover:bg-slate-100 rounded-full">
+              <ArrowLeft className="w-5 h-5 md:hidden" />
+              <X className="w-5 h-5 max-md:hidden" />
+            </button>
+            <h3 className="font-semibold text-slate-900">Search messages</h3>
+          </div>
+          <div className="px-3 py-3 flex items-center gap-2">
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                data-testid="chat-search-date"
+                disabled={msgDateBusy}
+                onClick={() => {
+                  const el = msgDateRef.current;
+                  if (!el) return;
+                  try {
+                    el.showPicker();
+                  } catch {
+                    el.focus();
+                    el.click();
+                  }
+                }}
+                aria-label="Search by date"
+                title="Search by date"
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+              >
+                {msgDateBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <CalendarSearch className="w-5 h-5" />}
+              </button>
+              <input
+                ref={msgDateRef}
+                type="date"
+                data-testid="chat-search-date-input"
+                aria-label="Go to date"
+                tabIndex={-1}
+                max={(() => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; })()}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  e.target.value = '';
+                  void jumpToDate(v);
+                }}
+                className="absolute inset-0 opacity-0 pointer-events-none"
+              />
+            </div>
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                autoFocus
+                value={msgSearch}
+                onChange={(e) => runMsgSearch(e.target.value)}
+                placeholder="Search"
+                aria-label="Search messages in this chat"
+                className="w-full pl-10 pr-9 py-2.5 text-sm bg-slate-100 rounded-xl border border-transparent focus:bg-white focus:border-emerald-500 focus:outline-none"
+              />
+              {msgSearch && (
+                <button type="button" onClick={() => runMsgSearch('')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600">
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="flex-1 overflow-y-auto" data-testid="chat-search-results">
+            {msgResults === null ? (
+              <p className="px-6 pt-8 text-center text-sm text-slate-500">
+                {msgSearch.trim().length === 1
+                  ? 'Type at least 2 letters.'
+                  : activeRoom.type === 'direct'
+                  ? `Search for messages with ${roomDisplayName(activeRoom, user.id)}.`
+                  : `Search for messages in ${roomDisplayName(activeRoom, user.id)}.`}
+              </p>
+            ) : msgResults.length === 0 ? (
+              <p className={`px-6 pt-8 text-center text-sm ${msgSearchErr ? 'text-rose-600' : 'text-slate-500'}`}>{msgSearchErr || 'No messages found.'}</p>
+            ) : (
+              msgResults.map((m) => {
+                const text = m.content || `📎 ${m.attachment_filename || 'File'}`;
+                const q = msgSearch.trim();
+                const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+                // Show the words around the match, with the match itself in green.
+                const start = i > 40 ? i - 30 : 0;
+                const shown = i >= 0 ? (
+                  <>
+                    {start > 0 ? '…' : ''}
+                    {text.slice(start, i)}
+                    <span className="text-emerald-600 font-semibold">{text.slice(i, i + q.length)}</span>
+                    {text.slice(i + q.length)}
+                  </>
+                ) : (
+                  text
+                );
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-testid="chat-search-hit"
+                    onClick={() => {
+                      if (window.innerWidth < 768) setMsgSearchOpen(false);
+                      void jumpToMessage(m.id);
+                    }}
+                    className="w-full text-left px-5 py-3 hover:bg-slate-50 border-b border-slate-100"
+                  >
+                    <div className="text-xs text-slate-500">{formatDate(m.created_at)}</div>
+                    <div className="mt-0.5 text-sm text-slate-700 line-clamp-2 break-words">
+                      {activeRoom.type !== 'direct' || m.sender_id === user.id ? <span className="text-slate-500">{m.sender_id === user.id ? 'You' : m.sender_name}: </span> : null}
+                      {shown}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
       {showInfoPanel && activeRoom && !mailOpen && (
         // Phone: covers the conversation, but inside .chat-shell's safe-area
         // padding — `inset-0` would put its header under the status bar.

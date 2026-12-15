@@ -2644,6 +2644,32 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     }
   });
 
+  // GET /api/chat/rooms/:id/on-date?from=<ISO> — "Search by date" (the calendar in
+  // the chat's Search messages panel): the first message sent at or after the
+  // start of the chosen day (the browser sends its own midnight), so the chat can
+  // jump there. Same rows the chat itself shows (deleted and "Delete for me" left
+  // out); { id: null } when nothing was sent on or after that day.
+  app.get("/api/chat/rooms/:id/on-date", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      const from = new Date(String(req.query.from || ""));
+      if (Number.isNaN(from.getTime())) return res.status(400).json({ error: "Pick a date." });
+      const rows = await queryDB(
+        `SELECT cm.id, cm.created_at FROM chat_messages cm
+          WHERE cm.room_id = ? AND cm.deleted_at IS NULL AND cm.created_at >= ?
+            AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+            AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)
+          ORDER BY cm.created_at ASC, cm.id ASC LIMIT 1`,
+        [roomId, from, req.user.id]
+      );
+      const row = Array.isArray(rows) ? rows[0] : null;
+      res.json(row ? { id: Number(row.id), created_at: row.created_at } : { id: null });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // GET /api/chat/search?q=&kind=messages|files|links — search across every
   // chat this account is in (the list's search box). Only chats the account is a
   // member of; what it deleted for itself, unsent and expired messages are left

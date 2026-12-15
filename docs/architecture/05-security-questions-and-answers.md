@@ -490,3 +490,7 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 **প্রশ্ন: Attendance Date Wise-এর "Employee wise"-এ কি সবাই কর্মীদের Break Time দেখতে পায়?**
 না। Report খুলতে আগের মতোই Attendance Reports module আর নিজের Department সীমা লাগে। Break Time কলাম আসে শুধু যার Break Time module-এর View (read) অনুমতি আছে; না থাকলে server break-এর তথ্য পাঠায়ই না, কলামটাও থাকে না।
 
+
+
+**প্রশ্ন: Chat-এর "Search by date" দিয়ে কি অন্যের chat-এর message দেখা যায়?**
+না। তারিখে যাওয়ার API (`/api/chat/rooms/:id/on-date`) শুধু ওই chat-এর সদস্যকে উত্তর দেয়, অন্যদের 403। উত্তরে থাকে শুধু ওই দিনের প্রথম message-এর id আর সময়; message-টা দেখায় chat নিজে, আগের নিয়মে। নিজে মুছে ফেলা, "Delete for me" আর মেয়াদ-শেষ message কখনো আসে না।
