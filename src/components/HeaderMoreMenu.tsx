@@ -99,7 +99,7 @@ export const HeaderMoreMenu: React.FC<{
                 </div>
                 {row(<House className="w-[18px] h-[18px]" />, 'Home', onGoHome)}
                 {row(<Bell className="w-[18px] h-[18px]" />, 'Alerts', onOpenAlerts, alerts)}
-                {showChat && row(<MessageCircle className="w-[18px] h-[18px]" />, 'ChatBox', onOpenChat, chats)}
+                {showChat && row(<MessageCircle className="w-[18px] h-[18px]" />, 'Chatbox', onOpenChat, chats)}
                 {row(<UserRound className="w-[18px] h-[18px]" />, 'Profile', onOpenProfile)}
                 {row(<LayoutGrid className="w-[18px] h-[18px]" />, 'Menu', onOpenMenu)}
               </div>

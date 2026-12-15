@@ -537,6 +537,14 @@ html[data-ui="mono"] .gsidebar [class*="hover:text-white"]:hover { color: #18181
 html[data-ui="mono"] .gsidebar [class*="bg-white/15"] { background-color: #f1f1f2 !important; color: #18181b !important; }
 html[data-ui="mono"] .gsidebar [class*="bg-white/15"] [class*="text-white"] { color: #18181b !important; }
 html[data-ui="mono"] .gsidebar .h-px[class*="bg-white/15"] { background-color: var(--g-border) !important; }
+/* Red count badges (ChatBox unread…) keep white numbers: the rules above
+   turned them grey on red, unreadable (15 Dec 2026). */
+html[data-ui="mono"] .gsidebar [class*="text-white"][class*="from-rose-"],
+html[data-ui="mono"] .gsidebar [class*="text-white"][class*="bg-rose-"],
+html[data-ui="mono"] .gsidebar [class*="text-white"][class*="bg-red-"],
+html[data-ui="mono"] [data-gsidebar-flyout] [class*="text-white"][class*="from-rose-"],
+html[data-ui="mono"] [data-gsidebar-flyout] [class*="text-white"][class*="bg-rose-"],
+html[data-ui="mono"] [data-gsidebar-flyout] [class*="text-white"][class*="bg-red-"] { color: #ffffff !important; }
 /* Menu rows and favourite tiles sit flat on the white (the open one gets
    the grey pill above); the search box keeps a light grey well. */
 html[data-ui="mono"] .gsidebar [class*="bg-white/10"]:not(input),
