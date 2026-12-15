@@ -23,7 +23,7 @@ export const canGiveFeedback = (u?: Pick<User, 'role' | 'can_give_feedback' | 'i
 
 // 16px text on phones so iOS doesn't zoom in on a field.
 const fieldCls = inputCls.replace('text-sm', 'text-base sm:text-sm');
-export const FEEDBACK_AREAS = ['Dashboard', 'Leave', 'Attendance', 'Payroll / Payslip', 'Claims & Bills', 'Approvals', 'Chat Box', 'Notices', 'PEPM / MPR', 'Assets & Vehicles', 'Profile & Login', 'Other'];
+export const FEEDBACK_AREAS = ['Dashboard', 'Leave', 'Attendance', 'Payroll / Payslip', 'Claims & Bills', 'Approvals', 'ChatBox', 'Notices', 'PEPM / MPR', 'Assets & Vehicles', 'Profile & Login', 'Other'];
 const KINDS = [
   { key: 'bug', label: 'Problem', icon: Bug },
   { key: 'idea', label: 'Idea', icon: Lightbulb },
