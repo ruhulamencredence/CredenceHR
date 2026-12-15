@@ -3036,7 +3036,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             {album && (
                               <div
                                 data-testid="chat-album"
-                                className={`grid gap-0.5 w-[240px] max-w-full rounded-lg overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
+                                className={`grid gap-0.5 w-[300px] max-w-full rounded-lg overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
                               >
                                 {album.slice(0, 4).map((m, i) => (
                                   <div

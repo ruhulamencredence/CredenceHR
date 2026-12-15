@@ -250,6 +250,7 @@ export const VideoAttachment: React.FC<{ token: string; messageId: number; filen
 
 // A photo in a bubble (or the Photos grid); tapping it opens the in-app
 // viewer with every photo of the conversation (chat/ChatImageViewer.tsx).
+// Up to 340 px wide / 380 px tall (15 Dec 2026, was 240 × 240 — a screenshot was too small to read).
 // Shown from its small copy, and only once the bubble comes near the screen (7 Dec 2026): opening a chat no
 // longer downloads every full photo in it.
 export const AttachmentImage: React.FC<{ token: string; messageId: number; onOpen?: () => void; tile?: boolean }> = ({ token, messageId, onOpen, tile }) => {
@@ -265,13 +266,13 @@ export const AttachmentImage: React.FC<{ token: string; messageId: number; onOpe
   }, [near]);
   const url = useChatThumbUrl(token, messageId, near);
   // tile: one square of a photo album (the grid sets the size).
-  if (!url) return <div ref={holder} className={tile ? 'w-full h-full bg-slate-200 animate-pulse' : 'w-48 h-32 bg-slate-200 rounded-lg animate-pulse'} />;
+  if (!url) return <div ref={holder} className={tile ? 'w-full h-full bg-slate-200 animate-pulse' : 'w-64 h-44 max-w-full bg-slate-200 rounded-lg animate-pulse'} />;
   return (
     <img
       src={url}
       alt="attachment"
       data-testid="chat-photo"
-      className={tile ? 'w-full h-full object-cover cursor-pointer' : 'max-w-[240px] max-h-[240px] rounded-lg object-cover cursor-pointer'}
+      className={tile ? 'w-full h-full object-cover cursor-pointer' : 'max-w-[min(340px,70vw)] max-h-[380px] rounded-lg object-cover cursor-pointer'}
       onClick={onOpen}
     />
   );

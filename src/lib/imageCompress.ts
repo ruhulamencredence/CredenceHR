@@ -42,7 +42,8 @@ export async function compressChatPhoto(blob: Blob, filename: string): Promise<{
 // The small copy shown in a chat bubble (7 Dec 2026): at most 480 px, JPEG 70% — about 20–60 KB. Sent by the
 // sender's browser right after the photo (POST /api/chat/messages/:id/thumb); the full photo is only downloaded
 // when it is opened. null when the browser can't draw it (the bubble then shows the full photo, as before).
-export const CHAT_THUMB_MAX_SIDE = 480;
+// 720 px from 15 Dec 2026 (was 480), so the bigger bubble stays sharp; older photos keep their 480 px copy.
+export const CHAT_THUMB_MAX_SIDE = 720;
 export async function makeChatThumb(blob: Blob): Promise<Blob | null> {
   try {
     const type = (blob.type || '').toLowerCase();

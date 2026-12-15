@@ -1837,12 +1837,12 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   });
 
   // POST /api/chat/messages/:id/thumb — the sender's browser sends the small copy of a photo it just sent
-  // (JPEG, at most 200 KB). Only the sender, only a photo kept as a file, once per file.
+  // (JPEG, at most 300 KB — 200 KB until 15 Dec 2026, when the copy grew to 720 px). Only the sender, only a photo kept as a file, once per file.
   app.post(
     "/api/chat/messages/:id/thumb",
     authenticateToken,
     requireChat,
-    express.raw({ type: ["image/jpeg"], limit: "200kb" }),
+    express.raw({ type: ["image/jpeg"], limit: "300kb" }),
     async (req: any, res) => {
       try {
         const buf: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
