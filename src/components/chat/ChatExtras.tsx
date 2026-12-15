@@ -555,7 +555,7 @@ export interface ChatProfile {
   links?: { message_id: number; url: string; created_at: string; sender_name: string }[];
   person: null | { id: number; name: string; username: string; about: string; email: string; phone: string; designation: string; department: string; branch: string; employee_id: string };
   commonGroups: { id: number; type: string; title: string | null }[];
-  media: { id: number; message_type: 'image' | 'file' | 'audio' | 'video'; attachment_filename: string | null; content?: string | null; created_at: string; sender_name: string }[];
+  media: { id: number; message_type: 'image' | 'file' | 'audio' | 'video'; attachment_filename: string | null; content?: string | null; created_at: string; sender_id?: number; sender_name: string }[];
   starredCount?: number;
 }
 

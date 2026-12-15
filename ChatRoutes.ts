@@ -1115,7 +1115,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // the app's push registration carries every other notification too).
   const requireChat = async (req: any, res: any, next: any) => {
     if (await canUseChat(queryDB, Number(req.user?.id))) return next();
-    res.status(403).json({ error: "Chat is not turned on for your account. Ask your Superadmin.", code: "CHAT_OFF" });
+    res.status(403).json({ error: "Chat Box is not turned on for your account. Ask your Superadmin.", code: "CHAT_OFF" });
   };
   // Of these accounts, the ones that have Chat.
   const withChat = async (ids: number[]): Promise<number[]> => {
@@ -1320,7 +1320,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const asked: number[] = Array.isArray(memberIds) ? memberIds.map(Number).filter((n) => Number.isFinite(n) && n !== userId) : [];
       // Only accounts that have Chat can be chatted with or added.
       const ids = await withChat(asked);
-      if (ids.length < asked.length && type === "direct") return res.status(400).json({ error: "Chat is not turned on for that account." });
+      if (ids.length < asked.length && type === "direct") return res.status(400).json({ error: "Chat Box is not turned on for that account." });
 
       if (type === "direct") {
         if (ids.length !== 1) return res.status(400).json({ error: "Direct chat needs exactly one other member." });
@@ -2644,6 +2644,32 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     }
   });
 
+  // GET /api/chat/rooms/:id/on-date?from=<ISO> — "Search by date" (the calendar in
+  // the chat's Search messages panel): the first message sent at or after the
+  // start of the chosen day (the browser sends its own midnight), so the chat can
+  // jump there. Same rows the chat itself shows (deleted and "Delete for me" left
+  // out); { id: null } when nothing was sent on or after that day.
+  app.get("/api/chat/rooms/:id/on-date", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      const from = new Date(String(req.query.from || ""));
+      if (Number.isNaN(from.getTime())) return res.status(400).json({ error: "Pick a date." });
+      const rows = await queryDB(
+        `SELECT cm.id, cm.created_at FROM chat_messages cm
+          WHERE cm.room_id = ? AND cm.deleted_at IS NULL AND cm.created_at >= ?
+            AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+            AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)
+          ORDER BY cm.created_at ASC, cm.id ASC LIMIT 1`,
+        [roomId, from, req.user.id]
+      );
+      const row = Array.isArray(rows) ? rows[0] : null;
+      res.json(row ? { id: Number(row.id), created_at: row.created_at } : { id: null });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // GET /api/chat/search?q=&kind=messages|files|links — search across every
   // chat this account is in (the list's search box). Only chats the account is a
   // member of; what it deleted for itself, unsent and expired messages are left
@@ -3057,7 +3083,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     if (!row) return;
     try {
       const who: any = ((await queryDB("SELECT role FROM users WHERE id = ?", [row.sender_id])) || [])[0];
-      if (!(await canUseChat(queryDB, Number(row.sender_id)))) throw new Error("Chat is not turned on for this account any more.");
+      if (!(await canUseChat(queryDB, Number(row.sender_id)))) throw new Error("Chat Box is not turned on for this account any more.");
       const rules = await roomRules(queryDB, Number(row.room_id), { id: Number(row.sender_id), role: String(who?.role || "") });
       if (!rules?.member) throw new Error("No longer in this chat.");
       if (!rules.canSend) throw new Error(SEND_ADMINS_ONLY);
@@ -3526,7 +3552,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       const media: any[] =
         (await queryDB(
-          `SELECT cm.id, cm.message_type, cm.attachment_filename, cm.content, cm.created_at, u.name AS sender_name
+          `SELECT cm.id, cm.message_type, cm.attachment_filename, cm.content, cm.created_at, cm.sender_id, u.name AS sender_name
              FROM chat_messages cm JOIN users u ON u.id = cm.sender_id
             WHERE cm.room_id = ? AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND (cm.attachment_path IS NOT NULL OR cm.attachment_data IS NOT NULL)
               AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
@@ -3725,7 +3751,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
       async (data: { roomId: number; content: string; replyToId?: number | null; clientId?: string; mentionIds?: number[] }, ack?: (res: any) => void) => {
         try {
           const roomId = Number(data?.roomId);
-          if (!(await chatOn())) throw new Error("Chat is not turned on for your account.");
+          if (!(await chatOn())) throw new Error("Chat Box is not turned on for your account.");
           const member = await queryDB("SELECT id FROM chat_room_members WHERE room_id = ? AND user_id = ?", [roomId, userId]);
           if (member.length === 0) throw new Error("Not a member of this room.");
           if (!(await roomRules(queryDB, roomId, { id: userId, role: String(user.role || "") }))?.canSend) throw new Error(SEND_ADMINS_ONLY);

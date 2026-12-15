@@ -54,7 +54,7 @@ export const ChatBell: React.FC<ChatBellProps> = ({ token, onOpenChat }) => {
       onClick={onOpenChat}
       className="relative p-2 rounded-full hover:bg-black/5 transition-colors"
       style={{ color: 'var(--g-text-muted)' }}
-      title="Chat"
+      title="Chat Box"
       aria-label="Open chat"
     >
       <MessageSquare className="w-[18px] h-[18px]" />

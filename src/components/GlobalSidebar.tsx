@@ -352,7 +352,7 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
   const selfServiceItems: NavItem[] = [];
   // Chat (Direct/Group/Community messaging, ChatPanel.tsx) — Module Access ->
   // Chat (on unless turned off for this account).
-  if (chatAllowed(user)) selfServiceItems.push({ key: 'chat', label: 'Chat', icon: MessageSquare, onClick: onOpenChat });
+  if (chatAllowed(user)) selfServiceItems.push({ key: 'chat', label: 'Chat Box', icon: MessageSquare, onClick: onOpenChat });
   // Alerts (AlertsPage.tsx) — same visibility as Chat above: every
   // signed-in account, not gated behind any module grant.
   selfServiceItems.push({ key: 'alerts', label: 'Alerts', icon: Bell, onClick: onOpenAlerts });
