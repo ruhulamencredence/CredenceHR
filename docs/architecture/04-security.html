@@ -1011,4 +1011,12 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <ul>
 <li><code>GET /api/attendance/report/date-wise</code> আগের মতোই <code>attendance_reports</code> module আর Department সীমা চায়। নতুন <code>employees</code> (Join Date, Branch) শুধু যে কর্মীরা report-এ এসেছেন তাঁদের।</li>
 <li>প্রতিদিনের break মিনিট (<code>breaks</code>) Break Time module-এর তথ্য, তাই আলাদা যাচাই: <code>hasModuleLayer(user, "break_time", "read")</code> না থাকলে server <code>breaks: null</code> পাঠায় — শুধু UI-তে লুকানো নয়। Superadmin সবসময় পান।</li>
+</ul>
+<h2 id="account-switch">নতুন account-এ হাজিরার switch শুরু থেকেই চালু (১৭ ডিসেম্বর)</h2>
+<ul>
+<li>HR-এর অনুরোধে নতুন তৈরি হওয়া প্রতিটি login-এ এই ছয়টি switch শুরু থেকেই চালু: Remote Attendance (<code>can_use_attendance</code>), Fingerprint (<code>can_use_fingerprint</code>), Timesheet (<code>can_view_timesheet</code>), Update check-out (<code>can_update_check_out</code>), Live location tracking (<code>can_use_tracking</code>), Break Time (<code>can_take_break</code>)। পদ্ধতি: <code>users</code> table-এ ওই কলামগুলোর DEFAULT 1 (server চালু হওয়ার সময় <code>ALTER COLUMN … SET DEFAULT 1</code> — schemaMigrations.ts, FingerprintRoutes.ts, AttendanceProjects.ts, BreakRoutes.ts)।</li>
+<li>আগে থেকে থাকা account-এ কিছু বদলায়নি — যার যা ছিল তাই। Module Access থেকে যেকোনোটা যেকোনো সময় বন্ধ করা যায়।</li>
+<li><strong>Tracking:</strong> চালু থাকলে কর্মীর নিজের ফোন অফিসের সময়ে location পাঠায় (আগে থেকে থাকা নিয়মে, ফোনে অনুমতি দিলে তবেই)। কে কোথায় তা দেখতে আগের মতোই Tracking module লাগে — এই switch শুধু পাঠানোর, দেখার নয়।</li>
+<li><strong>Admin Panel-এর কোনো module বা "Login location দেখা" (<code>can_view_login_location</code> — অন্যদের শেষ login-এর জায়গা দেখা) ডিফল্টে দেওয়া হয়নি</strong>; ওটা আগের মতো Superadmin আলাদা করে দেন।</li>
+<li>Onboarding-এর সাময়িক login-ও নতুন account, তাই এগুলো পায়।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

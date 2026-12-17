@@ -2335,8 +2335,8 @@ Unique: `uniq_session_key`(session_key)
 | `last_login_at` | timestamp | হ্যাঁ |  | |
 | `can_edit_delivery_date` | tinyint(1) | না | default 1 | |
 | `can_job_edit` | tinyint(1) | না | default 0 | |
-| `can_use_attendance` | tinyint(1) | না | default 0 | |
-| `can_use_tracking` | tinyint(1) | না | default 0 | |
+| `can_use_attendance` | tinyint(1) | না | default 1 | |
+| `can_use_tracking` | tinyint(1) | না | default 1 | |
 | `can_view_login_location` | tinyint(1) | না | default 0 | |
 | `can_grant_module_access` | tinyint(1) | না | default 0 | |
 | `can_access_user_panel` | tinyint(1) | না | default 0 | |
@@ -2366,7 +2366,7 @@ Unique: `uniq_session_key`(session_key)
 | `sessions_valid_after` | datetime(3) | হ্যাঁ |  | |
 | `can_view_budget_module` | tinyint(1) | না | default 1 | |
 | `can_view_leave_summary` | tinyint(1) | না | default 0 | |
-| `can_view_timesheet` | tinyint(1) | না | default 0 | |
+| `can_view_timesheet` | tinyint(1) | না | default 1 | |
 | `can_view_leave_application` | tinyint(1) | না | default 0 | |
 | `can_view_my_leave` | tinyint(1) | না | default 0 | |
 | `is_blocked` | tinyint(1) | না | default 0 | |
@@ -2413,10 +2413,10 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_my_ot` | tinyint(1) | না | default 0 | |
 | `can_approve_team_ot` | tinyint(1) | না | default 0 | |
 | `can_view_team_checkinout` | tinyint(1) | না | default 0 | |
-| `can_take_break` | tinyint(1) | না | default 0 | |
+| `can_take_break` | tinyint(1) | না | default 1 | |
 | `can_give_feedback` | tinyint(1) | না | default 0 | |
 | `can_report_chat_messages` | tinyint(1) | না | default 0 | |
-| `can_use_fingerprint` | tinyint(1) | না | default 0 | |
+| `can_use_fingerprint` | tinyint(1) | না | default 1 | |
 | `welcome_seen_at` | datetime | হ্যাঁ |  | |
 | `tutorials_done` | text | হ্যাঁ |  | |
 | `can_receive_material` | tinyint(1) | না | default 0 | |
@@ -2424,7 +2424,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_sign_documents` | tinyint(1) | না | default 0 | |
 | `can_view_payslip` | tinyint(1) | না | default 0 | |
 | `can_email_reports` | tinyint(1) | না | default 0 | |
-| `can_update_check_out` | tinyint(1) | না | default 0 | |
+| `can_update_check_out` | tinyint(1) | না | default 1 | |
 | `attendance_projects_by_branch` | tinyint(1) | না | default 0 | |
 | `can_request_items` | tinyint(1) | না | default 0 | |
 | `non_employee_reason` | varchar(255) | হ্যাঁ |  | |
