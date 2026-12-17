@@ -1967,3 +1967,8 @@ Reply, Forward, Pin আর Report-এ viewer বন্ধ হয়, তার�
 **Chat — Search messages নতুন চেহারা ও তারিখ দিয়ে খোঁজা (১৫ ডিসেম্বর):** chat-এর উপরের 🔍 (বা ⋮ → Search) এখন WhatsApp-এর মতো ডান পাশে "Search messages" প্যানেল খোলে (মোবাইলে পুরো পর্দা, ← দিয়ে ফেরা); আগে messages-এর উপরে একটা ছোট বক্স ছিল। প্যানেলে: 📅 "Search by date" — দিন বাছলে ওই দিনের (না থাকলে তার পরের) প্রথম message-এ chat চলে যায় ও message-টা জ্বলে ওঠে (`/api/chat/rooms/:id/on-date`, দরকারে আগের message আরও load করে); কিছু না থাকলে "No messages on or after that date."। পাশের Search বক্সে ২ অক্ষর লিখলে মিলে যাওয়া message-এর তালিকা — উপরে তারিখ, নিচে "নাম: লেখা", মিলে যাওয়া শব্দ সবুজ; চাপলে সেই message-এ যায় (মোবাইলে প্যানেল বন্ধ হয়ে)। অন্য chat খুললে বা Info খুললে প্যানেল বন্ধ হয়। অনুমতি আগের in-chat search-এর মতোই — Chat চালু থাকলেই, নতুন switch নেই।
 
 **Minimal Mono / Stone & Olive — sidebar-এর লাল badge (১৫ ডিসেম্বর):** এই দুই থিমে বাম মেনুর লাল সংখ্যা-badge (যেমন Chatbox-এর না-পড়া) ধূসর লেখায় আসত, লালের উপর পড়া যেত না — থিমের নিয়ম মেনুর সব সাদা লেখাকে ধূসর করত। এখন লাল badge-এর সংখ্যা সাদা থাকে (`src/index.css`)। শুধু রং; অনুমতি বা server-এ কিছু বদলায়নি।
+
+
+## নতুন user — শুরু থেকেই যা চালু (১৭ ডিসেম্বর)
+
+নতুন login (Users পাতা, Employee ফর্ম, HR Data Import বা Onboarding — যেভাবেই তৈরি হোক) শুরু থেকে পায়: **Remote Attendance (Check In/Out)**, **Fingerprint**, **Timesheet**, **Update check-out**, **Live location tracking**, **Break Time** — `users`-এর এই ছয় কলামের DEFAULT এখন 1। আগের account-এ বদল নেই; Module Access থেকে চালু / বন্ধ আগের মতো। বাকি সব (ছুটি, Claim, Payslip, Mail, Admin Panel module, Login location দেখা…) আগের মতো বন্ধ থাকে, আলাদা করে দিতে হয়।

@@ -60,6 +60,8 @@ export async function ensureAttendanceProjectsSchema(dbPool: any): Promise<void>
   // attendance row the first Out Time given plus how often it was replaced.
   for (const sql of [
     "ALTER TABLE users ADD COLUMN can_update_check_out TINYINT(1) NOT NULL DEFAULT 0",
+    // New accounts get it ON (17 Dec, HR's request); existing ones keep theirs.
+    "ALTER TABLE users ALTER COLUMN can_update_check_out SET DEFAULT 1",
     "ALTER TABLE attendance ADD COLUMN check_out_first_at TIMESTAMP NULL DEFAULT NULL",
     "ALTER TABLE attendance ADD COLUMN check_out_update_count INT NOT NULL DEFAULT 0",
     // Several check-in Projects: Out given at another Project than the In

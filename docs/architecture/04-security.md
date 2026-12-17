@@ -551,3 +551,12 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - `GET /api/attendance/report/date-wise` আগের মতোই `attendance_reports` module আর Department সীমা চায়। নতুন `employees` (Join Date, Branch) শুধু যে কর্মীরা report-এ এসেছেন তাঁদের।
 - প্রতিদিনের break মিনিট (`breaks`) Break Time module-এর তথ্য, তাই আলাদা যাচাই: `hasModuleLayer(user, "break_time", "read")` না থাকলে server `breaks: null` পাঠায় — শুধু UI-তে লুকানো নয়। Superadmin সবসময় পান।
 
+
+
+## নতুন account-এ হাজিরার switch শুরু থেকেই চালু (১৭ ডিসেম্বর)
+
+- HR-এর অনুরোধে নতুন তৈরি হওয়া প্রতিটি login-এ এই ছয়টি switch শুরু থেকেই চালু: Remote Attendance (`can_use_attendance`), Fingerprint (`can_use_fingerprint`), Timesheet (`can_view_timesheet`), Update check-out (`can_update_check_out`), Live location tracking (`can_use_tracking`), Break Time (`can_take_break`)। পদ্ধতি: `users` table-এ ওই কলামগুলোর DEFAULT 1 (server চালু হওয়ার সময় `ALTER COLUMN … SET DEFAULT 1` — schemaMigrations.ts, FingerprintRoutes.ts, AttendanceProjects.ts, BreakRoutes.ts)।
+- আগে থেকে থাকা account-এ কিছু বদলায়নি — যার যা ছিল তাই। Module Access থেকে যেকোনোটা যেকোনো সময় বন্ধ করা যায়।
+- **Tracking:** চালু থাকলে কর্মীর নিজের ফোন অফিসের সময়ে location পাঠায় (আগে থেকে থাকা নিয়মে, ফোনে অনুমতি দিলে তবেই)। কে কোথায় তা দেখতে আগের মতোই Tracking module লাগে — এই switch শুধু পাঠানোর, দেখার নয়।
+- **Admin Panel-এর কোনো module বা "Login location দেখা" (`can_view_login_location` — অন্যদের শেষ login-এর জায়গা দেখা) ডিফল্টে দেওয়া হয়নি**; ওটা আগের মতো Superadmin আলাদা করে দেন।
+- Onboarding-এর সাময়িক login-ও নতুন account, তাই এগুলো পায়।

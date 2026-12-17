@@ -494,3 +494,7 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 
 **প্রশ্ন: Chat-এর "Search by date" দিয়ে কি অন্যের chat-এর message দেখা যায়?**
 না। তারিখে যাওয়ার API (`/api/chat/rooms/:id/on-date`) শুধু ওই chat-এর সদস্যকে উত্তর দেয়, অন্যদের 403। উত্তরে থাকে শুধু ওই দিনের প্রথম message-এর id আর সময়; message-টা দেখায় chat নিজে, আগের নিয়মে। নিজে মুছে ফেলা, "Delete for me" আর মেয়াদ-শেষ message কখনো আসে না।
+
+
+**প্রশ্ন: নতুন user তৈরি হলে কি তাঁর location track হওয়া শুরু হয়?**
+হ্যাঁ, ১৭ ডিসেম্বর থেকে নতুন account-এ "Live location tracking" switch শুরু থেকেই চালু (HR-এর সিদ্ধান্ত), সাথে Remote Attendance, Fingerprint, Timesheet, Update check-out ও Break Time। ফোন location পাঠায় শুধু কর্মী ফোনে অনুমতি দিলে; সেটা দেখতে পারেন শুধু যাঁর Tracking module আছে। Module Access থেকে যেকোনো account-এ বন্ধ করা যায়। পুরনো account-এ কিছু বদলায়নি। অন্যদের login-এর জায়গা দেখার অনুমতি ("Login location দেখা") ডিফল্টে দেওয়া হয় না।

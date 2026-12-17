@@ -45,6 +45,9 @@ export async function ensureBreakSchema(dbPool: any): Promise<void> {
     }
   };
   await run("users.can_take_break", "ALTER TABLE users ADD COLUMN can_take_break TINYINT(1) NOT NULL DEFAULT 0", ["ER_DUP_FIELDNAME"]);
+  // New accounts get this switched ON (17 Dec — HR asked that every new user
+  // starts with it); existing accounts keep whatever they had.
+  await run("users.can_take_break default", "ALTER TABLE users ALTER COLUMN can_take_break SET DEFAULT 1");
   await run(
     "break_settings",
     `CREATE TABLE IF NOT EXISTS break_settings (
