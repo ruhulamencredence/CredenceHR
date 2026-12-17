@@ -2522,7 +2522,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
     employment_category: "text", office_type: "enum", branch: "text"
   };
   const CR_GROUPS = ["none", "employee", "department", "designation", "employment_category", "office_type", "branch", "date", "weekday", "status"];
-  const CR_METRICS = ["employees", "days", "present", "absent", "leave", "late", "delay", "extreme", "missing_out", "early_leave", "overtime_days", "avg_in", "avg_out", "avg_hours", "total_ot_hours", "attendance_pct"];
+  const CR_METRICS = ["employees", "days", "present", "absent", "leave", "leave_pending", "late", "delay", "extreme", "missing_out", "early_leave", "overtime_days", "avg_in", "avg_out", "avg_hours", "total_ot_hours", "attendance_pct"];
   const minOf = (hm: string | null) => (hm && /^\d{1,2}:\d{2}/.test(hm) ? Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5)) : null);
   const hmOf = (m: number | null) => (m == null || !Number.isFinite(m) ? null : `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(Math.round(m) % 60).padStart(2, "0")}`);
   const timeOf = (v: any) => /(\d{2}:\d{2})/.exec(String(v || ""))?.[1] || null;
@@ -2695,6 +2695,10 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         present: present.length,
         absent: rs.filter((r) => r.status === "absent").length,
         leave: rs.filter((r) => r.status === "leave").length,
+        leave_pending: rs.filter((r) => r.status === "leave_pending").length,
+        holiday: rs.filter((r) => r.status === "holiday").length,
+        weekend: rs.filter((r) => r.status === "weekend").length,
+        off: rs.filter((r) => r.status === "off").length,
         late: rs.filter((r) => r.late !== "none").length,
         delay: rs.filter((r) => r.late === "delay").length,
         extreme: rs.filter((r) => r.late === "extreme").length,
@@ -2842,6 +2846,10 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       if (conditions.length) rows = rows.filter((r) => (match === "any" ? conditions.some((c: any) => crMatch(r, c)) : conditions.every((c: any) => crMatch(r, c))));
       rows.sort((a, c) => a.date.localeCompare(c.date) || a.department.localeCompare(c.department) || a.employee_name.localeCompare(c.employee_name));
       const totals = crSummarise(rows, "none")[0] || null;
+      // Who made the report — printed at the bottom of the PDF / Excel.
+      const me: any = ((await queryDB("SELECT name, designation, department FROM all_employees WHERE user_id = ? ORDER BY is_active DESC LIMIT 1", [req.user.id]).catch(() => [])) || [])[0] || {};
+      const meUser: any = ((await queryDB("SELECT name FROM users WHERE id = ?", [req.user.id]).catch(() => [])) || [])[0] || {};
+      const generated_by = { name: me.name || meUser.name || "", designation: me.designation || "", department: me.department || "" };
       if (view === "summary") {
         let groups = crSummarise(rows, groupBy === "none" ? "department" : groupBy);
         const h = b.having;
@@ -2854,9 +2862,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         }
         const sortBy = CR_METRICS.includes(b.sort) ? b.sort : null;
         groups.sort((a: any, c: any) => (sortBy ? Number(c[sortBy] ?? 0) - Number(a[sortBy] ?? 0) : 0) || String(a.key).localeCompare(String(c.key)));
-        return res.json({ from, to, view, group_by: groupBy === "none" ? "department" : groupBy, office_end: officeEnd, total_rows: rows.length, totals, groups });
+        return res.json({ from, to, view, group_by: groupBy === "none" ? "department" : groupBy, office_end: officeEnd, total_rows: rows.length, totals, groups, generated_by });
       }
-      res.json({ from, to, view, office_end: officeEnd, total_rows: rows.length, totals, rows: rows.slice(0, 20000) });
+      res.json({ from, to, view, office_end: officeEnd, total_rows: rows.length, totals, rows: rows.slice(0, 20000), generated_by });
     } catch (err: any) {
       res.status(Number.isInteger(err?.statusCode) ? err.statusCode : 500).json({ error: err.message || "Failed to build the report." });
     }
