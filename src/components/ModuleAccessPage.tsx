@@ -35,22 +35,7 @@ import { ModuleAccessChecklist } from './ModuleAccessChecklist';
 
 import { SearchSelect } from './Combobox';
 import { personLabel, personDetails } from '../lib/personLabel';
-type SectionKey = 'general' | 'pepm' | 'hr' | 'attendance' | 'claims' | 'employees' | 'hrops' | 'payroll' | 'mail' | 'mis' | 'other';
-
-const SECTIONS: { key: SectionKey; label: string; hint: string }[] = [
-  { key: 'general', label: 'General', hint: 'Panels, calls, emailing reports and the AI Assistant.' },
-  { key: 'pepm', label: 'PEPM', hint: 'Budgets, MPR entries, reports and material dispatch.' },
-  { key: 'hr', label: 'HR', hint: 'Dashboard, approvals, notices, departments, tasks and targets.' },
-  { key: 'attendance', label: 'Attendance & Leave', hint: 'Attendance, roster, leave applications and leave balances.' },
-  { key: 'claims', label: 'Claims & Bills', hint: 'Check In/Out and bill claims, disbursement and mobile bills.' },
-  { key: 'employees', label: 'Employees & Assets', hint: 'Employee records, tracking, assets and vehicles.' },
-  { key: 'hrops', label: 'HR Operations', hint: 'Onboarding, exit, performance, recruitment and documents.' },
-  { key: 'payroll', label: 'Payroll', hint: 'Salary, payslips and loans.' },
-  { key: 'mail', label: 'Mail', hint: 'Credence Mail and Mail Administration.' },
-  { key: 'mis', label: 'MIS & Settings', hint: 'Users, projects and branches.' },
-  { key: 'other', label: 'Other', hint: 'Modules not placed in a section yet.' }
-];
-
+import { SECTIONS, sectionOfModule, type SectionKey } from '../lib/moduleSections';
 // Per-account switches. endpoint null = PUT /api/users/:id/feature-permissions.
 type FlagKey =
   | 'can_access_user_panel'
@@ -223,19 +208,6 @@ const FLAGS: FlagDef[] = [
 const FLAG = Object.fromEntries(FLAGS.map((f) => [f.key, f])) as Record<FlagKey, FlagDef>;
 // Not listed as plain switches: drawn with their module instead.
 const INLINE_FLAGS: FlagKey[] = ['can_view_group_dashboard', 'can_manage_leave'];
-
-const MODULE_SECTION: Partial<Record<AdminModuleKey, SectionKey>> = {
-  reports: 'pepm', mprs: 'pepm', imports: 'pepm', recycle: 'pepm', editlog: 'pepm',
-  admin_dashboard: 'hr', approvals: 'hr', notices: 'hr', holidays: 'hr', departments: 'hr', designations: 'hr', task_management: 'hr', target_reports: 'hr',
-  attendance: 'attendance', attendance_reports: 'attendance', office_attendance: 'attendance', duty_roster: 'attendance', break_time: 'attendance', leave_applications: 'attendance',
-  claims: 'claims', bill_claim: 'claims', disbursement: 'claims', mobile_bill: 'claims',
-  employees: 'employees', tracking: 'employees', asset_management: 'employees', vehicle_management: 'employees', vehicle_maintainer: 'employees',
-  hr_operations: 'hrops', exit_offboarding: 'hrops', performance_management: 'hrops', recruitment: 'hrops', grievance_disciplinary: 'hrops', hr_analytics: 'hrops', management_dashboard: 'hr', data_import: 'hr', document_vault: 'hrops',
-  payroll: 'payroll',
-  mail_admin: 'mail',
-  users: 'mis', projects: 'mis', branches: 'mis', user_feedback: 'mis', chat_reports: 'mis', assistant_insights: 'mis', developer_options: 'mis', manage_extension: 'mis'
-};
-const sectionOfModule = (k: AdminModuleKey): SectionKey => MODULE_SECTION[k] || 'other';
 
 const MODULE_DESC: Partial<Record<AdminModuleKey, string>> = {
   admin_dashboard: 'Quick View, attendance and leave at a glance.',

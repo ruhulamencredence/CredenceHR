@@ -1972,3 +1972,8 @@ Reply, Forward, Pin আর Report-এ viewer বন্ধ হয়, তার�
 ## নতুন user — শুরু থেকেই যা চালু (১৭ ডিসেম্বর)
 
 নতুন login (Users পাতা, Employee ফর্ম, HR Data Import বা Onboarding — যেভাবেই তৈরি হোক) শুরু থেকে পায়: **Remote Attendance (Check In/Out)**, **Fingerprint**, **Timesheet**, **Update check-out**, **Live location tracking**, **Break Time** — `users`-এর এই ছয় কলামের DEFAULT এখন 1। আগের account-এ বদল নেই; Module Access থেকে চালু / বন্ধ আগের মতো। বাকি সব (ছুটি, Claim, Payslip, Mail, Admin Panel module, Login location দেখা…) আগের মতো বন্ধ থাকে, আলাদা করে দিতে হয়।
+
+
+## Access Template — নতুন edit পাতা (১৭ ডিসেম্বর)
+
+Admin Panel → Users → Access Templates এখন দুই ভাগে: বাঁয়ে সব template (নাম, কয়টা switch · কয়টা module, ⭐ = নতুন login-এর default, স্তর-চিহ্ন = Module Access থেকে save করা পূর্ণ access), ডানে খোলা template-এর editor। **Switches / Admin modules** দুই tab (প্রতিটিতে কয়টা বাছা আছে); switch-গুলো দলে ভাগ — Attendance & Time, Leave, Claims & Pay, Work & Tools, PEPM — আর module-গুলো Module Access-এর একই section-এ (`src/lib/moduleSections.ts`, ModuleAccessPage-ও এখান থেকে নেয়); প্রতি দলে All / None ও "৩/৬" গুনতি; এক search দিয়ে খোঁজা, "Selected only"। নিচের বার সবসময় দেখা যায় — কয়টা বাছা, "not saved", Delete, Undo changes, Save। না save করে অন্য template-এ গেলে বা বন্ধ করলে জিজ্ঞেস করে (`confirmDialog`)। Popup liquid-glass ঢঙে। API, অনুমতি (Users module + edit_add; module-এর অংশ শুধু যাঁর module দেওয়ার অধিকার) ও template প্রয়োগের নিয়ম বদলায়নি।

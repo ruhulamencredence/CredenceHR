@@ -7,13 +7,18 @@
 // ("Driver", "Field Staff"…). A template lists feature switches to turn on
 // and Admin Panel modules to add; applying it (bulk bar or Manage panel)
 // never removes anything the account already has.
+//
+// Laid out for editing: the templates on the left, the open one on the
+// right — switches and modules in named groups (each with All / None), one
+// search over both, "Selected only", and the Save bar always in view.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Plus, Trash2, Edit2, Search, LayoutTemplate } from 'lucide-react';
+import { X, Plus, Trash2, Search, LayoutTemplate, Check, Star, Layers } from 'lucide-react';
 import { ADMIN_MODULES } from '../types';
 import { apiUrl } from '../lib/api';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { AccessTemplate, TEMPLATE_FEATURES, TemplateFeature } from '../lib/accessTemplates';
+import { SECTIONS, sectionOfModule } from '../lib/moduleSections';
 import { Spinner } from './Spinner';
 import { confirmDialog } from '../lib/confirmDialog';
 
@@ -28,22 +33,96 @@ interface AccessTemplatesModalProps {
 type Draft = Omit<AccessTemplate, 'is_default'> & { is_default?: boolean };
 const emptyDraft: Draft = { id: 0, name: '', description: '', features: [], modules: [], is_default: false };
 
+// The switches, in the groups people think in.
+const FEATURE_GROUPS: { label: string; keys: TemplateFeature[] }[] = [
+  { label: 'Attendance & Time', keys: ['can_use_attendance', 'can_update_check_out', 'can_view_timesheet', 'can_take_break', 'can_view_roster', 'can_use_tracking'] },
+  { label: 'Leave', keys: ['can_view_leave_application', 'can_view_leave_summary'] },
+  { label: 'Claims & Pay', keys: ['can_view_movement_claims', 'can_view_bill_claims', 'can_view_payslip', 'can_view_loan_request', 'can_view_mobile_bill'] },
+  { label: 'Work & Tools', keys: ['can_view_tasks', 'can_view_targets', 'can_use_mail', 'can_sign_documents', 'can_request_items', 'can_view_service_book', 'can_save_ride_places', 'can_add_adhoc_approver', 'can_use_assistant_voice'] },
+  { label: 'PEPM', keys: ['can_edit_delivery_date', 'can_job_edit'] }
+];
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+const toggleIn = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+const setMany = <T,>(list: T[], items: T[], on: boolean) => (on ? [...new Set([...list, ...items])] : list.filter((x) => !items.includes(x)));
+
+function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      className={`flex items-center gap-2 px-3 py-2 rounded-xl text-left text-[13px] border transition-colors ${
+        on ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-white/70 border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-white'
+      }`}
+    >
+      <span className={`w-4 h-4 shrink-0 rounded-md flex items-center justify-center border ${on ? 'bg-white border-white text-blue-600' : 'border-slate-300 bg-white'}`}>{on && <Check className="w-3 h-3" />}</span>
+      <span className="min-w-0">{label}</span>
+    </button>
+  );
+}
+
+function Group({ label, count, total, onAll, onNone, children }: { label: string; count: number; total: number; onAll: () => void; onNone: () => void; children: React.ReactNode }) {
+  return (
+    <div className="liquid-glass-inset rounded-2xl p-3">
+      <div className="flex items-center gap-2 mb-2">
+        <span className="text-xs font-bold text-slate-700">{label}</span>
+        <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${count ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}`}>
+          {count}/{total}
+        </span>
+        <span className="ml-auto flex gap-1 text-[11px]">
+          <button type="button" onClick={onAll} className="px-2 py-0.5 rounded-md text-blue-700 hover:bg-blue-50 font-semibold">
+            All
+          </button>
+          <button type="button" onClick={onNone} className="px-2 py-0.5 rounded-md text-slate-500 hover:bg-slate-100 font-semibold">
+            None
+          </button>
+        </span>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-1.5">{children}</div>
+    </div>
+  );
+}
+
 export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, onChanged, onClose }: AccessTemplatesModalProps) {
   useBackButtonClose(true, onClose);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [moduleQuery, setModuleQuery] = useState('');
+  const [query, setQuery] = useState('');
+  const [selectedOnly, setSelectedOnly] = useState(false);
+  const [tab, setTab] = useState<'switches' | 'modules'>('switches');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Open the first template (or a new one when there are none).
   useEffect(() => {
-    if (templates.length === 0) setDraft({ ...emptyDraft });
+    setDraft(templates.length ? { ...templates[0] } : { ...emptyDraft });
+    if (templates[0] && !templates[0].features.length && templates[0].modules.length && canGrantModuleAccess) setTab('modules');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const modules = useMemo(
-    () => ADMIN_MODULES.filter((m) => m.label.toLowerCase().includes(moduleQuery.trim().toLowerCase())),
-    [moduleQuery]
-  );
+  const original = draft?.id ? templates.find((t) => t.id === draft.id) || null : null;
+  const dirty =
+    !!draft &&
+    (original
+      ? draft.name !== original.name ||
+        draft.description !== original.description ||
+        !!draft.is_default !== !!original.is_default ||
+        !sameList(draft.features, original.features) ||
+        !sameList(draft.modules, original.modules)
+      : !!(draft.name.trim() || draft.description.trim() || draft.features.length || draft.modules.length));
+
+  // Ask before leaving unsaved changes behind.
+  const leave = async () => !dirty || (await confirmDialog('Leave without saving? Your changes to this template will be lost.', { confirmLabel: 'Leave', tone: 'danger' }));
+  const open = async (t: AccessTemplate | null) => {
+    if (draft && (t ? t.id === draft.id : !draft.id)) return;
+    if (!(await leave())) return;
+    setError(null);
+    setDraft(t ? { ...t } : { ...emptyDraft });
+    setTab(t && !t.features.length && t.modules.length && canGrantModuleAccess ? 'modules' : 'switches');
+  };
+  const close = async () => {
+    if (await leave()) onClose();
+  };
 
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await fetch(apiUrl(path), {
@@ -62,9 +141,9 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
     setError(null);
     try {
       const body = { name: draft.name, description: draft.description, features: draft.features, modules: draft.modules, is_default: !!draft.is_default };
-      if (draft.id) await call('PUT', `/api/access-templates/${draft.id}`, body);
-      else await call('POST', '/api/access-templates', body);
-      setDraft(null);
+      const saved = draft.id ? await call('PUT', `/api/access-templates/${draft.id}`, body) : await call('POST', '/api/access-templates', body);
+      // Stay on it, now saved (the list reloads with it).
+      setDraft({ ...draft, id: Number(saved?.id || draft.id), access: saved?.access ?? draft.access });
       onChanged();
     } catch (err: any) {
       setError(err.message);
@@ -73,221 +152,268 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
     }
   };
 
-  const remove = async (t: AccessTemplate) => {
-    if (!(await confirmDialog(`Delete the template “${t.name}”? Accounts it was applied to keep their access.`))) return;
+  const remove = async () => {
+    if (!draft?.id) return;
+    if (!(await confirmDialog(`Delete the template “${draft.name}”? Accounts it was applied to keep their access.`, { tone: 'danger' }))) return;
     try {
-      await call('DELETE', `/api/access-templates/${t.id}`);
+      await call('DELETE', `/api/access-templates/${draft.id}`);
+      setDraft(null);
       onChanged();
     } catch (err: any) {
       setError(err.message);
     }
   };
 
-  const toggleIn = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+  const q = query.trim().toLowerCase();
+  const featureLabel = (k: TemplateFeature) => TEMPLATE_FEATURES.find((f) => f.key === k)?.label || k;
+  const allowedFeature = (k: TemplateFeature) => {
+    const f = TEMPLATE_FEATURES.find((x) => x.key === k);
+    return !!f && (!f.selfService || canGrantModuleAccess);
+  };
+  // Every switch is in a group; any not listed above lands in "Other".
+  const featureGroups = useMemo(() => {
+    const listed = new Set<string>(FEATURE_GROUPS.flatMap((g) => g.keys));
+    const rest = TEMPLATE_FEATURES.map((f) => f.key).filter((k) => !listed.has(k));
+    return [...FEATURE_GROUPS, ...(rest.length ? [{ label: 'Other', keys: rest }] : [])];
+  }, []);
+  const moduleGroups = useMemo(
+    () => SECTIONS.map((s) => ({ key: s.key, label: s.label, mods: ADMIN_MODULES.filter((m) => sectionOfModule(m.key) === s.key) })).filter((g) => g.mods.length),
+    []
+  );
+  const show = (label: string, on: boolean) => (!q || label.toLowerCase().includes(q)) && (!selectedOnly || on);
+
+  let shownAny = false;
+  const featureSection = draft && tab === 'switches'
+    ? featureGroups.map((g) => {
+        const keys = g.keys.filter(allowedFeature);
+        const visible = keys.filter((k) => show(featureLabel(k), draft.features.includes(k)));
+        if (!visible.length) return null;
+        shownAny = true;
+        return (
+          <Group
+            key={g.label}
+            label={g.label}
+            count={keys.filter((k) => draft.features.includes(k)).length}
+            total={keys.length}
+            onAll={() => setDraft({ ...draft, features: setMany(draft.features, visible, true) })}
+            onNone={() => setDraft({ ...draft, features: setMany(draft.features, visible, false) })}
+          >
+            {visible.map((k) => (
+              <Chip key={k} on={draft.features.includes(k)} label={featureLabel(k)} onClick={() => setDraft({ ...draft, features: toggleIn(draft.features, k) })} />
+            ))}
+          </Group>
+        );
+      })
+    : null;
+  const moduleSection =
+    draft && canGrantModuleAccess && tab === 'modules'
+      ? moduleGroups.map((g) => {
+          const visible = g.mods.filter((m) => show(m.label, draft.modules.includes(m.key)));
+          if (!visible.length) return null;
+          shownAny = true;
+          const keys = visible.map((m) => m.key as string);
+          return (
+            <Group
+              key={g.key}
+              label={g.label}
+              count={g.mods.filter((m) => draft.modules.includes(m.key)).length}
+              total={g.mods.length}
+              onAll={() => setDraft({ ...draft, modules: setMany(draft.modules, keys, true) })}
+              onNone={() => setDraft({ ...draft, modules: setMany(draft.modules, keys, false) })}
+            >
+              {visible.map((m) => (
+                <Chip key={m.key} on={draft.modules.includes(m.key)} label={m.label} onClick={() => setDraft({ ...draft, modules: toggleIn(draft.modules, m.key) })} />
+              ))}
+            </Group>
+          );
+        })
+      : null;
+
+  const input = 'mt-1 w-full px-3 py-2 bg-white/80 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none';
+  const isDefaultSaved = !!original?.is_default;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <LayoutTemplate className="w-4 h-4 text-blue-600" /> Access Templates
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Ready-made access for a job role. Applying a template turns its switches on and adds its modules — nothing is removed.
-            </p>
+    <div className="fixed inset-0 z-50 liquid-glass-backdrop">
+      <div className="fixed inset-0 flex items-center justify-center p-2 sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && void close()}>
+        <div className="liquid-glass liquid-glass-in rounded-[32px] w-full max-w-5xl h-[94vh] sm:h-[88vh] flex flex-col overflow-hidden" role="dialog" aria-modal="true" aria-label="Access Templates">
+          <div className="px-5 sm:px-6 pt-5 pb-3 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <LayoutTemplate className="w-4 h-4 text-blue-600" /> Access Templates
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">Ready-made access for a job role. Applying a template turns its switches on and adds its modules — nothing is removed.</p>
+            </div>
+            <button type="button" onClick={() => void close()} className="liquid-glass-chip w-9 h-9 rounded-full flex items-center justify-center text-slate-600 shrink-0" aria-label="Close">
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100" aria-label="Close">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
 
-        <div className="flex-1 overflow-y-auto p-6">
-          {error && <div className="mb-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3.5 py-2.5">{error}</div>}
-
-          {!draft && (
-            <>
-              <div className="space-y-2">
-                {templates.map((t) => (
-                  <div key={t.id} className="border border-slate-200 rounded-xl px-4 py-3 flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                        {t.name}
-                        {t.is_default && (
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                            Default for new logins
-                          </span>
-                        )}
-                        {t.access && (
-                          <span
-                            className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-200"
-                            title="Saved from Module Access: also keeps what they may do in each module and the Mobile App access — applied in full from Module Access → Apply template."
-                          >
-                            Full access · layers + App
-                          </span>
-                        )}
-                      </div>
-                      {t.description && <div className="text-xs text-slate-500">{t.description}</div>}
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        {t.features.map((f) => (
-                          <span key={f} className="text-[11px] px-2 py-0.5 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200">
-                            {TEMPLATE_FEATURES.find((x) => x.key === f)?.label || f}
-                          </span>
-                        ))}
-                        {t.modules.map((m) => (
-                          <span key={m} className="text-[11px] px-2 py-0.5 rounded-full border bg-violet-50 text-violet-700 border-violet-200">
-                            {ADMIN_MODULES.find((x) => x.key === m)?.label || m}
-                          </span>
-                        ))}
-                        {t.features.length === 0 && t.modules.length === 0 && <span className="text-[11px] text-slate-400">Empty template</span>}
-                      </div>
-                    </div>
-                    <div className="flex gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setDraft({ ...t })}
-                        className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
-                        title="Edit"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      {!t.is_default && (
-                        <button type="button" onClick={() => remove(t)} className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg" title="Delete">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+          <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-3 px-3 sm:px-4 pb-3">
+            {/* Templates */}
+            <div className="md:w-64 shrink-0 liquid-glass-inset rounded-2xl p-2 flex md:flex-col gap-1.5 overflow-x-auto md:overflow-x-visible md:overflow-y-auto">
+              {templates.map((t) => {
+                const on = draft?.id === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => void open(t)}
+                    className={`shrink-0 text-left px-3 py-2 rounded-xl border w-[180px] md:w-auto ${on ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white/70 border-transparent hover:bg-white text-slate-800'}`}
+                  >
+                    <div className="text-[13px] font-semibold flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">{t.name}</span>
+                      {t.is_default && (
+                        <span title="Default for new logins" className="shrink-0">
+                          <Star className={`w-3.5 h-3.5 ${on ? 'text-white' : 'text-amber-500'}`} />
+                        </span>
+                      )}
+                      {t.access && (
+                        <span title="Saved from Module Access — also keeps layers and Mobile App access" className="shrink-0">
+                          <Layers className={`w-3.5 h-3.5 ${on ? 'text-white' : 'text-violet-500'}`} />
+                        </span>
                       )}
                     </div>
-                  </div>
-                ))}
-              </div>
+                    <div className={`text-[11px] ${on ? 'text-blue-100' : 'text-slate-500'}`}>
+                      {t.features.length} switches · {t.modules.length} modules
+                    </div>
+                  </button>
+                );
+              })}
               <button
                 type="button"
-                onClick={() => setDraft({ ...emptyDraft })}
-                className="mt-4 w-full flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm font-semibold rounded-xl border-2 border-dashed border-slate-200 text-slate-600 hover:border-blue-300 hover:text-blue-700"
+                onClick={() => void open(null)}
+                className={`shrink-0 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[13px] font-semibold border-2 border-dashed w-[160px] md:w-auto ${
+                  draft && !draft.id ? 'border-blue-400 text-blue-700 bg-white/70' : 'border-slate-300 text-slate-600 hover:border-blue-300 hover:text-blue-700'
+                }`}
               >
                 <Plus className="w-4 h-4" /> New template
               </button>
-            </>
-          )}
-
-          {draft && (
-            <div className="space-y-4">
-              <div className="grid sm:grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Name</span>
-                  <input
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                    placeholder="e.g. Driver"
-                    className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Description</span>
-                  <input
-                    value={draft.description}
-                    onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                    placeholder="Who is this for?"
-                    className="mt-1 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
-                  />
-                </label>
-              </div>
-
-              <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Switches to turn on</div>
-                <div className="mt-1.5 grid sm:grid-cols-2 gap-1.5">
-                  {TEMPLATE_FEATURES.filter((f) => !f.selfService).map((f) => (
-                    <label key={f.key} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 text-sm cursor-pointer hover:bg-slate-50">
-                      <input
-                        type="checkbox"
-                        checked={draft.features.includes(f.key)}
-                        onChange={() => setDraft({ ...draft, features: toggleIn(draft.features, f.key) })}
-                      />
-                      {f.label}
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {canGrantModuleAccess && (
-                <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Self Service — also allow</div>
-                  <div className="mt-1.5 grid sm:grid-cols-2 gap-1.5">
-                    {TEMPLATE_FEATURES.filter((f) => f.selfService).map((f) => (
-                      <label key={f.key} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 text-sm cursor-pointer hover:bg-slate-50">
-                        <input
-                          type="checkbox"
-                          checked={draft.features.includes(f.key)}
-                          onChange={() => setDraft({ ...draft, features: toggleIn(draft.features, f.key) })}
-                        />
-                        {f.label}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <label className="flex items-start gap-2 px-3 py-2.5 rounded-lg border border-blue-200 bg-blue-50/50 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={!!draft.is_default}
-                  disabled={templates.some((t) => t.id === draft.id && t.is_default)}
-                  onChange={(e) => setDraft({ ...draft, is_default: e.target.checked })}
-                />
-                <span>
-                  <span className="font-semibold text-slate-800">Default for new logins</span>
-                  <span className="block text-xs text-slate-500">
-                    Given to every login created by Data Import → Employee Details. Only one template is the default.
-                  </span>
-                </span>
-              </label>
-
-              {canGrantModuleAccess && (
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Admin Panel modules to add ({draft.modules.length})</span>
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
-                      <input
-                        value={moduleQuery}
-                        onChange={(e) => setModuleQuery(e.target.value)}
-                        placeholder="Search modules…"
-                        className="pl-7 pr-2 py-1 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                  <div className="mt-1.5 grid sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-1">
-                    {modules.map((m) => (
-                      <label key={m.key} className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 text-xs cursor-pointer hover:bg-slate-50">
-                        <input type="checkbox" checked={draft.modules.includes(m.key)} onChange={() => setDraft({ ...draft, modules: toggleIn(draft.modules, m.key) })} />
-                        {m.label}
-                      </label>
-                    ))}
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-1">Modules are only added to accounts you’re allowed to give modules to.</p>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => (templates.length === 0 ? onClose() : setDraft(null))}
-                  className="px-4 py-2 text-sm font-semibold rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={save}
-                  disabled={saving || !draft.name.trim()}
-                  className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-                >
-                  {saving && <Spinner size={14} />} {draft.id ? 'Save template' : 'Create template'}
-                </button>
-              </div>
             </div>
-          )}
+
+            {/* Editor */}
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+              {!draft ? (
+                <div className="flex-1 flex items-center justify-center text-sm text-slate-500">Pick a template, or make a new one.</div>
+              ) : (
+                <>
+                  <div className="flex-1 min-h-0 overflow-y-auto px-1 space-y-3">
+                    {error && <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3.5 py-2.5">{error}</div>}
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <label className="block">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Name</span>
+                        <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="e.g. Driver" className={input} />
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">Description</span>
+                        <input value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder="Who is this for?" className={input} />
+                      </label>
+                    </div>
+
+                    <label className="flex items-start gap-2 px-3 py-2.5 rounded-xl border border-amber-200 bg-amber-50/70 text-sm cursor-pointer">
+                      <input type="checkbox" className="mt-0.5" checked={!!draft.is_default} disabled={isDefaultSaved} onChange={(e) => setDraft({ ...draft, is_default: e.target.checked })} />
+                      <span>
+                        <span className="font-semibold text-slate-800">Default for new logins</span>
+                        <span className="block text-xs text-slate-500">
+                          Given to every login created by Data Import → Employee Details. Only one template is the default{isDefaultSaved ? ' — to change it, make another template the default.' : '.'}
+                        </span>
+                      </span>
+                    </label>
+
+                    {draft.access && (
+                      <div className="rounded-xl border border-violet-200 bg-violet-50/70 text-xs text-violet-800 px-3 py-2">
+                        Saved from Module Access: it also keeps what they may do inside each module and the Mobile App access. Those stay for the modules you keep ticked.
+                      </div>
+                    )}
+
+                    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 py-1.5 bg-white/70 backdrop-blur rounded-xl">
+                      {canGrantModuleAccess && (
+                        <div className="flex bg-slate-100 rounded-full p-0.5 text-xs font-semibold" role="tablist">
+                          {(
+                            [
+                              ['switches', 'Switches', draft.features.length],
+                              ['modules', 'Admin modules', draft.modules.length]
+                            ] as const
+                          ).map(([k, l, n]) => (
+                            <button
+                              key={k}
+                              type="button"
+                              role="tab"
+                              aria-selected={tab === k}
+                              onClick={() => setTab(k)}
+                              className={`px-3 py-1.5 rounded-full flex items-center gap-1.5 ${tab === k ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'}`}
+                            >
+                              {l}
+                              <span className={`text-[10px] px-1.5 rounded-full ${n ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-500'}`}>{n}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="relative flex-1 min-w-[180px]">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                          placeholder="Search switches and modules…"
+                          aria-label="Search switches and modules"
+                          className="w-full pl-9 pr-8 py-2 bg-white/90 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                        />
+                        {query && (
+                          <button type="button" onClick={() => setQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400" aria-label="Clear search">
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 px-2 cursor-pointer">
+                        <input type="checkbox" checked={selectedOnly} onChange={(e) => setSelectedOnly(e.target.checked)} /> Selected only
+                      </label>
+                    </div>
+
+                    {tab === 'switches' ? (
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Switches to turn on</div>
+                        <div className="space-y-2">{featureSection}</div>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Admin Panel modules to add</div>
+                        <div className="space-y-2">{moduleSection}</div>
+                        <p className="text-[11px] text-slate-400 mt-1">Modules are only added to accounts you’re allowed to give modules to.</p>
+                      </div>
+                    )}
+                    {!shownAny && <div className="text-center text-sm text-slate-500 py-6">{selectedOnly ? 'Nothing selected yet.' : 'Nothing matches your search.'}</div>}
+                  </div>
+
+                  {/* Always in view */}
+                  <div className="mt-3 liquid-glass-inset rounded-2xl px-3 py-2.5 flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-slate-600">
+                      <b className="text-slate-900">{draft.features.length}</b> switches · <b className="text-slate-900">{draft.modules.length}</b> modules
+                      {dirty && <span className="ml-2 text-amber-700 font-semibold">· not saved</span>}
+                    </span>
+                    <span className="ml-auto flex flex-wrap gap-2">
+                      {!!draft.id && !isDefaultSaved && (
+                        <button type="button" onClick={() => void remove()} className="flex items-center gap-1 px-3 py-2 text-sm font-semibold rounded-full text-rose-600 hover:bg-rose-50">
+                          <Trash2 className="w-4 h-4" /> Delete
+                        </button>
+                      )}
+                      {dirty && original && (
+                        <button type="button" onClick={() => setDraft({ ...original })} className="px-4 py-2 text-sm font-semibold rounded-full bg-white/80 text-slate-700 hover:bg-white">
+                          Undo changes
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void save()}
+                        disabled={saving || !draft.name.trim() || (!!draft.id && !dirty)}
+                        className="liquid-glass-button rounded-full flex items-center gap-1.5 px-5 py-2 text-sm font-semibold disabled:opacity-50"
+                      >
+                        {saving && <Spinner size={14} />} {draft.id ? 'Save template' : 'Create template'}
+                      </button>
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>
