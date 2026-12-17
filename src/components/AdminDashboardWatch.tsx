@@ -13,7 +13,8 @@
 // whose module (or layer) the account doesn't have gets a 403 and is simply
 // not drawn — the same rule as the module's own page.
 
-import { RequestDetailsInline } from './RequestDetails';
+import { RequestDetailsPopup } from './RequestDetails';
+import { RowDetailCells, colsFor } from './ApprovalRowCells';
 import React, { useEffect, useState } from 'react';
 import { Briefcase, ChevronRight, Clock, DoorOpen, Smartphone, UserPlus, Wallet } from 'lucide-react';
 import { apiUrl } from '../lib/api';
@@ -96,7 +97,7 @@ interface Stuck {
   days: number;
   total: number;
   by_kind: { label: string; tab: string; count: number }[];
-  items: { kind: string; label: string; tab: string; id: number; requester: string; detail: string | null; layer: string; step: number | null; total_steps: number | null; approvers: string[]; since: string; days_waiting: number }[];
+  items: { kind: string; label: string; tab: string; id: number; requester: string; detail: string | null; layer: string; step: number | null; total_steps: number | null; approvers: string[]; since: string; days_waiting: number; requester_code?: string | null; requester_designation?: string | null; requester_department?: string | null }[];
 }
 
 // modules: the account's Admin modules (null = Superadmin, everything) — a
@@ -113,6 +114,10 @@ export const AdminDashboardWatch: React.FC<{ token: string; onNavigate?: (tab: s
   const [postings, setPostings] = useState<any[] | null>(null);
   const [candidates, setCandidates] = useState<any[] | null>(null);
   const [showAllStuck, setShowAllStuck] = useState(false);
+  // Stuck list: the kind picked by its chip (null = all) and the request
+  // whose details popup is open.
+  const [stuckKind, setStuckKind] = useState<string | null>(null);
+  const [stuckOpen, setStuckOpen] = useState<{ kind: string; id: number } | null>(null);
   const go = (tab: string) => (onNavigate ? () => onNavigate(tab) : undefined);
 
   useEffect(() => {
@@ -187,7 +192,17 @@ export const AdminDashboardWatch: React.FC<{ token: string; onNavigate?: (tab: s
   const showRecruit = postings !== null && candidates !== null;
   if (!stuck && !showJoiners && !showExits && !showMoney && !showRecruit) return null;
 
-  const stuckList = stuck ? (showAllStuck ? stuck.items : stuck.items.slice(0, 6)) : [];
+  const stuckPicked = stuck ? stuck.items.filter((it) => !stuckKind || it.label === stuckKind) : [];
+  const stuckList = showAllStuck ? stuckPicked : stuckPicked.slice(0, 10);
+  // The one-row view's columns per kind (ApprovalRowCells.tsx); a Bill Claim
+  // here has no bill list of its own, so it reads the details table.
+  const stuckTypeKey = (kind: string) => (kind.startsWith('leave_') ? 'leave' : kind === 'bill_claim' ? 'bill_claim_view' : kind);
+  const stuckGroups: [string, Stuck['items']][] = [];
+  for (const it of stuckList) {
+    const g = stuckGroups.find((x) => x[0] === it.label);
+    if (g) g[1].push(it);
+    else stuckGroups.push([it.label, [it]]);
+  }
 
   return (
     <div className="space-y-4">
@@ -199,34 +214,88 @@ export const AdminDashboardWatch: React.FC<{ token: string; onNavigate?: (tab: s
           ) : (
             <>
               <div className="flex flex-wrap gap-1.5 mb-3">
+                <button type="button" onClick={() => setStuckKind(null)} className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${!stuckKind ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
+                  All: {stuck.total}
+                </button>
                 {stuck.by_kind.map((k) => (
-                  <button key={k.label} type="button" onClick={go(k.tab)} className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 hover:shadow-sm">
+                  <button key={k.label} type="button" onClick={() => setStuckKind(stuckKind === k.label ? null : k.label)} className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border hover:shadow-sm ${stuckKind === k.label ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
                     {k.label}: {k.count}
                   </button>
                 ))}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
-                {stuckList.map((it) => (
-                  // The row opens the page; the request's details sit under it.
-                  <div key={`${it.kind}-${it.id}`} className="min-w-0">
-                  <div className="min-w-0">
-                  <Row
-                    tone={it.days_waiting >= 7 ? 'red' : 'amber'}
-                    onClick={go(it.tab)}
-                    title={`${it.label} — ${it.requester}`}
-                    right={<span className={it.days_waiting >= 7 ? 'text-rose-600' : 'text-amber-700'}>{daysText(it.days_waiting)}</span>}
-                    sub={`${it.layer}${it.step && it.total_steps ? ` (${it.step}/${it.total_steps})` : ''} · ${it.approvers.join(' or ') || 'no approver set'}${it.detail ? ` · ${it.detail.replace(/\d{4}-\d{2}-\d{2}/g, (d) => shortDate(d))}` : ''}`}
-                  />
-                  </div>
-                  <RequestDetailsInline token={token} type={it.kind} id={it.id} className="max-w-none" />
-                  </div>
-                ))}
+              {/* One row per application, a table per kind (like Approve
+                  Application). Nobody decides here: the row opens the details,
+                  Open goes to the page. */}
+              <div className="space-y-4 min-w-0">
+                {stuckGroups.map(([label, list]) => {
+                  const tk = stuckTypeKey(list[0].kind);
+                  return (
+                    <section key={label} className="min-w-0">
+                      <h4 className="text-[13px] font-bold text-slate-900 mb-1.5 flex items-center gap-2">
+                        {label}
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">{stuck.by_kind.find((k) => k.label === label)?.count ?? list.length}</span>
+                      </h4>
+                      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                        <table className="min-w-full text-xs [&>tbody>tr>td]:border-t [&>tbody>tr>td]:border-slate-100">
+                          <thead className="bg-slate-50/80 text-[10px] uppercase tracking-wider text-slate-500 text-left">
+                            <tr>
+                              <th className="pl-3 pr-2 py-2 whitespace-nowrap">Employee</th>
+                              <th className="px-2.5 py-2 whitespace-nowrap">Stuck at · waiting on</th>
+                              {colsFor(tk).map((c) => (
+                                <th key={c.title} className="px-2.5 py-2 whitespace-nowrap">{c.title}</th>
+                              ))}
+                              <th className="pl-2.5 pr-3 py-2 text-right whitespace-nowrap">Open</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {list.map((it) => (
+                              <tr
+                                key={`${it.kind}-${it.id}`}
+                                className="hover:bg-slate-50/80 cursor-pointer"
+                                title="Click for the full details"
+                                onClick={(e) => {
+                                  if ((e.target as HTMLElement).closest('button, a')) return;
+                                  setStuckOpen({ kind: it.kind, id: it.id });
+                                }}
+                              >
+                                <td className="pl-3 pr-2 py-2 align-top min-w-[170px]">
+                                  <div className="font-bold text-slate-900 text-[12.5px]">{it.requester}</div>
+                                  <div className="text-[11px] text-slate-500">{[it.requester_code, it.requester_designation, it.requester_department].filter(Boolean).join(' · ')}</div>
+                                </td>
+                                <td className="px-2.5 py-2 align-top min-w-[170px] max-w-[240px]">
+                                  <div className="flex flex-wrap gap-1">
+                                    <span className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold ${it.days_waiting >= 7 ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}`}>{daysText(it.days_waiting)}</span>
+                                    <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10.5px] font-semibold">
+                                      {it.layer}
+                                      {it.step && it.total_steps ? ` · ${it.step}/${it.total_steps}` : ''}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-600 mt-0.5">{it.approvers.join(' or ') || 'no approver set'}</div>
+                                  <div className="text-[10.5px] text-slate-400">since {shortDate(it.since)}</div>
+                                </td>
+                                <RowDetailCells token={token} type={it.kind} id={it.id} typeKey={tk} onOpen={() => setStuckOpen({ kind: it.kind, id: it.id })} />
+                                <td className="pl-2.5 pr-3 py-2 align-top text-right">
+                                  {onNavigate && (
+                                    <button type="button" onClick={go(it.tab)} className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 whitespace-nowrap">
+                                      {label} <ChevronRight className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  );
+                })}
               </div>
-              {stuck.items.length > 6 && (
+              {stuckPicked.length > 10 && (
                 <button type="button" onClick={() => setShowAllStuck((v) => !v)} className="mt-2 text-[11px] font-semibold text-blue-600 hover:underline">
-                  {showAllStuck ? 'Show fewer' : `Show all ${stuck.items.length}`}
+                  {showAllStuck ? 'Show fewer' : `Show all ${stuckPicked.length}`}
                 </button>
               )}
+              {stuckOpen && <RequestDetailsPopup token={token} type={stuckOpen.kind} id={stuckOpen.id} onClose={() => setStuckOpen(null)} />}
             </>
           )}
         </div>
