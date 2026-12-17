@@ -16,6 +16,7 @@ import * as XLSX from 'xlsx';
 import { apiUrl } from '../lib/api';
 import { SearchSelect } from './Combobox';
 import { finalizePdfPageNumbers } from '../lib/pdfLetterhead';
+import { savePdfCrossPlatform } from '../lib/saveFile';
 import { drawStandardHeader, loadPdfCompany, standardTable } from '../lib/pdfStandard';
 
 export interface ExitReportRow {
@@ -195,7 +196,7 @@ export const ExitReport: React.FC<{ token: string; onOpen?: (exitId: number) => 
     if (view === 'list') autoTable(doc, { ...standardTable(y), head: [head.slice(0, 15)], body: shown.map((r, i) => line(r, i).slice(0, 15)), styles: { fontSize: 6.5 } } as any);
     else autoTable(doc, { ...standardTable(y), head: [gHead], body: groups.map((g) => gLine(g)) } as any);
     finalizePdfPageNumbers(doc);
-    doc.save(`${fileName}.pdf`);
+    await savePdfCrossPlatform(doc, `${fileName}.pdf`);
   };
 
   const inp = 'w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none';

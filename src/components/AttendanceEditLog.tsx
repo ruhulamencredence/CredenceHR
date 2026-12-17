@@ -18,6 +18,7 @@ import * as XLSX from 'xlsx';
 import { apiUrl } from '../lib/api';
 import { SearchSelect } from './Combobox';
 import { finalizePdfPageNumbers } from '../lib/pdfLetterhead';
+import { savePdfCrossPlatform } from '../lib/saveFile';
 import { drawStandardHeader, loadPdfCompany, standardTable } from '../lib/pdfStandard';
 
 interface EditRow {
@@ -168,7 +169,7 @@ export const AttendanceEditLog: React.FC<{ token: string; departments: string[] 
     const y = drawStandardHeader(doc, co, 'Attendance Edit Log', meta());
     autoTable(doc, { ...standardTable(y), head: [head], body: shown.map(line), styles: { fontSize: 7 } } as any);
     finalizePdfPageNumbers(doc);
-    doc.save(`${fileName}.pdf`);
+    await savePdfCrossPlatform(doc, `${fileName}.pdf`);
   };
 
   const inp = 'w-full text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none';
