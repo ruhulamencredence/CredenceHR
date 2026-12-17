@@ -13,11 +13,11 @@
 // search over both, "Selected only", and the Save bar always in view.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Plus, Trash2, Search, LayoutTemplate, Check, Star, Layers } from 'lucide-react';
-import { ADMIN_MODULES } from '../types';
+import { X, Plus, Trash2, Search, LayoutTemplate, Check, Star, Layers, ChevronDown } from 'lucide-react';
+import { ADMIN_MODULES, AdminModuleKey, EXPLICIT_ONLY_LAYERS, PERMISSION_LAYER_MODULES, layersFor } from '../types';
 import { apiUrl } from '../lib/api';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
-import { AccessTemplate, TEMPLATE_FEATURES, TemplateFeature } from '../lib/accessTemplates';
+import { AccessTemplate, TEMPLATE_FEATURES, TemplateAccess, TemplateFeature } from '../lib/accessTemplates';
 import { SECTIONS, sectionOfModule } from '../lib/moduleSections';
 import { Spinner } from './Spinner';
 import { confirmDialog } from '../lib/confirmDialog';
@@ -30,8 +30,12 @@ interface AccessTemplatesModalProps {
   onClose: () => void;
 }
 
-type Draft = Omit<AccessTemplate, 'is_default'> & { is_default?: boolean };
+// layers: what they may do inside each module (View / Edit / Delete…).
+// Left unset until someone changes one, so an older template (switches +
+// modules only) stays that kind; shown with each module's usual default.
+type Draft = Omit<AccessTemplate, 'is_default'> & { is_default?: boolean; layers?: Record<string, string[]> };
 const emptyDraft: Draft = { id: 0, name: '', description: '', features: [], modules: [], is_default: false };
+const toDraft = (t: AccessTemplate): Draft => ({ ...t, layers: t.access ? { ...(t.access.layers || {}) } : undefined });
 
 // The switches, in the groups people think in.
 const FEATURE_GROUPS: { label: string; keys: TemplateFeature[] }[] = [
@@ -46,13 +50,22 @@ const sameList = (a: string[], b: string[]) => a.length === b.length && a.every(
 const toggleIn = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
 const setMany = <T,>(list: T[], items: T[], on: boolean) => (on ? [...new Set([...list, ...items])] : list.filter((x) => !items.includes(x)));
 
-function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
+const LAYERED = PERMISSION_LAYER_MODULES as readonly string[];
+const isLayered = (m: string) => LAYERED.includes(m);
+const layerOptions = (m: string) => layersFor(m as AdminModuleKey).map((l) => ({ key: l.key as string, label: l.label }));
+const isExtraLayer = (k: string) => (EXPLICIT_ONLY_LAYERS as readonly string[]).includes(k);
+// The same default the server gives a module with no layers saved.
+const defaultLayers = (m: string) => layerOptions(m).map((l) => l.key).filter((k) => !isExtraLayer(k));
+const layersIn = (d: Draft, m: string) => d.layers?.[m] ?? defaultLayers(m);
+const sameLayers = (a: Draft, b: Draft) => a.modules.filter(isLayered).every((m) => sameList(layersIn(a, m), layersIn(b, m)));
+
+function Chip({ on, label, onClick, className = '', small = false }: { on: boolean; label: React.ReactNode; onClick: () => void; className?: string; small?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={on}
-      className={`flex items-center gap-2 px-3 py-2 rounded-xl text-left text-[13px] border transition-colors ${
+      className={`${className} flex items-center gap-2 ${small ? 'px-2.5 py-1.5 text-[12px]' : 'px-3 py-2 text-[13px]'} rounded-xl text-left border transition-colors ${
         on ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-white/70 border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-white'
       }`}
     >
@@ -92,10 +105,11 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
   const [tab, setTab] = useState<'switches' | 'modules'>('switches');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string[]>([]);
 
   // Open the first template (or a new one when there are none).
   useEffect(() => {
-    setDraft(templates.length ? { ...templates[0] } : { ...emptyDraft });
+    setDraft(templates.length ? toDraft(templates[0]) : { ...emptyDraft });
     if (templates[0] && !templates[0].features.length && templates[0].modules.length && canGrantModuleAccess) setTab('modules');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -108,7 +122,8 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
         draft.description !== original.description ||
         !!draft.is_default !== !!original.is_default ||
         !sameList(draft.features, original.features) ||
-        !sameList(draft.modules, original.modules)
+        !sameList(draft.modules, original.modules) ||
+        !sameLayers(draft, toDraft(original))
       : !!(draft.name.trim() || draft.description.trim() || draft.features.length || draft.modules.length));
 
   // Ask before leaving unsaved changes behind.
@@ -117,7 +132,8 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
     if (draft && (t ? t.id === draft.id : !draft.id)) return;
     if (!(await leave())) return;
     setError(null);
-    setDraft(t ? { ...t } : { ...emptyDraft });
+    setDraft(t ? toDraft(t) : { ...emptyDraft });
+    setExpanded([]);
     setTab(t && !t.features.length && t.modules.length && canGrantModuleAccess ? 'modules' : 'switches');
   };
   const close = async () => {
@@ -140,10 +156,24 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
     setSaving(true);
     setError(null);
     try {
-      const body = { name: draft.name, description: draft.description, features: draft.features, modules: draft.modules, is_default: !!draft.is_default };
+      // With layers set, the whole access goes with it (as Module Access
+      // "Save as template" does); the Mobile App access it held stays.
+      const keepLeave = draft.access?.layers?.leave_manage;
+      const access: TemplateAccess | undefined = draft.layers
+        ? {
+            modules: draft.modules,
+            layers: { ...(keepLeave ? { leave_manage: keepLeave } : {}), ...Object.fromEntries(draft.modules.filter(isLayered).map((m) => [m, layersIn(draft, m)])) },
+            flags: draft.access
+              ? { ...(draft.access.flags || {}), ...Object.fromEntries(TEMPLATE_FEATURES.map((f) => [f.key, draft.features.includes(f.key)])) }
+              : Object.fromEntries(draft.features.map((f) => [f, true])),
+            app: draft.access?.app ?? null
+          }
+        : undefined;
+      const body = { name: draft.name, description: draft.description, features: draft.features, modules: draft.modules, is_default: !!draft.is_default, ...(access ? { access } : {}) };
       const saved = draft.id ? await call('PUT', `/api/access-templates/${draft.id}`, body) : await call('POST', '/api/access-templates', body);
       // Stay on it, now saved (the list reloads with it).
-      setDraft({ ...draft, id: Number(saved?.id || draft.id), access: saved?.access ?? draft.access });
+      const nextAccess = saved?.access ?? access ?? draft.access;
+      setDraft({ ...draft, id: Number(saved?.id || draft.id), access: nextAccess, layers: nextAccess ? { ...(nextAccess.layers || {}) } : undefined });
       onChanged();
     } catch (err: any) {
       setError(err.message);
@@ -181,6 +211,19 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
     []
   );
   const show = (label: string, on: boolean) => (!q || label.toLowerCase().includes(q)) && (!selectedOnly || on);
+  // Ticking / unticking modules: one ticked again starts at its default.
+  const withModules = (d: Draft, modules: string[]): Draft => {
+    if (!d.layers) return { ...d, modules };
+    const layers = { ...d.layers };
+    for (const m of modules) if (isLayered(m) && !d.modules.includes(m)) layers[m] = defaultLayers(m);
+    return { ...d, modules, layers };
+  };
+  const setModuleLayers = (m: string, ls: string[]) => {
+    if (!draft) return;
+    const base = draft.layers ?? Object.fromEntries(draft.modules.filter(isLayered).map((x) => [x, defaultLayers(x)]));
+    setDraft({ ...draft, layers: { ...base, [m]: ls } });
+  };
+  const layerMatch = (m: string) => !!q && layerOptions(m).some((l) => l.label.toLowerCase().includes(q));
 
   let shownAny = false;
   const featureSection = draft && tab === 'switches'
@@ -208,7 +251,7 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
   const moduleSection =
     draft && canGrantModuleAccess && tab === 'modules'
       ? moduleGroups.map((g) => {
-          const visible = g.mods.filter((m) => show(m.label, draft.modules.includes(m.key)));
+          const visible = g.mods.filter((m) => show(m.label, draft.modules.includes(m.key)) || (draft.modules.includes(m.key) && layerMatch(m.key)));
           if (!visible.length) return null;
           shownAny = true;
           const keys = visible.map((m) => m.key as string);
@@ -218,12 +261,74 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
               label={g.label}
               count={g.mods.filter((m) => draft.modules.includes(m.key)).length}
               total={g.mods.length}
-              onAll={() => setDraft({ ...draft, modules: setMany(draft.modules, keys, true) })}
-              onNone={() => setDraft({ ...draft, modules: setMany(draft.modules, keys, false) })}
+              onAll={() => setDraft(withModules(draft, setMany(draft.modules, keys, true)))}
+              onNone={() => setDraft(withModules(draft, setMany(draft.modules, keys, false)))}
             >
-              {visible.map((m) => (
-                <Chip key={m.key} on={draft.modules.includes(m.key)} label={m.label} onClick={() => setDraft({ ...draft, modules: toggleIn(draft.modules, m.key) })} />
-              ))}
+              {visible.map((m) => {
+                const on = draft.modules.includes(m.key);
+                const opts = on && isLayered(m.key) ? layerOptions(m.key) : [];
+                const cur = opts.length ? layersIn(draft, m.key) : [];
+                const isOpen = opts.length > 0 && (expanded.includes(m.key) || layerMatch(m.key));
+                const shownOpts = layerMatch(m.key) && !m.label.toLowerCase().includes(q) ? opts.filter((l) => l.label.toLowerCase().includes(q)) : opts;
+                return (
+                  <div key={m.key} className={isOpen ? 'sm:col-span-2' : ''}>
+                    <div className="flex gap-1">
+                      <Chip className="flex-1 min-w-0" on={on} label={m.label} onClick={() => setDraft(withModules(draft, toggleIn(draft.modules, m.key)))} />
+                      {opts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setExpanded((x) => toggleIn(x, m.key))}
+                          aria-expanded={isOpen}
+                          aria-label={`What they may do inside ${m.label}`}
+                          title="What they may do inside this module"
+                          className={`shrink-0 flex items-center gap-1 px-2 rounded-xl border text-[11px] font-semibold ${
+                            isOpen ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white/70 border-slate-200 text-slate-600 hover:border-blue-300'
+                          }`}
+                        >
+                          {cur.length}/{opts.length}
+                          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                        </button>
+                      )}
+                    </div>
+                    {isOpen && (
+                      <div className="mt-1.5 ml-2 pl-3 border-l-2 border-blue-200">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className="text-[11px] font-semibold text-slate-600">Inside {m.label}</span>
+                          <span className="ml-auto flex gap-1 text-[11px]">
+                            <button type="button" onClick={() => setModuleLayers(m.key, opts.map((l) => l.key))} className="px-2 py-0.5 rounded-md text-blue-700 hover:bg-blue-50 font-semibold">
+                              All
+                            </button>
+                            <button type="button" onClick={() => setModuleLayers(m.key, defaultLayers(m.key))} className="px-2 py-0.5 rounded-md text-slate-500 hover:bg-slate-100 font-semibold">
+                              Default
+                            </button>
+                          </span>
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-1">
+                          {shownOpts.map((l) => (
+                            <Chip
+                              key={l.key}
+                              small
+                              on={cur.includes(l.key)}
+                              onClick={() => setModuleLayers(m.key, toggleIn(cur, l.key))}
+                              label={
+                                <>
+                                  {l.label}
+                                  {isExtraLayer(l.key) && (
+                                    <span title="Not part of the usual default — only when ticked" className={`ml-1.5 text-[9px] font-bold uppercase px-1 rounded ${cur.includes(l.key) ? 'bg-white/25' : 'bg-amber-100 text-amber-700'}`}>
+                                      extra
+                                    </span>
+                                  )}
+                                </>
+                              }
+                            />
+                          ))}
+                        </div>
+                        {cur.length === 0 && <p className="text-[11px] text-amber-700 mt-1">Nothing ticked — they get the module’s usual default.</p>}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </Group>
           );
         })
@@ -268,7 +373,7 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
                         </span>
                       )}
                       {t.access && (
-                        <span title="Saved from Module Access — also keeps layers and Mobile App access" className="shrink-0">
+                        <span title="Holds what they may do inside each module" className="shrink-0">
                           <Layers className={`w-3.5 h-3.5 ${on ? 'text-white' : 'text-violet-500'}`} />
                         </span>
                       )}
@@ -321,7 +426,7 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
 
                     {draft.access && (
                       <div className="rounded-xl border border-violet-200 bg-violet-50/70 text-xs text-violet-800 px-3 py-2">
-                        Saved from Module Access: it also keeps what they may do inside each module and the Mobile App access. Those stay for the modules you keep ticked.
+                        Saved from Module Access: it also keeps the Mobile App access, and fills Module Access in exactly when applied there.
                       </div>
                     )}
 
@@ -377,7 +482,9 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
                       <div>
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Admin Panel modules to add</div>
                         <div className="space-y-2">{moduleSection}</div>
-                        <p className="text-[11px] text-slate-400 mt-1">Modules are only added to accounts you’re allowed to give modules to.</p>
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          Press the <b>n/m</b> beside a ticked module to choose what they may do inside it. That applies to a module the template adds; one the account already has keeps its own. Modules are only added to accounts you’re allowed to give modules to.
+                        </p>
                       </div>
                     )}
                     {!shownAny && <div className="text-center text-sm text-slate-500 py-6">{selectedOnly ? 'Nothing selected yet.' : 'Nothing matches your search.'}</div>}
@@ -396,7 +503,7 @@ export function AccessTemplatesModal({ token, canGrantModuleAccess, templates, o
                         </button>
                       )}
                       {dirty && original && (
-                        <button type="button" onClick={() => setDraft({ ...original })} className="px-4 py-2 text-sm font-semibold rounded-full bg-white/80 text-slate-700 hover:bg-white">
+                        <button type="button" onClick={() => setDraft(toDraft(original))} className="px-4 py-2 text-sm font-semibold rounded-full bg-white/80 text-slate-700 hover:bg-white">
                           Undo changes
                         </button>
                       )}

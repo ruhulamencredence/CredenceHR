@@ -119,10 +119,19 @@ export async function ensureAccessTemplateSchema(queryDB: QueryDB) {
 // The company always has exactly one default template: "Default User" is
 // created (with the permissions above) the first time none is marked.
 // Called inside a request, so the rows are the active company's.
-export async function ensureDefaultAccessTemplate(queryDB: QueryDB): Promise<{ id: number; name: string; features: string[]; modules: string[] }> {
+export async function ensureDefaultAccessTemplate(queryDB: QueryDB): Promise<{ id: number; name: string; features: string[]; modules: string[]; layers?: Record<string, string[]> }> {
   const rows: any[] = (await queryDB("SELECT * FROM access_templates").catch(() => [])) || [];
   const marked = rows.find((r) => Number(r.is_default) === 1);
-  if (marked) return { id: Number(marked.id), name: marked.name, features: parseList(marked.features_json), modules: parseList(marked.modules_json) };
+  if (marked) {
+    let layers: Record<string, string[]> | undefined;
+    try {
+      const a = marked.access_json ? JSON.parse(marked.access_json) : null;
+      if (a?.layers && typeof a.layers === "object") layers = a.layers;
+    } catch {
+      layers = undefined;
+    }
+    return { id: Number(marked.id), name: marked.name, features: parseList(marked.features_json), modules: parseList(marked.modules_json), layers };
+  }
   const t = DEFAULT_USER_TEMPLATE;
   const r: any = await queryDB(
     "INSERT INTO access_templates (name, description, features_json, modules_json, is_default) VALUES (?, ?, ?, ?, 1)",
@@ -136,7 +145,7 @@ export async function ensureDefaultAccessTemplate(queryDB: QueryDB): Promise<{ i
 export async function applyAccessTemplate(
   queryDB: QueryDB,
   userId: number,
-  template: { name: string; features: string[]; modules: string[] },
+  template: { name: string; features: string[]; modules: string[]; layers?: Record<string, string[]> },
   actorId: number | null,
   companyId: number
 ) {
@@ -146,14 +155,23 @@ export async function applyAccessTemplate(
     const have: any[] = (await queryDB("SELECT module_key FROM admin_module_permissions WHERE user_id = ? AND company_id = ?", [userId, companyId])) || [];
     const owned = new Set(have.map((h) => h.module_key));
     for (const m of template.modules) {
-      if (!owned.has(m)) await queryDB("INSERT INTO admin_module_permissions (user_id, module_key, company_id) VALUES (?, ?, ?)", [userId, m, companyId]);
+      if (owned.has(m)) continue;
+      await queryDB("INSERT INTO admin_module_permissions (user_id, module_key, company_id) VALUES (?, ?, ?)", [userId, m, companyId]);
+      // What they may do inside a module the template adds (checked against
+      // each module's layers when the template was saved). None listed =
+      // the module's usual default.
+      const ls = Array.isArray(template.layers?.[m]) ? template.layers![m] : [];
+      for (const l of ls) {
+        if (typeof l !== "string" || !/^[a-z0-9_]{1,60}$/.test(l)) continue;
+        await queryDB("INSERT IGNORE INTO admin_module_permission_layers (user_id, module_key, layer_key, company_id) VALUES (?, ?, ?, ?)", [userId, m, l, companyId]);
+      }
     }
   }
   await queryDB("INSERT INTO user_access_audit (target_user_id, actor_user_id, action, detail) VALUES (?, ?, ?, ?)", [
     userId,
     actorId,
     "access-template",
-    JSON.stringify({ features: template.features, modules: template.modules, _template: template.name }).slice(0, 4000)
+    JSON.stringify({ features: template.features, modules: template.modules, layers: template.layers || undefined, _template: template.name }).slice(0, 4000)
   ]).catch(() => undefined);
 }
 
