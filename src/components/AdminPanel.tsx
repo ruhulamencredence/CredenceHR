@@ -5276,7 +5276,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
           {attendanceReportView === 'dept' && attendanceReportsLayer('dept_summary') ? (
             <DepartmentAttendanceSummary token={token} projects={projects} departments={reportDepartments} />
           ) : attendanceReportView === 'custom' && attendanceReportsLayer('custom_report') ? (
-            <AttendanceReportBuilder token={token} departments={reportDepartments} />
+            <AttendanceReportBuilder token={token} departments={reportDepartments} branches={branches as any[]} projects={projects as any[]} />
           ) : attendanceReportView === 'editlog' && attendanceReportsLayer('attendance_edit_log') ? (
             <AttendanceEditLog token={token} departments={reportDepartments} />
           ) : attendanceReportView === 'month' ? (
