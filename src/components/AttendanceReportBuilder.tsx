@@ -14,8 +14,8 @@ import autoTable from 'jspdf-autotable';
 import { FileDown, FileSpreadsheet, Play, Plus, Sparkles, X } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { drawStandardHeader, loadPdfCompany, standardTable } from '../lib/pdfStandard';
-import { finalizePdfPageNumbers } from '../lib/pdfLetterhead';
-import { savePdfCrossPlatform, saveWorkbookCrossPlatform } from '../lib/saveFile';
+import { printedOnTimestamp } from '../lib/pdfLetterhead';
+import { openPdfTabNow, savePdfCrossPlatform, saveWorkbookCrossPlatform, showPdfInTab } from '../lib/saveFile';
 import { MultiSelectFilter } from './MultiSelectFilter';
 import { SearchSelect } from './Combobox';
 import { Spinner } from './Spinner';
@@ -74,6 +74,7 @@ const METRICS = [
   { v: 'present', l: 'Present' },
   { v: 'absent', l: 'Absent' },
   { v: 'leave', l: 'Leave' },
+  { v: 'leave_pending', l: 'Leave (pending)' },
   { v: 'late', l: 'Late (all)' },
   { v: 'delay', l: 'Delay' },
   { v: 'extreme', l: 'Extreme Delay' },
@@ -182,6 +183,26 @@ const describe = (q: Query, from: string, to: string) => {
 };
 
 type NamedRow = { id: number | string; is_archived?: any };
+const PERIOD_LABEL: Record<Period, string> = { today: 'Today', yesterday: 'Yesterday', this_week: 'This week', this_month: 'This month', last_month: 'Last month', custom: 'Custom' };
+// The overall numbers printed as "Summary" (PDF / Excel) — every status and late kind.
+const SUMMARY_ITEMS: [string, string][] = [
+  ['employees', 'Employees'], ['days', 'Rows (days)'], ['present', 'Present'], ['absent', 'Absent'], ['leave', 'Leave'], ['leave_pending', 'Leave (pending)'],
+  ['holiday', 'Holiday'], ['weekend', 'Weekend'], ['off', 'Off (roster)'], ['late', 'Late (all)'], ['delay', 'Delay'], ['extreme', 'Extreme Delay'],
+  ['missing_out', 'No check-out'], ['early_leave', 'Left early'], ['overtime_days', 'Overtime days'], ['total_ot_hours', 'Overtime hours'],
+  ['avg_in', 'Avg in'], ['avg_out', 'Avg out'], ['avg_hours', 'Avg hours'], ['attendance_pct', 'Attendance %']
+];
+// Per Department (or any column) — the smaller set that fits one row.
+const BREAKDOWN_ITEMS: [string, string][] = [['employees', 'Employees'], ['present', 'Present'], ['absent', 'Absent'], ['leave', 'Leave'], ['leave_pending', 'Leave (pending)'], ['late', 'Late'], ['missing_out', 'No check-out'], ['early_leave', 'Left early']];
+const countRows = (rs: any[]) => ({
+  employees: new Set(rs.map((r) => r.user_id)).size,
+  present: rs.filter((r) => r.status === 'present').length,
+  absent: rs.filter((r) => r.status === 'absent').length,
+  leave: rs.filter((r) => r.status === 'leave').length,
+  leave_pending: rs.filter((r) => r.status === 'leave_pending').length,
+  late: rs.filter((r) => r.late && r.late !== 'none').length,
+  missing_out: rs.filter((r) => r.missing_out).length,
+  early_leave: rs.filter((r) => Number(r.early_leave_minutes) > 0).length
+});
 export const AttendanceReportBuilder: React.FC<{
   token: string;
   departments: string[];
@@ -282,6 +303,51 @@ export const AttendanceReportBuilder: React.FC<{
           const withDesig = !cs.includes('designation') && !!r.designation;
           return cs.map((c) => (c === 'employee_name' && withDesig ? `${fmtVal(c, r[c])}\n${r.designation}` : fmtVal(c, r[c])));
         });
+  // Every filter the report was made with, one per line ("All" where none was picked).
+  const filterList = (query: Query, f: string, t: string): [string, string][] => {
+    const names = (ids: string[], list: any[], key: string) => ids.map((id) => list.find((x) => String(x.id) === id)?.[key] || id).join(', ');
+    const emp = people.find((p) => String(p.user_id) === query.employeeId);
+    const conds = query.conditions
+      .filter((c) => FIELD[c.field])
+      .map((c) => {
+        const fd = FIELD[c.field];
+        const op = OPS[fd.type].find((o) => o.v === c.op)?.l || c.op;
+        const val = Array.isArray(c.value) ? c.value.map((x: string) => fmtVal(c.field, x)).join(' / ') : c.op === 'between' ? `${c.value} – ${c.value2}` : fd.type === 'bool' ? '' : c.value;
+        return `${fd.label} ${op}${val ? ` ${val}` : ''}`;
+      });
+    return [
+      ['Period', `${PERIOD_LABEL[query.period]}: ${f}${t !== f ? ` to ${t}` : ''}`],
+      ['Departments', query.departments.join(', ') || 'All'],
+      ['Office / Project', query.branchType === 'head_office' ? 'Head Office' : query.branchType === 'project_site' ? 'Project Side' : 'All'],
+      ['Branch / Site', names(query.branchIds, branches, 'branch_name') || 'All'],
+      ['Project (check-ins at)', names(query.projectIds, projects, 'project_name') || 'All'],
+      ['Category', query.categories.join(', ') || 'All'],
+      ['Designation', query.designations.join(', ') || 'All'],
+      ['Employee status', query.empStatus === 'inactive' ? 'Inactive' : query.empStatus === 'all' ? 'All employees' : 'Active'],
+      ['Employee', emp ? [emp.name, emp.employee_code].filter(Boolean).join(' · ') : 'All'],
+      ['Conditions', conds.length ? conds.join(query.match === 'any' ? '  OR  ' : '  AND  ') : 'None'],
+      ['View', query.view === 'summary' ? `Summary by ${GROUPS.find((g) => g.v === query.groupBy)?.l || query.groupBy}${query.having && query.having.value !== '' ? ` (only ${METRICS.find((m) => m.v === query.having!.metric)?.l} ${query.having.op} ${query.having.value})` : ''}` : 'Detail (each day)'],
+      ['Office ends', query.officeEnd]
+    ];
+  };
+  const genBy = (g: any) => [g?.name, g?.designation, g?.department].filter(Boolean).join(', ') || '—';
+  const sumVal = (v: any) => (v === null || v === undefined || v === '' ? '—' : String(v));
+  // Department-wise numbers for a Detail report.
+  const deptBreakdown = (): (string | number)[][] => {
+    if (!result || isSummary) return [];
+    const by = new Map<string, any[]>();
+    for (const r of result.rows || []) {
+      const d = r.department || 'No department';
+      if (!by.has(d)) by.set(d, []);
+      by.get(d)!.push(r);
+    }
+    return [...by.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([d, rs]) => {
+        const c: any = countRows(rs);
+        return [d, ...BREAKDOWN_ITEMS.map(([k]) => c[k])];
+      });
+  };
   const fileBase = `Attendance-Report-${from}${to !== from ? `-to-${to}` : ''}`;
   // Detail, grouped: a header per Department ("Name — N rows · M people"),
   // Departments in name order, the rows in the order the server gave.
@@ -305,7 +371,16 @@ export const AttendanceReportBuilder: React.FC<{
   }, [result, byDept, isSummary]);
 
   const exportExcel = () => {
-    const aoa: any[][] = [[`Attendance report — ${result.description}`], [], tableHead];
+    const [f, t] = [result.from, result.to];
+    const aoa: any[][] = [['Attendance Report'], [], ['Report filters']];
+    for (const [k, v] of filterList(result.query, f, t)) aoa.push([k, v]);
+    aoa.push([], ['Summary'], SUMMARY_ITEMS.map(([, l]) => l), SUMMARY_ITEMS.map(([k]) => result.totals?.[k] ?? ''));
+    const dept = deptBreakdown();
+    if (dept.length) {
+      aoa.push([], ['Department-wise summary'], ['Department', ...BREAKDOWN_ITEMS.map(([, l]) => l)]);
+      for (const r of dept) aoa.push(r);
+    }
+    aoa.push([], [isSummary ? 'Report' : 'Details'], tableHead);
     const merges: any[] = [];
     for (const l of lines) {
       if ('head' in l) {
@@ -313,6 +388,7 @@ export const AttendanceReportBuilder: React.FC<{
         aoa.push([l.head]);
       } else aoa.push(l.cells.map((v) => (typeof v === 'string' ? v.replace(/\n/g, ' — ') : v)));
     }
+    aoa.push([], [`Generated by: ${genBy(result.generated_by)}`], [`Printed on: ${printedOnTimestamp()}`]);
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!merges'] = merges;
     const wb = XLSX.utils.book_new();
@@ -320,11 +396,56 @@ export const AttendanceReportBuilder: React.FC<{
     void saveWorkbookCrossPlatform(wb, `${fileBase}.xlsx`);
   };
   const exportPdf = async () => {
+    // Opens in a new tab (the browser's PDF viewer + a Download button) instead
+    // of downloading straight away; the tab is opened at the click, before any
+    // await, so the browser doesn't block it. The phone app keeps Share / save.
+    const tab = openPdfTabNow('Preparing the Attendance Report…');
+    try {
+      await buildPdf(tab);
+    } catch (e: any) {
+      tab?.close();
+      setError(e?.message || 'Could not make the PDF.');
+    }
+  };
+  const buildPdf = async (tab: Window | null) => {
     const co = await loadPdfCompany(token);
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    const y = drawStandardHeader(doc, co, 'Attendance Report', [['Report', result.description], ['Rows', String(tableRows.length)]]);
+    const y = drawStandardHeader(doc, co, 'Attendance Report', [['Rows', String(tableRows.length)]]);
+    const sectionTitle = (text: string, at: number) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(40, 40, 40);
+      doc.text(text, 8, at);
+      return at + 2;
+    };
+    const after = () => ((doc as any).lastAutoTable?.finalY ?? y) + 6;
+    // 1. Report filters — every filter, one per line, long lists wrap.
     autoTable(doc, {
-      ...standardTable(y + 4),
+      ...standardTable(sectionTitle('Report filters', y + 2)),
+      body: filterList(result.query, result.from, result.to),
+      columnStyles: { 0: { cellWidth: 42, fontStyle: 'bold', fillColor: [248, 248, 248] } }
+    } as any);
+    // 2. Summary — the overall numbers.
+    const half = Math.ceil(SUMMARY_ITEMS.length / 2);
+    autoTable(doc, {
+      ...standardTable(sectionTitle('Summary', after())),
+      body: [SUMMARY_ITEMS.slice(0, half), SUMMARY_ITEMS.slice(half)].flatMap((part) => [
+        part.map(([, l]) => ({ content: l, styles: { fontStyle: 'bold', fillColor: [246, 246, 246], halign: 'center' } })),
+        part.map(([k]) => ({ content: sumVal(result.totals?.[k]), styles: { halign: 'center' } }))
+      ])
+    } as any);
+    // 3. Department-wise summary (Detail reports).
+    const dept = deptBreakdown();
+    if (dept.length > 1) {
+      autoTable(doc, {
+        ...standardTable(sectionTitle('Department-wise summary', after())),
+        head: [['Department', ...BREAKDOWN_ITEMS.map(([, l]) => l)]],
+        body: dept.map((r) => r.map(String)),
+        columnStyles: Object.fromEntries(BREAKDOWN_ITEMS.map((_, i) => [i + 1, { halign: 'center' }]))
+      } as any);
+    }
+    autoTable(doc, {
+      ...standardTable(sectionTitle(isSummary ? 'Report' : 'Details', after())),
       head: [tableHead],
       showHead: 'everyPage',
       body: lines.map((l) =>
@@ -333,8 +454,37 @@ export const AttendanceReportBuilder: React.FC<{
           : l.cells.map((v) => String(v))
       )
     } as any);
-    finalizePdfPageNumbers(doc);
-    await savePdfCrossPlatform(doc, `${fileBase}.pdf`);
+    // Who made it and when — under the report, and in every page's footer.
+    const printed = printedOnTimestamp();
+    const by = genBy(result.generated_by);
+    let endY = after();
+    const pageH = doc.internal.pageSize.getHeight();
+    if (endY + 14 > pageH - 14) {
+      doc.addPage();
+      endY = 20;
+    }
+    doc.setFontSize(8);
+    doc.setTextColor(40, 40, 40);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Generated by:', 8, endY);
+    doc.setFont('helvetica', 'normal');
+    doc.text(by, 8 + doc.getTextWidth('Generated by:') + 2.5, endY);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Printed on:', 8, endY + 4.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(printed, 8 + doc.getTextWidth('Printed on:') + 2.5, endY + 4.5);
+    const pages = doc.getNumberOfPages();
+    const pageW = doc.internal.pageSize.getWidth();
+    for (let i = 1; i <= pages; i++) {
+      doc.setPage(i);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Generated by ${by} · Printed on ${printed}`, 14, pageH - 8);
+      doc.text(`Page ${i} of ${pages}`, pageW - 14, pageH - 8, { align: 'right' });
+    }
+    if (tab) showPdfInTab(tab, doc, `${fileBase}.pdf`);
+    else await savePdfCrossPlatform(doc, `${fileBase}.pdf`);
   };
 
   return (
@@ -601,6 +751,7 @@ export const AttendanceReportBuilder: React.FC<{
                 ['Present', result.totals.present],
                 ['Absent', result.totals.absent],
                 ['Leave', result.totals.leave],
+                ['Leave (pending)', result.totals.leave_pending ?? 0],
                 ['Late', result.totals.late],
                 ['Extreme', result.totals.extreme],
                 ['No check-out', result.totals.missing_out],
