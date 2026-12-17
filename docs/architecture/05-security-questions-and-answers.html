@@ -220,7 +220,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 </tr>
 <tr>
 <td>Access Template দিয়ে কেউ কি নিজের চেয়ে বেশি access অন্যকে দিয়ে দিতে পারে?</td>
-<td>না। Template শুধু Module Access-এর form পূরণ করে; Save হয় প্রতিটা account-এর access endpoint দিয়ে, যা দেওয়ার মানুষটির নিজের অনুমতি যাচাই করে ও audit log-এ রাখে। Template বানাতে Users module-এর Edit / Add অনুমতি লাগে।</td>
+<td>না। Template শুধু Module Access-এর form পূরণ করে; Save হয় প্রতিটা account-এর access endpoint দিয়ে, যা দেওয়ার মানুষটির নিজের অনুমতি যাচাই করে ও audit log-এ রাখে। Template বানাতে Users module-এর Edit / Add অনুমতি লাগে। Template-এ module-এর ভেতরের অনুমতি (layer) রাখা যায়, তবে server শুধু সেই module-এর আসল layer রাখে; Data Import-এ default template-এর layer বসে কেবল module-দেওয়ার অধিকারওয়ালা কেউ import করলে, আর শুধু নতুন যোগ হওয়া module-এ।</td>
 <td>✅</td>
 </tr>
 <tr>
