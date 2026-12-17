@@ -35,7 +35,8 @@ export async function isNativePlatform(): Promise<boolean> {
 
 /**
  * Saves a jsPDF document. On the Android APK this writes the PDF to cache and
- * opens the native Share sheet; everywhere else it's a normal browser download.
+ * opens the native Share sheet; in a browser it opens in a new tab with a
+ * Download button (a plain download when the tab is blocked).
  */
 export async function savePdfCrossPlatform(
   doc: jsPDFType,
@@ -73,6 +74,26 @@ export async function savePdfCrossPlatform(
     }
   }
 
+  // In a browser: open the PDF in a new tab (the browser's PDF viewer with a
+  // Download button — showPdfInTab) so the user looks at it first and saves it
+  // only if they want. The click that started the export still counts for a
+  // few seconds, so the tab opens even after the report was fetched / built;
+  // if the browser blocks it anyway (or the export took too long), the PDF is
+  // downloaded as before.
+  const tab = openPdfTabNow();
+  if (tab) {
+    try {
+      showPdfInTab(tab, doc, filename);
+      return;
+    } catch (err) {
+      console.error("Opening the PDF in a tab failed, downloading instead:", err);
+      try {
+        tab.close();
+      } catch {
+        /* already gone */
+      }
+    }
+  }
   doc.save(filename);
 }
 

@@ -14,6 +14,7 @@ import jsPDF from './jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { finalizePdfPageNumbers } from './pdfLetterhead';
+import { savePdfCrossPlatform } from './saveFile';
 import { drawStandardHeader, loadPdfCompany, standardTable } from './pdfStandard';
 
 export type SheetKey = 'head_office' | 'project' | 'security';
@@ -176,5 +177,5 @@ export async function downloadAttendancePdf(token: string, bySheet: Record<Sheet
     }
   }
   finalizePdfPageNumbers(doc);
-  doc.save(`Attendance Sheet — ${fileMonth}.pdf`);
+  await savePdfCrossPlatform(doc, `Attendance Sheet — ${fileMonth}.pdf`);
 }
