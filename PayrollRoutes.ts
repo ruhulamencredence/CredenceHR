@@ -2518,9 +2518,10 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   const CR_FIELDS: Record<string, "time" | "number" | "enum" | "text" | "bool" | "date"> = {
     date: "date", weekday: "enum", employee_name: "text", employee_code: "text", designation: "text", department: "text", status: "enum",
     in_time: "time", out_time: "time", work_hours: "number", late: "enum", late_minutes: "number", early_leave_minutes: "number",
-    overtime_minutes: "number", missing_out: "bool", shift: "text", shift_start: "time", shift_end: "time", source: "enum", project: "text", leave_type: "text", holiday: "text"
+    overtime_minutes: "number", missing_out: "bool", shift: "text", shift_start: "time", shift_end: "time", source: "enum", project: "text", leave_type: "text", holiday: "text",
+    employment_category: "text", office_type: "enum", branch: "text"
   };
-  const CR_GROUPS = ["none", "employee", "department", "designation", "date", "weekday", "status"];
+  const CR_GROUPS = ["none", "employee", "department", "designation", "employment_category", "office_type", "branch", "date", "weekday", "status"];
   const CR_METRICS = ["employees", "days", "present", "absent", "leave", "late", "delay", "extreme", "missing_out", "early_leave", "overtime_days", "avg_in", "avg_out", "avg_hours", "total_ot_hours", "attendance_pct"];
   const minOf = (hm: string | null) => (hm && /^\d{1,2}:\d{2}/.test(hm) ? Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5)) : null);
   const hmOf = (m: number | null) => (m == null || !Number.isFinite(m) ? null : `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(Math.round(m) % 60).padStart(2, "0")}`);
@@ -2543,7 +2544,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
     const uids = [...people.keys()];
     const emps: any[] = uids.length
       ? ((await queryDB(
-          `SELECT id, name, employee_id AS employee_code, designation, department, user_id, zk_device_pin, company_id FROM all_employees WHERE user_id IN (${uids.map(() => "?").join(",")})`,
+          `SELECT ae.id, ae.name, ae.employee_id AS employee_code, ae.designation, ae.department, ae.user_id, ae.zk_device_pin, ae.company_id, ae.employment_category, b.branch_name, b.branch_type FROM all_employees ae LEFT JOIN branches b ON b.id = ae.branch_id WHERE ae.user_id IN (${uids.map(() => "?").join(",")}) ORDER BY ae.is_active ASC`,
           uids
         )) || []).filter((e: any) => Number(e.company_id ?? 1) === activeCompanyId())
       : [];
@@ -2605,6 +2606,11 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         employee_code: e.employee_code || "",
         designation: e.designation || "",
         department: u?.department || e.department || "No department",
+        // Management / Non-Management (Employee record), Head Office / Project
+        // Side and the Branch / Site — for the builder's filters and group-by.
+        employment_category: e.employment_category || "",
+        office_type: e.branch_type === "project_site" ? "Project Side" : "Head Office",
+        branch: e.branch_name || "",
         status,
         in_time: inT,
         out_time: outT,
@@ -2665,7 +2671,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   };
 
   const crSummarise = (rows: any[], groupBy: string) => {
-    const keyOf = (r: any) => (groupBy === "employee" ? `${r.employee_name}${r.employee_code ? ` (${r.employee_code})` : ""}` : groupBy === "none" ? "All" : String(r[groupBy] ?? ""));
+    const keyOf = (r: any) => (groupBy === "employee" ? `${r.employee_name}${r.employee_code ? ` (${r.employee_code})` : ""}` : groupBy === "none" ? "All" : String(r[groupBy] ?? "") || (groupBy === "employment_category" || groupBy === "branch" ? "Not set" : ""));
     const groups = new Map<string, any[]>();
     for (const r of rows) {
       const k = keyOf(r);
@@ -2817,7 +2823,19 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const departments: string[] = Array.isArray(b.departments) ? b.departments.map(String) : [];
       const employee = String(b.employee || "").trim().toLowerCase();
       const employeeIds: number[] = Array.isArray(b.employee_ids) ? b.employee_ids.map(Number).filter(Boolean) : [];
-      let rows = await attendanceCustomRows(req.user, from, to, officeEnd);
+      // The Month Wise / Date Wise filters (Office / Project, Branch / Site,
+      // Project, Active / Inactive) go to computeMonthlyReport as they do there.
+      const listOf = (v: any) => (Array.isArray(v) ? v : v == null || v === "" ? [] : String(v).split(",")).map((x: any) => String(x).trim()).filter(Boolean);
+      const filters: Record<string, any> = {};
+      if (b.branch_type === "head_office" || b.branch_type === "project_site") filters.branch_type = b.branch_type;
+      if (listOf(b.branch_ids).length) filters.branch_ids = listOf(b.branch_ids).join(",");
+      if (listOf(b.project_ids).length) filters.project_ids = listOf(b.project_ids).join(",");
+      if (["active", "inactive", "all"].includes(String(b.status))) filters.status = String(b.status);
+      const categories = listOf(b.employment_categories).map((x: string) => x.toLowerCase());
+      const designations = listOf(b.designations).map((x: string) => x.toLowerCase());
+      let rows = await attendanceCustomRows(req.user, from, to, officeEnd, filters);
+      if (categories.length) rows = rows.filter((r) => categories.includes((r.employment_category || "not set").toLowerCase()));
+      if (designations.length) rows = rows.filter((r) => designations.includes((r.designation || "").toLowerCase()));
       if (departments.length) rows = rows.filter((r) => departments.includes(r.department));
       if (employeeIds.length) rows = rows.filter((r) => employeeIds.includes(r.user_id));
       if (employee) rows = rows.filter((r) => r.employee_name.toLowerCase().includes(employee) || r.employee_code.toLowerCase() === employee);

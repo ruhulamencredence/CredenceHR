@@ -28,6 +28,9 @@ const FIELDS: { key: string; label: string; type: FieldType; values?: { v: strin
   { key: 'employee_code', label: 'Employee ID', type: 'text' },
   { key: 'designation', label: 'Designation', type: 'text' },
   { key: 'department', label: 'Department', type: 'text' },
+  { key: 'employment_category', label: 'Category', type: 'text' },
+  { key: 'office_type', label: 'Office / Project', type: 'enum', values: [{ v: 'Head Office', l: 'Head Office' }, { v: 'Project Side', l: 'Project Side' }] },
+  { key: 'branch', label: 'Branch / Site', type: 'text' },
   { key: 'status', label: 'Status', type: 'enum', values: [{ v: 'present', l: 'Present' }, { v: 'absent', l: 'Absent' }, { v: 'leave', l: 'Leave' }, { v: 'leave_pending', l: 'Leave (pending approval)' }, { v: 'holiday', l: 'Holiday' }, { v: 'weekend', l: 'Weekend' }, { v: 'off', l: 'Off (roster)' }] },
   { key: 'in_time', label: 'In time', type: 'time' },
   { key: 'out_time', label: 'Out time', type: 'time' },
@@ -58,6 +61,9 @@ const GROUPS = [
   { v: 'employee', l: 'Employee' },
   { v: 'department', l: 'Department' },
   { v: 'designation', l: 'Designation' },
+  { v: 'employment_category', l: 'Category (Management / Non-Management)' },
+  { v: 'office_type', l: 'Head Office / Project Side' },
+  { v: 'branch', l: 'Branch / Site' },
   { v: 'date', l: 'Date' },
   { v: 'weekday', l: 'Weekday' },
   { v: 'status', l: 'Status' }
@@ -96,6 +102,13 @@ interface Query {
   to: string;
   departments: string[];
   employeeId: string;
+  // The Month Wise / Date Wise filters, plus Category and Designation.
+  branchType: '' | 'head_office' | 'project_site';
+  branchIds: string[];
+  projectIds: string[];
+  categories: string[];
+  designations: string[];
+  empStatus: 'active' | 'inactive' | 'all';
   conditions: Cond[];
   match: 'all' | 'any';
   view: 'detail' | 'summary';
@@ -126,7 +139,7 @@ function periodRange(p: Period, from: string, to: string): [string, string] {
   return [from || t, to || from || t];
 }
 const blank = (): Query => ({
-  period: 'today', from: today(), to: today(), departments: [], employeeId: '', conditions: [], match: 'all', view: 'detail', groupBy: 'employee', having: null, sort: '', officeEnd: '18:00', columns: DEFAULT_COLS
+  period: 'today', from: today(), to: today(), departments: [], employeeId: '', branchType: '', branchIds: [], projectIds: [], categories: [], designations: [], empStatus: 'active', conditions: [], match: 'all', view: 'detail', groupBy: 'employee', having: null, sort: '', officeEnd: '18:00', columns: DEFAULT_COLS
 });
 // One-click questions an HR person asks most.
 const PRESETS: { label: string; q: Partial<Query> }[] = [
@@ -153,6 +166,10 @@ const fmtVal = (key: string, v: any) => {
 const describe = (q: Query, from: string, to: string) => {
   const bits = [`${from}${to !== from ? ` → ${to}` : ''}`];
   if (q.departments.length) bits.push(q.departments.join(', '));
+  if (q.branchType) bits.push(q.branchType === 'head_office' ? 'Head Office' : 'Project Side');
+  if (q.categories.length) bits.push(q.categories.join(' / '));
+  if (q.designations.length) bits.push(q.designations.join(', '));
+  if (q.empStatus !== 'active') bits.push(q.empStatus === 'inactive' ? 'Inactive' : 'All employees');
   for (const c of q.conditions) {
     const f = FIELD[c.field];
     const op = OPS[f.type].find((o) => o.v === c.op)?.l || c.op;
@@ -164,7 +181,13 @@ const describe = (q: Query, from: string, to: string) => {
   return bits.join(' · ');
 };
 
-export const AttendanceReportBuilder: React.FC<{ token: string; departments: string[] }> = ({ token, departments }) => {
+type NamedRow = { id: number | string; is_archived?: any };
+export const AttendanceReportBuilder: React.FC<{
+  token: string;
+  departments: string[];
+  branches?: (NamedRow & { branch_name: string; branch_type?: string })[];
+  projects?: (NamedRow & { project_name: string; linked_branch_type?: string })[];
+}> = ({ token, departments, branches = [], projects = [] }) => {
   const [q, setQ] = useState<Query>(blank());
   const [people, setPeople] = useState<{ user_id: number; name: string; employee_code: string; designation: string; department: string }[]>([]);
   const [result, setResult] = useState<any>(null);
@@ -196,6 +219,12 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
           from: f,
           to: t,
           departments: query.departments,
+          branch_type: query.branchType || undefined,
+          branch_ids: query.branchIds,
+          project_ids: query.projectIds,
+          employment_categories: query.categories,
+          designations: query.designations,
+          status: query.empStatus,
           employee_ids: query.employeeId ? [Number(query.employeeId)] : [],
           conditions: query.conditions.filter((c) => FIELD[c.field]),
           match: query.match,
@@ -217,7 +246,7 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
     }
   };
   const preset = (p: Partial<Query>) => {
-    const next = { ...blank(), departments: q.departments, officeEnd: q.officeEnd, columns: q.columns, ...p };
+    const next = { ...blank(), departments: q.departments, branchType: q.branchType, branchIds: q.branchIds, projectIds: q.projectIds, categories: q.categories, designations: q.designations, empStatus: q.empStatus, officeEnd: q.officeEnd, columns: q.columns, ...p };
     setQ(next);
     void run(next);
   };
@@ -225,6 +254,17 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
   const addCond = () => setQ((x) => ({ ...x, conditions: [...x.conditions, { field: 'in_time', op: 'after', value: '09:05' }] }));
 
   const deptOptions = useMemo(() => departments.map((d) => ({ value: d, label: d })), [departments]);
+  const branchOptions = branches
+    .filter((b) => !Number(b.is_archived) && (!q.branchType || b.branch_type === q.branchType))
+    .map((b) => ({ value: String(b.id), label: b.branch_name }));
+  const projectOptions = projects
+    .filter((p) => !Number(p.is_archived) && (!q.branchType || p.linked_branch_type === q.branchType))
+    .map((p) => ({ value: String(p.id), label: p.project_name }));
+  const designationOptions = useMemo(
+    () => [...new Set(people.map((p) => (p.designation || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)).map((d) => ({ value: d, label: d })),
+    [people]
+  );
+  const categoryOptions = ['Management', 'Non-Management', 'Not set'].map((c) => ({ value: c, label: c }));
   const cols = q.columns.filter((c) => FIELD[c]);
   const input = 'text-xs px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none';
   const isSummary = result?.view === 'summary';
@@ -339,6 +379,47 @@ export const AttendanceReportBuilder: React.FC<{ token: string; departments: str
         <div>
           <span className="block text-[10px] font-semibold text-slate-500 mb-1">Departments</span>
           <MultiSelectFilter label="Department" options={deptOptions} selected={q.departments} onChange={(v) => setQ({ ...q, departments: v })} />
+        </div>
+        <div>
+          <label htmlFor="arb-office" className="block text-[10px] font-semibold text-slate-500 mb-1">Office / Project</label>
+          <select
+            id="arb-office"
+            value={q.branchType}
+            onChange={(e) => {
+              // As Date Wise: picking a kind ticks every Branch / Site of it (untick any you don't want).
+              const kind = e.target.value as Query['branchType'];
+              setQ({ ...q, branchType: kind, branchIds: kind ? branches.filter((b) => !Number(b.is_archived) && b.branch_type === kind).map((b) => String(b.id)) : [], projectIds: [] });
+            }}
+            className={input}
+          >
+            <option value="">All</option>
+            <option value="head_office">Head Office</option>
+            <option value="project_site">Project Side</option>
+          </select>
+        </div>
+        <div>
+          <span className="block text-[10px] font-semibold text-slate-500 mb-1">Branch / Site</span>
+          <MultiSelectFilter label="Branch / Site" options={branchOptions} selected={q.branchIds} onChange={(v) => setQ({ ...q, branchIds: v })} />
+        </div>
+        <div>
+          <span className="block text-[10px] font-semibold text-slate-500 mb-1">Project (check-ins at)</span>
+          <MultiSelectFilter label="Project" options={projectOptions} selected={q.projectIds} onChange={(v) => setQ({ ...q, projectIds: v })} />
+        </div>
+        <div>
+          <span className="block text-[10px] font-semibold text-slate-500 mb-1">Category</span>
+          <MultiSelectFilter label="Category" options={categoryOptions} selected={q.categories} onChange={(v) => setQ({ ...q, categories: v })} />
+        </div>
+        <div>
+          <span className="block text-[10px] font-semibold text-slate-500 mb-1">Designation</span>
+          <MultiSelectFilter label="Designation" options={designationOptions} selected={q.designations} onChange={(v) => setQ({ ...q, designations: v })} />
+        </div>
+        <div>
+          <label htmlFor="arb-status" className="block text-[10px] font-semibold text-slate-500 mb-1">Employee status</label>
+          <select id="arb-status" value={q.empStatus} onChange={(e) => setQ({ ...q, empStatus: e.target.value as Query['empStatus'] })} className={input}>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+            <option value="all">All Employees</option>
+          </select>
         </div>
         <div className="min-w-[240px]">
           <span className="block text-[10px] font-semibold text-slate-500 mb-1">Employee</span>
