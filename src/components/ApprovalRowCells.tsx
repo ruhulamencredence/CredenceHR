@@ -39,6 +39,13 @@ export const ROW_COLS: Record<string, RowCol[]> = {
     { title: 'Amount', slot: 'amount', labels: ['Amount claimed', 'Approved amount (so far)'] },
     { title: 'Date · notes', labels: ['Claim date', 'Period', 'Category', 'Description', 'Filed by', 'Returned for edit', 'Version'] }
   ],
+  // A Bill Claim seen from outside the queue (Admin Dashboard): its bills
+  // come from the details table, the amount from the details fields.
+  bill_claim_view: [
+    { title: 'Bill lines', table: true },
+    { title: 'Amount', labels: ['Amount claimed', 'Approved amount (so far)'] },
+    { title: 'Date · notes', labels: ['Claim date', 'Period', 'Category', 'Description', 'Filed by', 'Returned for edit', 'Version'] }
+  ],
   attendance_correction: [
     { title: 'Date · project', labels: ['Date', 'Project', 'Office machine that day'] },
     { title: 'Before → asked for', table: true },

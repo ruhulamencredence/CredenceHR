@@ -348,6 +348,7 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
           tab: src.tab,
           id: Number(ar.source_id),
           requester: nameOf.get(Number(ar.requested_by)) || "—",
+          requester_id: Number(ar.requested_by) || null,
           detail: ar.source_type === "leave_application" ? leaveDates(leaveById.get(Number(ar.source_id))) : null,
           layer,
           step,
@@ -365,6 +366,7 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
           tab: "leave_applications",
           id: Number(l.id),
           requester: nameOf.get(Number(l.user_id)) || "—",
+          requester_id: Number(l.user_id) || null,
           detail: leaveDates(l),
           layer: "Reliever",
           step: null,
@@ -375,6 +377,19 @@ export function registerAdminDashboardRoutes(app: Express, deps: AdminDashboardR
         });
       }
       items.sort((a, b) => b.days_waiting - a.days_waiting);
+      // Employee ID · Designation · Department of each requester, for the
+      // Dashboard's one-row view.
+      const uids = [...new Set(items.map((it) => Number(it.requester_id)).filter(Boolean))];
+      if (uids.length) {
+        const emps: any[] = await rows(`SELECT user_id, employee_id, designation, department FROM all_employees WHERE user_id IN (${uids.map(() => "?").join(",")})`, uids);
+        const byUser = new Map<number, any>(emps.map((e: any) => [Number(e.user_id), e]));
+        for (const it of items) {
+          const e = byUser.get(Number(it.requester_id));
+          it.requester_code = e?.employee_id || null;
+          it.requester_designation = e?.designation || null;
+          it.requester_department = e?.department || null;
+        }
+      }
       const byKind = new Map<string, { label: string; tab: string; count: number }>();
       for (const it of items) {
         const k = byKind.get(it.label) || { label: it.label, tab: it.tab, count: 0 };
