@@ -132,7 +132,9 @@ public final class IncomingCall {
     // call carries what the page needs to join it.
     static Intent openIntent(Context context, Bundle d, String action) {
         String callId = d.getString("callId");
-        Intent i = new Intent(context, MainActivity.class)
+        // Through CallAnswerActivity, which may open over the lock screen (a
+        // notification button straight to MainActivity made Android ask to unlock).
+        Intent i = new Intent(context, CallAnswerActivity.class)
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .setAction("credence.call." + action + "." + callId)
             .putExtra(EXTRA_CALL_ID, callId)

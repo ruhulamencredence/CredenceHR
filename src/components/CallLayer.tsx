@@ -32,7 +32,7 @@ import { UserAvatar } from './UserAvatar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2, ScreenShare, ScreenShareOff } from 'lucide-react';
-import { callAudioAvailable, setCallSpeaker, startCallAudio, stopCallAudio, takePendingCall, onCallAction, onCallHangup, onPictureInPicture, cancelIncomingCallScreen, phoneRingFirst, onRingHandover } from '../lib/callAudio';
+import { callAudioAvailable, callOverLockScreen, setCallSpeaker, startCallAudio, stopCallAudio, takePendingCall, onCallAction, onCallHangup, onPictureInPicture, cancelIncomingCallScreen, phoneRingFirst, onRingHandover } from '../lib/callAudio';
 import { Capacitor } from '@capacitor/core';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
@@ -168,6 +168,8 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
   const [reconnecting, setReconnecting] = useState(false);
   // Minimized to the floating window; where it sits (null: top right).
   const [mini, setMini] = useState(false);
+  // Answered over the lock screen (Android): no Minimize — the rest of the app stays behind the lock.
+  const [overLock, setOverLock] = useState(false);
   const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(null);
   const miniDrag = useRef<{ sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
   // Android picture-in-picture (app left during a video call).
@@ -554,6 +556,19 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  useEffect(() => {
+    if (phase === 'idle') return setOverLock(false);
+    let on = true;
+    void callOverLockScreen().then((l) => {
+      if (!on) return;
+      setOverLock(l);
+      if (l) setMini(false);
+    });
+    return () => {
+      on = false;
+    };
+  }, [phase]);
 
   // Call timer.
   useEffect(() => {
@@ -974,7 +989,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
         )
       ) : (
         <>
-          {phase !== 'incoming' && (
+          {phase !== 'incoming' && !overLock && (
             <button
               type="button"
               onClick={() => setMini(true)}

@@ -1,7 +1,6 @@
 package com.mprtracker.app;
 
 import android.app.Activity;
-import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -186,10 +185,9 @@ public class IncomingCallActivity extends Activity {
         }
         Intent open = IncomingCall.openIntent(this, d, "accept");
         IncomingCallService.stopFor(this, d.getString("callId"));
-        // Locked phone: ask to unlock, then the app answers (it shows over
-        // the lock screen too, if the person doesn't unlock).
-        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km != null && km.isKeyguardLocked()) km.requestDismissKeyguard(this, null);
+        // Locked phone: answered without unlocking, like WhatsApp — the app
+        // shows only the call over the lock screen (MainActivity.overLock),
+        // and the lock screen comes back when the call ends.
         startActivity(open);
         finish();
     }

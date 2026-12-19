@@ -256,6 +256,28 @@ public class CallAudioPlugin extends Plugin {
         call.resolve(state());
     }
 
+    // The page: is the app showing over the lock screen for a call (then only
+    // the call may be shown — no minimizing into the rest of the app)?
+    @PluginMethod
+    public void lockState(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("locked", MainActivity.lockedForCall());
+        call.resolve(r);
+    }
+
+    // The page: the call is over (ended, declined, missed). If the app was
+    // shown over the lock screen for it, the lock screen comes back.
+    @PluginMethod
+    public void callOver(PluginCall call) {
+        MainActivity.callOver();
+        call.resolve();
+    }
+
+    static boolean inCall() {
+        CallAudioPlugin p = instance;
+        return p != null && p.active;
+    }
+
     @Override
     protected void handleOnDestroy() {
         release();

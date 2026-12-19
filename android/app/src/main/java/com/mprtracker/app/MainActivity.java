@@ -116,17 +116,65 @@ public class MainActivity extends BridgeActivity {
         ChatNotifyPlugin.setPendingRoom(roomId);
     }
 
+    // Shown over the lock screen for a call (the phone stays locked): only the
+    // call may be used, and the lock screen comes back when it is over
+    // (callOver) — or after a minute if the call never reached the page.
+    private static java.lang.ref.WeakReference<MainActivity> current = new java.lang.ref.WeakReference<>(null);
+    private boolean overLock = false;
+    private final Handler lockHandler = new Handler(Looper.getMainLooper());
+
+    private boolean keyguardLocked() {
+        android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        return km != null && km.isKeyguardLocked();
+    }
+
+    static boolean lockedForCall() {
+        MainActivity a = current.get();
+        return a != null && a.overLock && a.keyguardLocked();
+    }
+
+    static void callOver() {
+        MainActivity a = current.get();
+        if (a == null) return;
+        // A moment for "Call ended" to show.
+        a.lockHandler.postDelayed(a::leaveLockScreen, 1200);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void leaveLockScreen() {
+        if (!overLock) return;
+        overLock = false;
+        lockHandler.removeCallbacksAndMessages(null);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(false);
+            setTurnScreenOn(false);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
+        // Still locked: back to the lock screen (the app goes behind it).
+        if (keyguardLocked()) moveTaskToBack(true);
+    }
+
     private void handleCallIntent(Intent intent) {
         if (intent == null) return;
         String callId = intent.getStringExtra(IncomingCall.EXTRA_CALL_ID);
         if (callId == null) return;
         String action = intent.getStringExtra(IncomingCall.EXTRA_CALL_ACTION);
         IncomingCall.cancel(this, callId);
+        current = new java.lang.ref.WeakReference<>(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
         } else {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
+        if (keyguardLocked()) {
+            overLock = true;
+            lockHandler.removeCallbacksAndMessages(null);
+            // The call never got going here (it stopped ringing first): lock again.
+            lockHandler.postDelayed(() -> {
+                if (!CallAudioPlugin.inCall()) leaveLockScreen();
+            }, 60_000);
         }
         JSObject group = null;
         if (intent.getBooleanExtra(IncomingCall.EXTRA_GROUP, false)) {
@@ -170,6 +218,21 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(ChatNotifyPlugin.class);
         super.onCreate(savedInstanceState);
+        // Over the lock screen for a call: Back leaves to the lock screen (the
+        // call goes on) instead of going back into the rest of the app.
+        // Added after the bridge's own, so it is asked first.
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (overLock && keyguardLocked()) {
+                    moveTaskToBack(true);
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
         handleCallIntent(getIntent());
         handleChatIntent(getIntent());
 

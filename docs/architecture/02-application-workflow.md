@@ -1984,3 +1984,13 @@ Admin Panel → Users → Access Templates এখন দুই ভাগে: ব
 - **এক request-এ chat খোলা:** chat খুললে আগে আলাদা আলাদা ৫টা request যেত (unread চিহ্ন, তারপর message, pin, tick, group-এর member)। এখন একটাই `GET /api/chat/rooms/:id/open` → `{ marker, messages, pins, receipts, members }`। Server আগে unread গোনে, তারপর প্রথম unread পর্যন্ত পৌঁছানোর মতো message দেয় (৫০, সর্বোচ্চ ৩০০)। আগের route-গুলো একটা অংশ হালনাগাদের জন্য থাকছে, আর একই function ব্যবহার করে (`membersData`, `messagesData`, `unreadMarkerData`, `receiptsData`, `pinsData`), তাই উত্তর ও যাচাই একই।
 - **খোলা chat মনে রাখা:** এই session-এ শেষ ৩০টা chat-এর নতুন ১৫০টা message memory-তে থাকে (`src/lib/chatCache.ts`, disk-এ লেখা হয় না)। আবার সেই chat-এ গেলে "Loading…" ছাড়াই সাথে সাথে দেখায়, পেছনে `/open` এসে হালনাগাদ করে। Chat-এ নতুন unread থাকলে মনে রাখা কপি দেখায় না, যাতে "N unread messages" থেকে শুরু হয়। লোড হওয়ার মাঝে socket-এ আসা message হারায় না, আর লোড চলার সময় অন্য chat-এ গেলে আগেরটার উত্তর নতুনটার উপর বসে না।
 - **Chat তালিকা মনে রাখা:** শেষ দেখা তালিকা এই device-এ account অনুযায়ী থাকে (localStorage `credence_chat_rooms_<userId>`)। App খুললেই সেটা দেখায়, server উত্তর দিলে বদলে যায়; নেট না থাকলেও তালিকা দেখা যায়। Logout-এ দুটোই মুছে যায় (`clearChatCache`)।
+
+## Call — lock screen থেকে না খুলেই ধরা (১৯ ডিসেম্বর)
+
+App বন্ধ আর ফোন lock থাকলে call এলে আগে Accept চাপলে Android প্রথমে ফোন unlock করতে বলত। কারণ notification-এর Accept সরাসরি `MainActivity` খুলত, যেটা lock screen-এর উপর খোলার অনুমতি পায় না, আর পুরো-পর্দার call screen-ও Accept-এ `requestDismissKeyguard` চাইত। এখন WhatsApp-এর মতো:
+
+- Accept (notification-এর বোতাম বা পুরো-পর্দার call screen) যায় `CallAnswerActivity`-তে। Manifest-এ এর `showWhenLocked` আছে, তাই unlock চায় না; এটা call-টা `MainActivity`-কে দেয়, আর page আগের মতো নিজে থেকে ধরে (`pendingAnswer`)।
+- ফোন lock থাকলে `MainActivity` শুধু call-এর জন্য lock screen-এর উপর দেখায় (`overLock`)। তখন call screen-এ **Minimize নেই** (`CallAudio.lockState`), আর Back চাপলে app-এ না গিয়ে lock screen-এ ফেরে (call চলতে থাকে)।
+- Call শেষ হলে (কেটে দেওয়া, শেষ, না-ধরা, অন্য device-এ ধরা) page `CallAudio.callOver` ডাকে (`stopCallAudio`-এর ভেতরে)। ১.২ সেকেন্ড পর `showWhenLocked` বন্ধ হয়, আর ফোন তখনো lock থাকলে app lock screen-এর পেছনে চলে যায়। Call page পর্যন্ত না পৌঁছালে এক মিনিট পর নিজেই lock-এ ফেরে।
+- Call চলার মাঝে ফোন unlock করলে app স্বাভাবিকভাবে ব্যবহার করা যায়।
+- এর জন্য **নতুন APK** লাগে। পুরোনো APK-তে আগের মতো unlock চায়; web অংশ পুরোনো APK-তেও কোনো ভুল করে না (নতুন native method না থাকলে চুপচাপ এড়িয়ে যায়)।
