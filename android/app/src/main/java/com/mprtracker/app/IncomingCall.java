@@ -32,7 +32,10 @@ import org.json.JSONObject;
 // Android won't start that service, showLegacy() is the plain ringing
 // notification used before (its sound comes from the notification channel).
 //
-//   Accept  -> opens the app (MainActivity) with the call; the page connects,
+//   Accept  -> one-to-one: answered by the phone's own call engine without
+//              opening the app (NativeCallActivity / NativeCallEngine); when it
+//              can't (no saved sign-in, microphone not allowed), or for a group call:
+//              opens the app (MainActivity) with the call; the page connects,
 //              the server announces the ringing call again and CallLayer.tsx
 //              answers it at once (CallAudioPlugin.takePendingCall); a group
 //              call is joined (GroupCallLayer.tsx).
@@ -138,7 +141,10 @@ public final class IncomingCall {
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .setAction("credence.call." + action + "." + callId)
             .putExtra(EXTRA_CALL_ID, callId)
-            .putExtra(EXTRA_CALL_ACTION, action);
+            .putExtra(EXTRA_CALL_ACTION, action)
+            // For the phone's own call engine (CallAnswerActivity -> NativeCallActivity).
+            .putExtra("fromName", d.getString("fromName"))
+            .putExtra("kind", d.getString("kind"));
         if ("1".equals(d.getString("group"))) {
             i.putExtra(EXTRA_GROUP, true)
                 .putExtra("roomId", d.getString("roomId"))

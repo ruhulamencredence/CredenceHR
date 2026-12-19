@@ -14,6 +14,25 @@ public class CallAnswerActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Accept on a one-to-one call: the phone's own call engine answers it,
+        // without opening the app (NativeCallActivity). Else the app answers.
+        Intent in = getIntent();
+        if ("accept".equals(in.getStringExtra(IncomingCall.EXTRA_CALL_ACTION)) && !in.getBooleanExtra(IncomingCall.EXTRA_GROUP, false)) {
+            String callId = in.getStringExtra(IncomingCall.EXTRA_CALL_ID);
+            Bundle d = IncomingCallService.current();
+            if (d == null || callId == null || !callId.equals(d.getString("callId"))) {
+                d = new Bundle();
+                d.putString("callId", callId);
+                d.putString("fromName", in.getStringExtra("fromName"));
+                d.putString("kind", in.getStringExtra("kind"));
+            }
+            if (NativeCallActivity.answer(this, d)) {
+                IncomingCall.cancel(this, callId);
+                finish();
+                overridePendingTransition(0, 0);
+                return;
+            }
+        }
         Intent i = new Intent(getIntent());
         i.setClass(this, MainActivity.class);
         try {
