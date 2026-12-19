@@ -5,7 +5,7 @@
 
 // Self Service -> My Team: a Head of Department's / team Supervisor's /
 // Direct Supervisor's own people (MyTeamRoutes.ts), read-only.
-//   MyTeamCard  — the Dashboard card: today's Present / Late / On leave /
+//   MyTeamCard  — the Dashboard card: today's In Time / Late / On leave /
 //                 Not in yet. Renders nothing for an account with nobody
 //                 under it (no module, no switch — the server decides who is
 //                 under whom on every request).
@@ -57,8 +57,10 @@ interface TeamData {
 }
 
 const STATUS: Record<Status, { label: string; badge: string; tile: string }> = {
+  // Came on time. Those who came late are present too (their own tile);
+  // the card's header shows everyone present, on time and late together.
   present: {
-    label: "Present",
+    label: "In Time",
     badge: "bg-emerald-50 text-emerald-700",
     tile: "bg-emerald-50 text-emerald-700",
   },
@@ -83,6 +85,21 @@ const STATUS: Record<Status, { label: string; badge: string; tile: string }> = {
     tile: "bg-sky-50 text-sky-700",
   },
 };
+
+// The name people use for someone, for the short "Late: …" line: a leading
+// Md. / Mohammad / Mst. / Dr. … is skipped (most names start with one, so the
+// line read "Late: Md., Md."), and Al / Abu / Abdul … stays with the next
+// word ("Al Shariar"). Falls back to the first word.
+const NAME_PREFIX = /^(md|mohd|mohammad|mohammed|muhammad|mohamed|mst|mosammat|mosammot|mrs?|ms|miss|dr|engr|prof|sk|sheikh|shaikh|syed|sayed|mir|kazi|quazi|hafez|hafiz|alhaj|al-haj)\.?$/i;
+const NAME_JOIN = /^(al|el|abu|abul|abdul|abdur|abdus|abdun|abd|umme|nur|noor)$/i;
+export function shortName(full: string): string {
+  const words = (full || "").trim().split(/\s+/).filter(Boolean);
+  let i = 0;
+  while (i < words.length - 1 && NAME_PREFIX.test(words[i])) i++;
+  const w = words.slice(i);
+  if (w.length === 0) return full;
+  return w.length > 1 && NAME_JOIN.test(w[0]) ? `${w[0]} ${w[1]}` : w[0];
+}
 
 const viaText = (v: Via) =>
   v.kind === "head"
@@ -167,6 +184,9 @@ export const MyTeamCard: React.FC<{
               <span className="text-xs font-medium text-slate-500">
                 · {s.total} {s.total === 1 ? "person" : "people"}
               </span>
+              <span className="text-xs font-bold text-emerald-700" data-testid="my-team-present">
+                · {s.present + s.late} present
+              </span>
             </span>
             <span className="block text-xs text-slate-500 mt-0.5">
               Today, {fmtDay(data.date)}
@@ -223,7 +243,7 @@ export const MyTeamCard: React.FC<{
                 Late:{" "}
                 {late
                   .slice(0, 3)
-                  .map((p) => p.name.split(" ")[0])
+                  .map((p) => shortName(p.name))
                   .join(", ")}
                 {late.length > 3 && ` +${late.length - 3}`}
               </span>
