@@ -396,6 +396,8 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE chat_rooms ADD COLUMN link_type VARCHAR(12) NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_rooms ADD COLUMN link_id INT NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_room_members ADD COLUMN auto_linked TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      // "My notes" (message yourself): a direct chat whose only member is its owner (/api/chat/self).
+      ["ALTER TABLE chat_rooms ADD COLUMN is_self TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_use_chat_linked_groups TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_summarize_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN can_transcribe_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
@@ -939,9 +941,24 @@ async function replyCounts(queryDB: ChatRouteDeps["queryDB"], ids: number[], vie
 // Group settings: may this account change the group's name / photo /
 // description (an admin, or anyone when the group allows it), and may it
 // send messages (everyone, unless "only admins can send" is on).
+const MY_NOTES = "আমার নোট (You)";
+// Chat -> message yourself (users.can_use_chat_notes): a "My notes" chat whose only member is its owner.
+async function notesAllowed(queryDB: ChatRouteDeps["queryDB"], user: { id: number; role: string }): Promise<boolean> {
+  if (user.role === "superadmin") return true;
+  const r: any = ((await queryDB("SELECT can_use_chat_notes FROM users WHERE id = ?", [user.id]).catch(() => [])) || [])[0];
+  return !!Number(r?.can_use_chat_notes || 0);
+}
+// True for a "My notes" chat the account may no longer open (its switch was turned off).
+async function selfRoomLocked(queryDB: ChatRouteDeps["queryDB"], roomId: number, user: { id: number; role: string }): Promise<boolean> {
+  const r: any = ((await queryDB("SELECT is_self FROM chat_rooms WHERE id = ?", [roomId]).catch(() => [])) || [])[0];
+  return !!Number(r?.is_self || 0) && !(await notesAllowed(queryDB, user));
+}
+
 async function roomRules(queryDB: ChatRouteDeps["queryDB"], roomId: number, user: { id: number; role: string }) {
-  const room = ((await queryDB("SELECT id, type, info_admins_only, send_admins_only FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+  const room = ((await queryDB("SELECT id, type, info_admins_only, send_admins_only, is_self FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
   if (!room) return null;
+  // "My notes" with the switch taken away: kept, but nothing more goes in.
+  if (Number(room.is_self) && !(await notesAllowed(queryDB, user))) return { room, member: false, admin: false, canEditInfo: false, canSend: false };
   const membership = await isMember(queryDB, roomId, user.id);
   const admin = user.role === "superadmin" || membership?.role === "admin";
   return {
@@ -1197,7 +1214,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     try {
       const userId = req.user.id;
       const rooms = await queryDB(
-        `SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by,
+        `SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by, r.is_self,
                 (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, r.description,
                 r.info_admins_only, r.send_admins_only, r.disappear_seconds,
                 IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,
@@ -1216,13 +1233,15 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
          WHERE m.user_id = ?
            -- "Delete chat": gone from this list until a newer message comes.
            AND (st.hidden_after_id IS NULL OR COALESCE(lm.id, 0) > st.hidden_after_id)
+           -- "My notes" only while the account has Chat -> message yourself.
+           AND (r.is_self = 0 OR ? = 1)
            -- A one-to-one chat with someone who has left (inactive / blocked) is not listed.
            AND (r.type <> 'direct' OR NOT EXISTS (
              SELECT 1 FROM chat_room_members om JOIN users ou ON ou.id = om.user_id
              WHERE om.room_id = r.id AND om.user_id <> m.user_id AND NOT ${CHAT_PERSON_SQL("ou")}
            ))
          ORDER BY COALESCE(lm.created_at, r.created_at) DESC`,
-        [userId]
+        [userId, (await notesAllowed(queryDB, req.user)) ? 1 : 0]
       );
       // This account's own chat lists, per room.
       const listRows: any[] =
@@ -1274,6 +1293,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           marked_unread: !!Number(r.marked_unread),
           favorite: !!Number(r.favorite),
           list_ids: listsOf.get(Number(r.id)) || [],
+          is_self: !!Number(r.is_self),
           other_participant: r.type === "direct" ? otherParticipantByRoom.get(r.id) || null : null
         }))
       );
@@ -1303,6 +1323,31 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       );
       // Muted chats keep their own unread number in the list but don't add to the bell.
       res.json({ count: Number(rows[0]?.count || 0) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // POST /api/chat/self — "My notes" (Chat -> message yourself): this account's own chat, made the first time and
+  // reused after. Only its owner is a member, so nobody else can read it; there is no one to notify, call or see it.
+  app.post("/api/chat/self", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const userId = Number(req.user.id);
+      if (!(await notesAllowed(queryDB, req.user))) return res.status(403).json({ error: "Message yourself is not turned on for your account." });
+      const found: any[] = await queryDB(
+        `SELECT r.id FROM chat_rooms r JOIN chat_room_members m ON m.room_id = r.id AND m.user_id = ?
+         WHERE r.type = 'direct' AND r.is_self = 1 ORDER BY r.id LIMIT 1`,
+        [userId]
+      );
+      let roomId = found[0]?.id ? Number(found[0].id) : 0;
+      if (!roomId) {
+        const result = await queryDB("INSERT INTO chat_rooms (type, created_by, is_self) VALUES ('direct', ?, 1)", [userId]);
+        roomId = Number(result.insertId);
+        await queryDB("INSERT INTO chat_room_members (room_id, user_id, role) VALUES (?, ?, 'member')", [roomId, userId]);
+      }
+      await queryDB("UPDATE chat_room_settings SET hidden_after_id = NULL WHERE user_id = ? AND room_id = ?", [userId, roomId]).catch(() => {});
+      io.in(`user:${userId}`).socketsJoin(`room:${roomId}`);
+      res.json({ id: roomId, type: "direct", is_self: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1573,7 +1618,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   app.get("/api/chat/rooms/:id/messages", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const roomId = Number(req.params.id);
-      if (!(await isMember(queryDB, roomId, req.user.id))) {
+      if (!(await isMember(queryDB, roomId, req.user.id)) || (await selfRoomLocked(queryDB, roomId, req.user))) {
         return res.status(403).json({ error: "Not a member of this room." });
       }
       // Up to 300 in one go: opening a chat with many unread messages gets them in one request (7 Dec 2026).
@@ -2143,7 +2188,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     try {
       const roomId = Number(req.params.id);
       const userId = Number(req.user.id);
-      if (!(await isMember(queryDB, roomId, userId))) return res.status(403).json({ error: "Not a member of this room." });
+      if (!(await isMember(queryDB, roomId, userId)) || (await selfRoomLocked(queryDB, roomId, req.user))) return res.status(403).json({ error: "Not a member of this room." });
       const room: any = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
       const [marker, pins, receipts, members] = await Promise.all([
         unreadMarkerData(roomId, userId),
@@ -2740,7 +2785,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const ids = [...new Set(rows.map((r: any) => Number(r.room_id)))];
       const rooms: any[] =
         (await queryDB(
-          `SELECT r.id, r.type, r.title,
+          `SELECT r.id, r.type, r.title, r.is_self,
                   (SELECT u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = r.id AND m.user_id <> ? ORDER BY m.id LIMIT 1) AS other_name
              FROM chat_rooms r WHERE r.id IN (${ids.map(() => "?").join(",")})`,
           [req.user.id, ...ids]
@@ -2749,7 +2794,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       res.json(
         rows.map((r: any) => {
           const room = byId.get(Number(r.room_id));
-          return { ...r, room_type: room?.type || "group", room_name: room?.type === "direct" ? room?.other_name || "Chat" : room?.title || "Group" };
+          return { ...r, room_type: room?.type || "group", room_name: room?.type === "direct" ? room?.other_name || (Number(room?.is_self) ? MY_NOTES : "Chat") : room?.title || "Group" };
         })
       );
     } catch (err: any) {
@@ -3103,7 +3148,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   const scheduledOf = async (userId: number, id?: number) => {
     const rows: any[] =
       (await queryDB(
-        `SELECT s.id, s.room_id, s.content, UNIX_TIMESTAMP(s.send_at) AS ts, s.status, s.error, r.type AS room_type, r.title AS room_title,
+        `SELECT s.id, s.room_id, s.content, UNIX_TIMESTAMP(s.send_at) AS ts, s.status, s.error, r.type AS room_type, r.title AS room_title, r.is_self,
                 (SELECT u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = r.id AND m.user_id <> ? ORDER BY m.id LIMIT 1) AS other_name
            FROM chat_scheduled s JOIN chat_rooms r ON r.id = s.room_id
           WHERE s.sender_id = ? AND ${id ? "s.id = ?" : "s.status IN ('pending','sending','failed')"} ORDER BY s.send_at, s.id`,
@@ -3111,7 +3156,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       )) || [];
     return rows.map((x) => ({
       id: Number(x.id), room_id: Number(x.room_id), content: x.content, send_at: new Date(Number(x.ts) * 1000).toISOString(), status: x.status, error: x.error || null,
-      room_name: x.room_type === "direct" ? x.other_name || "Chat" : x.room_title || "Group"
+      room_name: x.room_type === "direct" ? x.other_name || (Number(x.is_self) ? MY_NOTES : "Chat") : x.room_title || "Group"
     }));
   };
   const dispatchScheduled = async (id: number) => {

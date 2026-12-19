@@ -9,7 +9,7 @@
 import { UserAvatar } from '../UserAvatar';
 import { MultiSelectFilter } from '../MultiSelectFilter';
 import React, { useState, useEffect } from 'react';
-import { Search, X, Check, Users, Phone, MapPin } from 'lucide-react';
+import { Search, X, Check, Users, Phone, MapPin, Bookmark, ChevronRight } from 'lucide-react';
 import { ChatRoom, ChatDirectoryUser } from '../../types';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { useKeyboardInset } from '../../lib/useKeyboardInset';
@@ -70,7 +70,9 @@ export const MemberPickerModal: React.FC<{
   onClose: () => void;
   onConfirm: (ids: number[]) => void;
   loaded?: boolean;
-}> = ({ directory, title, confirmLabel = 'Add', single = false, loaded = true, onClose, onConfirm }) => {
+  // New Chat only, with Chat -> message yourself: the "Message yourself" row on top.
+  onSelf?: () => void;
+}> = ({ directory, title, confirmLabel = 'Add', single = false, loaded = true, onClose, onConfirm, onSelf }) => {
   const [search, setSearch] = useState('');
   const [depts, setDepts] = useState<string[]>([]);
   const [places, setPlaces] = useState<ChatPlace[]>([]);
@@ -151,6 +153,23 @@ export const MemberPickerModal: React.FC<{
             )}
           </div>
         </div>
+        {onSelf && (!q || 'my notes message yourself আমার নোট'.includes(q)) && (
+          <button
+            type="button"
+            onClick={onSelf}
+            data-testid="chat-message-yourself"
+            className="liquid-glass-inset mx-3 mb-2 rounded-2xl flex items-center gap-3 px-4 py-2.5 text-left shrink-0 hover:bg-white/50"
+          >
+            <span className="w-9 h-9 rounded-full flex items-center justify-center text-white shrink-0" style={{ background: 'var(--g-accent, #7f00ff)' }}>
+              <Bookmark className="w-4 h-4" />
+            </span>
+            <span className="flex-1 min-w-0">
+              <span className="block text-sm font-semibold text-slate-900">Message yourself</span>
+              <span className="block text-xs text-slate-500 truncate">আমার নোট — নিজের জন্য লিখে রাখুন, ফাইল রাখুন</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+          </button>
+        )}
         <div className="liquid-glass-inset mx-3 rounded-2xl flex-1 min-h-0 overflow-y-auto">
           {!loaded && directory.length === 0 && <div className="p-6 text-center text-sm text-slate-400">Loading people…</div>}
           {loaded && filtered.length === 0 && <div className="p-6 text-center text-sm text-slate-400">No one matches.</div>}
@@ -217,7 +236,8 @@ export const NewRoomModal: React.FC<{
   loaded?: boolean;
   onClose: () => void;
   onCreate: (type: 'direct' | 'group' | 'community', title: string, memberIds: number[]) => void;
-}> = ({ type, directory, loaded = true, onClose, onCreate }) => {
+  onSelf?: () => void;
+}> = ({ type, directory, loaded = true, onClose, onCreate, onSelf }) => {
   const [title, setTitle] = useState('');
   const [step, setStep] = useState<'members' | 'details'>('members');
   const [pendingIds, setPendingIds] = useState<number[]>([]);
@@ -230,6 +250,7 @@ export const NewRoomModal: React.FC<{
         title="New Chat"
         confirmLabel="Start Chat"
         single
+        onSelf={onSelf}
         onClose={onClose}
         onConfirm={(ids) => ids[0] && onCreate('direct', '', [ids[0]])}
       />

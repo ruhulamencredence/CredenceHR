@@ -1027,6 +1027,8 @@ export interface User {
   can_share_screen?: boolean;
   // Chat: last seen and privacy (Module Access -> Chat; off until given).
   can_use_chat_privacy?: boolean;
+  // Chat -> message yourself ("My notes", ChatRoutes.ts /api/chat/self).
+  can_use_chat_notes?: boolean;
   // Chat: scheduled messages (Module Access -> Chat; off until given).
   can_schedule_chat_message?: boolean;
   // Chat: the Approvals button (Module Access -> Chat; off until given).
@@ -2483,6 +2485,8 @@ export interface ChatDirectoryUser {
 export interface ChatRoom {
   id: number;
   type: 'direct' | 'group' | 'community';
+  // "My notes": a direct chat whose only member is this account (message yourself).
+  is_self?: boolean;
   title: string | null;
   parent_room_id: number | null;
   created_by: number | null;
