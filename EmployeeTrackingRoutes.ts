@@ -8,6 +8,7 @@
 
 import { autoLinkByEmployeeId } from "./EmployeeLoginId";
 import { wallMinutes } from "./TrackingStayReport";
+import { createPlaceNames } from "./PlaceNames";
 import { getTrackingScope, inTrackingScope, TRACKING_SCOPE_DENIED } from "./TrackingScope";
 import { trackingWindowFor, trackingWindowsFor } from "./TrackingSchedule";
 import { latestApkBuild } from "./AndroidApkRoute";
@@ -210,6 +211,59 @@ export function registerEmployeeTrackingRoutes(app: Express, deps: RegisterEmplo
     }
     return { nearest_project: nearest, own_branch: branch };
   };
+
+  // Names for the places in the History Report (EmployeeTrackingPanel). The
+  // page sends one point per place (nearby points already grouped, ~50 m);
+  // each comes back as the project / branch it is inside (from our own
+  // database — no outside service), or else its street address, looked up on
+  // the server and kept for everyone (PlaceNames.ts), plus the nearest
+  // project / branch and how far. An address still being looked up comes
+  // back pending; the page asks again for those.
+  const placeNames = createPlaceNames(queryDB);
+  const PLACES_MAX = 80;
+  const PLACES_WAIT_MS = 12000;
+  app.post("/api/tracking/places", authenticateToken, requireAdmin, requireModule("tracking"), requireModuleLayer("tracking", "read"), async (req: any, res) => {
+    try {
+      const lang = req.body?.lang === "bn" ? "bn" : "en";
+      const raw: any[] = Array.isArray(req.body?.points) ? req.body.points.slice(0, PLACES_MAX) : [];
+      const points = raw.map((p) => ({ lat: Number(p?.lat), lng: Number(p?.lng) })).map((p) => (Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180 ? p : null));
+      const sites = await loadSites();
+      const all = [...sites.projects.map((x) => ({ ...x, kind: "project" })), ...[...sites.branches.values()].filter((b: any) => b.lat != null).map((b: any) => ({ ...b, kind: "branch" }))];
+      const facts = points.map((p) => {
+        if (!p) return null;
+        let inside: any = null;
+        let nearest: any = null;
+        for (const x of all) {
+          const d = metresBetween(p.lat, p.lng, x.lat, x.lng);
+          if (d <= x.radius_m && (!inside || d < inside.distance_m)) inside = { name: x.name, kind: x.kind, distance_m: d };
+          if (!nearest || d < nearest.distance_m) nearest = { name: x.name, kind: x.kind, distance_m: d };
+        }
+        return { inside, nearest: nearest && nearest.distance_m <= 20000 ? nearest : null };
+      });
+      // Addresses only for points that are not at a project / branch.
+      const keyOf = (p: { lat: number; lng: number }) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}|${lang}`;
+      const need = points.map((p, i) => (p && !facts[i]?.inside ? p : null));
+      const kept = await placeNames.stored([...new Set(need.filter(Boolean).map((p) => keyOf(p!)))]);
+      const found = new Map<string, string | null>(kept);
+      const missing = need.filter((p): p is { lat: number; lng: number } => !!p && !found.has(keyOf(p)));
+      const seen = new Set<string>();
+      const jobs = missing
+        .filter((p) => (seen.has(keyOf(p)) ? false : (seen.add(keyOf(p)), true)))
+        .map((p) => placeNames.lookUp(p.lat, p.lng, lang).then((a) => found.set(keyOf(p), a)));
+      if (jobs.length) await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, PLACES_WAIT_MS))]);
+      res.json({
+        places: points.map((p, i) => {
+          if (!p) return { site: null, nearest: null, address: null, pending: false };
+          const f = facts[i]!;
+          if (f.inside) return { site: f.inside, nearest: null, address: null, pending: false };
+          const k = keyOf(p);
+          return { site: null, nearest: f.nearest, address: found.get(k) ?? null, pending: !found.has(k) };
+        })
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
   // The company's project sites for the map's "Projects" layer, and which
   // projects have no location yet (left out of the nearest-project check).

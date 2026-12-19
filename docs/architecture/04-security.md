@@ -611,3 +611,9 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 - Phone-এ রাখা ছোট copy (Cache Storage `avatar-thumbs-v1`) sign-out-এ মুছে যায়, তাই shared phone-এ পরের account আগের জনের দেখা ছবি পায় না।
 - Upload-এর আগে phone-এ ছবি নতুন করে বানানো হয়, তাতে ছবির লুকোনো তথ্য (camera, GPS অবস্থান) মুছে যায়। Server-এর `sharp` ভাঙা বা অদ্ভুত ছবিতে থামে না (`failOn: none`), ব্যর্থ হলে আসল ছবি দেয়।
 
+## Tracking report-এর জায়গার নাম server থেকে (১৯ ডিসেম্বর)
+
+- `POST /api/tracking/places` আগের tracking route-গুলোর মতোই `authenticateToken` + `requireAdmin` + `requireModule("tracking")` + `requireModuleLayer("tracking", "read")`; নতুন কোনো অনুমতি খোলে না। একবারে সর্বোচ্চ ৮০টা point, ভুল coordinate বাদ।
+- বাইরে (OpenStreetMap Nominatim) যায় শুধু coordinate — কার point, নাম বা সময় নয়। আগে এগুলো প্রত্যেকের browser থেকে যেত; এখন server থেকে একটাই সারিতে, সেকেন্ডে একবার।
+- `place_name_cache` শুধু ~১১ মিটারে গোল করা coordinate আর তার ঠিকানা রাখে; কোনো মানুষের সাথে যুক্ত নয়, তাই এটা দেখে কে কোথায় ছিল বোঝা যায় না।
+
