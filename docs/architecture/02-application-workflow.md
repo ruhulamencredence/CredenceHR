@@ -1995,3 +1995,7 @@ App বন্ধ আর ফোন lock থাকলে call এলে আগে 
 - Call শেষ হলে (কেটে দেওয়া, শেষ, না-ধরা, অন্য device-এ ধরা) page `CallAudio.callOver` ডাকে (`stopCallAudio`-এর ভেতরে)। ১.২ সেকেন্ড পর `showWhenLocked` বন্ধ হয়, আর ফোন তখনো lock থাকলে app lock screen-এর পেছনে চলে যায়। Call page পর্যন্ত না পৌঁছালে এক মিনিট পর নিজেই lock-এ ফেরে।
 - Call চলার মাঝে ফোন unlock করলে app স্বাভাবিকভাবে ব্যবহার করা যায়।
 - এর জন্য **নতুন APK** লাগে। পুরোনো APK-তে আগের মতো unlock চায়; web অংশ পুরোনো APK-তেও কোনো ভুল করে না (নতুন native method না থাকলে চুপচাপ এড়িয়ে যায়)।
+
+## App update — Profile → Version Info থেকে (১৯ ডিসেম্বর)
+
+Android app-এ Profile → Settings → **Version Info** এখন app-এর version দেখায় ("app 1.x")। Server-এ নতুন APK থাকলে (`GET /api/app/android-latest`, phone-এর versionCode-এর চেয়ে বড়) পাশে **Update available** লেখা থাকে। চাপলে সেই একই update popup খোলে (`AppUpdatePrompt`, `OPEN_APP_UPDATE_EVENT`), যেখানে app-এর ভেতরেই download আর install হয়। আগে "Later" চাপা থাকলেও এখান থেকে খোলে। নতুন না থাকলে চাপলে আবার যাচাই করে "Up to date" দেখায়। Website-এ আগের মতো শুধু web build দেখায়। কোনো নতুন অনুমতি নেই: popup আর download আগের মতোই সবার জন্য খোলা (APK download public)।

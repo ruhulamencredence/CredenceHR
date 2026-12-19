@@ -1,6 +1,7 @@
 import { useMdUp } from '../lib/useMdUp';
 import { apiUrl } from '../lib/api';
 import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { OPEN_APP_UPDATE_EVENT, androidUpdateInfo } from './AppUpdatePrompt';
 import { User } from '../types';
 import { ChevronLeft, Mail, ShieldCheck, User as UserIcon, Lock, Info, LogOut, BadgeCheck, Building2, UserCircle2, Package, MessageSquareHeart, Fingerprint, BellRing, BookOpen, Camera, Palette, Contact } from 'lucide-react';
 import { FingerprintSettings } from './FingerprintSettings';
@@ -129,6 +130,22 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, token, onBack, o
   const [showFingerprint, setShowFingerprint] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const appVersion = `web ${typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : ''}`.trim();
+  // Android app: its version, and "Update" when a newer APK is on the server —
+  // tapping it opens the same update popup (download and install in the app),
+  // also for someone who pressed "Later" on it. Tapping without one checks again.
+  const [apk, setApk] = useState<{ version: string; update: string | null; note: string } | null>(null);
+  const checkApk = async (tapped: boolean) => {
+    if (tapped) setApk((a) => (a ? { ...a, note: 'Checking…' } : a));
+    const i = await androidUpdateInfo();
+    if (!i) return setApk((a) => (a ? { ...a, note: tapped ? 'Could not check — try again' : '' } : a));
+    const update = i.latest ? i.latest.name || String(i.latest.code) : null;
+    setApk({ version: i.version, update, note: !update && tapped ? 'Up to date' : '' });
+    if (update && tapped) window.dispatchEvent(new CustomEvent(OPEN_APP_UPDATE_EVENT));
+  };
+  useEffect(() => {
+    void checkApk(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [username, setUsername] = useState(user.username || '');
   // Change Username only when a Superadmin has it on (Admin Panel -> Users ->
   // Password requests); the server refuses it otherwise too.
@@ -358,7 +375,17 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, token, onBack, o
               {canGiveFeedback(user) && (
                 <ProfileRow icon={<MessageSquareHeart className="w-4 h-4" />} label="Give feedback" onClick={() => setShowFeedback(true)} />
               )}
-              <ProfileRow icon={<Info className="w-4 h-4" />} label="Version Info" value={appVersion} muted />
+              {apk ? (
+                <ProfileRow
+                  icon={<Info className="w-4 h-4" />}
+                  label="Version Info"
+                  value={apk.note || `app ${apk.version}`}
+                  badge={apk.update ? "Update available" : undefined}
+                  onClick={() => (apk.update ? window.dispatchEvent(new CustomEvent(OPEN_APP_UPDATE_EVENT)) : void checkApk(true))}
+                />
+              ) : (
+                <ProfileRow icon={<Info className="w-4 h-4" />} label="Version Info" value={appVersion} muted />
+              )}
               <ProfileRow
                 icon={<LogOut className="w-4 h-4" style={{ color: '#B3261E' }} />}
                 label="Logout"

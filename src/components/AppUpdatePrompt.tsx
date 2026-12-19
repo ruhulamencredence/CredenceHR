@@ -50,6 +50,24 @@ const snoozed = (code: number) => {
   }
 };
 
+// Profile -> Version Info: "Update" opens this popup now, even after "Later".
+export const OPEN_APP_UPDATE_EVENT = 'credence:open-app-update';
+
+/** The Android app on this phone and the newest APK on the server (null on the website / offline). */
+export async function androidUpdateInfo(): Promise<{ build: number; version: string; latest: { code: number; name: string | null } | null } | null> {
+  if (Capacitor.getPlatform() !== 'android') return null;
+  try {
+    const info = await App.getInfo();
+    const build = Number(info.build) || 0;
+    const res = await fetch(apiUrl('/api/app/android-latest'));
+    const data = res.ok ? await res.json() : null;
+    const newer = data && data.available && Number(data.version_code) > build;
+    return { build, version: info.version || '', latest: newer ? { code: Number(data.version_code), name: data.version_name || null } : null };
+  } catch {
+    return null;
+  }
+}
+
 export const AppUpdatePrompt: React.FC = () => {
   const [latest, setLatest] = useState<Latest | null>(null);
   // This app can pass a download to the browser (built with the
@@ -74,7 +92,7 @@ export const AppUpdatePrompt: React.FC = () => {
   useEffect(() => {
     if (Capacitor.getPlatform() !== 'android') return;
     let cancelled = false;
-    (async () => {
+    const check = async (force: boolean) => {
       try {
         const info = await App.getInfo();
         const build = Number(info.build) || 0;
@@ -93,15 +111,19 @@ export const AppUpdatePrompt: React.FC = () => {
         const data = await res.json();
         if (cancelled || !data.available || !(Number(data.version_code) > build)) return;
         const required = build < (Number(data.min_version_code) || 0);
-        if (!required && snoozed(Number(data.version_code))) return;
+        if (!required && !force && snoozed(Number(data.version_code))) return;
         setOneTap(build > 1);
         setLatest({ version_code: Number(data.version_code), version_name: data.version_name || null, url: String(data.url), required });
       } catch {
         // offline, or no App plugin: no prompt
       }
-    })();
+    };
+    void check(false);
+    const onOpen = () => void check(true);
+    window.addEventListener(OPEN_APP_UPDATE_EVENT, onOpen);
     return () => {
       cancelled = true;
+      window.removeEventListener(OPEN_APP_UPDATE_EVENT, onOpen);
     };
   }, []);
 
