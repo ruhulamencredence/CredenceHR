@@ -1072,4 +1072,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <li><code>POST /api/tracking/places</code> আগের tracking route-গুলোর মতোই <code>authenticateToken</code> + <code>requireAdmin</code> + <code>requireModule("tracking")</code> + <code>requireModuleLayer("tracking", "read")</code>; নতুন কোনো অনুমতি খোলে না। একবারে সর্বোচ্চ ৮০টা point, ভুল coordinate বাদ।</li>
 <li>বাইরে (OpenStreetMap Nominatim) যায় শুধু coordinate — কার point, নাম বা সময় নয়। আগে এগুলো প্রত্যেকের browser থেকে যেত; এখন server থেকে একটাই সারিতে, সেকেন্ডে একবার।</li>
 <li><code>place_name_cache</code> শুধু ~১১ মিটারে গোল করা coordinate আর তার ঠিকানা রাখে; কোনো মানুষের সাথে যুক্ত নয়, তাই এটা দেখে কে কোথায় ছিল বোঝা যায় না।</li>
+</ul>
+<h2 id="chat-download-phone-">Chat Download সরাসরি phone-এ (১৯ ডিসেম্বর)</h2>
+<ul>
+<li>Android app-এ Download করা chat ফাইল এখন phone-এর shared storage-এ যায় (Gallery-র Pictures / Movies বা Download-এর CredenceHR folder) — আগে Share sheet থেকে মানুষটা নিজে এখানেই রাখতেন। ফাইলটা তখন phone-এর অন্য app (Gallery, Files) দেখতে পায়, আর app uninstall বা sign-out করলেও থেকে যায়; এটা phone-এর মালিকের ইচ্ছায় নেওয়া copy, Messenger-এর মতো।</li>
+<li>কোনো server route বা অনুমতি বদলায়নি: ফাইল আগের মতোই <code>GET /api/chat/...</code> দিয়ে, room-এর সদস্য আর Chat module যাচাই করে আসে।</li>
+<li><code>GallerySaverPlugin.java</code> শুধু app-এর নিজের cache folder-এর ফাইল নেয় (canonical path যাচাই), অন্য কোনো জায়গার ফাইল নয়; copy শেষে cache-এর ফাইল মুছে দেয়। View শুধু <code>content://</code> ঠিকানা খোলে।</li>
+<li>নতুন Android permission <code>WRITE_EXTERNAL_STORAGE</code>, শুধু Android 7–9-এর জন্য (<code>maxSdkVersion=28</code>), প্রথম Download-এ চায়; না দিলে আগের Share sheet। Android 10+ MediaStore দিয়ে কোনো permission ছাড়াই রাখে, phone-এর অন্য ফাইল পড়ার ক্ষমতা app পায় না।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
