@@ -1029,4 +1029,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <li>Lock অবস্থায় call screen-এ Minimize নেই, আর Back চাপলে lock screen-এ ফেরে। তাই call-এর পেছনের app-এ যাওয়া যায় না।</li>
 <li>Call শেষ হলে, বা call page পর্যন্ত না পৌঁছালে এক মিনিটে, <code>showWhenLocked</code> তুলে নেওয়া হয় আর app lock-এর পেছনে চলে যায়। আগে একবার call-এর জন্য চালু হলে এটা আর বন্ধ হতো না, এখন হয়।</li>
 <li>PIN / আঙুলের ছাপ ছাড়া শুধু call ধরা, কথা বলা আর কাটা যায়, যেমন ফোনের নিজের call-এ।</li>
+</ul>
+<h2 id="balance-snapshots">ছুটির Balance Snapshots (১৯ ডিসেম্বর)</h2>
+<ul>
+<li>নতুন টেবিল <code>leave_balance_snapshots</code> (group ধরে, <code>GROUP_TABLES</code>) আর <code>leave_balance_snapshot_rows</code> (account ধরে, <code>USER_TABLES</code>) — company scope-এর আগের নিয়মে আলাদা থাকে; একটা group-এর snapshot অন্য group দেখে না, সারিতে শুধু নিজের কোম্পানির কর্মী।</li>
+<li><code>GET /api/leave-balance-snapshots</code> ও <code>/:id</code>: <code>requireLeaveManager</code> (Leave Manage-এ সবার ব্যালেন্স যিনি দেখেন) — একই তথ্য, অতীতের একটা মুহূর্তের; <code>/:id</code> আবার <code>group_id</code> মিলিয়ে দেখে।</li>
+<li><code>POST /api/leave-balance-snapshots</code> (হাতে নেওয়া): <code>requireLeaveManagerLayer("workflow_manage")</code> — Apply Now যাঁর আছে; UI-তে বোতামও শুধু তাঁর। কিছু বদলায় না, শুধু কপি যোগ হয়।</li>
+<li>Rollover / Apply Now / Set Balance in Bulk নিজে থেকে কপি নেয় — আগের অনুমতির বাইরে নতুন কিছু খোলে না।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

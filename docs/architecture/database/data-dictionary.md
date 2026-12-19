@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০১টি টেবিল, ৩২৭২টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০৩টি টেবিল, ৩২৮৯টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -3860,6 +3860,35 @@ Unique: `unique_user_department`(user_id,department)
 | `reliever_decided_by` | int(11) | হ্যাঁ |  | |
 | `reliever_decided_at` | timestamp | হ্যাঁ |  | |
 
+### `leave_balance_snapshot_rows`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `snapshot_id` | int(11) | না |  | FK → `leave_balance_snapshots.id` |
+| `user_id` | int(11) | না |  | logical → `users` |
+| `balance_key` | varchar(100) | না |  | |
+| `label` | varchar(150) | হ্যাঁ |  | |
+| `balance` | decimal(6,1) | না | default 0.0 | |
+| `taken_days` | decimal(6,1) | না | default 0.0 | |
+
+Unique: `uq_lbsr`(snapshot_id,user_id,balance_key)
+
+### `leave_balance_snapshots`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `group_id` | int(11) | হ্যাঁ |  | |
+| `leave_year` | int(11) | না |  | |
+| `year_start` | date | হ্যাঁ |  | |
+| `year_end` | date | হ্যাঁ |  | |
+| `kind` | varchar(20) | না |  | |
+| `taken_by` | int(11) | হ্যাঁ |  | |
+| `note` | varchar(255) | হ্যাঁ |  | |
+| `account_count` | int(11) | না | default 0 | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
 ### `leave_balance_workflow_items`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -3959,33 +3988,6 @@ Unique: `ucompany_uniq_leave_category_policy`(company_id,category_key)
 | `last_rollover_year` | int(11) | হ্যাঁ |  | |
 | `updated_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
-
-### `leave_balance_snapshots`
-
-| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
-|---|---|---|---|---|
-| `id` | int(11) | না | PK auto_increment | |
-| `group_id` | int(11) | হ্যাঁ | index | |
-| `leave_year` | int(11) | না |  | |
-| `year_start` | date | হ্যাঁ |  | |
-| `year_end` | date | হ্যাঁ |  | |
-| `kind` | varchar(20) | না |  | |
-| `taken_by` | int(11) | হ্যাঁ |  | |
-| `note` | varchar(255) | হ্যাঁ |  | |
-| `account_count` | int(11) | না | default 0 | |
-| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
-
-### `leave_balance_snapshot_rows`
-
-| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
-|---|---|---|---|---|
-| `id` | int(11) | না | PK auto_increment | |
-| `snapshot_id` | int(11) | না | unique (snapshot_id, user_id, balance_key) | FK → `leave_balance_snapshots.id` |
-| `user_id` | int(11) | না | index | |
-| `balance_key` | varchar(100) | না |  | |
-| `label` | varchar(150) | হ্যাঁ |  | |
-| `balance` | decimal(6,1) | না | default 0.0 | |
-| `taken_days` | decimal(6,1) | না | default 0.0 | |
 
 ## L. Assets & Vehicles
 

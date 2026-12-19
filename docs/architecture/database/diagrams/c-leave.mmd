@@ -20,6 +20,24 @@ erDiagram
     date end_date
     decimal day_count
   }
+  leave_balance_snapshot_rows {
+    int id PK
+    int snapshot_id FK
+    int user_id FK
+    varchar balance_key
+    varchar label
+    decimal balance
+    decimal taken_days
+  }
+  leave_balance_snapshots {
+    int id PK
+    int group_id
+    int leave_year
+    date year_start
+    date year_end
+    varchar kind
+    int taken_by
+  }
   leave_balance_workflow_items {
     int id PK
     int workflow_id FK
@@ -76,6 +94,8 @@ erDiagram
   users ||--o{ leave_application_department_access : "user_id"
   users ||--o{ leave_applications : "approver_id"
   users ||--o{ leave_applications : "user_id"
+  leave_balance_snapshots ||--o{ leave_balance_snapshot_rows : "snapshot_id"
+  users ||..o{ leave_balance_snapshot_rows : "user_id"
   leave_balance_workflows ||--o{ leave_balance_workflow_items : "workflow_id"
   users ||--o{ leave_balances : "user_id"
   leave_categories ||--o{ leave_category_balances : "category_id"
