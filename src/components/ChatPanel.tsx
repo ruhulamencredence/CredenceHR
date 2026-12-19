@@ -48,6 +48,7 @@ import { CallSetupSheet, callSetupMissing, useCallSetup } from './CallSetupCard'
 import { enableWebPush, webPushPermission } from '../lib/webPush';
 import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
+import { loadCachedRooms, saveCachedRooms, cachedMessages, cacheMessages, forgetCachedMessages } from '../lib/chatCache';
 import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
 import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
 export { firstLink, buildAlbums };
@@ -116,9 +117,14 @@ function chatPageHidden(): boolean {
 const CredenceMail = React.lazy(() => import('./mail/CredenceMail').then((m) => ({ default: m.CredenceMail })));
 
 export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile, inBubble }) => {
-  const [rooms, setRooms] = useState<ChatRoom[]>([]);
+  // The last chat list seen on this device first (lib/chatCache.ts), refreshed from the server right after.
+  const [rooms, setRooms] = useState<ChatRoom[]>(() => loadCachedRooms(user.id));
+  const roomsFromServerRef = useRef(false);
   const [activeRoomId, setActiveRoomId] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // Which chat `messages` belongs to (null while a chat is loading), so only
+  // its own messages are remembered for it (lib/chatCache.ts).
+  const messagesRoomRef = useRef<number | null>(null);
   // The photo viewer: which photos (this conversation's, or the Photos grid's) and where to start.
   const [photoViewer, setPhotoViewer] = useState<{ images: ChatImageItem[]; startId: number } | null>(null);
   const conversationPhotos = useCallback(
@@ -745,11 +751,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const fetchRooms = useCallback(async () => {
     try {
       const res = await fetch(apiUrl('/api/chat/rooms'), { headers: { Authorization: `Bearer ${token}` } });
-      if (res.ok) setRooms(await res.json());
+      if (res.ok) {
+        roomsFromServerRef.current = true;
+        setRooms(await res.json());
+      }
     } catch {
       // Offline — room list just stays whatever it last was.
     }
   }, [token]);
+
+  // Remember the list (only once the server has answered) and each chat's messages for going back to it.
+  useEffect(() => {
+    if (roomsFromServerRef.current) saveCachedRooms(user.id, rooms);
+  }, [rooms, user.id]);
+  useEffect(() => {
+    if (activeRoomId && messagesRoomRef.current === activeRoomId) cacheMessages(user.id, activeRoomId, messages);
+  }, [messages, activeRoomId, user.id]);
 
   const fetchDirectory = useCallback(async () => {
     try {
@@ -886,7 +903,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     // An admin deleted this group for everyone.
     const onRoomDeleted = ({ roomId }: { roomId: number }) => {
+      forgetCachedMessages(user.id, roomId);
       if (roomId === activeRoomIdRef.current) {
+        messagesRoomRef.current = null;
         activeRoomIdRef.current = null;
         setActiveRoomId(null);
         setShowInfoPanel(false);
@@ -1062,6 +1081,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     setDraft(user.id, activeRoomId, messageInput);
   }, [messageInput, activeRoomId, editing, user.id]);
 
+  // Opening a chat: what was last seen in it shows at once (when nothing new
+  // came in since — otherwise it waits, so it can start at "N unread"), and
+  // ONE request (GET /open) brings the messages, pins, ticks and members.
   const openRoom = useCallback(
     async (roomId: number) => {
       setActiveRoomId(roomId);
@@ -1073,30 +1095,32 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setReceipts([]);
       receiptsRoomRef.current = roomId;
       setMentionQuery(null);
-      setLoadingMessages(true);
       getChatSocket()?.emit('join_room', roomId);
       activeRoomIdRef.current = roomId;
-      void fetchPins(roomId);
-      void loadReceipts(roomId);
-      // Members are needed up-front for @mention autocomplete in a group/
-      // community, not just when the info panel is opened — see
-      // handleTyping/mentionCandidates below.
       const room = rooms.find((r) => r.id === roomId);
-      if (room && room.type !== 'direct') fetchMembers(roomId);
+      const cached = room && !room.unread_count && !room.marked_unread ? cachedMessages(user.id, roomId) : null;
+      messagesRoomRef.current = cached ? roomId : null;
+      setMessages(cached || []);
+      setLoadingMessages(!cached);
       setUnreadMark(null);
       setScrolledUp(false);
       try {
-        // The unread count first, then ONE request big enough to reach the first unread message (at most 300 —
-        // before, up to 10 more requests of 100 went one after another, 1,050 messages on screen).
-        const marker = await fetch(apiUrl(`/api/chat/rooms/${roomId}/unread-marker`), { headers: { Authorization: `Bearer ${token}` } })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null);
-        const want = marker && marker.unread > 40 ? Math.min(300, Number(marker.unread) + 10) : 50;
-        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=${want}`), { headers: { Authorization: `Bearer ${token}` } });
-        if (res.ok) {
-          const data: ChatMessage[] = await res.json();
-          if (marker && marker.unread > 0 && activeRoomIdRef.current === roomId) setUnreadMark({ roomId, afterId: marker.lastReadId, count: marker.unread });
-          setMessages(data);
+        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/open`), { headers: { Authorization: `Bearer ${token}` } });
+        if (res.ok && activeRoomIdRef.current === roomId) {
+          const d: { marker: { lastReadId: number; unread: number } | null; messages: ChatMessage[]; pins: ChatPin[]; receipts: { others: { id: number; read: number; delivered: number }[] }; members: any[] | null } = await res.json();
+          if (activeRoomIdRef.current !== roomId) return;
+          setPins(d.pins || []);
+          setReceipts(d.receipts?.others || []);
+          if (d.members) {
+            setMembers(d.members);
+            setMembersRoomId(roomId);
+          }
+          const data = d.messages || [];
+          if (d.marker && d.marker.unread > 0) setUnreadMark({ roomId, afterId: d.marker.lastReadId, count: d.marker.unread });
+          // A message that arrived over the socket while this was loading stays.
+          const lastFetched = data.length ? data[data.length - 1].id : 0;
+          messagesRoomRef.current = roomId;
+          setMessages((prev) => [...data, ...prev.filter((m) => m.room_id === roomId && m.id > lastFetched)]);
           const lastId = data[data.length - 1]?.id;
           if (lastId) {
             getChatSocket()?.emit('mark_read', { roomId, messageId: lastId });
@@ -1107,12 +1131,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             }).catch(() => {});
           }
         }
+      } catch {
+        // Offline — what was remembered stays on screen.
       } finally {
-        setLoadingMessages(false);
+        if (activeRoomIdRef.current === roomId) setLoadingMessages(false);
       }
       setRooms((prev) => prev.map((r) => (r.id === roomId ? { ...r, unread_count: 0 } : r)));
     },
-    [token, rooms, fetchMembers, loadReceipts]
+    [token, rooms, user.id]
   );
 
   // Push-notification deep link (see App.tsx's pendingChatRoomId) — opens

@@ -152,6 +152,7 @@ import { refreshAvatars } from './components/UserAvatar';
 import { SESSION_CHANGED_EVENT, ChangeTempPassword } from './components/OnboardingShell';
 import { isStandalone } from './components/AddToHomeScreen';
 import { OPEN_TUTORIALS_EVENT, START_TOUR_EVENT, TOUR_GO_EVENT, getTutorialsState, setTutorialsState, startTour, toursFor, useTutorialsState, type Tour } from './lib/tutorials';
+import { clearChatCache } from './lib/chatCache';
 
 export default function App({ freshLogin = false }: { freshLogin?: boolean } = {}) {
   // Fixed for this mount: switching component type later would remount the Dashboard.
@@ -637,6 +638,8 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
       localStorage.removeItem(`mpr_user_desktop_section_${user.id}`);
       localStorage.removeItem(`mpr_self_service_view_${user.id}`);
       localStorage.removeItem(`mpr_show_profile_page_${user.id}`);
+      // The chat list kept on this device and the chats kept in memory (lib/chatCache.ts).
+      clearChatCache(user.id);
     }
     // The in-memory nav requests / open page outlive the logout too — without
     // clearing them the next account to log in on this device was dropped

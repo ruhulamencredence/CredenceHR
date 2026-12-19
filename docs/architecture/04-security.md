@@ -554,3 +554,7 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 - **Tracking:** চালু থাকলে কর্মীর নিজের ফোন অফিসের সময়ে location পাঠায় (আগে থেকে থাকা নিয়মে, ফোনে অনুমতি দিলে তবেই)। কে কোথায় তা দেখতে আগের মতোই Tracking module লাগে — এই switch শুধু পাঠানোর, দেখার নয়।
 - **Admin Panel-এর কোনো module বা "Login location দেখা" (`can_view_login_location` — অন্যদের শেষ login-এর জায়গা দেখা) ডিফল্টে দেওয়া হয়নি**; ওটা আগের মতো Superadmin আলাদা করে দেন।
 - Onboarding-এর সাময়িক login-ও নতুন account, তাই এগুলো পায়।
+
+## Chat তালিকা device-এ মনে রাখা (১৯ ডিসেম্বর)
+
+App দ্রুত খোলার জন্য chat তালিকা (chat-এর নাম, শেষ message-এর preview, unread সংখ্যা) ব্যবহারকারীর নিজের browser / app-এর localStorage-এ থাকে (`credence_chat_rooms_<userId>`, `src/lib/chatCache.ts`)। এটা আগের draft-গুলোর মতোই শুধু ওই device-এ থাকে, server-এ যায় না, আর **logout-এ মুছে যায়**। খোলা chat-এর message শুধু memory-তে থাকে, disk-এ লেখা হয় না। ঝুঁকি: logout না করে অন্যকে দিলে, বা যে device-এর নিয়ন্ত্রণ অন্যের হাতে, সেখানে শেষ preview-গুলো পড়া যায়, যেমন খোলা app-এ এমনিতেই দেখা যায়। নতুন `GET /api/chat/rooms/:id/open` আগের route-গুলোর মতোই `requireChat` আর room-সদস্যপদ যাচাই করে (সদস্য না হলে 403)।
