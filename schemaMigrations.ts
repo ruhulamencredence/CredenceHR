@@ -2328,6 +2328,44 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   } catch (err: any) {
     console.warn("⚠️ Could not ensure leave_category_balances table exists: " + err.message);
   }
+  // Leave balance snapshots (Leave Manage -> Balance Snapshots): every
+  // account's balance per Leave Type copied before anything rewrites them all
+  // (the Leave Year rollover, Apply Now, Set Balance in Bulk) or by hand, so a
+  // closed year's balances can still be seen. One header row per snapshot
+  // (group_id: the company group's), one row per account per Leave Type.
+  try {
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS leave_balance_snapshots (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        group_id INT NULL,
+        leave_year INT NOT NULL,
+        year_start DATE NULL,
+        year_end DATE NULL,
+        kind VARCHAR(20) NOT NULL,
+        taken_by INT NULL,
+        note VARCHAR(255) NULL,
+        account_count INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_lbs_group_year (group_id, leave_year)
+      )
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS leave_balance_snapshot_rows (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        snapshot_id INT NOT NULL,
+        user_id INT NOT NULL,
+        balance_key VARCHAR(100) NOT NULL,
+        label VARCHAR(150) NULL,
+        balance DECIMAL(6, 1) NOT NULL DEFAULT 0,
+        taken_days DECIMAL(6, 1) NOT NULL DEFAULT 0,
+        UNIQUE KEY uq_lbsr (snapshot_id, user_id, balance_key),
+        INDEX idx_lbsr_user (user_id),
+        FOREIGN KEY (snapshot_id) REFERENCES leave_balance_snapshots(id) ON DELETE CASCADE
+      )
+    `);
+  } catch (err: any) {
+    console.warn("⚠️ Could not ensure leave balance snapshot tables exist: " + err.message);
+  }
   // Leave Manage -> "Year Settings" — a single row (id=1) holding the
   // recurring HR Leave Year close/start dates (MM-DD, no year component —
   // the same close/start date applies every year) and whether the year

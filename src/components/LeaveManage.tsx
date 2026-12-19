@@ -10,6 +10,7 @@ import { LoadingBlock } from './LoadingBlock';
 import { useAdminPhonePage } from '../lib/adminPhone';
 
 import { Combobox, SearchSelect } from './Combobox';
+import { LeaveBalanceSnapshots } from './LeaveBalanceSnapshots';
 interface LeaveManageProps {
   token: string;
   user: User;
@@ -39,6 +40,10 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
   const canRules = user.role === 'superadmin' || (user.module_permission_layers?.leave_manage || []).includes('leave_rules');
   // Joiner & Probation rules (new joiner / Probation / Confirmation balance) have their own layer, off until ticked.
   const canJoiner = user.role === 'superadmin' || (user.module_permission_layers?.leave_manage || []).includes('joiner_rules');
+  // Taking a balance snapshot by hand: the same people as Apply Now (layer
+  // workflow_manage; with no layers saved, Leave Manage's default set has it).
+  const leaveLayers = user.module_permission_layers?.leave_manage || [];
+  const canSnapshot = user.role === 'superadmin' || (canManageAll && (leaveLayers.length === 0 || leaveLayers.includes('workflow_manage')));
   // Same isNativeApp split JobEditPanel.tsx already uses: the web build keeps
   // the table below untouched, the Android APK build gets a card list instead
   // (a wide multi-column table doesn't work well on a phone screen).
@@ -1065,6 +1070,8 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
               )}
             </div>
           )}
+
+          {canManageAll && <LeaveBalanceSnapshots token={token} canTake={canSnapshot} />}
 
           {canManageAll && isNativeApp && (
             <div className="border-b border-slate-200 p-4">
