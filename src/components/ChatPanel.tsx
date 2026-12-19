@@ -804,8 +804,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const waiting = outbox.filter((o) => o.roomId === activeRoomId).map(outboxAsMessage);
     return waiting.length ? [...messages, ...waiting] : messages;
   }, [messages, outbox, activeRoomId]);
-  // Photo albums among the messages on screen (off while selecting: every photo is then its own row).
-  const albums = useMemo(() => (canAlbums && selectIds === null ? buildAlbums(shownMessages) : { heads: new Map<number, ChatMessage[]>(), memberOf: new Map<number, number>() }), [canAlbums, selectIds === null, shownMessages]);
+  // Photo albums among the messages on screen. Kept while selecting: a tap
+  // ticks the whole album (like WhatsApp), not one photo at a time.
+  const albums = useMemo(() => (canAlbums ? buildAlbums(shownMessages) : { heads: new Map<number, ChatMessage[]>(), memberOf: new Map<number, number>() }), [canAlbums, shownMessages]);
+  // The ids a tap selects: every photo of its album, or just the message.
+  const selectableIdsOf = (id: number): number[] => {
+    const head = albums.memberOf.get(id);
+    const members = head !== undefined ? albums.heads.get(head) : null;
+    return members ? members.filter((m) => !m._pending && !m.unsent_at).map((m) => m.id) : [id];
+  };
   // The message the "N unread messages" line sits above: the first one from someone else after where reading stopped
   // (or the oldest loaded one when the unread run starts before it).
   const unreadFirstId = useMemo(() => {
@@ -2973,18 +2980,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 // Long-press (phone) or right-click / the ⌄ button (computer)
                 // opens the message menu: react, reply, copy, delete.
                 const selecting = selectIds !== null;
-                const picked = selecting && selectIds!.includes(msg.id);
+                const pickIds = album ? album.filter((m) => !m._pending && !m.unsent_at).map((m) => m.id) : [msg.id];
+                const picked = selecting && pickIds.length > 0 && pickIds.every((i) => selectIds!.includes(i));
+                // An album is ticked / unticked as one: all its photos together.
                 const toggleSelect = () => {
-                  if (msg._pending || unsent) return;
+                  if ((!album && msg._pending) || unsent || !pickIds.length) return;
                   setSelectIds((cur) => {
                     if (!cur) return cur;
-                    if (cur.includes(msg.id)) return cur.filter((i) => i !== msg.id);
-                    if (cur.length >= SELECT_MAX) {
-                      setToast(`You can select up to ${SELECT_MAX} messages.`);
+                    if (pickIds.every((i) => cur.includes(i))) return cur.filter((i) => !pickIds.includes(i));
+                    const add = pickIds.filter((i) => !cur.includes(i));
+                    if (cur.length + add.length > SELECT_MAX) {
+                      setToast(`You can select up to ${SELECT_MAX} messages${album ? ' (each photo counts)' : ''}.`);
                       setTimeout(() => setToast(''), 2500);
                       return cur;
                     }
-                    return [...cur, msg.id];
+                    return [...cur, ...add];
                   });
                 };
                 // An album: the menu is for the photo that was pressed.
@@ -4142,7 +4152,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           confirm={(m) => confirmDialog(m, { tone: 'danger' })}
           onTranslate={canTranslate ? () => void translateMessage(menuMsg) : undefined}
           onTranscribe={canTranscribe ? () => void transcribeMessage(menuMsg) : undefined}
-          onSelect={canSelect ? () => setSelectIds([menuMsg.id]) : undefined}
+          onSelect={canSelect ? () => setSelectIds(selectableIdsOf(menuMsg.id).slice(0, SELECT_MAX)) : undefined}
           onReport={canReport ? () => setReportMsg(menuMsg) : undefined}
           onClose={() => setMenuMsg(null)}
           onReply={() => {
