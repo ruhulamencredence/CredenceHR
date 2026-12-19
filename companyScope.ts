@@ -89,6 +89,7 @@ const USER_TABLES = new Set([
   "leave_balances",
   "leave_category_balances",
   "leave_accrual_log",
+  "leave_balance_snapshot_rows",
   "claims",
   "bill_claims",
   "conveyance_bills",
@@ -163,6 +164,7 @@ export const OWN_TABLES = new Set([
 // never seen by another group. Own group_id column.
 export const GROUP_TABLES = new Set([
   "budgets",
+  "leave_balance_snapshots",
   "mpr_numbers",
   "rate_list",
   "material_categories",

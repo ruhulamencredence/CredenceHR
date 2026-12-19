@@ -250,6 +250,8 @@
   "leave_accrual_log",
   "leave_application_department_access",
   "leave_applications",
+  "leave_balance_snapshot_rows",
+  "leave_balance_snapshots",
   "leave_balance_workflow_items",
   "leave_balance_workflows",
   "leave_balances",

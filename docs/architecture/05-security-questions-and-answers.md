@@ -500,3 +500,7 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 
 **প্রশ্ন: নতুন user তৈরি হলে কি তাঁর location track হওয়া শুরু হয়?**
 হ্যাঁ, ১৭ ডিসেম্বর থেকে নতুন account-এ "Live location tracking" switch শুরু থেকেই চালু (HR-এর সিদ্ধান্ত), সাথে Remote Attendance, Fingerprint, Timesheet, Update check-out ও Break Time। ফোন location পাঠায় শুধু কর্মী ফোনে অনুমতি দিলে; সেটা দেখতে পারেন শুধু যাঁর Tracking module আছে। Module Access থেকে যেকোনো account-এ বন্ধ করা যায়। পুরনো account-এ কিছু বদলায়নি। অন্যদের login-এর জায়গা দেখার অনুমতি ("Login location দেখা") ডিফল্টে দেওয়া হয় না।
+
+**প্রশ্ন: ছুটির Balance Snapshot কারা দেখতে বা নিতে পারে?**
+দেখতে পারেন শুধু যাঁদের Leave Manage-এ সবার ব্যালেন্স দেখার অনুমতি আছে — এটা একই তথ্য, অতীতের একটা সময়ের। হাতে নতুন snapshot নিতে পারেন শুধু যাঁদের "Apply Now"-এর অনুমতি (workflow_manage) আছে; অন্যদের বোতাম দেখায় না, server-ও আটকায়। Snapshot কিছু বদলায় না, শুধু কপি রাখে; এক কোম্পানি group-এর snapshot অন্য group দেখে না।
+
