@@ -1059,4 +1059,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <li>শুধু নিজের origin-এর, সফল (200, same-origin) উত্তর রাখা হয়; অন্য site-এর কিছু না। Development server-এর পাতা রাখা হয় না।</li>
 <li>পুরোনো খোলস দিয়ে API-র নতুন নিয়ম এড়ানো যায় না: প্রতিটা অনুমতি আগের মতোই server-এ যাচাই হয়, খোলস শুধু design। পুরোনো খোলস হারানো file চাইলে মুছে server থেকে reload হয় (<code>chunkReload.ts</code>, <code>index.html</code>)।</li>
 <li>নতুন কোনো API বা অনুমতি নেই।</li>
+</ul>
+<h2 id="profile-photo-copy">Profile photo-র ছোট copy (১৯ ডিসেম্বর)</h2>
+<ul>
+<li><code>GET /api/profile/photo/:userId?size=thumb</code> আসল photo-র route-এর মতোই <code>authenticateToken</code>-এর পেছনে, একই নিয়মে (sign-in করা যে কেউ সহকর্মীর avatar দেখে, আগের মতো)। নতুন কোনো অনুমতি খোলে না।</li>
+<li>উত্তর <code>Cache-Control: private, no-cache</code> + <code>Vary: Authorization</code> — shared cache রাখে না, phone প্রতিবার যাচাই করে।</li>
+<li>Phone-এ রাখা ছোট copy (Cache Storage <code>avatar-thumbs-v1</code>) sign-out-এ মুছে যায়, তাই shared phone-এ পরের account আগের জনের দেখা ছবি পায় না।</li>
+<li>Upload-এর আগে phone-এ ছবি নতুন করে বানানো হয়, তাতে ছবির লুকোনো তথ্য (camera, GPS অবস্থান) মুছে যায়। Server-এর <code>sharp</code> ভাঙা বা অদ্ভুত ছবিতে থামে না (<code>failOn: none</code>), ব্যর্থ হলে আসল ছবি দেয়।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
