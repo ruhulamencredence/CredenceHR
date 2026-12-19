@@ -1467,22 +1467,24 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   });
 
   // GET /api/chat/rooms/:id/members
+  // What the GET routes below answer, also put together by GET /open (one request to open a chat).
+  const membersData = (roomId: number) =>
+    queryDB(
+      `SELECT m.user_id, u.name, u.email, u.username, m.role, m.joined_at,
+              (SELECT e.employee_id FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS employee_code,
+              (SELECT e.designation FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS designation,
+              (SELECT e.department FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS department
+       FROM chat_room_members m JOIN users u ON u.id = m.user_id
+       WHERE m.room_id = ? AND ${CHAT_PERSON_SQL("u")} ORDER BY (m.role = 'admin') DESC, u.name ASC`,
+      [roomId]
+    );
   app.get("/api/chat/rooms/:id/members", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const roomId = Number(req.params.id);
       if (!(await isMember(queryDB, roomId, req.user.id))) {
         return res.status(403).json({ error: "Not a member of this room." });
       }
-      const rows = await queryDB(
-        `SELECT m.user_id, u.name, u.email, u.username, m.role, m.joined_at,
-                (SELECT e.employee_id FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS employee_code,
-                (SELECT e.designation FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS designation,
-                (SELECT e.department FROM all_employees e WHERE e.user_id = u.id ORDER BY e.id LIMIT 1) AS department
-         FROM chat_room_members m JOIN users u ON u.id = m.user_id
-         WHERE m.room_id = ? AND ${CHAT_PERSON_SQL("u")} ORDER BY (m.role = 'admin') DESC, u.name ASC`,
-        [roomId]
-      );
-      res.json(rows);
+      res.json(await membersData(roomId));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1577,6 +1579,13 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       // Up to 300 in one go: opening a chat with many unread messages gets them in one request (7 Dec 2026).
       const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 300);
       const beforeId = req.query.beforeId ? Number(req.query.beforeId) : null;
+      res.json(await messagesData(req, roomId, limit, beforeId));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  // The newest `limit` messages (before beforeId), oldest first.
+  const messagesData = async (req: any, roomId: number, limit: number, beforeId: number | null) => {
       // Leaves out what this account deleted for itself ("Delete for me").
       const rows = await loadMessages(
         queryDB,
@@ -1593,11 +1602,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         const counts = await replyCounts(queryDB, rows.map((r: any) => Number(r.id)), req.user.id);
         for (const r of rows) if (counts.has(Number(r.id))) r.reply_count = counts.get(Number(r.id));
       }
-      res.json(rows.reverse()); // oldest-first, ready to append/prepend in the UI
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
+      return rows.reverse(); // oldest-first, ready to append/prepend in the UI
+  };
 
   // GET /api/chat/rooms/:id/unread-marker — where this account stopped reading and how many messages from
   // others are waiting after that point (same rules as the chat list's badge). Asked for when a chat opens,
@@ -1606,21 +1612,24 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     try {
       const roomId = Number(req.params.id);
       if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
-      const rr: any[] = (await queryDB("SELECT last_read_message_id FROM chat_room_reads WHERE room_id = ? AND user_id = ?", [roomId, req.user.id])) || [];
-      const lastReadId = Number(rr[0]?.last_read_message_id || 0);
-      const rows: any[] = await queryDB(
-        `SELECT COUNT(*) AS unread, MIN(cm.id) AS first_id
-           FROM chat_messages cm
-          WHERE cm.room_id = ? AND cm.sender_id != ? AND cm.deleted_at IS NULL AND cm.message_type <> 'system'
-            AND (cm.expires_at IS NULL OR cm.expires_at > NOW()) AND cm.id > ?
-            AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
-        [roomId, req.user.id, lastReadId, req.user.id]
-      );
-      res.json({ lastReadId, unread: Number(rows[0]?.unread || 0), firstUnreadId: rows[0]?.first_id ? Number(rows[0].first_id) : null });
+      res.json(await unreadMarkerData(roomId, Number(req.user.id)));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });
+  const unreadMarkerData = async (roomId: number, userId: number) => {
+    const rr: any[] = (await queryDB("SELECT last_read_message_id FROM chat_room_reads WHERE room_id = ? AND user_id = ?", [roomId, userId])) || [];
+    const lastReadId = Number(rr[0]?.last_read_message_id || 0);
+    const rows: any[] = await queryDB(
+      `SELECT COUNT(*) AS unread, MIN(cm.id) AS first_id
+         FROM chat_messages cm
+        WHERE cm.room_id = ? AND cm.sender_id != ? AND cm.deleted_at IS NULL AND cm.message_type <> 'system'
+          AND (cm.expires_at IS NULL OR cm.expires_at > NOW()) AND cm.id > ?
+          AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)`,
+      [roomId, userId, lastReadId, userId]
+    );
+    return { lastReadId, unread: Number(rows[0]?.unread || 0), firstUnreadId: rows[0]?.first_id ? Number(rows[0].first_id) : null };
+  };
 
   // POST /api/chat/rooms/:id/messages — REST send path, used for image/file
   // messages (base64 body) and as a fallback when the socket isn't connected.
@@ -1894,22 +1903,25 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     try {
       const roomId = Number(req.params.id);
       if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
-      const rows: any[] =
-        (await queryDB(
-          `SELECT m.user_id AS id, COALESCE(rr.last_read_message_id, 0) AS \`read\`, GREATEST(COALESCE(rr.delivered_up_to, 0), COALESCE(rr.last_read_message_id, 0)) AS delivered
-           FROM chat_room_members m JOIN users pu ON pu.id = m.user_id LEFT JOIN chat_room_reads rr ON rr.room_id = m.room_id AND rr.user_id = m.user_id
-           -- Someone who has left (inactive / blocked) never receives, so they don't hold the ticks back.
-           WHERE m.room_id = ? AND m.user_id <> ? AND ${CHAT_PERSON_SQL("pu")}`,
-          [roomId, req.user.id]
-        )) || [];
-      // Read receipts turned off (theirs or yours): no blue — only delivered.
-      const priv = await privacyOf(queryDB, [req.user.id, ...rows.map((r) => Number(r.id))]);
-      const iHide = !!priv.get(Number(req.user.id))?.receiptsOff;
-      res.json({ others: rows.map((r) => ({ id: Number(r.id), read: iHide || priv.get(Number(r.id))?.receiptsOff ? 0 : Number(r.read), delivered: Number(r.delivered) })) });
+      res.json(await receiptsData(roomId, Number(req.user.id)));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });
+  const receiptsData = async (roomId: number, userId: number) => {
+    const rows: any[] =
+      (await queryDB(
+        `SELECT m.user_id AS id, COALESCE(rr.last_read_message_id, 0) AS \`read\`, GREATEST(COALESCE(rr.delivered_up_to, 0), COALESCE(rr.last_read_message_id, 0)) AS delivered
+         FROM chat_room_members m JOIN users pu ON pu.id = m.user_id LEFT JOIN chat_room_reads rr ON rr.room_id = m.room_id AND rr.user_id = m.user_id
+         -- Someone who has left (inactive / blocked) never receives, so they don't hold the ticks back.
+         WHERE m.room_id = ? AND m.user_id <> ? AND ${CHAT_PERSON_SQL("pu")}`,
+        [roomId, userId]
+      )) || [];
+    // Read receipts turned off (theirs or yours): no blue — only delivered.
+    const priv = await privacyOf(queryDB, [userId, ...rows.map((r) => Number(r.id))]);
+    const iHide = !!priv.get(userId)?.receiptsOff;
+    return { others: rows.map((r) => ({ id: Number(r.id), read: iHide || priv.get(Number(r.id))?.receiptsOff ? 0 : Number(r.read), delivered: Number(r.delivered) })) };
+  };
 
   // DELETE /api/chat/rooms/:id — an admin of a group / community (or a
   // Superadmin) deletes it for everyone: its messages, files, pins and members
@@ -2108,14 +2120,40 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     try {
       const roomId = Number(req.params.id);
       if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
-      const pins: any[] = (await livePins(roomId)) || [];
-      const msgs = pins.length ? await loadMessages(queryDB, `cm.id IN (${pins.map(() => "?").join(",")}) AND cm.unsent_at IS NULL`, pins.map((p) => p.message_id)) : [];
-      const byId = new Map(msgs.map((m: any) => [Number(m.id), m]));
-      res.json(
-        pins
-          .filter((p) => byId.has(Number(p.message_id)))
-          .map((p) => ({ message: byId.get(Number(p.message_id)), pinned_at: p.pinned_at, expires_at: p.expires_at, pinned_by_name: p.pinned_by_name || "" }))
-      );
+      res.json(await pinsData(roomId));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  async function pinsData(roomId: number) {
+    const pins: any[] = (await livePins(roomId)) || [];
+    const msgs = pins.length ? await loadMessages(queryDB, `cm.id IN (${pins.map(() => "?").join(",")}) AND cm.unsent_at IS NULL`, pins.map((p) => p.message_id)) : [];
+    const byId = new Map(msgs.map((m: any) => [Number(m.id), m]));
+    return pins
+      .filter((p) => byId.has(Number(p.message_id)))
+      .map((p) => ({ message: byId.get(Number(p.message_id)), pinned_at: p.pinned_at, expires_at: p.expires_at, pinned_by_name: p.pinned_by_name || "" }));
+  }
+
+  // GET /api/chat/rooms/:id/open — everything opening a chat needs, in one
+  // request instead of five (19 Dec 2026): the unread marker, enough
+  // messages to reach the first unread one (50, up to 300), the pins, the
+  // ticks and, for a group, its members. Same checks and answers as the
+  // separate routes, which stay for refreshing one part.
+  app.get("/api/chat/rooms/:id/open", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const userId = Number(req.user.id);
+      if (!(await isMember(queryDB, roomId, userId))) return res.status(403).json({ error: "Not a member of this room." });
+      const room: any = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+      const [marker, pins, receipts, members] = await Promise.all([
+        unreadMarkerData(roomId, userId),
+        pinsData(roomId),
+        receiptsData(roomId, userId),
+        room && room.type !== "direct" ? membersData(roomId) : Promise.resolve(null)
+      ]);
+      const want = marker.unread > 40 ? Math.min(300, marker.unread + 10) : 50;
+      const messages = await messagesData(req, roomId, want, null);
+      res.json({ marker, messages, pins, receipts, members });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
