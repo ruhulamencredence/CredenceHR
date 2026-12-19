@@ -118,5 +118,8 @@ export function createPlaceNames(queryDB: QueryDB) {
     return p;
   }
 
+  // Made when the server starts (not only on the first report), so the table
+  // is there from the start and the docs' schema build sees it.
+  void ensure();
   return { stored, lookUp, isQueued: (lat: number, lng: number, lang: string) => inflight.has(placeKey(lat, lng, lang)) };
 }
