@@ -581,3 +581,9 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 - `POST /api/leave-balance-snapshots` (হাতে নেওয়া): `requireLeaveManagerLayer("workflow_manage")` — Apply Now যাঁর আছে; UI-তে বোতামও শুধু তাঁর। কিছু বদলায় না, শুধু কপি যোগ হয়।
 - Rollover / Apply Now / Set Balance in Bulk নিজে থেকে কপি নেয় — আগের অনুমতির বাইরে নতুন কিছু খোলে না।
 
+## Leave Manage → Reports (১৯ ডিসেম্বর)
+
+- চারটা read-only API (`LeaveReportRoutes.ts`): `GET /api/leave-reports/balance`, `/analysis`, `/summary`, `/approvers` — প্রতিটায় `requireLeaveManager` + নিজের layer `requireLeaveManagerLayer("report_balance" | "report_analysis" | "report_summary" | "report_approver")`; `/options` (কর্মীর তালিকা, Leave Type, Leave Group, বছর) চারটার যেকোনো একটা থাকলে। `requireLeaveManagerLayer` এখন একটা layer-এর তালিকাও নেয় (যেকোনো একটা থাকলেই)।
+- চারটা layer-ই explicit-only: `LEAVE_MANAGE_DEFAULT_LAYERS` (কোনো layer save না থাকলে যা পায়) থেকে বাদ, UI-তে `LEAVE_MANAGE_EXPLICIT_ONLY`। ফলে আগে থেকে Leave Manage আছে এমন account-ও টিক না দেওয়া পর্যন্ত report দেখে না (পরীক্ষা: layer ছাড়া ৪০৩, শুধু `report_balance` দিলে balance/options ২০০, বাকিগুলো ৪০৩)। UI-তে Reports ভাগ আর প্রতিটা tab শুধু যাঁর layer আছে।
+- কিছু লেখে না। তথ্য আগের মতোই company scope মেনে আসে (`all_employees`, `leave_applications`, `approval_requests` queryDB-র scope-এ; snapshot `group_id` মিলিয়ে)। Approver History-তে approver-দের নাম আর সময় দেখায় — যা approval-এর trail-এ আগেই ছিল, শুধু Leave Manager-দের জন্য।
+

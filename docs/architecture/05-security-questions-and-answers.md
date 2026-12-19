@@ -504,3 +504,6 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 **প্রশ্ন: ছুটির Balance Snapshot কারা দেখতে বা নিতে পারে?**
 দেখতে পারেন শুধু যাঁদের Leave Manage-এ সবার ব্যালেন্স দেখার অনুমতি আছে — এটা একই তথ্য, অতীতের একটা সময়ের। হাতে নতুন snapshot নিতে পারেন শুধু যাঁদের "Apply Now"-এর অনুমতি (workflow_manage) আছে; অন্যদের বোতাম দেখায় না, server-ও আটকায়। Snapshot কিছু বদলায় না, শুধু কপি রাখে; এক কোম্পানি group-এর snapshot অন্য group দেখে না।
 
+**প্রশ্ন: Leave Manage-এর নতুন Reports (Leave Balance, Leave Analysis, Leave Summary, Approver History) কারা দেখতে পারে?**
+শুধু যাঁদের Leave Manage আছে **এবং** Module Access → Leave Manage-এ সেই report-এর টিক দেওয়া আছে — প্রতিটা report আলাদা টিক। আগে থেকে Leave Manage আছে এমন কেউ টিক ছাড়া পান না; টিক না থাকলে Reports ভাগ দেখায় না আর server-ও ৪০৩ দেয়। Superadmin সব পান। Report শুধু পড়ে, কিছু বদলায় না, আর নিজের কোম্পানির কর্মীদেরই দেখায়।
+
