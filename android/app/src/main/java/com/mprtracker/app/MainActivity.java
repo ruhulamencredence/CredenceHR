@@ -217,6 +217,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CallAudioPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(ChatNotifyPlugin.class);
+        registerPlugin(GallerySaverPlugin.class);
         super.onCreate(savedInstanceState);
         // Over the lock screen for a call: Back leaves to the lock screen (the
         // call goes on) instead of going back into the rest of the app.
