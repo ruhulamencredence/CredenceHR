@@ -66,6 +66,9 @@ export async function ensureFingerprintSchema(dbPool: any): Promise<void> {
     )
   `);
   await run("ALTER TABLE users ADD COLUMN can_use_fingerprint TINYINT(1) NOT NULL DEFAULT 0");
+  // New accounts get this switched ON (17 Dec — HR asked that every new user
+  // starts with it); existing accounts keep whatever they had.
+  await run("ALTER TABLE users ALTER COLUMN can_use_fingerprint SET DEFAULT 1");
 }
 
 const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("hex");

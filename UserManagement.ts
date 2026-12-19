@@ -216,8 +216,11 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
     const layers: Record<string, string[]> = {};
     if (a.layers && typeof a.layers === "object")
       for (const [m, ls] of Object.entries(a.layers)) {
-        if (!keyOk(m) || !Array.isArray(ls)) continue;
-        layers[m] = [...new Set((ls as any[]).filter(keyOk))].slice(0, 60) as string[];
+        // Only real layers of a module that has them (an unknown key would
+        // later be granted by Data Import / Onboarding as is).
+        const allowed = moduleLayerKeySets[m];
+        if (!allowed || !Array.isArray(ls)) continue;
+        layers[m] = [...new Set((ls as any[]).filter((l) => keyOk(l) && allowed.includes(l)))].slice(0, 60) as string[];
       }
     const flags: Record<string, boolean> = {};
     if (a.flags && typeof a.flags === "object") for (const [k, v] of Object.entries(a.flags)) if (keyOk(k) && typeof v === "boolean") flags[k] = v;

@@ -155,6 +155,13 @@ export async function applyTemplateToUser(token: string, template: AccessTemplat
     const merged = Array.from(new Set([...current, ...template.modules]));
     if (merged.length !== current.length) {
       await put(token, `/api/users/${u.id}/module-permissions`, { modules: merged }, template.name);
+      // What they may do inside each module it adds, when the template sets
+      // that; modules the account already had keep theirs.
+      for (const m of template.modules) {
+        const ls = template.access?.layers?.[m];
+        if (current.includes(m as any) || !ls || !ls.length) continue;
+        await put(token, `/api/users/${u.id}/module-permission-layers`, { module: m, layers: ls }, template.name);
+      }
     }
   }
 }

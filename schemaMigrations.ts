@@ -610,6 +610,9 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   } catch (err: any) {
     // Column already exists — safe to ignore on every server restart after the first.
   }
+  // New accounts get this switched ON (17 Dec — HR asked that every new user
+  // starts with it); existing accounts keep whatever they had.
+  await dbPool.query(`ALTER TABLE users ALTER COLUMN can_use_attendance SET DEFAULT 1`).catch(() => {});
   try {
     // Superadmin-only grant: lets a plain Admin see the "Last Login Location" column
     // in Admin Panel -> Users. OFF by default; a Superadmin always sees it regardless.
@@ -676,6 +679,9 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   } catch (err: any) {
     // Column already exists — safe to ignore on every server restart after the first.
   }
+  // New accounts get this switched ON (17 Dec — HR asked that every new user
+  // starts with it); existing accounts keep whatever they had.
+  await dbPool.query(`ALTER TABLE users ALTER COLUMN can_use_tracking SET DEFAULT 1`).catch(() => {});
   try {
     // Superadmin-only grant: whether this Admin or User account can see/use the
     // core MPR entry workflow on their own User Panel — "Select a Budget", "Jobs"
@@ -712,6 +718,11 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_view_my_leave TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_view_timesheet/can_view_leave_application/can_view_my_leave columns: " + err.message);
+  }
+  {
+    // New accounts get this switched ON (17 Dec — HR asked that every new user
+    // starts with it); existing accounts keep whatever they had.
+    await dbPool.query(`ALTER TABLE users ALTER COLUMN can_view_timesheet SET DEFAULT 1`).catch(() => {});
   }
   // Admin Panel -> Users -> Block / Unblock (AccountBlock.ts).
   await ensureAccountBlockSchema(dbPool);
