@@ -1439,6 +1439,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
 
   // Who was picked from the @ list, by id (name -> ids). Sent with the message so two people with one name are told apart.
   const mentionPicksRef = useRef<Map<string, number>>(new Map());
+  // The message box had the keyboard when Send was pressed: give it back after sending.
+  const keepTypingRef = useRef(false);
   const insertMention = useCallback(
     (name: string, id?: number) => {
       if (id) mentionPicksRef.current.set(name + '#' + id, id);
@@ -2941,6 +2943,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               className="chat-thread flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
               data-wallpaper={activeRoom.wallpaper || 'soft'}
               style={{ background: wallpaperCss(activeRoom.wallpaper) }}
+              onClick={(e) => {
+                // A phone (Messenger's way): a tap in the conversation that is
+                // not on a button, link or field puts the keyboard away. A
+                // scroll is not a click, so scrolling keeps it up.
+                const box = messageInputRef.current;
+                if (!box || document.activeElement !== box) return;
+                if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches)) return;
+                if ((e.target as HTMLElement).closest('button, a, input, textarea, select, video, audio, [role="button"], [contenteditable="true"]')) return;
+                box.blur();
+              }}
               onDragOver={(e) => {
                 if (!cannotSend && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
               }}
@@ -3654,7 +3666,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   {messageInput.trim() ? (
                     <button
                       type="button"
-                      onClick={sendTextMessage}
+                      // Keep the keyboard up after Send (Messenger's way): the
+                      // tap does not take focus off the message box, and the
+                      // box gets it back at once if the browser moved it anyway.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onPointerDown={() => (keepTypingRef.current = document.activeElement === messageInputRef.current)}
+                      onClick={() => {
+                        const keep = keepTypingRef.current;
+                        keepTypingRef.current = false;
+                        sendTextMessage();
+                        if (keep) messageInputRef.current?.focus({ preventScroll: true });
+                      }}
                       disabled={sending}
                       className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 disabled:opacity-40 shrink-0"
                       aria-label={editing ? 'Save edit' : 'Send'}
