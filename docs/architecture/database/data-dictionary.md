@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০৪টি টেবিল, ৩২৯৯টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০৫টি টেবিল, ৩৩০২টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -1488,14 +1488,6 @@ Unique: `unique_employee_waiver_date`(employee_id,waiver_date)
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `is_mock` | tinyint(1) | না | default 0 | |
 
-### `place_name_cache`
-
-| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
-|---|---|---|---|---|
-| `place_key` | varchar(48) | না | PK | |
-| `address` | varchar(500) | না |  | |
-| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
-
 ### `ot_entries`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -1579,6 +1571,14 @@ Unique: `uniq_ot_entry`(employee_id,work_date)
 | `updated_at` | datetime | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
 
 Unique: `uniq_ot_settings_company`(company_id)
+
+### `place_name_cache`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `place_key` | varchar(48) | না | PK  | |
+| `address` | varchar(500) | না |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
 ### `site_attendance_entries`
 
