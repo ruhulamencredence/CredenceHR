@@ -12,6 +12,7 @@ import './stoneOlive.css';
 import { installCompanyHeader } from './lib/company.ts';
 import { applyColorMode, getSavedColorMode } from './lib/colorMode.ts';
 import { installChunkReload, retryImport } from './lib/chunkReload.ts';
+import { installAppShellUpdates } from './lib/appShell.ts';
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
 import { BootLoaderDone } from './lib/bootLoader.tsx';
 import { BootIntroAnimation, shouldShowBootIntro } from './components/BootIntroAnimation.tsx';
@@ -76,6 +77,8 @@ function WebSignIn({ onSignedIn }: { onSignedIn: () => void }) {
 installCompanyHeader();
 // A tab left open across a deploy reloads once instead of going white.
 installChunkReload();
+// The app's shell kept on the phone: switch to a new version at a safe moment.
+installAppShellUpdates();
 
 // Applied here, before the first paint, rather than in a useEffect once
 // App has mounted — otherwise the default background gradient would flash
@@ -227,8 +230,8 @@ function Root() {
   );
 }
 
-// The service worker (public/sw.js) — push notifications and the map tiles
-// kept on the device. Registered on every start, not only when push is
+// The service worker (public/sw.js) — push notifications, the map tiles and
+// the app's own shell kept on the device. Registered on every start, not only when push is
 // turned on, so the map cache works for everyone (web and the APK).
 try {
   if ('serviceWorker' in navigator && window.isSecureContext) {
