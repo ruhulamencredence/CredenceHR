@@ -564,3 +564,12 @@ Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/
 ## Chat তালিকা device-এ মনে রাখা (১৯ ডিসেম্বর)
 
 App দ্রুত খোলার জন্য chat তালিকা (chat-এর নাম, শেষ message-এর preview, unread সংখ্যা) ব্যবহারকারীর নিজের browser / app-এর localStorage-এ থাকে (`credence_chat_rooms_<userId>`, `src/lib/chatCache.ts`)। এটা আগের draft-গুলোর মতোই শুধু ওই device-এ থাকে, server-এ যায় না, আর **logout-এ মুছে যায়**। খোলা chat-এর message শুধু memory-তে থাকে, disk-এ লেখা হয় না। ঝুঁকি: logout না করে অন্যকে দিলে, বা যে device-এর নিয়ন্ত্রণ অন্যের হাতে, সেখানে শেষ preview-গুলো পড়া যায়, যেমন খোলা app-এ এমনিতেই দেখা যায়। নতুন `GET /api/chat/rooms/:id/open` আগের route-গুলোর মতোই `requireChat` আর room-সদস্যপদ যাচাই করে (সদস্য না হলে 403)।
+
+## Lock screen থেকে call ধরা (১৯ ডিসেম্বর)
+
+Android app-এ ফোন lock থাকা অবস্থায় call unlock ছাড়াই ধরা যায় (`CallAnswerActivity`, `MainActivity.overLock`)। ঝুঁকি: app-টা lock screen-এর উপর খোলে, তাই না আটকালে ফোন হাতে পাওয়া যে কেউ chat / HR তথ্য দেখতে পারত। যা আটকানো:
+
+- শুধু call-এর জন্য খোলে (call notification থেকে), সাধারণভাবে app কখনো lock screen-এর উপর খোলে না।
+- Lock অবস্থায় call screen-এ Minimize নেই, আর Back চাপলে lock screen-এ ফেরে। তাই call-এর পেছনের app-এ যাওয়া যায় না।
+- Call শেষ হলে, বা call page পর্যন্ত না পৌঁছালে এক মিনিটে, `showWhenLocked` তুলে নেওয়া হয় আর app lock-এর পেছনে চলে যায়। আগে একবার call-এর জন্য চালু হলে এটা আর বন্ধ হতো না, এখন হয়।
+- PIN / আঙুলের ছাপ ছাড়া শুধু call ধরা, কথা বলা আর কাটা যায়, যেমন ফোনের নিজের call-এ।

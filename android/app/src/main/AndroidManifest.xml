@@ -129,6 +129,17 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+        <!-- Incoming chat call: Accept over the lock screen without unlocking
+             first (CallAnswerActivity.java hands the call to MainActivity). -->
+        <activity
+            android:name=".CallAnswerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.mprtracker.app.callanswer"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- Incoming chat call: Decline from the notification (IncomingCall.java). -->
         <receiver
             android:name=".IncomingCall$DeclineReceiver"

@@ -14,6 +14,8 @@ interface CallAudioPlugin {
   start(o: { speaker: boolean }): Promise<{ active: boolean; speaker: boolean }>;
   setSpeaker(o: { on: boolean }): Promise<{ active: boolean; speaker: boolean }>;
   stop(): Promise<{ active: boolean; speaker: boolean }>;
+  lockState(): Promise<{ locked: boolean }>;
+  callOver(): Promise<void>;
   takePendingCall(o?: { group?: boolean }): Promise<{ callId?: string; action?: 'accept' | 'open'; group?: PendingGroup }>;
   cancelIncoming(o: { callId: string; ringingHere?: boolean }): Promise<void>;
   startRinging(): Promise<void>;
@@ -70,6 +72,18 @@ export async function setCallSpeaker(on: boolean): Promise<boolean> {
 export async function stopCallAudio(): Promise<void> {
   if (!callAudioAvailable()) return;
   await CallAudio.stop().catch(() => undefined);
+  // Answered over the lock screen: the lock screen comes back (MainActivity.callOver).
+  await CallAudio.callOver().catch(() => undefined);
+}
+
+/** The app is showing over the lock screen for a call (phone still locked): only the call may be used. */
+export async function callOverLockScreen(): Promise<boolean> {
+  if (!callAudioAvailable()) return false;
+  try {
+    return !!(await CallAudio.lockState()).locked;
+  } catch {
+    return false; // an app built before this
+  }
 }
 
 // ---- the phone's incoming-call screen (IncomingCall.java) ----------------
