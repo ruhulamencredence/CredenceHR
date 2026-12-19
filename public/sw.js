@@ -140,6 +140,27 @@ self.addEventListener('notificationclick', (event) => {
   // A call: its other ringing notifications go too; the chat opens, where
   // the call rings (one-to-one) or shows "Join" (group).
   if (data.type === 'call') event.waitUntil(clearCallRings(data.roomId));
+  // A one-to-one call: the tap answers it. The app opens straight on
+  // "Connecting…" and answers as soon as it is connected (CallLayer.tsx,
+  // lib/callAudio.ts) — no second tap on Accept.
+  if (data.type === 'call' && data.callId && data.group !== '1') {
+    event.waitUntil(
+      (async () => {
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of windows) {
+          if (new URL(client.url).origin === self.location.origin) {
+            await client.focus();
+            client.postMessage({ type: 'credence-call-accept', callId: data.callId, kind: data.kind });
+            return;
+          }
+        }
+        await self.clients.openWindow(
+          `/?open=call&call=${encodeURIComponent(data.callId)}&kind=${encodeURIComponent(data.kind || 'audio')}&room=${encodeURIComponent(data.roomId || '')}`
+        );
+      })()
+    );
+    return;
+  }
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

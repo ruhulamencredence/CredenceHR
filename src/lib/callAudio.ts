@@ -89,8 +89,14 @@ export async function callOverLockScreen(): Promise<boolean> {
 // ---- the phone's incoming-call screen (IncomingCall.java) ----------------
 // A call answered (or opened) from the notification while the app was
 // closed / in the background, waiting for the page: once, or null.
-export async function takePendingCall(): Promise<{ callId: string; action: 'accept' | 'open' } | null> {
-  if (!callAudioAvailable()) return null;
+export async function takePendingCall(): Promise<{ callId: string; action: 'accept' | 'open'; kind?: 'audio' | 'video' } | null> {
+  if (!callAudioAvailable()) {
+    // A web app (iPhone / iPad Home Screen app, a browser) opened by tapping the
+    // call notification (public/sw.js): that tap is the answer.
+    const d = webBootCall;
+    webBootCall = null;
+    return d;
+  }
   try {
     const r = await CallAudio.takePendingCall();
     return r?.callId ? { callId: r.callId, action: r.action === 'accept' ? 'accept' : 'open' } : null;
@@ -99,9 +105,38 @@ export async function takePendingCall(): Promise<{ callId: string; action: 'acce
   }
 }
 
+// ---- web: the call notification tapped (public/sw.js) -------------------
+// Read once when the page loads (before anything rewrites the address):
+// /?open=call&call=<id>&kind=audio|video — the app was closed. Taken by
+// takePendingCall above; the address is cleaned at once.
+type WebCall = { callId: string; action: 'accept'; kind: 'audio' | 'video' };
+let webBootCall: WebCall | null = (() => {
+  try {
+    if (typeof window === 'undefined') return null;
+    const q = new URLSearchParams(window.location.search);
+    if (q.get('open') !== 'call' || !q.get('call')) return null;
+    const d: WebCall = { callId: String(q.get('call')), action: 'accept', kind: q.get('kind') === 'video' ? 'video' : 'audio' };
+    ['open', 'call', 'kind', 'room'].forEach((k) => q.delete(k));
+    const rest = q.toString();
+    window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
+    return d;
+  } catch {
+    return null;
+  }
+})();
+
 /** The app opened from the call screen while already running (one-to-one calls). */
-export function onCallAction(cb: (d: { callId: string; action: 'accept' | 'open' }) => void): () => void {
-  if (!callAudioAvailable()) return () => undefined;
+export function onCallAction(cb: (d: { callId: string; action: 'accept' | 'open'; kind?: 'audio' | 'video' }) => void): () => void {
+  if (!callAudioAvailable()) {
+    // Web: the call notification tapped while the app was open in the background.
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return () => undefined;
+    const onMessage = (e: MessageEvent) => {
+      const d = e.data;
+      if (d?.type === 'credence-call-accept' && d.callId) cb({ callId: String(d.callId), action: 'accept', kind: d.kind === 'video' ? 'video' : 'audio' });
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }
   let handle: { remove: () => void } | null = null;
   let gone = false;
   CallAudio.addListener('callAction', (d) => {
