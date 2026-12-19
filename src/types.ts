@@ -433,7 +433,7 @@ export const layersFor = (moduleKey: AdminModuleKey) => MODULE_LAYER_OPTIONS[mod
 // allow editing Leave balances" toggle), which these layers narrow further,
 // same "no saved rows -> full access" default as everywhere else on this
 // system (see requireLeaveManagerLayer() in server.ts).
-export type LeaveManageLayerKey = 'edit_balance' | 'bulk_set_balance' | 'add_category' | 'edit_policy' | 'year_settings' | 'workflow_manage' | 'leave_rules' | 'joiner_rules' | LeaveReportLayerKey;
+export type LeaveManageLayerKey = 'edit_balance' | 'bulk_set_balance' | 'add_category' | 'edit_policy' | 'year_settings' | 'workflow_manage' | 'leave_rules' | 'joiner_rules' | 'behalf_apply' | 'behalf_approve' | LeaveReportLayerKey;
 // Leave Manage -> Reports: one tick per report, all explicit-only.
 export type LeaveReportLayerKey = 'report_balance' | 'report_analysis' | 'report_summary' | 'report_approver';
 export const LEAVE_REPORT_LAYER_KEYS: LeaveReportLayerKey[] = ['report_balance', 'report_analysis', 'report_summary', 'report_approver'];
@@ -451,9 +451,11 @@ export const LEAVE_MANAGE_LAYERS: { key: LeaveManageLayerKey; label: string }[] 
   { key: 'report_analysis', label: 'Reports: Employee Leave Analysis' },
   { key: 'report_summary', label: 'Reports: Leave Summary' },
   { key: 'report_approver', label: 'Reports: Approver History' },
+  { key: 'behalf_apply', label: 'Leave on Behalf: Apply' },
+  { key: 'behalf_approve', label: 'Leave on Behalf: Record approved' },
 ];
 // Not part of the no-saved-layers default: it changes balances by itself, so it is ticked on purpose.
-export const LEAVE_MANAGE_EXPLICIT_ONLY: LeaveManageLayerKey[] = ['leave_rules', 'joiner_rules', ...LEAVE_REPORT_LAYER_KEYS];
+export const LEAVE_MANAGE_EXPLICIT_ONLY: LeaveManageLayerKey[] = ['leave_rules', 'joiner_rules', ...LEAVE_REPORT_LAYER_KEYS, 'behalf_apply', 'behalf_approve'];
 
 // Global Calendar (Admin Panel -> Holidays) — one row per Weekend/Holiday
 // date. Read by every account (Timesheet needs this so a Weekend/Holiday date
@@ -1318,6 +1320,9 @@ export interface LeaveApplication {
   // /api/leave-applications/:id/reliever-decision.
   reliever_id?: number | null;
   reliever_name?: string | null;
+  // Leave on Behalf: the HR account that filed it for this employee.
+  filed_by?: number | null;
+  filed_by_name?: string | null;
   reliever_status?: 'pending' | 'approved' | 'rejected' | null;
   reliever_remarks?: string | null;
   reliever_decided_at?: string | null;

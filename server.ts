@@ -638,7 +638,7 @@ const EDITLOG_LAYER_KEYS = ["read", "mpr_followup"] as const;
 // "leave_rules" (accrual, carry-forward, who may apply) changes balances by itself, so it is explicit-only:
 // left out of the no-saved-layers default (LEAVE_MANAGE_DEFAULT_LAYERS).
 // The four Reports layers (LeaveReportRoutes.ts, 19 Dec 2026) are explicit-only too.
-const LEAVE_MANAGE_LAYER_KEYS = ["edit_balance", "bulk_set_balance", "add_category", "edit_policy", "year_settings", "workflow_manage", "leave_rules", "joiner_rules", "report_balance", "report_analysis", "report_summary", "report_approver"] as const;
+const LEAVE_MANAGE_LAYER_KEYS = ["edit_balance", "bulk_set_balance", "add_category", "edit_policy", "year_settings", "workflow_manage", "leave_rules", "joiner_rules", "report_balance", "report_analysis", "report_summary", "report_approver", "behalf_apply", "behalf_approve"] as const;
 // HR Data Import's layers: one tick per kind of data that can be imported.
 // Having a module (Employees, Leave, Payroll…) is NOT enough to import into
 // it — the account also needs the HR Data Import module and that kind's tick
@@ -654,7 +654,7 @@ const DEVELOPER_LAYER_KEYS = ["api_service", "api_client"] as const;
 // Add, Edit / Update, Delete — four separate ticks. Only "read" is in the
 // no-saved-layers default; the other three are explicit-only.
 const EXTENSION_LAYER_KEYS = ["read", "ext_add", "ext_edit", "ext_delete", "office_view", "office_manage"] as const;
-const LEAVE_MANAGE_DEFAULT_LAYERS = LEAVE_MANAGE_LAYER_KEYS.filter((k) => k !== "leave_rules" && k !== "joiner_rules" && !k.startsWith("report_"));
+const LEAVE_MANAGE_DEFAULT_LAYERS = LEAVE_MANAGE_LAYER_KEYS.filter((k) => k !== "leave_rules" && k !== "joiner_rules" && !k.startsWith("report_") && !k.startsWith("behalf_"));
 
 // Every (module_key -> its allowed layer keys) the Module Access Layers PUT
 // endpoint (UserManagement.ts) accepts — a single map instead of one flat

@@ -3826,6 +3826,17 @@ Unique: `uq_leave_accrual`(user_id,category_key,month_year)
 
 Unique: `unique_user_department`(user_id,department)
 
+### `leave_application_letters`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `leave_application_id` | int(11) | না | PK | FK → `leave_applications.id` |
+| `file_name` | varchar(255) | না |  | |
+| `file_mimetype` | varchar(100) | না |  | |
+| `file_data` | mediumblob | না |  | |
+| `uploaded_by` | int(11) | হ্যাঁ |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
 ### `leave_applications`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -3854,6 +3865,7 @@ Unique: `unique_user_department`(user_id,department)
 | `cancelled_by` | int(11) | হ্যাঁ |  | |
 | `cancelled_at` | datetime | হ্যাঁ |  | |
 | `cancel_reason` | text | হ্যাঁ |  | |
+| `filed_by` | int(11) | হ্যাঁ |  | |
 | `reliever_id` | int(11) | হ্যাঁ |  | |
 | `reliever_status` | enum('pending','approved','rejected') | হ্যাঁ |  | |
 | `reliever_remarks` | text | হ্যাঁ |  | |

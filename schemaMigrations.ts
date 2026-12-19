@@ -2556,6 +2556,24 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   for (const col of ["cancelled_by INT NULL", "cancelled_at DATETIME NULL", "cancel_reason TEXT NULL"]) {
     await dbPool.query(`ALTER TABLE leave_applications ADD COLUMN ${col}`).catch(() => {});
   }
+  // Leave on Behalf (Leave Manage): filed_by = the HR account that filed
+  // it for an employee who doesn't use the app (NULL: the employee did).
+  // The employee's letter is kept in its own table, so the many
+  // SELECT * FROM leave_applications never carry the file.
+  await dbPool.query(`ALTER TABLE leave_applications ADD COLUMN filed_by INT NULL`).catch(() => {});
+  await dbPool
+    .query(
+      `CREATE TABLE IF NOT EXISTS leave_application_letters (
+        leave_application_id INT PRIMARY KEY,
+        file_name VARCHAR(255) NOT NULL,
+        file_mimetype VARCHAR(100) NOT NULL,
+        file_data MEDIUMBLOB NOT NULL,
+        uploaded_by INT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (leave_application_id) REFERENCES leave_applications(id) ON DELETE CASCADE
+      )`
+    )
+    .catch((err: any) => console.warn("⚠️ Could not ensure leave_application_letters table exists: " + err.message));
   try {
     await dbPool.query(`ALTER TABLE leave_applications ADD COLUMN reliever_id INT NULL`);
   } catch (err: any) {

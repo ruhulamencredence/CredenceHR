@@ -29,7 +29,7 @@ import { JOINER_KEYS, isProbation, joinerRulesOn, joinerValue, loadJoinerRules, 
 import { recordEmployeeEditHistory } from "./EmployeeTransferRoutes";
 import { registerLeaveReportRoutes } from "./LeaveReportRoutes";
 
-type LeaveLayer = "edit_balance" | "bulk_set_balance" | "add_category" | "edit_policy" | "year_settings" | "workflow_manage" | "leave_rules" | "joiner_rules" | "report_balance" | "report_analysis" | "report_summary" | "report_approver";
+type LeaveLayer = "edit_balance" | "bulk_set_balance" | "add_category" | "edit_policy" | "year_settings" | "workflow_manage" | "leave_rules" | "joiner_rules" | "report_balance" | "report_analysis" | "report_summary" | "report_approver" | "behalf_apply" | "behalf_approve";
 
 import { attachPersonInfo } from "./personInfo";
 // Carry-forward at the year rollover: category (balance key) -> most days that
@@ -1514,10 +1514,11 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
   app.get("/api/leave-applications/mine", authenticateToken, async (req: any, res) => {
     try {
       const rows = await queryDB(
-        `SELECT la.*, u.name AS approver_name, rv.name AS reliever_name
+        `SELECT la.*, u.name AS approver_name, rv.name AS reliever_name, fb.name AS filed_by_name
          FROM leave_applications la
          LEFT JOIN users u ON u.id = la.approver_id
          LEFT JOIN users rv ON rv.id = la.reliever_id
+         LEFT JOIN users fb ON fb.id = la.filed_by
          WHERE la.user_id = ? ORDER BY la.created_at DESC`,
         [req.user.id]
       );
@@ -1637,10 +1638,16 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
   // cancel_reason. The days go back (not Leave Without Pay — nothing was
   // taken), the approval request leaves every queue ('cancelled', with a
   // "withdrawn" step in its trail) and whoever it was waiting on is told.
-  async function withdrawLeaveApplication(id: number, actor: { id: number; name: string }, reason: string) {
+  // byHr: Leave on Behalf — HR withdraws one HR filed (the employee can't).
+  async function withdrawLeaveApplication(id: number, actor: { id: number; name: string }, reason: string, byHr = false) {
     const a: any = (((await queryDB("SELECT * FROM leave_applications WHERE id = ?", [id])) as any[]) || [])[0];
     if (!a) return { status: 404, error: "Leave Application not found" };
-    if (Number(a.user_id) !== Number(actor.id)) return { status: 403, error: "Only the person who applied can withdraw it." };
+    if (byHr) {
+      if (!a.filed_by) return { status: 403, error: "Only a leave filed through Leave on Behalf can be withdrawn here." };
+    } else {
+      if (Number(a.user_id) !== Number(actor.id)) return { status: 403, error: "Only the person who applied can withdraw it." };
+      if (a.filed_by) return { status: 403, error: "HR filed this leave for you — ask HR to withdraw it." };
+    }
     if (a.status !== "pending") {
       return { status: 400, error: a.status === "approved" ? "This leave is already approved — it can't be changed now." : `This leave is already ${a.status}.` };
     }
@@ -1670,13 +1677,14 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     const s1 = String(a.start_date).slice(0, 10);
     const e1 = String(a.end_date).slice(0, 10);
     const days = s1 === e1 ? s1 : `${s1} to ${e1}`;
+    const whose = byHr ? `${(((await queryDB("SELECT name FROM users WHERE id = ?", [Number(a.user_id)])) as any[]) || [])[0]?.name || "an employee"}'s` : "their";
     for (const uid of waiting) {
       if (uid === Number(actor.id)) continue;
       await createAlert(queryDB, {
         userId: uid,
         type: "leave_application",
         title: "Leave Application Withdrawn",
-        message: `${actor.name} withdrew their ${label} Leave (${days}, ${Number(a.day_count)} day${Number(a.day_count) === 1 ? "" : "s"}). Reason: ${reason}. Nothing for you to do.`,
+        message: `${actor.name}${byHr ? " (HR)" : ""} withdrew ${whose} ${label} Leave (${days}, ${Number(a.day_count)} day${Number(a.day_count) === 1 ? "" : "s"}). Reason: ${reason}. Nothing for you to do.`,
         relatedType: "leave_application",
         relatedId: id
       }).catch(() => {});
@@ -1706,28 +1714,35 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     }
   });
 
-  app.post("/api/leave-applications", authenticateToken, requireLeaveApplicationAccess, async (req: any, res) => {
-    try {
+  // One leave application, for the employee themselves (POST
+  // /api/leave-applications) or filed by HR for them (Leave on Behalf,
+  // POST /api/leave-behalf): the same Leave Policy, balance, overlap and
+  // approval rules either way. behalf: who filed it, the employee's letter,
+  // and — for "Record approved" — who signed the letter.
+  type LeaveBehalf = { by: { id: number; name: string }; letter: { name: string; mime: string; buffer: Buffer } | null; approvedBy: { id: number; name: string } | null };
+  async function submitLeaveApplication(applicant: { id: number; name: string }, body: any, behalf: LeaveBehalf | null): Promise<{ status: number; json: any }> {
+    const reply = (status: number, json: any) => ({ status, json });
+    {
       const {
         leave_type, start_date, end_date, is_continuous, is_prefix, is_suffix,
         is_half_day, include_extra_work_dates, is_foreign_leave, purpose, reliever_id
-      } = req.body || {};
+      } = body || {};
       // "Apply again" after a Withdraw: the new one points at the old one —
       // only the applicant's own withdrawn application.
       let replacesId: number | null = null;
-      if (Number(req.body?.replaces_id) > 0) {
-        const old: any = (((await queryDB("SELECT id FROM leave_applications WHERE id = ? AND user_id = ? AND status = 'withdrawn'", [Number(req.body.replaces_id), req.user.id])) as any[]) || [])[0];
+      if (!behalf && Number(body?.replaces_id) > 0) {
+        const old: any = (((await queryDB("SELECT id FROM leave_applications WHERE id = ? AND user_id = ? AND status = 'withdrawn'", [Number(body.replaces_id), applicant.id])) as any[]) || [])[0];
         replacesId = old ? Number(old.id) : null;
       }
 
       if (typeof leave_type !== "string" || !(await isValidLeaveType(leave_type))) {
-        return res.status(400).json({ error: "Select a valid Leave Type." });
+        return reply(400, { error: "Select a valid Leave Type." });
       }
       if (!start_date || !end_date || String(end_date) < String(start_date)) {
-        return res.status(400).json({ error: "Start Date and End Date are required, and End Date can't be before Start Date." });
+        return reply(400, { error: "Start Date and End Date are required, and End Date can't be before Start Date." });
       }
       const trimmedPurpose = typeof purpose === "string" ? purpose.trim() : "";
-      if (!trimmedPurpose) return res.status(400).json({ error: "Purpose is required." });
+      if (!trimmedPurpose) return reply(400, { error: "Purpose is required." });
 
       // Per-Leave-Category Policy (Leave Manage -> "Leave Policies") — every
       // rule below is enforced here, server-side, never just hidden/validated
@@ -1743,7 +1758,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         const start = new Date(`${start_date}T00:00:00`);
         const noticeDays = Math.round((start.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
         if (noticeDays < policy.min_advance_notice_days) {
-          return res.status(400).json({
+          return reply(400, {
             error: `This Leave Type must be applied at least ${policy.min_advance_notice_days} day${policy.min_advance_notice_days === 1 ? "" : "s"} before the Start Date.`
           });
         }
@@ -1755,17 +1770,19 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       const todayRow: any = await queryDB("SELECT CURDATE() AS today");
       const isBackdated = String(start_date) < String(todayRow[0]?.today || "").slice(0, 10);
       let relieverUserId: number | null = null;
-      if (policy.reliever_required && leave_type !== "sick" && !isBackdated) {
+      // Filed by HR for someone who doesn't use the app: no Reliever step
+      // (nobody to hand over to through the app).
+      if (!behalf && policy.reliever_required && leave_type !== "sick" && !isBackdated) {
         relieverUserId = Number(reliever_id);
         if (!relieverUserId || !Number.isFinite(relieverUserId)) {
-          return res.status(400).json({ error: "Select a Reliever." });
+          return reply(400, { error: "Select a Reliever." });
         }
-        if (relieverUserId === Number(req.user.id)) {
-          return res.status(400).json({ error: "You can't select yourself as Reliever." });
+        if (relieverUserId === Number(applicant.id)) {
+          return reply(400, { error: "You can't select yourself as Reliever." });
         }
         const relieverRows: any = await queryDB("SELECT id, name FROM users WHERE id = ?", [relieverUserId]);
         if (relieverRows.length === 0) {
-          return res.status(400).json({ error: "Selected Reliever not found." });
+          return reply(400, { error: "Selected Reliever not found." });
         }
       }
 
@@ -1775,29 +1792,29 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       // at 0.5). Computed here, never taken from the client, so a tampered
       // request can't change what gets deducted.
       if (!DATE_ONLY_RE.test(String(start_date)) || !DATE_ONLY_RE.test(String(end_date))) {
-        return res.status(400).json({ error: "Start Date and End Date must be dates (YYYY-MM-DD)." });
+        return reply(400, { error: "Start Date and End Date must be dates (YYYY-MM-DD)." });
       }
-      const { dayCount } = await leaveDayCount(queryDB, Number(req.user.id), String(start_date), String(end_date), !!is_half_day, policy.count_off_days);
+      const { dayCount } = await leaveDayCount(queryDB, Number(applicant.id), String(start_date), String(end_date), !!is_half_day, policy.count_off_days);
       if (dayCount <= 0) {
-        return res.status(400).json({
+        return reply(400, {
           error: policy.count_off_days ? "Day Count must be greater than 0." : "Every day you picked is a weekend or holiday, so no leave is needed for them."
         });
       }
 
       // Joiner & Probation rules: a Leave Type set to "none" during Probation can't be applied for.
       if (policy.probation_mode === "none") {
-        const jb: any = await queryDB("SELECT job_base FROM all_employees WHERE user_id = ? LIMIT 1", [req.user.id]);
-        if (isProbation(jb[0])) return res.status(400).json({ error: `${await getLeaveTypeLabel(leave_type)} isn't available during Probation.` });
+        const jb: any = await queryDB("SELECT job_base FROM all_employees WHERE user_id = ? LIMIT 1", [applicant.id]);
+        if (isProbation(jb[0])) return reply(400, { error: `${await getLeaveTypeLabel(leave_type)} isn't available during Probation.` });
       }
       // Leave rules: who may use this Leave Type (gender, months of service).
       if (policy.gender !== "any" || policy.min_service_months > 0) {
-        const empRows: any = await queryDB("SELECT gender, joining_date FROM all_employees WHERE user_id = ? LIMIT 1", [req.user.id]);
+        const empRows: any = await queryDB("SELECT gender, joining_date FROM all_employees WHERE user_id = ? LIMIT 1", [applicant.id]);
         const problem = eligibilityProblem(policy, await getLeaveTypeLabel(leave_type), empRows[0], String(start_date));
-        if (problem) return res.status(400).json({ error: problem });
+        if (problem) return reply(400, { error: problem });
       }
 
       if (policy.max_consecutive_days !== null && dayCount > policy.max_consecutive_days) {
-        return res.status(400).json({
+        return reply(400, {
           error: `This Leave Type allows at most ${policy.max_consecutive_days} consecutive day${policy.max_consecutive_days === 1 ? "" : "s"} per application.`
         });
       }
@@ -1805,34 +1822,34 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       // Leave-Without-Pay style rule: only once Casual AND Sick are both 0.
       if (policy.require_paid_leave_exhausted) {
         const [casualBalance, sickBalance] = await Promise.all([
-          getLeaveTypeBalance(req.user.id, "casual"),
-          getLeaveTypeBalance(req.user.id, "sick")
+          getLeaveTypeBalance(applicant.id, "casual"),
+          getLeaveTypeBalance(applicant.id, "sick")
         ]);
         if (casualBalance > 0 || sickBalance > 0) {
-          return res.status(400).json({ error: "You must exhaust your Casual Leave and Sick Leave balances before applying for this Leave Type." });
+          return reply(400, { error: "You must exhaust your Casual Leave and Sick Leave balances before applying for this Leave Type." });
         }
       }
 
       // Not on a day already covered by another application that is waiting
       // or approved.
-      const clash = await overlappingLeave(req.user.id, String(start_date), String(end_date), !!is_half_day);
-      if (clash) return res.status(409).json({ error: overlapMessage(clash) });
+      const clash = await overlappingLeave(applicant.id, String(start_date), String(end_date), !!is_half_day);
+      if (clash) return reply(409, { error: overlapMessage(clash) });
 
       // Leave Without Pay has no limit: no balance to check or take days from
       // (before 6 Dec 2026 a 0 Without Pay balance refused it).
       const unlimited = leave_type === "without_pay";
-      const currentBalance = unlimited ? Infinity : await getLeaveTypeBalance(req.user.id, leave_type);
+      const currentBalance = unlimited ? Infinity : await getLeaveTypeBalance(applicant.id, leave_type);
       if (dayCount > currentBalance) {
-        return res.status(400).json({ error: `Day Count (${dayCount}) exceeds your remaining balance (${currentBalance}) for this Leave Type.` });
+        return reply(400, { error: `Day Count (${dayCount}) exceeds your remaining balance (${currentBalance}) for this Leave Type.` });
       }
       // Checked and taken in one step: of several applications sent at once,
       // only as many as the balance covers get through.
-      if (!unlimited && !(await deductLeaveTypeBalance(req.user.id, leave_type, dayCount))) {
+      if (!unlimited && !(await deductLeaveTypeBalance(applicant.id, leave_type, dayCount))) {
         // Taken by an application for the same days sent at the same moment?
-        const sameDays = await overlappingLeave(req.user.id, String(start_date), String(end_date), !!is_half_day);
-        if (sameDays) return res.status(409).json({ error: overlapMessage(sameDays) });
-        const left = await getLeaveTypeBalance(req.user.id, leave_type);
-        return res.status(400).json({ error: `Day Count (${dayCount}) exceeds your remaining balance (${left}) for this Leave Type.` });
+        const sameDays = await overlappingLeave(applicant.id, String(start_date), String(end_date), !!is_half_day);
+        if (sameDays) return reply(409, { error: overlapMessage(sameDays) });
+        const left = await getLeaveTypeBalance(applicant.id, leave_type);
+        return reply(400, { error: `Day Count (${dayCount}) exceeds your remaining balance (${left}) for this Leave Type.` });
       }
 
       const result: any = await queryDB(
@@ -1840,21 +1857,39 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
           (user_id, leave_type, start_date, end_date, day_count, is_continuous, is_prefix, is_suffix, is_half_day, include_extra_work_dates, is_foreign_leave, purpose, approver_id, status, apply_date, reliever_id, reliever_status, replaces_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', CURDATE(), ?, ?, ?)`,
         [
-          req.user.id, leave_type, start_date, end_date, dayCount,
+          applicant.id, leave_type, start_date, end_date, dayCount,
           !!is_continuous, !!is_prefix, !!is_suffix, !!is_half_day, !!include_extra_work_dates, !!is_foreign_leave,
           trimmedPurpose, relieverUserId, relieverUserId ? "pending" : null, replacesId
         ]
       );
       // Two applications for the same days sent at the same moment both pass
       // the check above; the later one is taken back here.
-      const raced = await overlappingLeave(req.user.id, String(start_date), String(end_date), !!is_half_day, Number(result.insertId));
+      const raced = await overlappingLeave(applicant.id, String(start_date), String(end_date), !!is_half_day, Number(result.insertId));
       if (raced) {
         await queryDB("DELETE FROM leave_applications WHERE id = ?", [result.insertId]);
-        if (!unlimited) await adjustLeaveTypeBalance(req.user.id, leave_type, dayCount);
-        return res.status(409).json({ error: overlapMessage(raced) });
+        if (!unlimited) await adjustLeaveTypeBalance(applicant.id, leave_type, dayCount);
+        return reply(409, { error: overlapMessage(raced) });
       }
 
-      if (relieverUserId) {
+      if (behalf) {
+        await queryDB("UPDATE leave_applications SET filed_by = ? WHERE id = ?", [behalf.by.id, result.insertId]);
+        if (behalf.letter) {
+          await queryDB(
+            "INSERT INTO leave_application_letters (leave_application_id, file_name, file_mimetype, file_data, uploaded_by) VALUES (?, ?, ?, ?, ?)",
+            [result.insertId, behalf.letter.name, behalf.letter.mime, behalf.letter.buffer, behalf.by.id]
+          );
+        }
+      }
+
+      if (behalf?.approvedBy) {
+        // The letter already carries the approval: recorded as approved at
+        // once, no approval steps.
+        await finalizeLeaveApplicationApproval(
+          result.insertId,
+          behalf.approvedBy.id,
+          `Recorded as approved by ${behalf.by.name} (HR, Leave on Behalf) from the employee's letter, signed by ${behalf.approvedBy.name}.`
+        );
+      } else if (relieverUserId) {
         // Reliever workflow — the request sits waiting on the picked Reliever
         // first; the Dynamic Approval Engine (createTemplateApprovalRequest)
         // only gets invoked once that Reliever Approves — see
@@ -1864,7 +1899,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
           userId: relieverUserId,
           type: "leave_approval",
           title: "You've Been Selected as Reliever",
-          message: `${req.user.name} selected you as Reliever for their Leave Application (${start_date} to ${end_date}). Please review it.`,
+          message: `${applicant.name} selected you as Reliever for their Leave Application (${start_date} to ${end_date}). Please review it.`,
           relatedType: "leave_application",
           relatedId: result.insertId
         });
@@ -1872,7 +1907,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         // This Leave Type's policy doesn't require a Reliever — skip straight
         // to the Dynamic Approval Engine, exactly what approveLeaveApplicationReliever
         // does once a real Reliever approves.
-        const { autoApproved } = await createTemplateApprovalRequest("leave", "leave_application", result.insertId, req.user.id);
+        const { autoApproved } = await createTemplateApprovalRequest("leave", "leave_application", result.insertId, applicant.id);
         if (autoApproved) {
           await finalizeLeaveApplicationApproval(result.insertId, null, "Auto-approved (no Approval Template configured for Leave, and no Reliever required for this Leave Type).");
         } else {
@@ -1880,7 +1915,14 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         }
       }
 
-      res.json({ success: true, id: result.insertId, day_count: dayCount });
+      return reply(200, { success: true, id: result.insertId, day_count: dayCount });
+    }
+  }
+
+  app.post("/api/leave-applications", authenticateToken, requireLeaveApplicationAccess, async (req: any, res) => {
+    try {
+      const r = await submitLeaveApplication({ id: Number(req.user.id), name: req.user.name }, req.body, null);
+      res.status(r.status).json(r.json);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -2624,6 +2666,227 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     setTimeout(checkAndRunLeaveAccrual, 30_000);
     setInterval(checkAndRunLeaveAccrual, 6 * 60 * 60 * 1000);
   }
+
+  // ---- Leave on Behalf (Leave Manage) ----------------------------------
+  // HR files a leave for an employee who doesn't use the app, from their
+  // letter. It is the employee's own application (their balance, their
+  // approval chain) with filed_by = the HR account, through
+  // submitLeaveApplication — the same rules as the employee's own form.
+  // Layers (explicit-only, off until ticked): behalf_apply files and
+  // withdraws them; behalf_approve also records one as approved at once when
+  // the letter is already signed (the letter is then required, and the
+  // signer can be neither the employee nor whoever files it).
+  const behalfGate = [authenticateToken, requireLeaveManager, requireLeaveManagerLayer("behalf_apply")];
+  const MAX_LETTER_BYTES = 5 * 1024 * 1024;
+  async function mayRecordApproved(user: any): Promise<boolean> {
+    if (user?.role === "superadmin") return true;
+    const rows: any[] = (await queryDB("SELECT layer_key FROM admin_module_permission_layers WHERE user_id = ? AND module_key = 'leave_manage'", [Number(user.id)]).catch(() => [])) || [];
+    return rows.some((r) => r.layer_key === "behalf_approve");
+  }
+  // The employee, only from the people this account can see (company scope).
+  async function behalfEmployee(userId: number): Promise<{ id: number; name: string } | null> {
+    if (!(userId > 0)) return null;
+    const rows: any[] = (await queryDB("SELECT u.id, u.name FROM users u JOIN all_employees e ON e.user_id = u.id WHERE u.id = ? LIMIT 1", [userId])) || [];
+    return rows[0] ? { id: Number(rows[0].id), name: String(rows[0].name) } : null;
+  }
+  async function behalfLeaveTypes(): Promise<{ key: string; label: string }[]> {
+    const cats: any[] = (await queryDB("SELECT category_key, label FROM leave_categories ORDER BY label")) || [];
+    return [
+      { key: "casual", label: "Casual Leave" },
+      { key: "sick", label: "Sick Leave" },
+      ...cats.map((c) => ({ key: String(c.category_key), label: String(c.label) })),
+      { key: "without_pay", label: "Leave Without Pay" }
+    ];
+  }
+
+  app.get("/api/leave-behalf/options", ...behalfGate, async (req: any, res) => {
+    try {
+      const people: any[] =
+        (await queryDB(
+          `SELECT u.id AS user_id, u.name, e.employee_id AS employee_code, e.designation, e.department, e.is_active
+             FROM users u JOIN all_employees e ON e.user_id = u.id
+            ORDER BY u.name`
+        )) || [];
+      res.json({
+        people: people.map((p) => ({ user_id: Number(p.user_id), name: p.name, employee_code: p.employee_code || "", designation: p.designation || "", department: p.department || "", active: Number(p.is_active ?? 1) === 1 })),
+        types: await behalfLeaveTypes(),
+        can_record_approved: await mayRecordApproved(req.user)
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The picked employee's balance per Leave Type and how many wait.
+  app.get("/api/leave-behalf/employee/:userId", ...behalfGate, async (req: any, res) => {
+    try {
+      const emp = await behalfEmployee(Number(req.params.userId));
+      if (!emp) return res.status(404).json({ error: "Employee not found." });
+      const types = await behalfLeaveTypes();
+      const balances: { key: string; label: string; balance: number | null }[] = [];
+      for (const t of types) balances.push({ key: t.key, label: t.label, balance: t.key === "without_pay" ? null : await getLeaveTypeBalance(emp.id, t.key) });
+      const w: any[] = (await queryDB("SELECT COUNT(*) AS n FROM leave_applications WHERE user_id = ? AND status = 'pending'", [emp.id])) || [];
+      res.json({ user_id: emp.id, name: emp.name, balances, waiting: Number(w[0]?.n || 0) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/leave-behalf/day-count", ...behalfGate, async (req: any, res) => {
+    try {
+      const emp = await behalfEmployee(Number(req.query.user_id));
+      if (!emp) return res.status(404).json({ error: "Employee not found." });
+      const leaveType = String(req.query.leave_type || "");
+      const start = String(req.query.start_date || "");
+      const end = String(req.query.end_date || "");
+      if (!(await isValidLeaveType(leaveType))) return res.status(400).json({ error: "Select a valid Leave Type." });
+      if (!DATE_ONLY_RE.test(start) || !DATE_ONLY_RE.test(end) || end < start) return res.status(400).json({ error: "Pick a Start and End Date." });
+      const policy = await getLeavePolicy(leaveType);
+      const { dayCount } = await leaveDayCount(queryDB, emp.id, start, end, String(req.query.is_half_day || "") === "1", policy.count_off_days);
+      res.json({ day_count: dayCount });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/leave-behalf", ...behalfGate, async (req: any, res) => {
+    try {
+      const b = req.body || {};
+      const me = { id: Number(req.user.id), name: String(req.user.name || "HR") };
+      const emp = await behalfEmployee(Number(b.user_id));
+      if (!emp) return res.status(400).json({ error: "Select the employee." });
+      if (emp.id === me.id) return res.status(400).json({ error: "Apply for your own leave from My Leave." });
+
+      let letter: LeaveBehalf["letter"] = null;
+      if (b.letter && typeof b.letter.file_base64 === "string" && b.letter.file_base64) {
+        const mime = String(b.letter.file_mimetype || "").toLowerCase();
+        if (!(mime.startsWith("image/") || mime === "application/pdf")) return res.status(400).json({ error: "The letter must be a photo or a PDF." });
+        const buffer = Buffer.from(String(b.letter.file_base64).replace(/^data:[^,]*,/, ""), "base64");
+        if (!buffer.length) return res.status(400).json({ error: "The letter file is empty." });
+        if (buffer.length > MAX_LETTER_BYTES) return res.status(400).json({ error: "The letter must be 5MB or smaller." });
+        letter = { name: String(b.letter.file_name || "letter").slice(0, 255), mime, buffer };
+      }
+
+      let approvedBy: LeaveBehalf["approvedBy"] = null;
+      if (b.mode === "approved") {
+        if (!(await mayRecordApproved(req.user))) return res.status(403).json({ error: "You may send it for approval, but not record it as approved." });
+        if (!letter) return res.status(400).json({ error: "Attach the signed letter to record it as approved." });
+        const signerId = Number(b.approved_by);
+        if (!(signerId > 0)) return res.status(400).json({ error: "Select who signed the letter." });
+        if (signerId === me.id) return res.status(400).json({ error: "You can't be the one who approved it — pick who signed the letter." });
+        if (signerId === emp.id) return res.status(400).json({ error: "The employee can't approve their own leave." });
+        const sr: any[] = (await queryDB("SELECT id, name FROM users WHERE id = ?", [signerId])) || [];
+        if (!sr[0]) return res.status(400).json({ error: "The approver was not found." });
+        approvedBy = { id: signerId, name: String(sr[0].name) };
+      }
+
+      // Only the form's own fields go through.
+      const body = {
+        leave_type: b.leave_type,
+        start_date: b.start_date,
+        end_date: b.end_date,
+        is_half_day: !!b.is_half_day,
+        purpose: b.purpose
+      };
+      const r = await submitLeaveApplication(emp, body, { by: me, letter, approvedBy });
+      res.status(r.status).json(r.json);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Everything filed through Leave on Behalf (newest first).
+  app.get("/api/leave-behalf", ...behalfGate, async (_req: any, res) => {
+    try {
+      const rows: any[] =
+        (await queryDB(
+          `SELECT la.id, la.user_id, la.leave_type, la.start_date, la.end_date, la.day_count, la.is_half_day, la.purpose, la.status, la.created_at,
+                  la.filed_by, la.decided_by, la.remarks, la.cancel_reason,
+                  u.name, e.employee_id AS employee_code, e.designation, e.department,
+                  fb.name AS filed_by_name, db.name AS decided_by_name,
+                  (SELECT COUNT(*) FROM leave_application_letters l WHERE l.leave_application_id = la.id) AS has_letter
+             FROM leave_applications la
+             JOIN users u ON u.id = la.user_id
+             LEFT JOIN all_employees e ON e.user_id = la.user_id
+             LEFT JOIN users fb ON fb.id = la.filed_by
+             LEFT JOIN users db ON db.id = la.decided_by
+            WHERE la.filed_by IS NOT NULL
+            ORDER BY la.id DESC LIMIT 500`
+        )) || [];
+      const labelOf = await buildLeaveTypeLabelResolver();
+      const ymd = (v: any) => (v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : null);
+      const out = [];
+      for (const r of rows) {
+        let waiting: string[] = [];
+        if (r.status === "pending") {
+          const ar: any[] = (await queryDB("SELECT * FROM approval_requests WHERE source_type = 'leave_application' AND source_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", [r.id])) || [];
+          if (ar[0]) waiting = (await getCurrentStepApprovers(ar[0]).catch(() => [])).map((p) => String(p.user_name || "")).filter(Boolean);
+        }
+        out.push({
+          id: Number(r.id),
+          user_id: Number(r.user_id),
+          name: r.name,
+          employee_code: r.employee_code || "",
+          designation: r.designation || "",
+          department: r.department || "",
+          leave_type: r.leave_type,
+          leave_label: labelOf(String(r.leave_type)),
+          start_date: ymd(r.start_date),
+          end_date: ymd(r.end_date),
+          day_count: Number(r.day_count),
+          purpose: r.purpose,
+          status: r.status,
+          created_at: r.created_at,
+          filed_by: Number(r.filed_by),
+          filed_by_name: r.filed_by_name || "",
+          decided_by_name: r.decided_by_name || "",
+          remarks: r.remarks || "",
+          cancel_reason: r.cancel_reason || "",
+          has_letter: Number(r.has_letter) > 0,
+          waiting_on: waiting
+        });
+      }
+      res.json(out);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/leave-behalf/:id/letter", ...behalfGate, async (req: any, res) => {
+    try {
+      const rows: any[] =
+        (await queryDB(
+          `SELECT l.file_name, l.file_mimetype, l.file_data FROM leave_application_letters l
+             JOIN leave_applications la ON la.id = l.leave_application_id
+            WHERE l.leave_application_id = ? AND la.filed_by IS NOT NULL`,
+          [Number(req.params.id)]
+        )) || [];
+      const f = rows[0];
+      if (!f) return res.status(404).json({ error: "No letter." });
+      const buffer: Buffer = Buffer.isBuffer(f.file_data) ? f.file_data : Buffer.from(f.file_data);
+      res.setHeader("Content-Type", f.file_mimetype || "application/octet-stream");
+      res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(f.file_name || "letter")}"`);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.send(buffer);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/leave-behalf/:id/withdraw", ...behalfGate, async (req: any, res) => {
+    try {
+      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 1000) : "";
+      if (reason.length < 3) return res.status(400).json({ error: "Write why it is being withdrawn." });
+      // Only one this account can see (company scope).
+      const seen: any[] = (await queryDB("SELECT la.id FROM leave_applications la JOIN all_employees e ON e.user_id = la.user_id WHERE la.id = ? LIMIT 1", [Number(req.params.id)])) || [];
+      if (!seen[0]) return res.status(404).json({ error: "Leave Application not found" });
+      const r = await withdrawLeaveApplication(Number(req.params.id), { id: Number(req.user.id), name: req.user.name }, reason, true);
+      if (r.status !== 200) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, refunded: r.refunded });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
   // Leave Manage -> Reports (LeaveReportRoutes.ts).
   registerLeaveReportRoutes(app, { authenticateToken, queryDB, requireLeaveManager, requireLeaveManagerLayer, getCurrentStepApprovers, currentLeaveYear, leaveYearStartMd, leaveYearWindow });
