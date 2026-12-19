@@ -4,7 +4,7 @@
  */
 
 import { latesCombined } from '../lib/lateDeduction';
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useCachedState } from '../lib/screenCache';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
@@ -137,6 +137,8 @@ interface DayStatus {
   // The duty day these belong to: today, or — after midnight on a rostered
   // night shift — the night's own date (the server's dutyDate).
   attendance_date?: string | null;
+  // Set by the server when the day shown is last night's rostered shift (after midnight).
+  night_shift?: boolean;
   check_in_at: string | null;
   // 'offsite': an approved off-site punch — the place is where it was really given.
   check_in_source: 'remote' | 'office' | 'offsite' | null;
@@ -289,7 +291,25 @@ export const AttendanceCard: React.FC<AttendanceCardProps> = ({ token, projects:
   const [projectId, setProjectId] = useState<string>('');
   // Today's In / Out shown at once from this device's last copy (screenCache.ts,
   // keyed by the day so yesterday's never shows), then refreshed.
-  const dayKey = `att-day:${new Date().toLocaleDateString('en-CA')}`;
+  // The phone's date, checked every minute and whenever the app comes back:
+  // past midnight the card loads the new day instead of keeping yesterday's.
+  const [today, setToday] = useState(() => new Date().toLocaleDateString('en-CA'));
+  useEffect(() => {
+    const check = () => {
+      const d = new Date().toLocaleDateString('en-CA');
+      setToday((cur) => (cur === d ? cur : d));
+    };
+    const t = window.setInterval(check, 60_000);
+    const onShow = () => document.visibilityState === 'visible' && check();
+    document.addEventListener('visibilitychange', onShow);
+    window.addEventListener('focus', check);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', onShow);
+      window.removeEventListener('focus', check);
+    };
+  }, []);
+  const dayKey = `att-day:${today}`;
   const [status, setStatus, statusFromCache] = useCachedState<DayStatus | null>(dayKey, null);
   const [loadingStatus, setLoadingStatus] = useState(false);
   // 'in'/'out' while getting the GPS fix (before the map even opens); the map
@@ -310,10 +330,15 @@ export const AttendanceCard: React.FC<AttendanceCardProps> = ({ token, projects:
     const res = await fetch(apiUrl('/api/attendance/day-status'), { headers: { Authorization: `Bearer ${token}` } });
     if (res.ok) setStatus(await res.json());
   };
+  const shownDayRef = useRef(today);
   useEffect(() => {
     if (!projects.length) return;
     let cancelled = false;
-    if (!statusFromCache) setLoadingStatus(true);
+    // A new day: yesterday's In / Out go at once, today's are loaded.
+    const newDay = shownDayRef.current !== today;
+    shownDayRef.current = today;
+    if (newDay) setStatus(null);
+    if (!statusFromCache || newDay) setLoadingStatus(true);
     setMessage(null);
     (async () => {
       try {
@@ -331,7 +356,7 @@ export const AttendanceCard: React.FC<AttendanceCardProps> = ({ token, projects:
     return () => {
       cancelled = true;
     };
-  }, [projects.length, token]);
+  }, [projects.length, token, today]);
 
   const selectedProject = projects.find((p) => String(p.id) === projectId) || null;
   const waiting = status?.pending_offsite || null;
@@ -691,7 +716,7 @@ export const AttendanceCard: React.FC<AttendanceCardProps> = ({ token, projects:
 
       {!loadingStatus && (
         <div className="mt-2 pt-2 border-t border-white/50 space-y-1 text-[11px] text-slate-500">
-          {status?.attendance_date && status.attendance_date < new Date(Date.now() + 6 * 3600e3).toISOString().slice(0, 10) && (
+          {status?.night_shift && status.attendance_date && (
             <div className="flex items-center gap-1.5 font-semibold text-indigo-600" data-testid="night-shift-day">
               <Moon className="w-3 h-3" />
               Night shift of {new Date(`${status.attendance_date}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} — Out goes on this night

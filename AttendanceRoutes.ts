@@ -839,12 +839,17 @@ export function registerAttendanceRoutes(app: Express, deps: AttendanceRouteDeps
             out_place: [...pend].reverse().find((p) => p.requested_check_out_at)?.out_place || null
           }
         : null;
-      if (!inS) return res.json(pendingOffsite ? { attendance_date: today, check_in_at: null, check_out_at: null, pending_offsite: pendingOffsite } : null);
+      // The card says "Night shift of …" only when this is set — i.e. the day
+      // given is last night's rostered shift (dutyDate), never by comparing
+      // dates on the phone (a card left open past midnight used to say so).
+      const nightShift = today < todayInDhaka();
+      if (!inS) return res.json(pendingOffsite ? { attendance_date: today, night_shift: nightShift, check_in_at: null, check_out_at: null, pending_offsite: pendingOffsite } : null);
       const inRow = inS.row;
       const outRow = outS?.row || null;
       res.json({
         pending_offsite: pendingOffsite,
         attendance_date: today,
+        night_shift: nightShift,
         check_in_at: inS.at,
         check_in_source: inS.source,
         check_in_place: inS.place,
