@@ -57,8 +57,10 @@ export function formatRecordingTime(totalSeconds: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
+export const MY_NOTES_NAME = 'আমার নোট (You)';
+
 export function roomDisplayName(room: ChatRoom, meId: number): string {
-  if (room.type === 'direct') return room.other_participant?.name || 'Unknown';
+  if (room.type === 'direct') return room.is_self ? MY_NOTES_NAME : room.other_participant?.name || 'Unknown';
   return room.title || (room.type === 'community' ? 'Community' : 'Group');
 }
 

@@ -22,7 +22,7 @@ import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatCamera } from './chat/ChatCamera';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -705,6 +705,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     activeRoomIdRef.current = activeRoomId;
   }, [activeRoomId]);
 
+  // The phone's Back from an open conversation goes back to the chat list (not
+  // out of Chat to the dashboard). Registered before the popups below, so an
+  // open popup or the info panel closes first.
+  useBackButtonClose(activeRoomId !== null, () => setActiveRoomId(null));
   useBackButtonClose(!!showNewChatModal, () => setShowNewChatModal(null));
   useBackButtonClose(showInfoPanel, () => setShowInfoPanel(false));
   useEffect(() => {
@@ -1241,7 +1245,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // the list and opening someone else's chat changed the conversation but the
   // head stayed on the first person. The bridge exists only in the chat
   // head's own WebView; elsewhere this does nothing.
-  const activeRoomTitle = activeRoom ? (activeRoom.type === 'direct' ? activeRoom.other_participant?.name || 'Chat' : activeRoom.title || 'Group') : '';
+  const activeRoomTitle = activeRoom ? (activeRoom.type === 'direct' ? (activeRoom.is_self ? roomDisplayName(activeRoom, user.id) : activeRoom.other_participant?.name || 'Chat') : activeRoom.title || 'Group') : '';
   const activeRoomFace = activeRoom
     ? activeRoom.type === 'direct'
       ? activeRoom.other_participant
@@ -1785,6 +1789,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     [token, fetchRooms, openRoom]
   );
 
+  // Chat -> message yourself: open (the first time, make) this account's "My notes" chat.
+  const canNotes = user.role === 'superadmin' || !!user.can_use_chat_notes;
+  const openSelf = useCallback(async () => {
+    try {
+      const res = await fetch(apiUrl('/api/chat/self'), { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(body?.error || 'Could not open your notes.');
+        return;
+      }
+      setShowNewChatModal(null);
+      await fetchRooms();
+      openRoom(body.id);
+    } catch {
+      alert('Could not open your notes — check your connection and try again.');
+    }
+  }, [token, fetchRooms, openRoom]);
+
   const filteredRooms = useMemo(() => {
     const q = roomSearch.trim().toLowerCase();
     // Groups: groups and communities; Calls: one-to-one chats (each with
@@ -1804,8 +1826,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     // the filter chip; pinned chats on top (first pinned first).
     const byArchive = byDept.filter((r) => (q ? true : showArchived ? !!r.archived : !r.archived));
     const byChip = showArchived ? byArchive : byArchive.filter((r) => chipMatches(r, chip));
-    const found = q ? byChip.filter((r) => roomDisplayName(r, user.id).toLowerCase().includes(q)) : byChip;
-    return showArchived ? found : [...found.filter((r) => r.pinned), ...found.filter((r) => !r.pinned)];
+    const found = q ? byChip.filter((r) => roomDisplayName(r, user.id).toLowerCase().includes(q) || (!!r.is_self && 'my notes message yourself'.includes(q))) : byChip;
+    // "My notes" (message yourself) stays on top, like WhatsApp's own chat, then the pinned chats.
+    return showArchived
+      ? found
+      : [...found.filter((r) => r.is_self), ...found.filter((r) => !r.is_self && r.pinned), ...found.filter((r) => !r.is_self && !r.pinned)];
   }, [rooms, roomSearch, user.id, listTab, roomDepts, roomPlaces, directory, showArchived, chip]);
   const archivedRooms = rooms.filter((r) => r.archived);
   const archivedUnread = archivedRooms.filter(isUnread).length;
@@ -2347,7 +2372,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     name={name}
                     token={token}
                     className="w-11 h-11 text-sm"
-                    fallback={room.type === 'community' ? <Shield className="w-5 h-5" /> : room.type === 'group' ? <Users className="w-5 h-5" /> : undefined}
+                    fallback={room.is_self ? <Bookmark className="w-5 h-5" /> : room.type === 'community' ? <Shield className="w-5 h-5" /> : room.type === 'group' ? <Users className="w-5 h-5" /> : undefined}
                   />
                   )}
                   {isOnline && <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-500 border-2 border-white rounded-full" />}
@@ -2697,6 +2722,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 type="button"
                 data-testid="chat-header-info"
                 onClick={() => {
+                  if (activeRoom.is_self) return;
                   setShowInfoPanel((v) => !v);
                   setProfileTick((t) => t + 1);
                   if (activeRoom.type !== 'direct') fetchMembers(activeRoom.id);
@@ -2711,13 +2737,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   name={roomDisplayName(activeRoom, user.id)}
                   token={token}
                   className="w-10 h-10 text-sm"
-                  fallback={activeRoom.type === 'community' ? <Shield className="w-5 h-5" /> : activeRoom.type === 'group' ? <Users className="w-5 h-5" /> : undefined}
+                  fallback={activeRoom.is_self ? <Bookmark className="w-5 h-5" /> : activeRoom.type === 'community' ? <Shield className="w-5 h-5" /> : activeRoom.type === 'group' ? <Users className="w-5 h-5" /> : undefined}
                 />
                 )}
                 <div className="min-w-0">
                   <h3 className="font-semibold text-sm text-slate-900 truncate">{roomDisplayName(activeRoom, user.id)}</h3>
                   <span className="block text-xs text-slate-500 truncate" title={!isTypingInActiveRoom && activeRoom.type !== 'direct' ? memberNames : undefined}>
-                    {isTypingInActiveRoom
+                    {activeRoom.is_self
+                      ? 'শুধু আপনি দেখতে পান · নিজের জন্য লিখে রাখুন'
+                      : isTypingInActiveRoom
                       ? 'typing...'
                       : activeRoom.type === 'direct'
                       ? activeRoom.other_participant && onlineUserIds.has(activeRoom.other_participant.id)
@@ -4335,6 +4363,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           loaded={dirLoaded}
           onClose={() => setShowNewChatModal(null)}
           onCreate={createRoom}
+          onSelf={canNotes ? openSelf : undefined}
         />
       )}
 

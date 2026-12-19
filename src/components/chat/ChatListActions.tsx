@@ -366,18 +366,23 @@ export const ChatRoomMenu: React.FC<{
         <>
           {header && (
             <>
+              {/* "My notes" has no one else in it: no contact info, disappearing messages or mute. */}
+              {!room.is_self && (
               <button type="button" className={item} onClick={go(header.onInfo)} data-testid="chat-head-info">
                 <Info className={ic} /> {room.type === 'direct' ? 'Contact info' : room.type === 'community' ? 'Community info' : 'Group info'}
               </button>
+              )}
               <button type="button" className={item} onClick={go(header.onSearch)} data-testid="chat-head-search">
                 <Search className={ic} /> Search
               </button>
               <button type="button" className={item} onClick={go(header.onSelect)} data-testid="chat-head-select">
                 <CheckSquare className={ic} /> Select messages
               </button>
+              {!room.is_self && (
               <button type="button" className={item} onClick={go(header.onDisappearing)} data-testid="chat-head-disappear">
                 <Timer className={ic} /> Disappearing messages
               </button>
+              )}
               <button type="button" className={item} onClick={go(header.onWallpaper)} data-testid="chat-head-wallpaper">
                 <Palette className={ic} /> Chat wallpaper
               </button>
@@ -400,7 +405,7 @@ export const ChatRoomMenu: React.FC<{
           )}
           {/* Mute / Unmute: in the open chat's ⋮ and on the chat list's row
               menu alike, so a chat can be muted without opening it. */}
-          {mutedNow(room) ? (
+          {room.is_self ? null : mutedNow(room) ? (
             <button type="button" className={item} onClick={() => void mute('off')} data-testid="chat-head-mute">
               <Bell className={ic} /> Unmute notifications
             </button>

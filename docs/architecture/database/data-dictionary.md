@@ -349,6 +349,7 @@ Unique: `uniq_chat_room_member`(room_id,user_id)
 | `join_approval` | tinyint(1) | না | default 0 | |
 | `link_type` | varchar(12) | হ্যাঁ |  | |
 | `link_id` | int(11) | হ্যাঁ |  | |
+| `is_self` | tinyint(1) | না | default 0 | |
 | `group_id` | int(11) | না | default 1 | |
 
 Unique: `uniq_chat_rooms_invite`(invite_code)
@@ -2385,6 +2386,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_use_chat_approvals` | tinyint(1) | না | default 0 | |
 | `can_schedule_chat_message` | tinyint(1) | না | default 1 | |
 | `can_use_chat_privacy` | tinyint(1) | না | default 0 | |
+| `can_use_chat_notes` | tinyint(1) | না | default 0 | |
 | `can_share_screen` | tinyint(1) | না | default 1 | |
 | `can_use_chat_notify_options` | tinyint(1) | না | default 1 | |
 | `can_view_chat_albums` | tinyint(1) | না | default 1 | |

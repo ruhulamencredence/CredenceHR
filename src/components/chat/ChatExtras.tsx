@@ -16,7 +16,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star } from 'lucide-react';
+import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
@@ -825,7 +825,8 @@ export const ForwardPopup: React.FC<{
   const words = q.trim().toLowerCase();
   // People already in a direct chat show as that chat, not twice.
   const withDirect = new Set(rooms.filter((r) => r.type === 'direct' && r.other_participant).map((r) => r.other_participant!.id));
-  const roomRows = rooms.filter((r) => !words || roomName(r).toLowerCase().includes(words));
+  // "My notes" (message yourself) first, so keeping something for yourself is one tap.
+  const roomRows = rooms.filter((r) => !words || roomName(r).toLowerCase().includes(words)).sort((a, b) => Number(!!b.is_self) - Number(!!a.is_self));
   const people = directory.filter((d) => d.id !== meId && !withDirect.has(d.id) && (!words || [d.name, d.employee_code, d.designation, d.department].some((v) => String(v || '').toLowerCase().includes(words))));
   const toggle = (key: string) =>
     setPicked((p) => (p.includes(key) ? p.filter((k) => k !== key) : p.length >= FORWARD_MAX ? p : [...p, key]));
@@ -904,10 +905,10 @@ export const ForwardPopup: React.FC<{
                 name={roomName(r)}
                 token={token}
                 className="w-9 h-9 text-xs"
-                fallback={r.type === 'community' ? <Shield className="w-4 h-4" /> : r.type === 'group' ? <Users className="w-4 h-4" /> : undefined}
+                fallback={r.is_self ? <Bookmark className="w-4 h-4" /> : r.type === 'community' ? <Shield className="w-4 h-4" /> : r.type === 'group' ? <Users className="w-4 h-4" /> : undefined}
               />,
               roomName(r),
-              r.type === 'direct' ? '' : r.type === 'community' ? 'Community' : 'Group'
+              r.is_self ? 'নিজের কাছে রেখে দিন' : r.type === 'direct' ? '' : r.type === 'community' ? 'Community' : 'Group'
             )
           )}
           {people.length > 0 && <div className="px-3 pt-2 pb-0.5 text-[10px] font-semibold uppercase text-slate-400">Other people</div>}
