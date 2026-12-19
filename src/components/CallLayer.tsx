@@ -202,6 +202,18 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
   // answer that call as soon as it rings here.
   const pendingAnswer = useRef<{ callId: string; at: number } | null>(null);
   const acceptRef = useRef<(k?: Kind) => void>(() => undefined);
+  // Answered from the call notification of a web app (iPhone / iPad Home Screen app):
+  // the microphone (and camera) are asked for while the connection comes up, not
+  // after it, and "Connecting…" shows at once. Given up if the call never arrives.
+  const warmMedia = useRef<{ callId: string; kind: Kind; media: Promise<MediaStream | null> } | null>(null);
+  const warmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dropWarm = () => {
+    if (warmTimer.current) clearTimeout(warmTimer.current);
+    warmTimer.current = null;
+    const w = warmMedia.current;
+    warmMedia.current = null;
+    if (w) void w.media.then((s) => s?.getTracks().forEach((t) => t.stop()));
+  };
 
   const iceServers = useCallback(async () => {
     if (iceServersRef.current) return iceServersRef.current;
@@ -219,6 +231,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
   }, [token]);
 
   const cleanup = useCallback((text?: string) => {
+    dropWarm();
     ringer.current.stop();
     cancelIncomingCallScreen(callIdRef.current);
     if (connectTimer.current) clearTimeout(connectTimer.current);
@@ -444,13 +457,17 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
   useEffect(() => {
     const socket = connectChatSocket(token);
     const onIncoming = (d: { callId: string; kind: Kind; from: Peer }) => {
-      if (phaseRef.current !== 'idle') return; // already in a call — server marks us busy anyway
+      // Already showing "Connecting…" for this call (answered from its notification): go on with it.
+      const warm = !!warmMedia.current && warmMedia.current.callId === d.callId && callIdRef.current === d.callId && !pcRef.current;
+      if (phaseRef.current !== 'idle' && !warm) return; // already in a call — server marks us busy anyway
+      if (warmTimer.current) clearTimeout(warmTimer.current);
+      warmTimer.current = null;
       callIdRef.current = d.callId;
       roleRef.current = 'callee';
       setPeer(d.from);
       setKind(d.kind);
       setNotice('');
-      setPhase('incoming');
+      if (!warm) setPhase('incoming');
       // Rings here now: the phone's own call screen isn't needed — unless
       // the app is in the background (then that screen keeps ringing).
       cancelIncomingCallScreen(d.callId, true);
@@ -527,6 +544,8 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
     const onReconnect = () => {
       const callId = callIdRef.current;
       if (!callId || phaseRef.current === 'idle' || phaseRef.current === 'incoming') return;
+      // Answered from the notification, not accepted yet: the first connect announces it instead.
+      if (warmMedia.current && !pcRef.current) return void socket.emit('call:announce');
       socket.emit('call:rejoin', { callId }, (r: any) => {
         if (callId !== callIdRef.current) return;
         if (!r?.ok) return cleanup(ENDED_TEXT.disconnected);
@@ -587,12 +606,27 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
   // Opened from the phone's call screen: Accept answers that call when it
   // rings here (the server announces it again once the socket is up).
   useEffect(() => {
-    const take = (d: { callId: string; action: 'accept' | 'open' } | null) => {
+    const take = (d: { callId: string; action: 'accept' | 'open'; kind?: Kind } | null) => {
       if (!d) return;
       if (d.action === 'accept') {
         // Already ringing here (app was in the background): answer now.
         if (phaseRef.current === 'incoming' && callIdRef.current === d.callId) return void acceptRef.current();
         pendingAnswer.current = { callId: d.callId, at: Date.now() };
+        // Web app opened by the notification tap: "Connecting…" now, the microphone
+        // and the connection's servers asked for at the same time as the socket connects.
+        if (d.kind && phaseRef.current === 'idle') {
+          callIdRef.current = d.callId;
+          roleRef.current = 'callee';
+          setPeer(null);
+          setKind(d.kind);
+          setNotice('');
+          setPhase('connecting');
+          void iceServers();
+          warmMedia.current = { callId: d.callId, kind: d.kind, media: getMedia(d.kind).catch(() => null) };
+          warmTimer.current = setTimeout(() => {
+            if (callIdRef.current === d.callId && !pcRef.current) cleanup('This call has ended.');
+          }, 15000);
+        }
       }
       getChatSocket()?.emit('call:announce');
     };
@@ -607,7 +641,11 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
     ringer.current.stop();
     setPhase('connecting');
     try {
-      localRef.current = await getMedia(k);
+      const w = warmMedia.current;
+      warmMedia.current = null;
+      const warm = w && w.callId === callId && w.kind === k ? await w.media : null;
+      if (w && !warm) void w.media.then((s) => s?.getTracks().forEach((t) => t.stop()));
+      localRef.current = warm || (await getMedia(k));
       if (k === 'video' && !localRef.current.getVideoTracks().length) setCameraOff(true);
       if (await startCallAudio(k === 'video')) setSpeaker(k === 'video');
     } catch (e: any) {
@@ -625,6 +663,11 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
     cleanup();
   };
   const hangUp = () => {
+    // Still waiting for the call to arrive after the notification tap: that is a decline.
+    if (callIdRef.current && warmMedia.current && !pcRef.current) {
+      getChatSocket()?.emit('call:decline', { callId: callIdRef.current });
+      return cleanup();
+    }
     if (callIdRef.current) getChatSocket()?.emit('call:end', { callId: callIdRef.current });
     cleanup(phase === 'outgoing' ? 'Call cancelled' : 'Call ended');
   };
