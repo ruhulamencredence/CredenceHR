@@ -568,6 +568,13 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 - Call শেষ হলে, বা call page পর্যন্ত না পৌঁছালে এক মিনিটে, `showWhenLocked` তুলে নেওয়া হয় আর app lock-এর পেছনে চলে যায়। আগে একবার call-এর জন্য চালু হলে এটা আর বন্ধ হতো না, এখন হয়।
 - PIN / আঙুলের ছাপ ছাড়া শুধু call ধরা, কথা বলা আর কাটা যায়, যেমন ফোনের নিজের call-এ।
 
+## ছুটির Balance Snapshots (১৯ ডিসেম্বর)
+
+- নতুন টেবিল `leave_balance_snapshots` (group ধরে, `GROUP_TABLES`) আর `leave_balance_snapshot_rows` (account ধরে, `USER_TABLES`) — company scope-এর আগের নিয়মে আলাদা থাকে; একটা group-এর snapshot অন্য group দেখে না, সারিতে শুধু নিজের কোম্পানির কর্মী।
+- `GET /api/leave-balance-snapshots` ও `/:id`: `requireLeaveManager` (Leave Manage-এ সবার ব্যালেন্স যিনি দেখেন) — একই তথ্য, অতীতের একটা মুহূর্তের; `/:id` আবার `group_id` মিলিয়ে দেখে।
+- `POST /api/leave-balance-snapshots` (হাতে নেওয়া): `requireLeaveManagerLayer("workflow_manage")` — Apply Now যাঁর আছে; UI-তে বোতামও শুধু তাঁর। কিছু বদলায় না, শুধু কপি যোগ হয়।
+- Rollover / Apply Now / Set Balance in Bulk নিজে থেকে কপি নেয় — আগের অনুমতির বাইরে নতুন কিছু খোলে না।
+
 ## Leave Manage → Reports (১৯ ডিসেম্বর)
 
 - চারটা read-only API (`LeaveReportRoutes.ts`): `GET /api/leave-reports/balance`, `/analysis`, `/summary`, `/approvers` — প্রতিটায় `requireLeaveManager` + নিজের layer `requireLeaveManagerLayer("report_balance" | "report_analysis" | "report_summary" | "report_approver")`; `/options` (কর্মীর তালিকা, Leave Type, Leave Group, বছর) চারটার যেকোনো একটা থাকলে। `requireLeaveManagerLayer` এখন একটা layer-এর তালিকাও নেয় (যেকোনো একটা থাকলেই)।

@@ -568,6 +568,73 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     }
   }
 
+  // ---- Balance snapshots (Leave Manage -> Balance Snapshots) ---------------
+  // Every account's balance per Leave Type, copied into
+  // leave_balance_snapshots / _rows before anything rewrites them all — the
+  // Leave Year rollover, Apply Now, Set Balance in Bulk — or by hand. The
+  // rollover's copy is the closed year's last balance, so it can still be
+  // seen after the new year starts. taken_days: that Leave Year's days on
+  // waiting or approved applications (a leave crossing the year edge counts
+  // only its days inside, as getUsedThisYear does).
+  const dayBefore = (ymd: string) => new Date(Date.parse(`${ymd}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  const dayAfter = (ymd: string) => new Date(Date.parse(`${ymd}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  type SnapshotKind = "rollover" | "apply_now" | "bulk_set" | "manual";
+  async function takeBalanceSnapshot(kind: SnapshotKind, win: { start: string; end: string; label: number }, takenBy: number | null, note: string | null = null): Promise<number> {
+    const groupId = activeGroupId();
+    const ins: any = await queryDB(
+      "INSERT INTO leave_balance_snapshots (group_id, leave_year, year_start, year_end, kind, taken_by, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [groupId, win.label, win.start, win.end, kind, takenBy, note]
+    );
+    const snapshotId = Number(ins.insertId);
+    try {
+      // key -> label for every Leave Type, and the policy key leave_type uses.
+      const cats: any[] = (await queryDB("SELECT id, category_key, label FROM leave_categories")) || [];
+      const labelOf = new Map<string, string>([
+        ["casual_leave", "Casual"],
+        ["sick_leave", "Sick"],
+        ["leave_without_pay", "Leave Without Pay"]
+      ]);
+      for (const c of cats) labelOf.set(String(c.category_key), String(c.label));
+      const rows = new Map<string, { user_id: number; key: string; balance: number; taken: number }>();
+      const put = (uid: number, key: string, field: "balance" | "taken", v: number) => {
+        const k = `${uid}|${key}`;
+        const r = rows.get(k) || { user_id: uid, key, balance: 0, taken: 0 };
+        r[field] += v;
+        rows.set(k, r);
+      };
+      for (const b of ((await queryDB("SELECT user_id, casual_leave, sick_leave, leave_without_pay FROM leave_balances")) as any[]) || []) {
+        for (const key of ["casual_leave", "sick_leave", "leave_without_pay"]) put(Number(b.user_id), key, "balance", Number(b[key]) || 0);
+      }
+      for (const b of ((await queryDB("SELECT b.user_id, c.category_key, b.balance FROM leave_category_balances b JOIN leave_categories c ON c.id = b.category_id")) as any[]) || []) {
+        put(Number(b.user_id), String(b.category_key), "balance", Number(b.balance) || 0);
+      }
+      const apps: any[] =
+        (await queryDB(
+          "SELECT user_id, leave_type, start_date, end_date, day_count FROM leave_applications WHERE status IN ('pending', 'approved') AND end_date >= ? AND start_date <= ?",
+          [win.start, win.end]
+        )) || [];
+      const nextStart = dayAfter(win.end);
+      for (const a of apps) {
+        const inYear = (await leaveDaysFrom(queryDB, a, win.start)) - (await leaveDaysFrom(queryDB, a, nextStart));
+        if (inYear > 0) put(Number(a.user_id), balanceKeyOf(String(a.leave_type)), "taken", inYear);
+      }
+      const list = [...rows.values()];
+      for (let i = 0; i < list.length; i += 300) {
+        const part = list.slice(i, i + 300);
+        await queryDB(
+          `INSERT INTO leave_balance_snapshot_rows (snapshot_id, user_id, balance_key, label, balance, taken_days) VALUES ${part.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}`,
+          part.flatMap((r) => [snapshotId, r.user_id, r.key, labelOf.get(r.key) || r.key, r.balance, r.taken])
+        );
+      }
+      await queryDB("UPDATE leave_balance_snapshots SET account_count = ? WHERE id = ?", [new Set(list.map((r) => r.user_id)).size, snapshotId]);
+      return snapshotId;
+    } catch (err) {
+      // Never leave a half-written snapshot behind.
+      await queryDB("DELETE FROM leave_balance_snapshots WHERE id = ?", [snapshotId]).catch(() => {});
+      throw err;
+    }
+  }
+
   async function checkAndRunLeaveYearRollover(): Promise<void> {
     // Multi-company: each group keeps its own Year Settings (row id = group
     // id) and rolls over only its own people.
@@ -612,6 +679,13 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       const superadmins: any = await queryDB("SELECT id FROM users WHERE role = 'superadmin' LIMIT 1");
       const actingUserId = superadmins[0] ? Number(superadmins[0].id) : settings.updated_by ? Number(settings.updated_by) : null;
       if (!actingUserId) return;
+
+      // The closed year's last balances, copied before the rollover rewrites
+      // them. No copy, no rollover: it is tried again at the next check.
+      // A copy left by an earlier try that stopped half-way is reused.
+      const closed = leaveYearWindow(startMonthDay, dayBefore(win.start));
+      const had: any[] = (await queryDB("SELECT id FROM leave_balance_snapshots WHERE group_id = ? AND kind = 'rollover' AND leave_year = ? LIMIT 1", [groupId, closed.label]).catch(() => [])) || [];
+      if (!had.length) await takeBalanceSnapshot("rollover", closed, null, `Before the Leave Year ${currentYear} rollover`);
 
       const carry = await loadCarry();
       await applyAllActiveWorkflows(actingUserId, undefined, undefined, carry || undefined, false, true);
@@ -1320,6 +1394,8 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         return res.status(400).json({ error: "No matching accounts found for that selection." });
       }
 
+      // A copy of everyone's balance before the bulk change.
+      await takeBalanceSnapshot("bulk_set", await currentLeaveYear(), Number(req.user.id) || null, departments.length ? `Departments: ${departments.join(", ")}` : "All accounts");
       await applyBalancesToTargets(targetIds, fixedValues, customValues, req.user.id);
 
       res.json({
@@ -2443,11 +2519,93 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
   // each active Designation workflow) — the same thing the year-end
   // auto-rollover does automatically, triggered by hand. Optional
   // workflow_id applies just that one workflow instead of all of them.
+  // Balance snapshots: the list (newest first) and one snapshot's balances,
+  // for whoever may see every account's balance in Leave Manage (the same
+  // figures, kept from a past moment). Taking one by hand is for whoever may
+  // Apply Now (layer workflow_manage), as that is what rewrites everyone's.
+  app.get("/api/leave-balance-snapshots", authenticateToken, requireLeaveManager, async (req: any, res) => {
+    try {
+      const rows: any[] =
+        (await queryDB(
+          `SELECT s.id, s.leave_year, s.year_start, s.year_end, s.kind, s.note, s.account_count, s.created_at, u.name AS taken_by_name
+             FROM leave_balance_snapshots s LEFT JOIN users u ON u.id = s.taken_by
+            WHERE s.group_id = ? ORDER BY s.id DESC LIMIT 200`,
+          [activeGroupId()]
+        )) || [];
+      const ymd = (v: any) => (v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : null);
+      res.json(rows.map((r) => ({ ...r, year_start: ymd(r.year_start), year_end: ymd(r.year_end) })));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/leave-balance-snapshots/:id", authenticateToken, requireLeaveManager, async (req: any, res) => {
+    try {
+      const id = Number(req.params.id);
+      const head: any[] = (await queryDB("SELECT * FROM leave_balance_snapshots WHERE id = ? AND group_id = ?", [id, activeGroupId()])) || [];
+      if (!head.length) return res.status(404).json({ error: "Snapshot not found." });
+      const rows: any[] = (await queryDB("SELECT user_id, balance_key, label, balance, taken_days FROM leave_balance_snapshot_rows WHERE snapshot_id = ?", [id])) || [];
+      const uids = [...new Set(rows.map((r) => Number(r.user_id)))];
+      const people = new Map<number, any>();
+      if (uids.length) {
+        const ph = uids.map(() => "?").join(",");
+        const users: any[] = (await queryDB(`SELECT id, name FROM users WHERE id IN (${ph})`, uids)) || [];
+        const emps: any[] = (await queryDB(`SELECT user_id, employee_id, designation, department, is_active FROM all_employees WHERE user_id IN (${ph})`, uids)) || [];
+        const empBy = new Map<number, any>(emps.map((e) => [Number(e.user_id), e]));
+        for (const u of users) {
+          const e = empBy.get(Number(u.id));
+          people.set(Number(u.id), {
+            user_id: Number(u.id),
+            name: u.name,
+            employee_code: e?.employee_id || "",
+            designation: e?.designation || "",
+            department: e?.department || "",
+            is_active: e ? Number(e.is_active ?? 1) === 1 : true,
+            balances: {} as Record<string, number>,
+            taken: {} as Record<string, number>
+          });
+        }
+      }
+      // Leave Types in a fixed order: Casual, Sick, Without Pay, then the rest.
+      const types = new Map<string, string>();
+      for (const k of ["casual_leave", "sick_leave", "leave_without_pay"]) types.set(k, "");
+      for (const r of rows) {
+        if (!types.get(r.balance_key)) types.set(r.balance_key, r.label || r.balance_key);
+        const p = people.get(Number(r.user_id));
+        if (!p) continue; // the account was deleted since
+        p.balances[r.balance_key] = Number(r.balance) || 0;
+        p.taken[r.balance_key] = Number(r.taken_days) || 0;
+      }
+      const ymd = (v: any) => (v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : null);
+      res.json({
+        snapshot: { ...head[0], year_start: ymd(head[0].year_start), year_end: ymd(head[0].year_end) },
+        types: [...types.entries()].filter(([, l]) => l).map(([key, label]) => ({ key, label })),
+        people: [...people.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)))
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/leave-balance-snapshots", authenticateToken, requireLeaveManager, requireLeaveManagerLayer("workflow_manage"), async (req: any, res) => {
+    try {
+      const note = String(req.body?.note || "").trim().slice(0, 255) || null;
+      const id = await takeBalanceSnapshot("manual", await currentLeaveYear(), Number(req.user.id) || null, note);
+      res.json({ success: true, id });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.post("/api/leave-balance-workflows/apply", authenticateToken, requireLeaveManager, requireLeaveManagerLayer("workflow_manage"), async (req: any, res) => {
     try {
       const onlyId = req.body?.workflow_id !== undefined && req.body?.workflow_id !== null ? Number(req.body.workflow_id) : undefined;
+      // A copy of everyone's balance before Apply Now rewrites it.
+      const snapId = await takeBalanceSnapshot("apply_now", await currentLeaveYear(), Number(req.user.id) || null, onlyId !== undefined ? `Workflow #${onlyId} only` : null);
       const appliedCount = await applyAllActiveWorkflows(req.user.id, onlyId);
       if (appliedCount === 0) {
+        // Nothing was changed, so the copy taken just before is not needed.
+        await queryDB("DELETE FROM leave_balance_snapshots WHERE id = ?", [snapId]).catch(() => {});
         return res.status(400).json({ error: "No matching accounts, or the workflow(s) have no balances set yet." });
       }
       res.json({ success: true, updated_count: appliedCount });
