@@ -1037,6 +1037,14 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <li><code>POST /api/leave-balance-snapshots</code> (হাতে নেওয়া): <code>requireLeaveManagerLayer("workflow_manage")</code> — Apply Now যাঁর আছে; UI-তে বোতামও শুধু তাঁর। কিছু বদলায় না, শুধু কপি যোগ হয়।</li>
 <li>Rollover / Apply Now / Set Balance in Bulk নিজে থেকে কপি নেয় — আগের অনুমতির বাইরে নতুন কিছু খোলে না।</li>
 </ul>
+<h2 id="leave-on-behalf">Leave on Behalf (১৯ ডিসেম্বর)</h2>
+<ul>
+<li>দুটো নতুন Leave Manage layer, দুটোই explicit-only (<code>LEAVE_MANAGE_EXPLICIT_ONLY</code>, server-এর <code>LEAVE_MANAGE_DEFAULT_LAYERS</code> থেকে বাদ): <code>behalf_apply</code> — কর্মীর হয়ে আবেদন জমা, তালিকা, চিঠি খোলা, withdraw (<code>/api/leave-behalf*</code> সবই <code>requireLeaveManager</code> + <code>requireLeaveManagerLayer("behalf_apply")</code>); <code>behalf_approve</code> — সরাসরি Approved রাখা, POST-এর ভেতরে আবার যাচাই হয় (saved layer-এ টিক থাকলে, বা Superadmin)। UI-তে ট্যাব শুধু <code>behalf_apply</code> থাকলে।</li>
+<li>কর্মী শুধু যাঁদের account দেখা যায় তাঁদের মধ্যে থেকে (<code>users</code> ⋈ <code>all_employees</code>, company scope মেনে)। নিজের জন্য এখান থেকে নয়। Record approved-এ সইকারী HR নিজে বা কর্মী নিজে হতে পারেন না, চিঠি বাধ্যতামূলক; remarks-এ লেখা থাকে কে রাখলেন আর কে সই করেছেন।</li>
+<li>body থেকে শুধু ফর্মের ঘর নেওয়া হয় (leave_type, তারিখ, half day, কারণ) — reliever বা replaces_id পাঠিয়ে কিছু বদলানো যায় না; দিন, ব্যালেন্স, নিয়ম server-এ কর্মীর হিসেবেই গোনা হয়।</li>
+<li>চিঠি: শুধু ছবি বা PDF, ৫MB পর্যন্ত, আলাদা টেবিল <code>leave_application_letters</code>-এ (ON DELETE CASCADE)। খোলা যায় <code>GET /api/leave-behalf/:id/letter</code> (behalf_apply) আর approver-দের জন্য <code>/api/approval-details/file</code> (আগের mayOpen নিয়মেই); <code>Cache-Control: private, no-store</code>।</li>
+<li>HR-এর জমা দেওয়া আবেদন কর্মী withdraw করতে পারেন না (403); HR-এর withdraw শুধু <code>filed_by</code> থাকা আবেদনে।</li>
+</ul>
 <h2 id="leave-manage-reports">Leave Manage → Reports (১৯ ডিসেম্বর)</h2>
 <ul>
 <li>চারটা read-only API (<code>LeaveReportRoutes.ts</code>): <code>GET /api/leave-reports/balance</code>, <code>/analysis</code>, <code>/summary</code>, <code>/approvers</code> — প্রতিটায় <code>requireLeaveManager</code> + নিজের layer <code>requireLeaveManagerLayer("report_balance" | "report_analysis" | "report_summary" | "report_approver")</code>; <code>/options</code> (কর্মীর তালিকা, Leave Type, Leave Group, বছর) চারটার যেকোনো একটা থাকলে। <code>requireLeaveManagerLayer</code> এখন একটা layer-এর তালিকাও নেয় (যেকোনো একটা থাকলেই)।</li>

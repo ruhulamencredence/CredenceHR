@@ -11,6 +11,12 @@ erDiagram
     int user_id FK
     varchar department
   }
+  leave_application_letters {
+    int leave_application_id PK,FK
+    varchar file_name
+    varchar file_mimetype
+    mediumblob file_data
+  }
   leave_applications {
     int id PK
     int user_id FK
@@ -92,6 +98,7 @@ erDiagram
   }
   users ||..o{ leave_accrual_log : "user_id"
   users ||--o{ leave_application_department_access : "user_id"
+  leave_applications ||--o{ leave_application_letters : "leave_application_id"
   users ||--o{ leave_applications : "approver_id"
   users ||--o{ leave_applications : "user_id"
   leave_balance_snapshots ||--o{ leave_balance_snapshot_rows : "snapshot_id"
