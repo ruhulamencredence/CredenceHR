@@ -249,5 +249,9 @@
          still asks the person to confirm, and the first time to allow
          "Install unknown apps" for CredenceHR. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Chat "Download" straight into the Gallery / Download folder
+         (GallerySaverPlugin.java). Only Android 7-9 need it; Android 10+
+         save there without any permission. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 </manifest>

@@ -617,3 +617,9 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 - বাইরে (OpenStreetMap Nominatim) যায় শুধু coordinate — কার point, নাম বা সময় নয়। আগে এগুলো প্রত্যেকের browser থেকে যেত; এখন server থেকে একটাই সারিতে, সেকেন্ডে একবার।
 - `place_name_cache` শুধু ~১১ মিটারে গোল করা coordinate আর তার ঠিকানা রাখে; কোনো মানুষের সাথে যুক্ত নয়, তাই এটা দেখে কে কোথায় ছিল বোঝা যায় না।
 
+## Chat Download সরাসরি phone-এ (১৯ ডিসেম্বর)
+
+- Android app-এ Download করা chat ফাইল এখন phone-এর shared storage-এ যায় (Gallery-র Pictures / Movies বা Download-এর CredenceHR folder) — আগে Share sheet থেকে মানুষটা নিজে এখানেই রাখতেন। ফাইলটা তখন phone-এর অন্য app (Gallery, Files) দেখতে পায়, আর app uninstall বা sign-out করলেও থেকে যায়; এটা phone-এর মালিকের ইচ্ছায় নেওয়া copy, Messenger-এর মতো।
+- কোনো server route বা অনুমতি বদলায়নি: ফাইল আগের মতোই `GET /api/chat/...` দিয়ে, room-এর সদস্য আর Chat module যাচাই করে আসে।
+- `GallerySaverPlugin.java` শুধু app-এর নিজের cache folder-এর ফাইল নেয় (canonical path যাচাই), অন্য কোনো জায়গার ফাইল নয়; copy শেষে cache-এর ফাইল মুছে দেয়। View শুধু `content://` ঠিকানা খোলে।
+- নতুন Android permission `WRITE_EXTERNAL_STORAGE`, শুধু Android 7–9-এর জন্য (`maxSdkVersion=28`), প্রথম Download-এ চায়; না দিলে আগের Share sheet। Android 10+ MediaStore দিয়ে কোনো permission ছাড়াই রাখে, phone-এর অন্য ফাইল পড়ার ক্ষমতা app পায় না।

@@ -122,24 +122,95 @@ export async function saveWorkbookCrossPlatform(wb: any, filename: string): Prom
   XLSX.writeFile(wb, filename);
 }
 
+const blobBase64 = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] || "");
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+
+const safeName = (filename: string) => (filename || "attachment").replace(/[\\/:*?"<>|]+/g, "_");
+
+// The app's own Android plugin (GallerySaverPlugin.java): a file in the app's
+// cache -> the phone's Gallery (photos, videos) or Download folder (others).
+// Only in an Android app new enough to have it; an older app / iPhone keep the
+// Share sheet.
+type GallerySaver = {
+  save(o: { path: string; name: string; mime: string }): Promise<{ uri: string; kind: "image" | "video" | "file"; mime: string }>;
+  open(o: { uri: string; mime: string }): Promise<void>;
+};
+let gallerySaver: GallerySaver | null | undefined;
+async function getGallerySaver(): Promise<GallerySaver | null> {
+  if (gallerySaver !== undefined) return gallerySaver;
+  try {
+    const { Capacitor, registerPlugin } = await import("@capacitor/core");
+    gallerySaver = Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("GallerySaver") ? registerPlugin<GallerySaver>("GallerySaver") : null;
+  } catch {
+    gallerySaver = null;
+  }
+  return gallerySaver;
+}
+
+// A short notice at the bottom ("Saved to Gallery · View"), liquid-glass, gone after 4 s.
+function showSavedNotice(text: string, onView?: () => void) {
+  document.getElementById("saved-notice")?.remove();
+  const wrap = document.createElement("div");
+  wrap.id = "saved-notice";
+  wrap.setAttribute("role", "status");
+  wrap.style.cssText =
+    "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));z-index:2147483000;max-width:calc(100vw - 32px)";
+  const card = document.createElement("div");
+  card.className = "liquid-glass liquid-glass-in rounded-full flex items-center gap-2 pl-2 pr-4 py-2 text-sm font-semibold text-slate-900";
+  const tick = document.createElement("span");
+  tick.className = "w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs shrink-0";
+  tick.textContent = "✓";
+  const label = document.createElement("span");
+  label.textContent = text;
+  card.append(tick, label);
+  if (onView) {
+    const view = document.createElement("button");
+    view.type = "button";
+    view.className = "ml-1 text-violet-700 font-semibold";
+    view.textContent = "View";
+    view.onclick = () => {
+      wrap.remove();
+      onView();
+    };
+    card.append(view);
+  }
+  wrap.append(card);
+  document.body.append(wrap);
+  window.setTimeout(() => wrap.remove(), 4000);
+}
+
 /**
- * Saves any file the app fetched (an attachment). On the apps it goes to the
- * cache directory and the Share sheet (an <a download> click does nothing in
- * the Android WebView); in a browser it is the normal download.
+ * Saves any file the app fetched (an attachment). In the Android app it goes
+ * straight onto the phone — a photo / video into the Gallery (CredenceHR
+ * album), anything else into Download/CredenceHR — with a "Saved" notice
+ * (Messenger's way, 19 Dec 2026). An older Android app and the iPhone app use
+ * the Share sheet (an <a download> click does nothing in the app's WebView);
+ * in a browser it is the normal download. "Share…" is shareBlobCrossPlatform.
  */
 export async function saveBlobCrossPlatform(blob: Blob, filename: string): Promise<void> {
-  const name = (filename || "attachment").replace(/[\\/:*?"<>|]+/g, "_");
+  const name = safeName(filename);
   if (await isNativePlatform()) {
     try {
       const { Filesystem, Directory } = await import("@capacitor/filesystem");
-      const { Share } = await import("@capacitor/share");
-      const data = await new Promise<string>((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result).split(",")[1] || "");
-        r.onerror = () => reject(r.error);
-        r.readAsDataURL(blob);
-      });
+      const data = await blobBase64(blob);
       const written = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache });
+      const saver = await getGallerySaver();
+      if (saver) {
+        try {
+          const saved = await saver.save({ path: written.uri, name, mime: blob.type || "application/octet-stream" });
+          showSavedNotice(saved.kind === "file" ? "Saved to Downloads" : "Saved to Gallery", () => void saver.open({ uri: saved.uri, mime: saved.mime }).catch(() => {}));
+          return;
+        } catch (err) {
+          // Storage not allowed (Android 7-9) or the phone refused: the Share sheet still works.
+          console.warn("Saving onto the phone failed, opening the Share sheet:", err);
+        }
+      }
+      const { Share } = await import("@capacitor/share");
       await Share.share({ title: name, url: written.uri, dialogTitle: `Save or share ${name}` });
       return;
     } catch (err) {
@@ -171,6 +242,33 @@ export async function saveBlobCrossPlatform(blob: Blob, filename: string): Promi
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** True in an Android app that can save straight into the Gallery (GallerySaverPlugin). */
+export async function canSaveToGallery(): Promise<boolean> {
+  return (await isNativePlatform()) && !!(await getGallerySaver());
+}
+
+/**
+ * "Share…": the phone's Share sheet (WhatsApp, Drive, Gmail…) for a file the
+ * app fetched — what Download did before it saved straight onto the phone.
+ * Outside the apps it is the normal download.
+ */
+export async function shareBlobCrossPlatform(blob: Blob, filename: string): Promise<void> {
+  const name = safeName(filename);
+  if (await isNativePlatform()) {
+    try {
+      const { Filesystem, Directory } = await import("@capacitor/filesystem");
+      const { Share } = await import("@capacitor/share");
+      const written = await Filesystem.writeFile({ path: name, data: await blobBase64(blob), directory: Directory.Cache });
+      await Share.share({ title: name, url: written.uri, dialogTitle: `Share ${name}` });
+      return;
+    } catch (err) {
+      console.warn("Share sheet failed:", err);
+      return;
+    }
+  }
+  await saveBlobCrossPlatform(blob, name);
 }
 
 /**

@@ -90,6 +90,7 @@
 | ডিজাস্টার রিকভারি (RTO/RPO)? | লিখিত পরিকল্পনা **নেই**। | 🏢 ❌ |
 | App দ্রুত খোলার জন্য phone-এ কী রাখা হয়? কারো তথ্য কি phone-এ থেকে যায়? | শুধু app-এর design (পাতা, JS, CSS, ছবি) phone-এর browser cache-এ (`public/sw.js`)। বেতন, ছুটি, chat-এর মতো কোনো data (`/api`) বা upload করা file সেখানে রাখা হয় না; প্রতিটা অনুমতি আগের মতো server-এ যাচাই হয়। | ✅ |
 | Profile photo কি phone-এ থেকে যায়? তাতে কি GPS অবস্থান থাকে? | সহকর্মীদের avatar-এর ছোট copy (২৫৬ px) দ্রুত দেখাতে phone-এ রাখা হয়, sign-out করলে মুছে যায়। নতুন photo upload-এর আগে phone-এ নতুন করে বানানো হয়, তাই camera-র লুকোনো তথ্য (GPS অবস্থান সহ) আর যায় না। | ✅ |
+| Chat-এর ফাইল Download করলে কোথায় যায়? App কি phone-এর অন্য ছবি / ফাইল পড়তে পারে? | Android app-এ Download করলে ফাইলটা phone-এর Gallery (CredenceHR album) বা Download/CredenceHR folder-এ যায়, শুধু যিনি নিজে Download চাপলেন তাঁর phone-এ; কে কোন ফাইল দেখতে পারেন তা আগের মতো server যাচাই করে। App শুধু নিজের রাখা ফাইল লেখে — phone-এর অন্য ছবি বা ফাইল পড়ার permission নেয় না (Android 7–9-এ শুধু লেখার permission)। | ✅ |
 | Tracking report-এর ঠিকানা খুঁজতে কর্মীর তথ্য কি বাইরের service-এ যায়? | না। Server শুধু জায়গার coordinate OpenStreetMap-কে পাঠায় (নাম, সময় বা কার জায়গা নয়), আর ঠিকানাটা মানুষের সাথে যুক্ত না করে রেখে দেয় (`place_name_cache`)। Project / Branch-এর ভেতরের জায়গার নাম আমাদের database থেকেই আসে। | ✅ |
 
 ## ঘ. নিরীক্ষা ও লগ

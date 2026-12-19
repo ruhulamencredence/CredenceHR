@@ -35,10 +35,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Copy, Download, Flag, Ban, Forward, MessageSquareShare, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Download, Share2, Flag, Ban, Forward, MessageSquareShare, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { UserAvatar } from '../UserAvatar';
 import { apiUrl } from '../../lib/api';
-import { saveBlobCrossPlatform } from '../../lib/saveFile';
+import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { ChatPhotoMarkup } from './ChatPhotoMarkup';
 
@@ -531,7 +531,13 @@ export const ChatImageViewer: React.FC<{
     return () => el.removeEventListener('wheel', onWheel);
   }, [marking]);
 
-  const download = async () => {
+  // Download: in the Android app straight into the Gallery; Share…: the
+  // phone's Share sheet (only shown where Download no longer opens it).
+  const [galleryOk, setGalleryOk] = useState(false);
+  useEffect(() => {
+    void canSaveToGallery().then(setGalleryOk);
+  }, []);
+  const download = async (share = false) => {
     if (!cur) return;
     setSaving(true);
     try {
@@ -539,7 +545,8 @@ export const ChatImageViewer: React.FC<{
       if (!url) return;
       const blob = await (await fetch(url)).blob();
       const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
-      await saveBlobCrossPlatform(blob, cur.filename || `chat-photo-${cur.id}.${ext}`);
+      const name = cur.filename || `chat-photo-${cur.id}.${ext}`;
+      await (share ? shareBlobCrossPlatform : saveBlobCrossPlatform)(blob, name);
     } finally {
       setSaving(false);
     }
@@ -687,6 +694,18 @@ export const ChatImageViewer: React.FC<{
             icon: <Copy className="w-4 h-4" />,
             onClick: () => void navigator.clipboard?.writeText(cur.caption || '').catch(() => {}),
             phone: 'menu' as const
+          }
+        ]
+      : []),
+    ...(galleryOk
+      ? [
+          {
+            key: 'share',
+            label: 'Share…',
+            icon: <Share2 className="w-4 h-4" />,
+            onClick: () => void download(true),
+            phone: 'menu' as const,
+            disabled: saving
           }
         ]
       : []),

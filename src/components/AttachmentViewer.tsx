@@ -12,10 +12,10 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Download, FileText, Loader2, Paperclip, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, FileText, Loader2, Paperclip, Share2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { loadPdfjs } from '../lib/pdfjs';
-import { saveBlobCrossPlatform } from '../lib/saveFile';
+import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../lib/saveFile';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 
 const kindOf = (type: string, name: string): 'image' | 'pdf' | 'other' => {
@@ -41,6 +41,10 @@ export const AttachmentViewer: React.FC<{
   onClose: () => void;
 }> = ({ token, src, name, load, type, nav, onClose }) => {
   const [blob, setBlob] = useState<Blob | null>(null);
+  const [galleryOk, setGalleryOk] = useState(false);
+  useEffect(() => {
+    void canSaveToGallery().then(setGalleryOk);
+  }, []);
   const [kind, setKind] = useState<'image' | 'pdf' | 'other' | null>(null);
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -153,6 +157,19 @@ export const AttachmentViewer: React.FC<{
                 className="liquid-glass-chip w-9 h-9 rounded-full flex items-center justify-center text-slate-600 shrink-0"
               >
                 {zoom ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}
+              </button>
+            )}
+            {galleryOk && (
+              // The Android app saves Download straight onto the phone; this keeps the Share sheet.
+              <button
+                type="button"
+                disabled={!blob}
+                onClick={() => blob && void shareBlobCrossPlatform(blob, fileName)}
+                aria-label="Share"
+                title="Share"
+                className="liquid-glass-chip w-9 h-9 rounded-full flex items-center justify-center text-slate-600 disabled:opacity-50 shrink-0"
+              >
+                <Share2 className="w-4 h-4" />
               </button>
             )}
             <button
