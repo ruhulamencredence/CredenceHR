@@ -10,6 +10,7 @@ import { LoadingBlock } from './LoadingBlock';
 import { useAdminPhonePage } from '../lib/adminPhone';
 
 import { Combobox, SearchSelect } from './Combobox';
+import { LeaveReports, leaveReportTabs } from './LeaveReports';
 interface LeaveManageProps {
   token: string;
   user: User;
@@ -43,6 +44,9 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
   // the table below untouched, the Android APK build gets a card list instead
   // (a wide multi-column table doesn't work well on a phone screen).
   const isNativeApp = Capacitor.isNativePlatform();
+  // Leave Manage -> Reports: only with at least one report layer ticked (LeaveReports.tsx).
+  const canReports = leaveReportTabs(user).length > 0;
+  const [view, setView] = useState<'manage' | 'reports'>('manage');
   // Phone: the blended app header with "Leave Manage", no breadcrumb (lib/adminPhone.ts).
   const adminPhone = useAdminPhonePage('Leave Manage');
 
@@ -827,7 +831,25 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
           <ModulePath path={['Admin Panel', 'HRM', 'Leave', 'Leave Manage']} onBack={onBack} />
         )}
 
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        {canReports && (
+          <div role="tablist" aria-label="Leave Manage" className="mb-3 inline-flex rounded-full bg-white border border-slate-200 p-1 shadow-sm">
+            {([['manage', 'Balances & Rules'], ['reports', 'Reports']] as const).map(([k, l]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={view === k}
+                onClick={() => setView(k)}
+                className={`min-h-[36px] px-4 rounded-full text-sm font-semibold transition-colors ${view === k ? 'bg-violet-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        )}
+        {canReports && view === 'reports' && <LeaveReports token={token} user={user} />}
+
+        <div className={`bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ${view === 'reports' ? 'hidden' : ''}`}>
           <div className="p-6 border-b border-slate-200 flex items-start justify-between gap-4 flex-wrap">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center shrink-0">

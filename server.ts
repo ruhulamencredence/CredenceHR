@@ -634,7 +634,8 @@ const EDITLOG_LAYER_KEYS = ["read", "mpr_followup"] as const;
 // set — see requireLeaveManagerLayer() below.
 // "leave_rules" (accrual, carry-forward, who may apply) changes balances by itself, so it is explicit-only:
 // left out of the no-saved-layers default (LEAVE_MANAGE_DEFAULT_LAYERS).
-const LEAVE_MANAGE_LAYER_KEYS = ["edit_balance", "bulk_set_balance", "add_category", "edit_policy", "year_settings", "workflow_manage", "leave_rules", "joiner_rules"] as const;
+// The four Reports layers (LeaveReportRoutes.ts, 19 Dec 2026) are explicit-only too.
+const LEAVE_MANAGE_LAYER_KEYS = ["edit_balance", "bulk_set_balance", "add_category", "edit_policy", "year_settings", "workflow_manage", "leave_rules", "joiner_rules", "report_balance", "report_analysis", "report_summary", "report_approver"] as const;
 // HR Data Import's layers: one tick per kind of data that can be imported.
 // Having a module (Employees, Leave, Payroll…) is NOT enough to import into
 // it — the account also needs the HR Data Import module and that kind's tick
@@ -645,7 +646,7 @@ const DATA_IMPORT_LAYER_KEYS = ["import_employees", "import_leave", "import_move
 // Add, Edit / Update, Delete — four separate ticks. Only "read" is in the
 // no-saved-layers default; the other three are explicit-only.
 const EXTENSION_LAYER_KEYS = ["read", "ext_add", "ext_edit", "ext_delete", "office_view", "office_manage"] as const;
-const LEAVE_MANAGE_DEFAULT_LAYERS = LEAVE_MANAGE_LAYER_KEYS.filter((k) => k !== "leave_rules" && k !== "joiner_rules");
+const LEAVE_MANAGE_DEFAULT_LAYERS = LEAVE_MANAGE_LAYER_KEYS.filter((k) => k !== "leave_rules" && k !== "joiner_rules" && !k.startsWith("report_"));
 
 // Every (module_key -> its allowed layer keys) the Module Access Layers PUT
 // endpoint (UserManagement.ts) accepts — a single map instead of one flat
@@ -3562,7 +3563,8 @@ async function startServer() {
   // Same "no saved rows -> full access" fallback as requireModuleLayer, so
   // granting can_manage_leave alone (today's only lever) keeps working
   // exactly as before until a Superadmin explicitly narrows it.
-  const requireLeaveManagerLayer = (layer: typeof LEAVE_MANAGE_LAYER_KEYS[number]) => async (req: any, res: any, next: any) => {
+  // A list = any one of those layers (Leave Manage -> Reports' shared lists).
+  const requireLeaveManagerLayer = (layer: typeof LEAVE_MANAGE_LAYER_KEYS[number] | readonly (typeof LEAVE_MANAGE_LAYER_KEYS[number])[]) => async (req: any, res: any, next: any) => {
     if (!req.user) return res.status(401).json({ error: "Access token required" });
     if (req.user.onb) return res.status(403).json({ error: "Admin access required" });
     if (req.user.role === "superadmin") return next();
@@ -3573,7 +3575,8 @@ async function startServer() {
       }
       const grantedLayers = await getModulePermissionLayersForModule(req.user.id, "leave_manage");
       const effectiveLayers: readonly string[] = grantedLayers.length > 0 ? grantedLayers : LEAVE_MANAGE_DEFAULT_LAYERS;
-      if (!effectiveLayers.includes(layer)) {
+      const wanted: readonly string[] = Array.isArray(layer) ? layer : [layer as string];
+      if (!wanted.some((l) => effectiveLayers.includes(l))) {
         return res.status(403).json({ error: "You don't have permission to do this. Ask your Superadmin to grant it." });
       }
       next();

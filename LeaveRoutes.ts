@@ -27,6 +27,9 @@ import { leaveDayCount } from "./leaveDayCount";
 import { leaveDaysFrom, refundableLeaveDays } from "./leaveYearSplit";
 import { JOINER_KEYS, isProbation, joinerRulesOn, joinerValue, loadJoinerRules, monthsLeftFrom, prorata, type JoinerKey } from "./LeaveJoiner";
 import { recordEmployeeEditHistory } from "./EmployeeTransferRoutes";
+import { registerLeaveReportRoutes } from "./LeaveReportRoutes";
+
+type LeaveLayer = "edit_balance" | "bulk_set_balance" | "add_category" | "edit_policy" | "year_settings" | "workflow_manage" | "leave_rules" | "joiner_rules" | "report_balance" | "report_analysis" | "report_summary" | "report_approver";
 
 import { attachPersonInfo } from "./personInfo";
 // Carry-forward at the year rollover: category (balance key) -> most days that
@@ -55,7 +58,7 @@ interface LeaveRouteDeps {
   // "year_settings"/"workflow_manage" (see LEAVE_MANAGE_LAYER_KEYS in
   // server.ts). Applied to each of Leave Manage's write routes below, one
   // layer per route.
-  requireLeaveManagerLayer: (layer: "edit_balance" | "bulk_set_balance" | "add_category" | "edit_policy" | "year_settings" | "workflow_manage" | "leave_rules" | "joiner_rules") => any;
+  requireLeaveManagerLayer: (layer: LeaveLayer | readonly LeaveLayer[]) => any;
   hasLeaveManageAccess: (userId: number, role: string) => Promise<boolean>;
   getCurrentStepApprovers: (request: any) => Promise<{ user_id: number; user_name: string | null }[]>;
   createAlert: (...args: any[]) => Promise<any>;
@@ -2463,6 +2466,9 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     setTimeout(checkAndRunLeaveAccrual, 30_000);
     setInterval(checkAndRunLeaveAccrual, 6 * 60 * 60 * 1000);
   }
+
+  // Leave Manage -> Reports (LeaveReportRoutes.ts).
+  registerLeaveReportRoutes(app, { authenticateToken, queryDB, requireLeaveManager, requireLeaveManagerLayer, getCurrentStepApprovers, currentLeaveYear, leaveYearStartMd, leaveYearWindow });
 
   return { ensureDefaultLeaveBalances };
 }
