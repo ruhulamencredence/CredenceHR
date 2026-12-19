@@ -70,7 +70,13 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 // Which table the attachment of a type lives in (data / name / mime columns).
-const FILES: Record<string, { table: string; data: string; name: string; mime: string }> = {
+// key: the column the request's id is looked up by (default id). A leave's
+// letter (Leave on Behalf) lives in its own table, by leave_application_id.
+const LEAVE_LETTER = { table: "leave_application_letters", data: "file_data", name: "file_name", mime: "file_mimetype", key: "leave_application_id" };
+const FILES: Record<string, { table: string; data: string; name: string; mime: string; key?: string }> = {
+  leave_application: LEAVE_LETTER,
+  leave_reliever: LEAVE_LETTER,
+  leave_direct: LEAVE_LETTER,
   bill_claim: { table: "bill_claims", data: "file_data", name: "file_name", mime: "file_mimetype" },
   attendance_correction: { table: "attendance_corrections", data: "file_data", name: "file_name", mime: "file_mimetype" },
   asset_requisition: { table: "asset_requisitions", data: "attachment_data", name: "attachment_filename", mime: "attachment_mimetype" }
@@ -399,11 +405,17 @@ export function registerApprovalDetailsRoutes(app: Express, deps: Deps) {
         ["Abroad", yesNo(r.is_foreign_leave)],
         ["Purpose", r.purpose],
         ["Applied on", d(r.apply_date || r.created_at)],
+        ["Filed by HR (Leave on Behalf)", r.filed_by ? (await nameOf(r.filed_by)) || "HR" : null],
         ["Reliever", r.reliever_id ? `${(await nameOf(r.reliever_id)) || "—"}${r.reliever_status ? ` (${r.reliever_status})` : ""}` : null],
         ["Reliever's note", r.reliever_remarks],
         ["Remarks", r.remarks],
         ["Status", r.status]
       ]);
+      // The employee's letter, when HR filed it for them.
+      if (r.filed_by) {
+        const letter = await one("SELECT file_name FROM leave_application_letters WHERE leave_application_id = ?", [Number(r.id)]);
+        if (letter) attachments = [{ label: `Employee's letter — ${letter.file_name}` }];
+      }
       // Leave already taken this year of the same type — helps the decision.
       const year = String(d(r.start_date) || "").slice(0, 4);
       if (year) {
@@ -584,7 +596,7 @@ export function registerApprovalDetailsRoutes(app: Express, deps: Deps) {
         submitted_at: dt(src.row.created_at),
         requester: await requester(src.ownerUserId),
         ...body,
-        has_file: !!FILES[type === "leave_reliever" || type === "leave_direct" ? "leave_application" : type] && body.attachments.length > 0,
+        has_file: !!FILES[type] && body.attachments.length > 0,
         timeline: tl
       });
     } catch (err: any) {
@@ -603,7 +615,7 @@ export function registerApprovalDetailsRoutes(app: Express, deps: Deps) {
       const row =
         ok.type === "bill_claim" && Number.isFinite(fileId) && fileId > 0
           ? await one("SELECT file_data AS data, file_name AS name, file_mimetype AS mime FROM bill_claim_item_files WHERE id = ? AND bill_claim_id = ?", [fileId, ok.id])
-          : await one(`SELECT ${f.data} AS data, ${f.name} AS name, ${f.mime} AS mime FROM ${f.table} WHERE id = ?`, [ok.id]);
+          : await one(`SELECT ${f.data} AS data, ${f.name} AS name, ${f.mime} AS mime FROM ${f.table} WHERE ${f.key || "id"} = ?`, [ok.id]);
       if (!row?.data) return res.status(404).json({ error: "No attachment." });
       const buffer: Buffer = Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data);
       res.setHeader("Content-Type", row.mime || "application/octet-stream");

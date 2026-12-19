@@ -12,6 +12,7 @@ import { useAdminPhonePage } from '../lib/adminPhone';
 import { Combobox, SearchSelect } from './Combobox';
 import { LeaveBalanceSnapshots } from './LeaveBalanceSnapshots';
 import { LeaveReports, leaveReportTabs } from './LeaveReports';
+import { LeaveOnBehalf, canLeaveOnBehalf } from './LeaveOnBehalf';
 interface LeaveManageProps {
   token: string;
   user: User;
@@ -51,7 +52,9 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
   const isNativeApp = Capacitor.isNativePlatform();
   // Leave Manage -> Reports: only with at least one report layer ticked (LeaveReports.tsx).
   const canReports = leaveReportTabs(user).length > 0;
-  const [view, setView] = useState<'manage' | 'reports'>('manage');
+  // Leave Manage -> Leave on Behalf: layer behalf_apply (LeaveOnBehalf.tsx).
+  const canBehalf = canLeaveOnBehalf(user);
+  const [view, setView] = useState<'manage' | 'behalf' | 'reports'>('manage');
   // Phone: the blended app header with "Leave Manage", no breadcrumb (lib/adminPhone.ts).
   const adminPhone = useAdminPhonePage('Leave Manage');
 
@@ -836,9 +839,15 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
           <ModulePath path={['Admin Panel', 'HRM', 'Leave', 'Leave Manage']} onBack={onBack} />
         )}
 
-        {canReports && (
-          <div role="tablist" aria-label="Leave Manage" className="mb-3 inline-flex rounded-full bg-white border border-slate-200 p-1 shadow-sm">
-            {([['manage', 'Balances & Rules'], ['reports', 'Reports']] as const).map(([k, l]) => (
+        {(canReports || canBehalf) && (
+          <div role="tablist" aria-label="Leave Manage" className="mb-3 inline-flex flex-wrap rounded-full bg-white border border-slate-200 p-1 shadow-sm">
+            {(
+              [
+                ['manage', 'Balances & Rules'],
+                ...(canBehalf ? ([['behalf', 'Leave on Behalf']] as const) : []),
+                ...(canReports ? ([['reports', 'Reports']] as const) : [])
+              ] as [typeof view, string][]
+            ).map(([k, l]) => (
               <button
                 key={k}
                 type="button"
@@ -853,8 +862,9 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
           </div>
         )}
         {canReports && view === 'reports' && <LeaveReports token={token} user={user} />}
+        {canBehalf && view === 'behalf' && <LeaveOnBehalf token={token} user={user} />}
 
-        <div className={`bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ${view === 'reports' ? 'hidden' : ''}`}>
+        <div className={`bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ${view !== 'manage' ? 'hidden' : ''}`}>
           <div className="p-6 border-b border-slate-200 flex items-start justify-between gap-4 flex-wrap">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center shrink-0">

@@ -284,6 +284,7 @@ export const LeaveDetailSheet: React.FC<{
     ['Dates', start === end ? fmt(start) : `${fmt(start)} – ${fmt(end)}`],
     ['Days', `${days}${a.is_half_day ? ' (half day)' : ''}`],
     ['Applied', when(a.apply_date)],
+    ...(a.filed_by ? ([['Filed by HR', a.filed_by_name || 'HR']] as [string, React.ReactNode][]) : []),
     ...(a.reliever_name ? ([['Reliever', a.reliever_name]] as [string, React.ReactNode][]) : []),
     ...(a.purpose ? ([['Purpose', a.purpose]] as [string, React.ReactNode][]) : []),
     ...(a.status === 'pending'
@@ -320,7 +321,9 @@ export const LeaveDetailSheet: React.FC<{
             ))}
           </dl>
           {a.status === 'pending' &&
-            (passed ? (
+            (a.filed_by ? (
+              <p className="mt-3 text-[11px] text-slate-500 text-center">HR filed this leave for you — ask HR to withdraw it.</p>
+            ) : passed ? (
               <p className="mt-3 text-[11px] text-slate-500 text-center">The date has passed — it can't be withdrawn now.</p>
             ) : (
               <button

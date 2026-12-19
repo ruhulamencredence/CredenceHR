@@ -575,6 +575,14 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 - `POST /api/leave-balance-snapshots` (হাতে নেওয়া): `requireLeaveManagerLayer("workflow_manage")` — Apply Now যাঁর আছে; UI-তে বোতামও শুধু তাঁর। কিছু বদলায় না, শুধু কপি যোগ হয়।
 - Rollover / Apply Now / Set Balance in Bulk নিজে থেকে কপি নেয় — আগের অনুমতির বাইরে নতুন কিছু খোলে না।
 
+## Leave on Behalf (১৯ ডিসেম্বর)
+
+- দুটো নতুন Leave Manage layer, দুটোই explicit-only (`LEAVE_MANAGE_EXPLICIT_ONLY`, server-এর `LEAVE_MANAGE_DEFAULT_LAYERS` থেকে বাদ): `behalf_apply` — কর্মীর হয়ে আবেদন জমা, তালিকা, চিঠি খোলা, withdraw (`/api/leave-behalf*` সবই `requireLeaveManager` + `requireLeaveManagerLayer("behalf_apply")`); `behalf_approve` — সরাসরি Approved রাখা, POST-এর ভেতরে আবার যাচাই হয় (saved layer-এ টিক থাকলে, বা Superadmin)। UI-তে ট্যাব শুধু `behalf_apply` থাকলে।
+- কর্মী শুধু যাঁদের account দেখা যায় তাঁদের মধ্যে থেকে (`users` ⋈ `all_employees`, company scope মেনে)। নিজের জন্য এখান থেকে নয়। Record approved-এ সইকারী HR নিজে বা কর্মী নিজে হতে পারেন না, চিঠি বাধ্যতামূলক; remarks-এ লেখা থাকে কে রাখলেন আর কে সই করেছেন।
+- body থেকে শুধু ফর্মের ঘর নেওয়া হয় (leave_type, তারিখ, half day, কারণ) — reliever বা replaces_id পাঠিয়ে কিছু বদলানো যায় না; দিন, ব্যালেন্স, নিয়ম server-এ কর্মীর হিসেবেই গোনা হয়।
+- চিঠি: শুধু ছবি বা PDF, ৫MB পর্যন্ত, আলাদা টেবিল `leave_application_letters`-এ (ON DELETE CASCADE)। খোলা যায় `GET /api/leave-behalf/:id/letter` (behalf_apply) আর approver-দের জন্য `/api/approval-details/file` (আগের mayOpen নিয়মেই); `Cache-Control: private, no-store`।
+- HR-এর জমা দেওয়া আবেদন কর্মী withdraw করতে পারেন না (403); HR-এর withdraw শুধু `filed_by` থাকা আবেদনে।
+
 ## Leave Manage → Reports (১৯ ডিসেম্বর)
 
 - চারটা read-only API (`LeaveReportRoutes.ts`): `GET /api/leave-reports/balance`, `/analysis`, `/summary`, `/approvers` — প্রতিটায় `requireLeaveManager` + নিজের layer `requireLeaveManagerLayer("report_balance" | "report_analysis" | "report_summary" | "report_approver")`; `/options` (কর্মীর তালিকা, Leave Type, Leave Group, বছর) চারটার যেকোনো একটা থাকলে। `requireLeaveManagerLayer` এখন একটা layer-এর তালিকাও নেয় (যেকোনো একটা থাকলেই)।
