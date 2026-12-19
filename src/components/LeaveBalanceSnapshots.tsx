@@ -12,6 +12,7 @@ import { apiUrl } from '../lib/api';
 import { Spinner } from './Spinner';
 import { confirmDialog } from '../lib/confirmDialog';
 import { saveWorkbookCrossPlatform } from '../lib/saveFile';
+import { SearchSelect } from './Combobox';
 
 interface SnapshotHead {
   id: number;
@@ -247,7 +248,7 @@ const SnapshotView: React.FC<{ token: string; id: number; onClose: () => void }>
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, Employee ID or designation…" aria-label="Search" className="pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl bg-white w-64 focus:outline-none focus:ring-2 focus:ring-blue-500" />
               </div>
-              <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department" className="px-2.5 py-2 text-xs border border-slate-200 rounded-xl bg-white max-w-[200px]">
+              <SearchSelect value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department" className="px-2.5 py-2 text-xs border border-slate-200 rounded-xl bg-white max-w-[200px]">
                 <option value="">All departments</option>
                 {departments.map((d) => (
                   <option key={d} value={d}>
@@ -255,7 +256,7 @@ const SnapshotView: React.FC<{ token: string; id: number; onClose: () => void }>
                   </option>
                 ))}
                 <option value="-">No department</option>
-              </select>
+              </SearchSelect>
               <select value={status} onChange={(e) => setStatus(e.target.value as any)} aria-label="Status" className="px-2.5 py-2 text-xs border border-slate-200 rounded-xl bg-white">
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>

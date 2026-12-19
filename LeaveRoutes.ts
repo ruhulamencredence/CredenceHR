@@ -2601,9 +2601,11 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     try {
       const onlyId = req.body?.workflow_id !== undefined && req.body?.workflow_id !== null ? Number(req.body.workflow_id) : undefined;
       // A copy of everyone's balance before Apply Now rewrites it.
-      await takeBalanceSnapshot("apply_now", await currentLeaveYear(), Number(req.user.id) || null, onlyId !== undefined ? `Workflow #${onlyId} only` : null);
+      const snapId = await takeBalanceSnapshot("apply_now", await currentLeaveYear(), Number(req.user.id) || null, onlyId !== undefined ? `Workflow #${onlyId} only` : null);
       const appliedCount = await applyAllActiveWorkflows(req.user.id, onlyId);
       if (appliedCount === 0) {
+        // Nothing was changed, so the copy taken just before is not needed.
+        await queryDB("DELETE FROM leave_balance_snapshots WHERE id = ?", [snapId]).catch(() => {});
         return res.status(400).json({ error: "No matching accounts, or the workflow(s) have no balances set yet." });
       }
       res.json({ success: true, updated_count: appliedCount });
