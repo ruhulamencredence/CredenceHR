@@ -176,7 +176,7 @@ export function registerLeaveReportRoutes(app: Express, d: Deps) {
       (await queryDB(
         "SELECT * FROM leave_balance_snapshots WHERE group_id = ? AND leave_year = ? ORDER BY (kind = 'rollover') DESC, id DESC LIMIT 1",
         [activeGroupId(), year]
-      )) || [];
+      ).catch(() => [])) || [];
     return rows[0] || null;
   }
 
@@ -184,7 +184,8 @@ export function registerLeaveReportRoutes(app: Express, d: Deps) {
     try {
       const [people, types, cur] = await Promise.all([loadPeople(), leaveTypes(), currentLeaveYear()]);
       const { names } = await groupsFor([]);
-      const snapYears: any[] = (await queryDB("SELECT DISTINCT leave_year FROM leave_balance_snapshots WHERE group_id = ? ORDER BY leave_year DESC", [activeGroupId()])) || [];
+      // (A server without Balance Snapshots yet just offers the current year.)
+      const snapYears: any[] = (await queryDB("SELECT DISTINCT leave_year FROM leave_balance_snapshots WHERE group_id = ? ORDER BY leave_year DESC", [activeGroupId()]).catch(() => [])) || [];
       const years = [cur.label, ...snapYears.map((r) => Number(r.leave_year)).filter((y) => y !== cur.label)].sort((a, b) => b - a);
       const distinct = (k: string) => [...new Set(people.map((p) => p[k]).filter(Boolean))].sort();
       res.json({
