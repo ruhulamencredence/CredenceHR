@@ -10,6 +10,7 @@ import { Spinner } from './Spinner';
 import { confirmDialog } from '../lib/confirmDialog';
 import { PhotoRulesSheet } from './PhotoRulesSheet';
 import { LoadingBlock } from './LoadingBlock';
+import { compressProfilePhoto } from '../lib/imageCompress';
 
 interface PersonalDataFormProps {
   token: string;
@@ -47,7 +48,7 @@ const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 // Converts a File to a base64 string (no "data:...;base64," prefix), the same
 // FileReader -> base64 approach already used for Bill Claim
 // attachments and Budget Excel imports elsewhere in this app.
-function fileToBase64(file: File): Promise<string> {
+function fileToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -149,18 +150,21 @@ export const PersonalDataForm: React.FC<PersonalDataFormProps> = ({ token, onBac
       setError('Photo must be a JPEG or PNG image.');
       return;
     }
-    if (file.size > MAX_PHOTO_BYTES) {
-      setError('Photo must be less than 5MB.');
-      return;
-    }
-
     setUploadingPhoto(true);
     try {
-      const base64 = await fileToBase64(file);
+      // Made smaller on the device first (lib/imageCompress.ts), so a big
+      // phone photo is fine; only one that can't be made smaller must fit 5 MB.
+      const small = await compressProfilePhoto(file);
+      const upload: Blob = small ? small.blob : file;
+      if (upload.size > MAX_PHOTO_BYTES) {
+        setError('Photo must be less than 5MB.');
+        return;
+      }
+      const base64 = await fileToBase64(upload);
       const res = await fetch(apiUrl('/api/profile/photo'), {
         method: 'POST',
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ photo_base64: base64, photo_mimetype: file.type })
+        body: JSON.stringify({ photo_base64: base64, photo_mimetype: small ? small.mimetype : file.type })
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'Could not upload the photo.');

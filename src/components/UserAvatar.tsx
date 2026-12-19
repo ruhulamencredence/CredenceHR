@@ -4,7 +4,7 @@
  */
 
 // One avatar for every place that shows a person: their uploaded profile photo
-// (Self Service -> Personal Data, GET /api/profile/photo/:userId), or the
+// (Self Service -> Personal Data; its small copy, GET /api/profile/photo/:userId?size=thumb), or the
 // coloured initials circle while it loads / when they have none.
 //
 // Photos are fetched once per person and shared by every avatar on screen
@@ -34,21 +34,92 @@ const urlCache = new Map<number, string | null>();
 const inflight = new Map<number, Promise<string | null>>();
 const listeners = new Set<() => void>();
 
+// The small avatar copy (GET /api/profile/photo/:id?size=thumb — 256 px WebP,
+// a few KB, made on the server; was the full uploaded photo of up to 5 MB) is
+// kept on the device in Cache Storage, so the app shows it at once on every
+// start without downloading it again. Once per app start each kept photo is
+// checked with its ETag in the background (a bodiless 304 when unchanged), so
+// a new photo still shows up. Only these photos are kept, cleared on sign-out.
+const STORE = 'avatar-thumbs-v1';
+const keyOf = (userId: number) => `/__avatar/${userId}`;
+const checked = new Set<number>();
+const thumbUrl = (userId: number) => apiUrl(`/api/profile/photo/${userId}?size=thumb`);
+const hasStore = () => typeof caches !== 'undefined';
+
+async function keep(userId: number, blob: Blob, etag: string) {
+  try {
+    if (!hasStore() || !etag) return;
+    await (await caches.open(STORE)).put(keyOf(userId), new Response(blob, { headers: { 'content-type': blob.type || 'image/webp', 'x-etag': etag } }));
+  } catch {
+    // storage full / unavailable — it is just downloaded again next time
+  }
+}
+async function forget(userId: number) {
+  try {
+    if (hasStore()) await (await caches.open(STORE)).delete(keyOf(userId));
+  } catch {
+    // nothing kept
+  }
+}
+function setPhoto(userId: number, blob: Blob | null) {
+  const old = urlCache.get(userId);
+  if (old) URL.revokeObjectURL(old);
+  urlCache.set(userId, blob ? URL.createObjectURL(blob) : null);
+}
+
+// Is the kept copy still the person's photo? Quietly, a moment after start.
+function recheck(userId: number, token: string, etag: string) {
+  if (checked.has(userId)) return;
+  checked.add(userId);
+  window.setTimeout(async () => {
+    try {
+      const res = await fetch(thumbUrl(userId), { headers: { Authorization: `Bearer ${token}`, 'If-None-Match': etag }, cache: 'no-store' });
+      if (res.status === 304) return;
+      if (res.status === 204 || res.status === 404) {
+        await forget(userId);
+        setPhoto(userId, null);
+      } else if (res.ok) {
+        const blob = await res.blob();
+        await keep(userId, blob, res.headers.get('etag') || '');
+        setPhoto(userId, blob);
+      } else return;
+      listeners.forEach((l) => l());
+    } catch {
+      // offline — the kept photo stays
+    }
+  }, 1500 + Math.random() * 1500);
+}
+
 export function fetchPhoto(userId: number, token: string): Promise<string | null> {
   if (urlCache.has(userId)) return Promise.resolve(urlCache.get(userId)!);
   const running = inflight.get(userId);
   if (running) return running;
   const p = (async () => {
     try {
-      const res = await fetch(apiUrl(`/api/profile/photo/${userId}`), { headers: { Authorization: `Bearer ${token}` } });
+      if (hasStore()) {
+        try {
+          const kept = await (await caches.open(STORE)).match(keyOf(userId));
+          if (kept) {
+            const etag = kept.headers.get('x-etag') || '';
+            setPhoto(userId, await kept.blob());
+            recheck(userId, token, etag);
+            return urlCache.get(userId) ?? null;
+          }
+        } catch {
+          // fall back to the network
+        }
+      }
+      const res = await fetch(thumbUrl(userId), { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
       if (!res.ok || res.status === 204) {
         // 204 (404 on older servers) = no photo yet. Other errors (offline, 5xx) aren't cached so the next render retries.
         if (res.status === 204 || res.status === 404) urlCache.set(userId, null);
         return null;
       }
-      const url = URL.createObjectURL(await res.blob());
-      urlCache.set(userId, url);
-      return url;
+      const blob = await res.blob();
+      checked.add(userId);
+      void keep(userId, blob, res.headers.get('etag') || '');
+      setPhoto(userId, blob);
+      return urlCache.get(userId) ?? null;
     } catch {
       return null;
     } finally {
@@ -68,7 +139,15 @@ export function photoKnownMissing(userId: number): boolean {
 export function refreshAvatars(): void {
   for (const u of urlCache.values()) if (u) URL.revokeObjectURL(u);
   urlCache.clear();
-  listeners.forEach((l) => l());
+  checked.clear();
+  const notify = () => listeners.forEach((l) => l());
+  // The kept copies go first, so the avatars that load again don't read them back.
+  try {
+    if (hasStore()) return void caches.delete(STORE).catch(() => undefined).finally(notify);
+  } catch {
+    // nothing kept
+  }
+  notify();
 }
 
 export function useUserPhoto(userId: number | null | undefined, token: string | null | undefined): string | null {
@@ -118,7 +197,7 @@ interface UserAvatarProps {
 export const UserAvatar: React.FC<UserAvatarProps> = ({ userId, name, className = 'w-8 h-8 text-[11px]', color, style, fallback, token }) => {
   const photo = useUserPhoto(userId, token ?? readToken());
   if (photo) {
-    return <img src={photo} alt={name} className={`${className} rounded-full object-cover shrink-0`} style={style} />;
+    return <img src={photo} alt={name} decoding="async" className={`${className} rounded-full object-cover shrink-0`} style={style} />;
   }
   return (
     <span

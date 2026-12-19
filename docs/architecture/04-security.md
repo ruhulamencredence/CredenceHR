@@ -604,3 +604,10 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 - পুরোনো খোলস দিয়ে API-র নতুন নিয়ম এড়ানো যায় না: প্রতিটা অনুমতি আগের মতোই server-এ যাচাই হয়, খোলস শুধু design। পুরোনো খোলস হারানো file চাইলে মুছে server থেকে reload হয় (`chunkReload.ts`, `index.html`)।
 - নতুন কোনো API বা অনুমতি নেই।
 
+## Profile photo-র ছোট copy (১৯ ডিসেম্বর)
+
+- `GET /api/profile/photo/:userId?size=thumb` আসল photo-র route-এর মতোই `authenticateToken`-এর পেছনে, একই নিয়মে (sign-in করা যে কেউ সহকর্মীর avatar দেখে, আগের মতো)। নতুন কোনো অনুমতি খোলে না।
+- উত্তর `Cache-Control: private, no-cache` + `Vary: Authorization` — shared cache রাখে না, phone প্রতিবার যাচাই করে।
+- Phone-এ রাখা ছোট copy (Cache Storage `avatar-thumbs-v1`) sign-out-এ মুছে যায়, তাই shared phone-এ পরের account আগের জনের দেখা ছবি পায় না।
+- Upload-এর আগে phone-এ ছবি নতুন করে বানানো হয়, তাতে ছবির লুকোনো তথ্য (camera, GPS অবস্থান) মুছে যায়। Server-এর `sharp` ভাঙা বা অদ্ভুত ছবিতে থামে না (`failOn: none`), ব্যর্থ হলে আসল ছবি দেয়।
+

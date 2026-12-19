@@ -25,6 +25,7 @@
 import type { Express } from "express";
 import { endAllSessions, sessionKeyOf } from "./SessionSecurity";
 import bcrypt from "bcryptjs";
+import { createHash } from "crypto";
 import { passwordProblem } from "./src/lib/passwordPolicy";
 import { createAlert } from "./Alerts";
 import { usernameChangeEnabled } from "./PasswordResetRoutes";
@@ -73,11 +74,29 @@ export function registerProfileRoutes(app: Express, deps: ProfileRouteDeps) {
 
   const isSuper = (req: any) => req.user?.role === "superadmin" && !req.user?.onb;
   const superOnly = (req: any, res: any, next: any) => (isSuper(req) ? next() : res.status(403).json({ error: "Only the Superadmin approves profile photos." }));
+  // The small photo every avatar shows (chat list, headers, pickers): 256 px
+  // square WebP, a few KB, made once from the uploaded photo with a proper
+  // high-quality resize (a phone shrinking a 4000 px photo to 44 px by itself
+  // looked grainy and made lists stutter). Kept in photo_thumb until the photo
+  // changes. Without the image library (sharp) on a server it is null and the
+  // original is sent as before.
+  const THUMB_PX = 256;
+  let sharpLib: any;
+  async function makeThumb(buffer: Buffer): Promise<Buffer | null> {
+    try {
+      if (sharpLib === undefined) sharpLib = (await import("sharp")).default;
+      return await sharpLib(buffer, { failOn: "none" }).rotate().resize(THUMB_PX, THUMB_PX, { fit: "cover", position: "attention" }).webp({ quality: 82 }).toBuffer();
+    } catch (err: any) {
+      if (sharpLib === undefined) sharpLib = null;
+      console.warn("⚠️ Could not make a small profile photo: " + err.message);
+      return null;
+    }
+  }
   // Writes (or replaces) the live profile photo.
   async function savePhoto(userId: number, mimetype: string, buffer: Buffer) {
     const existing = await queryDB("SELECT user_id FROM user_profile_details WHERE user_id = ?", [userId]);
     if (existing.length > 0) {
-      await queryDB("UPDATE user_profile_details SET photo_mimetype = ?, photo_data = ? WHERE user_id = ?", [mimetype, buffer, userId]);
+      await queryDB("UPDATE user_profile_details SET photo_mimetype = ?, photo_data = ?, photo_thumb = NULL WHERE user_id = ?", [mimetype, buffer, userId]);
     } else {
       await queryDB("INSERT INTO user_profile_details (user_id, photo_mimetype, photo_data) VALUES (?, ?, ?)", [userId, mimetype, buffer]);
     }
@@ -348,6 +367,33 @@ export function registerProfileRoutes(app: Express, deps: ProfileRouteDeps) {
   app.get("/api/profile/photo/:userId?", authenticateToken, async (req: any, res) => {
     try {
       const targetId = req.params.userId ? Number(req.params.userId) : req.user.id;
+      // ?size=thumb: the small avatar photo. Revalidated with its ETag, so a
+      // phone that already holds it gets a bodiless 304 (UserAvatar.tsx keeps
+      // it on the device).
+      if (req.query.size === "thumb" && req.params.userId) try {
+        const t: any[] = await queryDB("SELECT photo_thumb, (photo_data IS NOT NULL) AS has_photo FROM user_profile_details WHERE user_id = ?", [targetId]);
+        if (!t[0] || !Number(t[0].has_photo)) return res.status(204).setHeader("Cache-Control", "no-store").end();
+        let thumb: Buffer | null = t[0].photo_thumb ? (Buffer.isBuffer(t[0].photo_thumb) ? t[0].photo_thumb : Buffer.from(t[0].photo_thumb)) : null;
+        if (!thumb) {
+          const full: any[] = await queryDB("SELECT photo_data FROM user_profile_details WHERE user_id = ?", [targetId]);
+          const src = full[0]?.photo_data;
+          if (src) thumb = await makeThumb(Buffer.isBuffer(src) ? src : Buffer.from(src));
+          if (thumb) await queryDB("UPDATE user_profile_details SET photo_thumb = ? WHERE user_id = ?", [thumb, targetId]);
+        }
+        if (thumb) {
+          const etag = `"t-${createHash("sha1").update(thumb).digest("hex").slice(0, 20)}"`;
+          res.setHeader("ETag", etag);
+          res.setHeader("Cache-Control", "private, no-cache");
+          res.setHeader("Vary", "Authorization");
+          if (String(req.headers["if-none-match"] || "") === etag) return res.status(304).end();
+          res.setHeader("Content-Type", "image/webp");
+          return res.send(thumb);
+        }
+        // No image library here: fall through to the original photo.
+      } catch (err: any) {
+        // e.g. the photo_thumb column not added yet: the original photo, as before.
+        console.warn("⚠️ Small profile photo unavailable: " + err.message);
+      }
       const rows = await queryDB(
         "SELECT photo_mimetype, photo_data FROM user_profile_details WHERE user_id = ?",
         [targetId]
