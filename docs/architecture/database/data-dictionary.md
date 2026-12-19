@@ -1488,14 +1488,6 @@ Unique: `unique_employee_waiver_date`(employee_id,waiver_date)
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `is_mock` | tinyint(1) | না | default 0 | |
 
-### `place_name_cache`
-
-| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
-|---|---|---|---|---|
-| `place_key` | varchar(48) | না | PK | |
-| `address` | varchar(500) | না |  | |
-| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
-
 ### `ot_entries`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
