@@ -6,7 +6,11 @@
  */
 
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (event) =>
+  // The app's shell is kept right away (see SHELL_CACHE below), so already the
+  // next app open comes from the phone.
+  event.waitUntil(Promise.all([self.clients.claim(), freshShell(new Request('/')).catch(() => {})]))
+);
 
 /*
  * Map tiles (OpenStreetMap) kept on the device once seen, so a place opened
@@ -50,6 +54,99 @@ async function tile(request) {
   }
 }
 
+/*
+ * The app's shell kept on the device, so the app opens at once from the
+ * phone instead of waiting for the server each time (and opens with no
+ * network at all). Only the app's own design files: the page (index.html)
+ * and its hashed /assets files. Never anything from /api — nobody's data is
+ * kept here.
+ *
+ * - Opening a page of the app: the kept index.html is shown at once, and a
+ *   fresh copy is fetched behind it and kept for next time. When that copy is
+ *   a new version, the open pages are told (credence-new-version) and switch
+ *   over at a safe moment (src/lib/appShell.ts); otherwise on the next open.
+ * - /assets files never change under their name (the name is their content's
+ *   hash), so a kept one is always right: kept once fetched, oldest dropped
+ *   past ASSET_MAX.
+ * - Kept only from a built app (the page loads /assets/index-*.js), never
+ *   the development server's page.
+ * - If an old shell asks for a file the server no longer has, the page
+ *   (src/lib/chunkReload.ts) drops the kept shell before reloading, so the
+ *   reload comes from the server — it can't loop on the old version.
+ */
+const SHELL_CACHE = 'app-shell-v1';
+const ASSET_CACHE = 'app-assets-v1';
+const SHELL_KEY = '/__app-shell';
+const ASSET_MAX = 400;
+// Addresses that are not the app's page even when opened in a tab: files,
+// downloads, the API, attendance machines.
+const NOT_SHELL = /^\/(api|assets|uploads|downloads|iclock|socket\.io)(\/|$)/;
+const isShellNav = (req, url) =>
+  req.mode === 'navigate' && url.origin === self.location.origin && !NOT_SHELL.test(url.pathname) && !/\.[a-z0-9]{2,5}$/i.test(url.pathname);
+const builtPage = (html) => /\/assets\/index-[\w-]+\.js/.test(html);
+const entryOf = (html) => (html.match(/\/assets\/index-[\w-]+\.js/) || [''])[0];
+const assetsOf = (html) => [...new Set(html.match(/\/assets\/[\w.-]+\.(?:js|css|png|webp|woff2?|svg)/g) || [])];
+
+// Drop the oldest kept files past ASSET_MAX — never those the kept shell itself
+// needs to start.
+async function trimAssets() {
+  const cache = await caches.open(ASSET_CACHE);
+  const keys = await cache.keys();
+  let extra = keys.length - ASSET_MAX;
+  if (extra <= 0) return;
+  const keptRes = await (await caches.open(SHELL_CACHE)).match(SHELL_KEY);
+  const need = new Set(keptRes ? assetsOf(await keptRes.text()) : []);
+  for (const k of keys) {
+    if (extra <= 0) break;
+    if (need.has(new URL(k.url).pathname)) continue;
+    await cache.delete(k);
+    extra--;
+  }
+}
+
+async function freshShell(request, kept) {
+  const res = await fetch(request);
+  if (!res.ok || !(res.headers.get('content-type') || '').includes('text/html')) return res;
+  const html = await res.clone().text();
+  if (builtPage(html)) {
+    // The new shell's own start files first, so it is only kept once it can
+    // also start with no network.
+    for (const a of assetsOf(html)) await asset(new Request(a));
+    const cache = await caches.open(SHELL_CACHE);
+    await cache.put(SHELL_KEY, new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } }));
+    if (kept && entryOf(kept) && entryOf(kept) !== entryOf(html)) {
+      const wins = await self.clients.matchAll({ type: 'window' });
+      for (const w of wins) w.postMessage({ type: 'credence-new-version' });
+    }
+  }
+  return res;
+}
+
+async function shell(event) {
+  let keptRes;
+  try {
+    keptRes = await (await caches.open(SHELL_CACHE)).match(SHELL_KEY);
+  } catch (e) {
+    keptRes = undefined;
+  }
+  if (!keptRes) return freshShell(event.request);
+  const kept = await keptRes.clone().text();
+  event.waitUntil(freshShell(event.request, kept).catch(() => {}));
+  return keptRes;
+}
+
+async function asset(request) {
+  const cache = await caches.open(ASSET_CACHE);
+  const hit = await cache.match(request.url);
+  if (hit) return hit;
+  const res = await fetch(request);
+  if (res.ok && res.type === 'basic') {
+    await cache.put(request.url, res.clone());
+    trimAssets().catch(() => {});
+  }
+  return res;
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   let url;
@@ -58,7 +155,10 @@ self.addEventListener('fetch', (event) => {
   } catch (e) {
     return;
   }
-  if (isTile(url)) event.respondWith(tile(event.request));
+  if (isTile(url)) return event.respondWith(tile(event.request));
+  if (url.origin !== self.location.origin) return;
+  if (isShellNav(event.request, url)) return event.respondWith(shell(event));
+  if (url.pathname.startsWith('/assets/') && !event.request.headers.has('range')) event.respondWith(asset(event.request));
 });
 
 // An incoming call (WebPushService webRing — iPhone / iPad Home Screen app,

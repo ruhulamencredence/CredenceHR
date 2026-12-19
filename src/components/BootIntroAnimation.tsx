@@ -48,11 +48,10 @@ import signatureFont from '../assets/boot/manchester-signature.woff';
 
 const LETTERS = [letter0, letter1, letter2, letter3, letter4, letter5, letter6, letter7];
 
-// Timeline, in ms from mount.
-// A little longer and softer than before, so each move eases in and out
-// instead of snapping; the dot still hands over to the fill exactly
+// Timeline, in ms from mount, as designed (4.4 s in all). Every move eases
+// in and out instead of snapping; the dot hands over to the fill exactly
 // (fill = dot + dotDur).
-const T = {
+const DESIGN_T = {
   tileOut: 150, tileOutDur: 460,
   letters: 430, letterDur: 760, letterStagger: 50,
   wedge: 1060, wedgeDur: 560,
@@ -64,6 +63,11 @@ const T = {
   tag: 2850, tagDur: 820,
   exit: 3900, exitDur: 520,
 };
+// Played at SPEED: the whole timeline scaled down evenly, so every part
+// keeps its place and the hand-overs still meet — 3.0 s instead of 4.4 s,
+// which people waited through on every app start.
+const SPEED = 0.68;
+const T = Object.fromEntries(Object.entries(DESIGN_T).map(([k, v]) => [k, Math.round(v * SPEED)])) as typeof DESIGN_T;
 const DONE_MS = T.exit + T.exitDur;
 // Longest the splash frame is held while the pictures / font load.
 const PRELOAD_MAX_MS = 1500;

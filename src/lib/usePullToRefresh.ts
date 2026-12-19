@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { reloadFresh } from './appShell';
 
 // Manual "pull down from the top to reload" gesture for the mobile APK.
 //
@@ -105,7 +106,8 @@ export function usePullToRefresh(threshold = 80) {
         } catch {
           // storage unavailable — the normal start screen shows
         }
-        window.setTimeout(() => window.location.reload(), 380);
+        // From the server, not the shell kept on the phone (lib/appShell.ts).
+        window.setTimeout(reloadFresh, 380);
         return;
       }
       startYRef.current = null;

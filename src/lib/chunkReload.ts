@@ -11,6 +11,16 @@
 
 const KEY = 'chr_chunk_reload_at';
 
+/** Forget the app's shell kept on the phone (public/sw.js SHELL_CACHE), so
+ *  the next page load comes from the server. */
+export function dropAppShell(): Promise<unknown> {
+  try {
+    return typeof caches !== 'undefined' ? caches.delete('app-shell-v1').catch(() => undefined) : Promise.resolve();
+  } catch {
+    return Promise.resolve();
+  }
+}
+
 export function isChunkLoadError(err: unknown): boolean {
   const msg = String((err as any)?.message || err || '');
   return /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Loading chunk [\w-]+ failed|ChunkLoadError|Unable to preload CSS/i.test(msg);
@@ -25,7 +35,10 @@ export function reloadForNewVersion(): boolean {
   } catch {
     // storage unavailable — still reload once
   }
-  window.location.reload();
+  // The app's shell kept on the phone (public/sw.js) is the old version that
+  // asked for the missing file: drop it first, or the reload would bring the
+  // same old version back.
+  dropAppShell().finally(() => window.location.reload());
   return true;
 }
 

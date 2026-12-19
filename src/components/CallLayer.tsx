@@ -36,6 +36,7 @@ import { callAudioAvailable, callOverLockScreen, setCallSpeaker, startCallAudio,
 import { Capacitor } from '@capacitor/core';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
+import { setAppBusy } from '../lib/appShell';
 
 type Kind = 'audio' | 'video';
 type Phase = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'active';
@@ -144,6 +145,11 @@ function makeWebRinger() {
 
 export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ token, canShare }) => {
   const [phase, setPhase] = useState<Phase>('idle');
+  // A call is on: the app must not switch to a new version under it (lib/appShell.ts).
+  useEffect(() => {
+    setAppBusy('call', phase !== 'idle');
+    return () => setAppBusy('call', false);
+  }, [phase]);
   const [peer, setPeer] = useState<Peer | null>(null);
   const [kind, setKind] = useState<Kind>('audio');
   const [muted, setMuted] = useState(false);

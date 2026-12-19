@@ -22,6 +22,7 @@ import { Capacitor } from '@capacitor/core';
 import { callAudioAvailable, onCallHangup, setCallSpeaker, startCallAudio, stopCallAudio, phoneRingFirst, takePendingGroupCall, onGroupCallAction, cancelIncomingCallScreen, onRingHandover, type PendingGroupCall } from '../lib/callAudio';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
+import { setAppBusy } from '../lib/appShell';
 
 type Kind = 'audio' | 'video';
 export interface GroupCallDetail {
@@ -146,6 +147,11 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
   const [incoming, setIncoming] = useState<Incoming | null>(null);
   const [call, setCall] = useState<{ callId: string; roomId: number; title: string; kind: Kind; startedAt: number } | null>(null);
   const [joining, setJoining] = useState(false);
+  // A group call is on: no switching to a new version under it (lib/appShell.ts).
+  useEffect(() => {
+    setAppBusy('group-call', !!call || joining);
+    return () => setAppBusy('group-call', false);
+  }, [call, joining]);
   const [remotes, setRemotes] = useState<Remote[]>([]);
   const [notice, setNotice] = useState('');
   const [muted, setMuted] = useState(false);

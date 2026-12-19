@@ -590,3 +590,10 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 - চারটা layer-ই explicit-only: `LEAVE_MANAGE_DEFAULT_LAYERS` (কোনো layer save না থাকলে যা পায়) থেকে বাদ, UI-তে `LEAVE_MANAGE_EXPLICIT_ONLY`। ফলে আগে থেকে Leave Manage আছে এমন account-ও টিক না দেওয়া পর্যন্ত report দেখে না (পরীক্ষা: layer ছাড়া ৪০৩, শুধু `report_balance` দিলে balance/options ২০০, বাকিগুলো ৪০৩)। UI-তে Reports ভাগ আর প্রতিটা tab শুধু যাঁর layer আছে।
 - কিছু লেখে না। তথ্য আগের মতোই company scope মেনে আসে (`all_employees`, `leave_applications`, `approval_requests` queryDB-র scope-এ; snapshot `group_id` মিলিয়ে)। Approver History-তে approver-দের নাম আর সময় দেখায় — যা approval-এর trail-এ আগেই ছিল, শুধু Leave Manager-দের জন্য।
 
+## App-এর খোলস phone-এ রাখা (১৯ ডিসেম্বর)
+
+- `public/sw.js` phone-এর Cache Storage-এ (`app-shell-v1`, `app-assets-v1`) শুধু app-এর নিজের design রাখে: `index.html` আর hash-নামের `/assets` file। `/api`, `/uploads`, `/downloads`, `/iclock`, socket বা কোনো file-এর ঠিকানা কখনো রাখা বা খোলস দিয়ে ঢাকা হয় না, তাই sign-out বা account বদলের পরও কারো data phone-এ থেকে যায় না। Token আগের মতোই localStorage-এ।
+- শুধু নিজের origin-এর, সফল (200, same-origin) উত্তর রাখা হয়; অন্য site-এর কিছু না। Development server-এর পাতা রাখা হয় না।
+- পুরোনো খোলস দিয়ে API-র নতুন নিয়ম এড়ানো যায় না: প্রতিটা অনুমতি আগের মতোই server-এ যাচাই হয়, খোলস শুধু design। পুরোনো খোলস হারানো file চাইলে মুছে server থেকে reload হয় (`chunkReload.ts`, `index.html`)।
+- নতুন কোনো API বা অনুমতি নেই।
+
