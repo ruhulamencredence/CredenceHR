@@ -82,6 +82,7 @@
     "redis": "^4.7.0",
     "regenerator-runtime": "^0.13.11",
     "sanitize-html": "2.18.1",
+    "sharp": "0.34.5",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.1",
     "vite": "^6.2.3",

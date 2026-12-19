@@ -28,6 +28,7 @@
 | `@socket.io/redis-adapter` | 8.3.0 | MIT | 1 | `server.ts` | একাধিক worker-এ Chat মেসেজ ছড়ানো | PM2 cluster-এ ব্যবহারকারী যে worker-এই থাকুক মেসেজ পৌঁছায়। |
 | `bcryptjs` | 3.0.3 | BSD-3-Clause | 9 | `AuthRoutes.ts`, `CompanyRoutes.ts` | পাসওয়ার্ড hash (bcrypt, cost 10) | ধীর ও salt-যুক্ত hash: ডাটাবেস চুরি গেলেও পাসওয়ার্ড বের করা কঠিন। Pure JS, ইনস্টলে সমস্যা নেই। |
 | `compression` | 1.8.2 | MIT | 1 | `server.ts` | HTTP উত্তর gzip করা | ৩MB-এর JS বান্ডেল প্রায় ১/৪ হয়ে যায়; ধীর মোবাইল নেটে লগইন পেজ দ্রুত খোলে। |
+| `sharp` | 0.34.5 | Apache-2.0 | 1 | `profileRoutes.ts` | Profile photo থেকে avatar-এর ছোট copy (২৫৬ px WebP) বানানো | উচ্চমানের resize, তাই ছোট avatar মসৃণ দেখায় আর list-এ কয়েক KB-র ছবি যায় (আগে ৫ MB পর্যন্ত আসল ছবি)। Platform-এর তৈরি binary সহ আসে; না পেলে আগের মতো আসল ছবি পাঠায়। |
 | `cors` | 2.8.6 | MIT | 1 | `WebSecurity.ts` | কোন ওয়েবসাইট API ডাকতে পারবে তা ঠিক করা | `CORS_ORIGINS` দিয়ে শুধু নিজের ঠিকানা অনুমোদন। |
 | `dotenv` | 17.4.2 | BSD-2-Clause | 1 | `server.ts` | `.env` ফাইল থেকে কনফিগ পড়া | গোপন মান (ডাটাবেস পাসওয়ার্ড, চাবি) কোডের বাইরে থাকে। |
 | `express` | 4.22.3 | MIT | 74 | `AccountBlock.ts`, `ActiveUsersRoutes.ts` | Web server ও API routing | সবচেয়ে প্রচলিত Node framework; middleware (auth, CORS, JSON) জোড়া সহজ; ছোট, দ্রুত শেখা যায়। (Laravel-এর Route + Middleware) |

@@ -798,7 +798,14 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_chat_notes TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_chat_notes column: " + err.message);
+  }  // The small profile photo every avatar shows (profileRoutes.ts photoThumb):
+  // made once from photo_data, cleared when the photo changes.
+  try {
+    await dbPool.query(`ALTER TABLE user_profile_details ADD COLUMN photo_thumb MEDIUMBLOB NULL`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add user_profile_details.photo_thumb column: " + err.message);
   }
+
   try {
     // Chat -> screen sharing (CallLayer.tsx / GroupCallLayer.tsx; the server drops the share signal of an account without it): OFF until given in Module Access.
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_share_screen TINYINT(1) NOT NULL DEFAULT 0`);

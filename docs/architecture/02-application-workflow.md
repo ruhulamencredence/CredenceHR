@@ -1380,6 +1380,16 @@ Admin Dashboard-এর **Pending Attendance Approval** (মাঠ থেকে C
 
 Website-এ sign-in না করা অবস্থায় প্রথমে শুধু login পাতার কোড আসে (`main.tsx`-এর `WebSignIn` → `AuthScreen`), পুরো অ্যাপ (`App.tsx`: sidebar, chat, call, socket…) নয়। পাতায় প্রথম ছোঁয়া / টাইপ করলে অ্যাপের কোড পেছনে নামতে শুরু করে; sign-in সফল হলে আগের মতোই session রাখা হয় (আগের sign-in-এর কিছু দেখায় না), অ্যাপের কোড আর Dashboard-এর কোড তৈরি হলে `<App freshLogin>` খোলে — আগের মতোই Dashboard-এ নামে (মনে রাখা Self Service পাতায় নয়)। New Joiner-এর অস্থায়ী login আগের মতো শুধু My Onboarding। আগে থেকে sign-in থাকলে, বা Android / iOS app-এ, অ্যাপের কোড সঙ্গে সঙ্গে নামে — আগের মতোই। Login-এর ছবি: animation-এর প্রথম frame একটা ছোট WebP (`office-illustration-still.webp`, ৩৪ KB) হিসেবে সাথে সাথে দেখায়; animation (Lottie player + ৮৬৫ KB data) শুরু হয় পাতায় প্রথম ছোঁয়া / mouse নড়া / টাইপের পর ("reduce motion"-এ কখনো না; app-এ সাথে সাথে)। Inter font `index.html` থেকে non-blocking লোড হয় (আগে `index.css`-এর `@import` প্রথম আঁকা আটকাত), browser tab-এর icon ৬৪ px (`favicon-64.png`, আগে ৫১২ px-এর ১৪০ KB)। `/privacy`, `/verify`, `/chat` নিজের আলাদা ছোট অংশ। নতুন কোনো অনুমতি বা API নেই।
 
+## Profile photo: ছোট copy আর phone-এ রাখা (১৯ ডিসেম্বর)
+
+Chat list, header, picker — সব জায়গার avatar (`UserAvatar.tsx`) আগে মানুষটির আসল upload করা ছবি (৫ MB পর্যন্ত, ৪০০০ px) এনে ৪০–৯৬ px-এ নিজে ছোট করত: দানাদার দেখাত, list scroll আটকাত, আর প্রতিবার app খুললে সবার পুরো ছবি আবার নামত। এখন:
+
+1. **Upload:** Personal Data থেকে নতুন photo phone / browser-এই ৮০০ px-এ (JPEG ৮৮%, ~৮০–১৫০ KB) নামিয়ে পাঠানো হয় (`compressProfilePhoto`, `src/lib/imageCompress.ts`); বড় phone-এর ছবিও তাই চলে। অনুমোদনের নিয়ম আগের মতো।
+2. **ছোট copy:** `GET /api/profile/photo/:userId?size=thumb` — server ছবি থেকে একবার ২৫৬ px বর্গ WebP (কয়েক KB) বানায় (`sharp`, উচ্চমানের resize, মুখের দিকে কেটে) আর `user_profile_details.photo_thumb`-এ রাখে; photo বদলালে মুছে আবার বানায়। ETag দেয়, একই ছবি থাকলে 304 (কোনো body নেই)। পুরোনো সব ছবিও এভাবে প্রথম চাওয়াতেই ছোট হয়। Image library না থাকলে আগের মতো আসল ছবি।
+3. **Phone-এ রাখা:** ছোট copy-টা Cache Storage-এ (`avatar-thumbs-v1`) থাকে, তাই প্রতিবার app খুললে network ছাড়াই সঙ্গে সঙ্গে দেখায়; প্রতি app চালুতে একবার পেছনে ETag দিয়ে যাচাই করে, নতুন photo হলে বদলে যায়। Sign-out বা নিজের photo বদলালে সব মুছে যায় (`refreshAvatars`)।
+
+Profile page-এর বড় ছবি আর অনুমোদনের ছবি আগের মতো পুরো ছবি। নতুন কোনো অনুমতি নেই — ছোট copy দেখার নিয়ম আসল ছবির মতোই।
+
 ## App-এর খোলস phone-এ রাখা (service worker app shell)
 
 App (Android, iPhone-এর Home Screen app, website) খোলার সময় আর server-এর জন্য অপেক্ষা করে না: `public/sw.js` app-এর পাতা (`index.html`) আর তার `/assets` file গুলো phone-এ রাখে (Cache Storage `app-shell-v1`, `app-assets-v1`)।

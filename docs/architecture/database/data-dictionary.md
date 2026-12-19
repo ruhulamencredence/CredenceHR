@@ -2228,6 +2228,7 @@ Unique: `uniq_user_device`(user_id,device_id)
 | `photo_mimetype` | varchar(150) | হ্যাঁ |  | |
 | `photo_data` | longblob | হ্যাঁ |  | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+| `photo_thumb` | mediumblob | হ্যাঁ |  | |
 
 ### `user_project_permissions`
 
