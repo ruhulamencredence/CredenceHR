@@ -704,6 +704,24 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>অ্যাপ আইকন ও splash ছবি বানানো</td>
 <td>একটা ছবি থেকে সব সাইজ নিজে বানায়।</td>
 </tr>
+<tr>
+<td><code>io.github.webrtc-sdk:android</code> (Gradle)</td>
+<td>125.6422.07</td>
+<td>BSD-3-Clause</td>
+<td>2</td>
+<td><code>NativeCallEngine.java</code>, <code>NativeCallActivity.java</code></td>
+<td>ফোনের নিজের call engine: অ্যাপ না খুলে one-to-one কল ধরা (WebRTC microphone / camera / ভিডিও)</td>
+<td>WhatsApp-এর মতো lock screen থেকেই কল চলে; অ্যাপ (WebView) খোলার অপেক্ষা নেই। APK কিছুটা বড় হয়।</td>
+</tr>
+<tr>
+<td><code>io.socket:socket.io-client</code> (Gradle)</td>
+<td>2.1.2</td>
+<td>MIT</td>
+<td>1</td>
+<td><code>NativeCallEngine.java</code></td>
+<td>native call engine-এর নিজের Socket.IO সংযোগ (call:accept / signal / end)</td>
+<td>server-এর একই call protocol (<code>CallRoutes.ts</code>) — server-এ কিছু বদলাতে হয়নি।</td>
+</tr>
 </tbody>
 </table>
 <h3 id="build">Build</h3>
