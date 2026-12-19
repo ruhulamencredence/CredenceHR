@@ -12,7 +12,6 @@ import { Navigation, Radio, RefreshCw, Route, X, BatteryMedium, Clock, MapPin, S
 import { LocationPing } from '../types';
 import { cleanPath, ROUGH_LABEL, MAX_ACCURACY_M, RoughReason } from '../lib/trackPath';
 import { apiUrl } from '../lib/api';
-import { reverseGeocode } from '../lib/reverseGeocode';
 import { TrackingStatusCards, useTrackingStatus } from './TrackingStatusCards';
 import { TrackingStayReport } from './TrackingStayReport';
 import { LiveFollowModal } from './LiveFollowModal';
@@ -35,7 +34,51 @@ import { TrackingPlacesReport, StateChip, PROJECT_CHIP, PROJECT_LABEL, BRANCH_CH
 // Points within ~10 m share one address lookup (Nominatim allows about one
 // request a second, and a phone standing still sends many near-identical
 // points).
-const addressKey = (p: { lat: any; lng: any }) => `${Number(p.lat).toFixed(4)},${Number(p.lng).toFixed(4)}`;
+// A place in the History Report: the project / branch the point is inside
+// (from our own database), else its street address, and the nearest project
+// / branch — from POST /api/tracking/places, which looks addresses up on the
+// server and keeps them for everyone (PlaceNames.ts).
+type PlaceSite = { name: string; kind: 'project' | 'branch'; distance_m: number };
+type PlaceInfo = { site: PlaceSite | null; nearest: PlaceSite | null; address: string | null; pending: boolean };
+const SAME_PLACE_M = 50;
+const metresApart = (a: { lat: any; lng: any }, b: { lat: any; lng: any }) => {
+  const R = 6371000;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const dLat = rad(Number(b.lat) - Number(a.lat));
+  const dLng = rad(Number(b.lng) - Number(a.lng));
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(Number(a.lat))) * Math.cos(rad(Number(b.lat))) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+};
+const centerKey = (p: { lat: any; lng: any }) => `${Number(p.lat).toFixed(5)},${Number(p.lng).toFixed(5)}`;
+// Names for these points from the server, asking again (a few times) for
+// the addresses still being looked up. onUpdate gets every answer as it comes.
+async function fetchPlaceInfos(token: string, points: { lat: number; lng: number }[], onUpdate: (i: number, info: PlaceInfo) => void, alive: () => boolean) {
+  let todo = points.map((_, i) => i);
+  for (let round = 0; round < 12 && todo.length > 0 && alive(); round++) {
+    const next: number[] = [];
+    for (let c = 0; c < todo.length; c += 80) {
+      const chunk = todo.slice(c, c + 80);
+      try {
+        const res = await fetch(apiUrl('/api/tracking/places'), {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lang: 'en', points: chunk.map((i) => points[i]) })
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        (json.places || []).forEach((info: PlaceInfo, j: number) => {
+          if (!alive()) return;
+          onUpdate(chunk[j], info);
+          if (info.pending) next.push(chunk[j]);
+        });
+      } catch {
+        return;
+      }
+    }
+    todo = next;
+    if (todo.length) await new Promise((r) => setTimeout(r, 1500));
+  }
+}
 
 function formatDateTime(iso: string): string {
   const d = new Date(iso);
@@ -277,7 +320,7 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
   const [exportingReport, setExportingReport] = useState(false);
   // History report: previewed on screen first, then downloaded as PDF.
   const [showReport, setShowReport] = useState(false);
-  const [addresses, setAddresses] = useState<Record<string, string | null>>({});
+  const [placeInfos, setPlaceInfos] = useState<Record<string, PlaceInfo>>({});
 
   // user_id -> object URL of their Personal Data profile photo, or null once
   // we've confirmed they have none on file (so the marker/list fall back to
@@ -473,12 +516,19 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
   }, [freshLive]);
   useEffect(() => {
     let alive = true;
-    places.slice(0, MAX_PLACE_LOOKUPS).forEach(([k, list]) => {
-      if (k in placeNames) return;
-      reverseGeocode(Number(list[0].lat), Number(list[0].lng), 'en').then((name) => {
-        if (alive) setPlaceNames((prev) => (k in prev ? prev : { ...prev, [k]: name }));
-      });
-    });
+    // Named on the server like the History Report (POST /api/tracking/places).
+    const todo = places.slice(0, MAX_PLACE_LOOKUPS).filter(([k]) => !(k in placeNames));
+    if (todo.length && token)
+      void fetchPlaceInfos(
+        token,
+        todo.map(([, list]) => ({ lat: Number(list[0].lat), lng: Number(list[0].lng) })),
+        (i, info) => {
+          if (info.pending) return;
+          const k = todo[i][0];
+          setPlaceNames((prev) => (k in prev ? prev : { ...prev, [k]: info.site ? info.site.name : info.address }));
+        },
+        () => alive
+      );
     return () => {
       alive = false;
     };
@@ -551,30 +601,69 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
     return m;
   }, [cleaned, history]);
 
-  // While the report is open, look up the address of every distinct spot
-  // (cached across openings; one request at a time, see reverseGeocode.ts).
-  useEffect(() => {
-    if (!showReport) return;
-    let alive = true;
-    const keys = Array.from(new Set(reportRows.map(addressKey))).filter((k) => !(k in addresses));
-    for (const k of keys) {
-      const [lat, lng] = k.split(',').map(Number);
-      reverseGeocode(lat, lng, 'en', true).then((addr) => {
-        if (alive) setAddresses((prev) => (k in prev ? prev : { ...prev, [k]: addr }));
-      });
+  // The report's places: points within SAME_PLACE_M of a place's first point
+  // are that place, so a day in one building is one place to name, not a
+  // hundred (GPS wanders 10–40 m).
+  const reportPlaces = useMemo(() => {
+    const centers: LocationPing[] = [];
+    const of = new Map<LocationPing, number>();
+    for (const p of reportRows) {
+      let at = -1;
+      for (let c = centers.length - 1; c >= 0; c--) {
+        if (metresApart(p, centers[c]) <= SAME_PLACE_M) {
+          at = c;
+          break;
+        }
+      }
+      if (at < 0) {
+        centers.push(p);
+        at = centers.length - 1;
+      }
+      of.set(p, at);
     }
+    return { centers, of };
+  }, [reportRows]);
+  // While the report is open, name every place (kept across openings).
+  useEffect(() => {
+    if (!showReport || !token) return;
+    let alive = true;
+    const todo = reportPlaces.centers.filter((c) => !(centerKey(c) in placeInfos) || placeInfos[centerKey(c)].pending);
+    if (todo.length === 0) return;
+    void fetchPlaceInfos(
+      token,
+      todo.map((c) => ({ lat: Number(c.lat), lng: Number(c.lng) })),
+      (i, info) => setPlaceInfos((prev) => ({ ...prev, [centerKey(todo[i])]: info })),
+      () => alive
+    );
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showReport, reportRows]);
+  }, [showReport, reportPlaces, token]);
 
-  const addressOf = (p: LocationPing): string => {
-    const a = addresses[addressKey(p)];
-    return a || `${Number(p.lat).toFixed(6)}, ${Number(p.lng).toFixed(6)}`;
+  const placeInfoOf = (p: LocationPing): PlaceInfo | undefined => {
+    const c = reportPlaces.of.get(p);
+    return c === undefined ? undefined : placeInfos[centerKey(reportPlaces.centers[c])];
   };
-  const addressKeys = useMemo(() => Array.from(new Set(reportRows.map(addressKey))), [reportRows]);
-  const addressesFound = addressKeys.filter((k) => k in addresses).length;
+  // Rows with the same name are the same place ("Same place" under the
+  // first): a project / branch by name, else the address; unnamed yet, the
+  // grouped place.
+  const placeLabelKey = (p: LocationPing): string => {
+    const info = placeInfoOf(p);
+    if (info?.site) return `site:${info.site.kind}:${info.site.name}`;
+    if (info?.address) return `addr:${info.address}`;
+    return `place:${reportPlaces.of.get(p)}`;
+  };
+  const coordText = (p: LocationPing) => `${Number(p.lat).toFixed(6)}, ${Number(p.lng).toFixed(6)}`;
+  // One line for the PDF: the project / branch, or the address, else the coordinates.
+  const addressOf = (p: LocationPing): string => {
+    const info = placeInfoOf(p);
+    if (info?.site) return `${info.site.name} (${info.site.kind === 'branch' ? 'Branch' : 'Project'})`;
+    return info?.address || coordText(p);
+  };
+  const placesTotal = reportPlaces.centers.length;
+  const placesNamed = reportPlaces.centers.filter((c) => placeInfos[centerKey(c)] && !placeInfos[centerKey(c)].pending).length;
+  const placesDistinct = new Set(reportRows.map(placeLabelKey)).size;
 
   // Exports whatever's currently loaded in `history` (already scoped to
   // selectedUser + the date/time filters above) as a printable PDF — oldest
@@ -631,7 +720,7 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
       setExportingReport(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedUser, reportRows, addresses, fromDate, toDate, fromTime, toTime]);
+  }, [selectedUser, reportRows, placeInfos, reportPlaces, fromDate, toDate, fromTime, toTime]);
 
   useEffect(() => {
     if (selectedUser) fetchHistory(selectedUser.id);
@@ -1404,11 +1493,16 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
                   {selectedUser.name} · {fromDate || toDate ? `${fromDate || 'Any'} to ${toDate || 'Any'}` : 'All dates'} ·{' '}
                   {fromTime || toTime ? `${fromTime || '00:00'}–${toTime || '23:59'}` : 'All day'} · {reportRows.length} point{reportRows.length === 1 ? '' : 's'}
                 </p>
-                {addressesFound < addressKeys.length && (
-                  <p className="text-[11px] text-amber-600 mt-1">
-                    Finding addresses… {addressesFound} of {addressKeys.length} places. Places not found yet show their coordinates.
-                  </p>
-                )}
+                {placesTotal > 0 &&
+                  (placesNamed < placesTotal ? (
+                    <p className="text-[11px] text-amber-600 mt-1">
+                      Finding addresses… {placesNamed} of {placesTotal} place{placesTotal === 1 ? '' : 's'}. Places not found yet show their coordinates.
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-emerald-700 font-semibold mt-1" data-testid="tracking-report-places-done">
+                      All places named · {placesDistinct} place{placesDistinct === 1 ? '' : 's'}
+                    </p>
+                  ))}
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
@@ -1447,20 +1541,39 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
                 </thead>
                 <tbody>
                   {reportRows.map((p, i) => {
-                    const k = addressKey(p);
-                    const found = k in addresses;
+                    const info = placeInfoOf(p);
+                    const samePlace = i > 0 && placeLabelKey(reportRows[i - 1]) === placeLabelKey(p);
                     return (
                       <tr key={p.id ?? i} className="border-b border-slate-100 odd:bg-white even:bg-slate-50 align-top">
                         <td className="px-3 py-2 text-slate-500">{i + 1}</td>
                         <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{formatDateTime(p.recorded_at)}</td>
                         <td className="px-3 py-2 text-slate-800">
-                          <span className="flex items-start gap-1.5">
-                            <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                            <span>
-                              {addressOf(p)}
-                              {!found && <span className="block text-[10px] text-slate-400">finding address…</span>}
+                          {samePlace && info && !info.pending ? (
+                            <span className="text-slate-400" title={addressOf(p)}>
+                              Same place
                             </span>
-                          </span>
+                          ) : info?.site ? (
+                            <span>
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold px-2 py-0.5">
+                                <Building2 className="w-3 h-3" /> {info.site.name}
+                              </span>
+                              <span className="block text-[10px] text-slate-400 mt-0.5">{info.site.kind === 'branch' ? 'Branch' : 'Project'} · inside its circle</span>
+                            </span>
+                          ) : (
+                            <span className="flex items-start gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                              <span>
+                                {info?.address || coordText(p)}
+                                {(!info || info.pending) && <span className="block text-[10px] text-slate-400">finding address…</span>}
+                                {info && !info.pending && !info.address && <span className="block text-[10px] text-slate-400">address not found</span>}
+                                {info?.address && info.nearest && (
+                                  <span className="block text-[10px] text-slate-400">
+                                    {metres(info.nearest.distance_m)} from {info.nearest.name}
+                                  </span>
+                                )}
+                              </span>
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-2 text-slate-600">
                           {p.accuracy_m != null ? p.accuracy_m : '—'}

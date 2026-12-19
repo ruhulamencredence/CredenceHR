@@ -142,6 +142,11 @@ erDiagram
     int battery_pct
     timestamp recorded_at
   }
+  place_name_cache {
+    varchar place_key PK
+    varchar address
+    timestamp created_at
+  }
   ot_entries {
     int id PK
     int employee_id FK

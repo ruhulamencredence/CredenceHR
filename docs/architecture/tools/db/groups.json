@@ -101,6 +101,7 @@
   "late_policy_settings",
   "late_waivers",
   "location_pings",
+  "place_name_cache",
   "ot_entries",
   "ot_payroll_changes",
   "ot_rates",
