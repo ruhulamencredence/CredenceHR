@@ -9,12 +9,11 @@
 // emptied. Kept on this device only (localStorage, per account); nothing goes
 // to the server until it is sent.
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useReducer } from 'react';
 
 const MAX = 4000;
 const cache = new Map<string, string>();
-const watchers = new Set<() => void>();
-let version = 0;
+const watchers = new Set<(k: string) => void>();
 
 const key = (userId: number, roomId: number) => `chr_chat_draft_${userId}_${roomId}`;
 
@@ -42,16 +41,22 @@ export function setDraft(userId: number, roomId: number, text: string) {
   } catch {
     // storage full / blocked — the in-memory copy still serves this session
   }
-  version += 1;
-  watchers.forEach((w) => w());
+  watchers.forEach((w) => w(k));
 }
 
-/** Re-renders the caller when any draft changes (for the chat list). */
-export const useDraftsVersion = (): number =>
-  useSyncExternalStore(
-    (cb) => {
-      watchers.add(cb);
-      return () => void watchers.delete(cb);
-    },
-    () => version
-  );
+/**
+ * Re-renders the caller when a draft changes (for the chat list's "Draft: …"),
+ * except the open chat's own draft: the list does not show that one, and it
+ * changes on every key you type.
+ */
+export function useDraftsChanged(userId: number, openRoomId: number | null) {
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => {
+    const skip = openRoomId != null ? key(userId, openRoomId) : null;
+    const w = (k: string) => {
+      if (k !== skip) bump();
+    };
+    watchers.add(w);
+    return () => void watchers.delete(w);
+  }, [userId, openRoomId]);
+}

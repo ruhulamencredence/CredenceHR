@@ -36,7 +36,9 @@ import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
-import { getDraft, setDraft, useDraftsVersion } from '../lib/chatDrafts';
+import { getDraft, setDraft, useDraftsChanged } from '../lib/chatDrafts';
+import { setTyping, setOnline, setOnlineList, useIsOnline } from '../lib/chatLive';
+import { HeadStatus, OnlineDot, OnlineText } from './chat/LiveBits';
 import { attachDraftCount, getAttachDrafts, loadAttachDraftIndex, saveAttachDrafts, useAttachDraftsVersion } from '../lib/chatAttachDrafts';
 import { EmojiPicker } from './chat/EmojiPicker';
 import { VoiceNote } from './chat/VoiceNote';
@@ -122,19 +124,33 @@ function chatPageHidden(): boolean {
 // Credence Mail inside the chat window (rail -> Mail) — its own chunk, loaded on first open.
 const CredenceMail = React.lazy(() => import('./mail/CredenceMail').then((m) => ({ default: m.CredenceMail })));
 
+// Every piece of state of the chat screen except the message box's text goes
+// through useChatState, which notes its value for this render. The message
+// list (messageList below) is drawn again only when one of those values
+// changes, so typing a message does not redraw every bubble. A new state
+// added to ChatPanel must use useChatState too (useState there would leave
+// the bubbles showing an old value).
+let liveStateSink: unknown[] | null = null;
+function useChatState<S>(init: S | (() => S)): [S, React.Dispatch<React.SetStateAction<S>>] {
+  const r = useState<S>(init);
+  liveStateSink?.push(r[0]);
+  return r;
+}
+
 export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile, inBubble }) => {
+  liveStateSink = []; // see useChatState
   // The last chat list seen on this device first (lib/chatCache.ts), refreshed from the server right after.
-  const [rooms, setRooms] = useState<ChatRoom[]>(() => loadCachedRooms(user.id));
+  const [rooms, setRooms] = useChatState<ChatRoom[]>(() => loadCachedRooms(user.id));
   const roomsFromServerRef = useRef(false);
-  const [activeRoomId, setActiveRoomId] = useState<number | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [activeRoomId, setActiveRoomId] = useChatState<number | null>(null);
+  const [messages, setMessages] = useChatState<ChatMessage[]>([]);
   // Which chat `messages` belongs to (null while a chat is loading), so only
   // its own messages are remembered for it (lib/chatCache.ts).
   const messagesRoomRef = useRef<number | null>(null);
   // The photo viewer: which photos (this conversation's, or the Photos grid's) and where to start.
-  const [photoViewer, setPhotoViewer] = useState<{ images: ChatImageItem[]; startId: number } | null>(null);
+  const [photoViewer, setPhotoViewer] = useChatState<{ images: ChatImageItem[]; startId: number } | null>(null);
   // A PDF opened from the chat: full-screen like WhatsApp (chat/ChatDocViewer.tsx).
-  const [docViewer, setDocViewer] = useState<ChatDocItem | null>(null);
+  const [docViewer, setDocViewer] = useChatState<ChatDocItem | null>(null);
   const closeViewers = () => {
     setPhotoViewer(null);
     setDocViewer(null);
@@ -153,7 +169,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const canAlbums = user.role === 'superadmin' || !!user.can_view_chat_albums;
   // Reply threads (Module Access -> Chat: reply threads): "N replies" under a message opens just that conversation.
   const canThreads = user.role === 'superadmin' || !!user.can_use_chat_threads;
-  const [threadRootId, setThreadRootId] = useState<number | null>(null);
+  const [threadRootId, setThreadRootId] = useChatState<number | null>(null);
   // Notices in Chat (Module Access -> Chat: Notices): the Notice Board's own list, here for convenience.
   const canNotices = user.role === 'superadmin' || !!user.can_view_chat_notices;
   // Groups chip above the list (Module Access -> Chat: Groups filter) and the Communities section (-> Chat: Communities).
@@ -162,8 +178,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Mail on the computer rail: only for accounts with Credence Mail (users.can_use_mail, Module Access);
   // the mail API checks the same switch.
   const canMail = user.role === 'superadmin' || !!user.can_use_mail;
-  const [mailOpen, setMailOpen] = useState(false);
-  const [mailUnread, setMailUnread] = useState(0);
+  const [mailOpen, setMailOpen] = useChatState(false);
+  const [mailUnread, setMailUnread] = useChatState(0);
   useEffect(() => {
     if (!canMail || variant !== 'fullscreen') return;
     let stop = false;
@@ -177,10 +193,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     return () => { stop = true; window.clearInterval(t); };
   }, [canMail, variant, token, mailOpen]);
   const chatNotices = useChatNotices(token, canNotices);
-  const [showNotices, setShowNotices] = useState(false);
-  const [selectIds, setSelectIds] = useState<number[] | null>(null);
-  const [forwardMany, setForwardMany] = useState<ChatMessage[] | null>(null);
-  const [selectBusy, setSelectBusy] = useState(false);
+  const [showNotices, setShowNotices] = useChatState(false);
+  const [selectIds, setSelectIds] = useChatState<number[] | null>(null);
+  const [forwardMany, setForwardMany] = useChatState<ChatMessage[] | null>(null);
+  const [selectBusy, setSelectBusy] = useChatState(false);
   useEffect(() => setPhotoViewer(null), [activeRoomId]);
   // Select mode ends when you open another chat, and with Esc.
   useEffect(() => setSelectIds(null), [activeRoomId]);
@@ -201,61 +217,58 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selectIds === null, forwardMany]);
-  const [roomSearch, setRoomSearch] = useState('');
+  const [roomSearch, setRoomSearch] = useChatState('');
   // Chat list: only one-to-one chats with people of these Departments (empty = all).
-  const [roomDepts, setRoomDepts] = useState<string[]>([]);
+  const [roomDepts, setRoomDepts] = useChatState<string[]>([]);
   // …and of Head Office / Project (by their Branch's type; empty = all).
-  const [roomPlaces, setRoomPlaces] = useState<ChatPlace[]>([]);
+  const [roomPlaces, setRoomPlaces] = useChatState<ChatPlace[]>([]);
   // Phone bottom bar: which list the room column shows, and the "+" menu.
-  const [listTab, setListTab] = useState<'chats' | 'groups' | 'calls' | 'communities'>('chats');
+  const [listTab, setListTab] = useChatState<'chats' | 'groups' | 'calls' | 'communities'>('chats');
   // The chat list, each account's own (chat/ChatListActions.tsx): the
   // Archived view, the filter chip, and the open menu of one chat (anchor =
   // the ⌄ on a computer; null = the sheet on a phone).
-  const [showArchived, setShowArchived] = useState(false);
-  const [chip, setChip] = useState<ChatChip>('all');
+  const [showArchived, setShowArchived] = useChatState(false);
+  const [chip, setChip] = useChatState<ChatChip>('all');
   const chatLists = useChatLists(token);
-  const [rowMenu, setRowMenu] = useState<{ room: ChatRoom; anchor: DOMRect | null } | null>(null);
+  const [rowMenu, setRowMenu] = useChatState<{ room: ChatRoom; anchor: DOMRect | null } | null>(null);
   // The open chat's ⋮ menu in its header (anchored to the button).
-  const [headMenu, setHeadMenu] = useState<DOMRect | null>(null);
+  const [headMenu, setHeadMenu] = useChatState<DOMRect | null>(null);
   // A row of the info panel to bring into view when it opens (⋮ -> Disappearing messages / Chat wallpaper).
-  const [infoFocus, setInfoFocus] = useState<'disappear' | 'wallpaper' | null>(null);
+  const [infoFocus, setInfoFocus] = useChatState<'disappear' | 'wallpaper' | null>(null);
   // Contact / Group info: the round Audio / Video / Search / Add buttons under the photo.
   const infoActionBtn = 'flex flex-col items-center gap-1 w-[76px] py-2.5 rounded-2xl border border-slate-200 text-violet-600 hover:bg-violet-50 text-xs font-medium';
   const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean; x: number; y: number }>({ timer: null, fired: false, x: 0, y: 0 });
   useBackButtonClose(showArchived && !rowMenu, () => setShowArchived(false));
-  const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [newMenuOpen, setNewMenuOpen] = useChatState(false);
   // The list header's "+" menu (new chat / group / community / join).
-  const [headMenuOpen, setHeadMenuOpen] = useState(false);
+  const [headMenuOpen, setHeadMenuOpen] = useChatState(false);
   // The chat list's ⋮ (Starred messages, My chat profile, …) and its folded filters (Head Office / Project, Department).
-  const [listMenuOpen, setListMenuOpen] = useState(false);
-  const [showListFilters, setShowListFilters] = useState(false);
+  const [listMenuOpen, setListMenuOpen] = useChatState(false);
+  const [showListFilters, setShowListFilters] = useChatState(false);
   const canCall = !inBubble && (user.role === 'superadmin' || !!user.can_use_calls);
   // Android app: what this phone allows for calls with the app closed (CallSetupCard.tsx).
   const callSetup = useCallSetup();
-  const [showCallSetup, setShowCallSetup] = useState(false);
+  const [showCallSetup, setShowCallSetup] = useChatState(false);
   // iPhone / iPad Home Screen app: calls reach it closed only as notifications
   // (WebPushService webRing) — offer to turn them on from the Calls list.
   const iosApp = isIOSDevice() && isStandalone();
-  const [iosPush, setIosPush] = useState(() => (iosApp ? webPushPermission() : 'granted'));
-  const [iosPushMsg, setIosPushMsg] = useState('');
+  const [iosPush, setIosPush] = useChatState(() => (iosApp ? webPushPermission() : 'granted'));
+  const [iosPushMsg, setIosPushMsg] = useChatState('');
   const turnOnIosPush = async () => {
     const r = await enableWebPush(token);
     setIosPush(webPushPermission());
     setIosPushMsg(r.status === 'denied' ? 'Blocked — open iPhone Settings → Notifications → CredenceHR and allow them.' : r.status === 'failed' ? (r as { reason: string }).reason : '');
   };
-  const [messageInput, setMessageInput] = useState('');
+  const [messageInput, setMessageInput] = useState(''); // left out of useChatState on purpose
   // The unsent text that was in the box when a message edit began (put back after).
   const editStashRef = useRef('');
-  useDraftsVersion(); // the chat list shows "Draft: …"; re-render when one changes
   useAttachDraftsVersion(); // …and "Draft: 📎 2 files" (lib/chatAttachDrafts.ts)
   useEffect(() => void loadAttachDraftIndex(user.id), [user.id]);
-  const [sending, setSending] = useState(false);
-  const [typingByRoom, setTypingByRoom] = useState<Record<number, Set<number>>>({});
-  const [onlineUserIds, setOnlineUserIds] = useState<Set<number>>(new Set());
+  const [sending, setSending] = useChatState(false);
   // Ticks on your own messages: for every other member, how far they have read
   // and how far it has reached them (server: /api/chat/rooms/:id/receipts).
   // One tick = sent; two grey = reached everyone; two blue = everyone has read.
-  const [receipts, setReceipts] = useState<{ id: number; read: number; delivered: number }[]>([]);
+  const [receipts, setReceipts] = useChatState<{ id: number; read: number; delivered: number }[]>([]);
   const receiptsRoomRef = useRef<number | null>(null);
   const loadReceipts = useCallback(
     async (roomId: number) => {
@@ -275,12 +288,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // WhatsApp shows this per-message via long-press; here it's shown inline
   // under only the latest own message, which covers the common case
   // ("has everyone seen my last message yet?") without an extra tap.
-  const [seenByLastOwnMessage, setSeenByLastOwnMessage] = useState<ChatReadReceipt[]>([]);
-  const [seenByRefreshTick, setSeenByRefreshTick] = useState(0);
+  const [seenByLastOwnMessage, setSeenByLastOwnMessage] = useChatState<ChatReadReceipt[]>([]);
+  const [seenByRefreshTick, setSeenByRefreshTick] = useChatState(0);
   // "@" mention autocomplete (group/community only) — the text typed after
   // the most recent unclosed "@" before the cursor, or null when not
   // currently mid-mention. See handleTyping/insertMention below.
-  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionQuery, setMentionQuery] = useChatState<string | null>(null);
   // Voice message recording. On the native Android app this goes through
   // the capacitor-voice-recorder plugin (native mic APIs) rather than the
   // browser's getUserMedia — getUserMedia is gated behind a secure-context
@@ -294,17 +307,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // served over a real https:// domain where the secure-context check
   // passes fine). Falls back to a plain alert() if denied/unavailable
   // either way — text/image/file messages are unaffected.
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [isRecording, setIsRecording] = useChatState(false);
+  const [recordingSeconds, setRecordingSeconds] = useChatState(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // Hold-to-record (the mic button): while the finger is down, what releasing
   // will do — send ('hold'), cancel (slid left) or lock (slid up, keep recording).
-  const [holdUi, setHoldUi] = useState<null | 'hold' | 'cancel' | 'lock'>(null);
+  const [holdUi, setHoldUi] = useChatState<null | 'hold' | 'cancel' | 'lock'>(null);
   // How loud the voice is right now (browser recording only), newest last.
-  const [recLevels, setRecLevels] = useState<number[]>([]);
+  const [recLevels, setRecLevels] = useChatState<number[]>([]);
   const levelTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const levelCtxRef = useRef<AudioContext | null>(null);
   const stopLevels = useCallback(() => {
@@ -314,15 +327,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     levelCtxRef.current = null;
     setRecLevels([]);
   }, []);
-  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [replyTo, setReplyTo] = useChatState<ChatMessage | null>(null);
   // Swipe-to-reply on a phone: the message being pulled and how far.
   const swipeRef = useRef<{ id: number; x: number; y: number; dx: number; el: HTMLElement | null } | null>(null);
   // WhatsApp-style message menu / who reacted / own About (chat/ChatExtras.tsx).
-  const [menuMsg, setMenuMsg] = useState<ChatMessage | null>(null);
+  const [menuMsg, setMenuMsg] = useChatState<ChatMessage | null>(null);
   // Where the message menu opens on a computer (right-click point / the ⌄ button), like WhatsApp; null = the popup (phone long-press).
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [menuAt, setMenuAt] = useChatState<{ x: number; y: number } | null>(null);
   // The ☺ beside a message: the same menu, showing only the reactions.
-  const [menuReactOnly, setMenuReactOnly] = useState(false);
+  const [menuReactOnly, setMenuReactOnly] = useChatState(false);
   const openReact = (m: ChatMessage, el: HTMLElement) => {
     const r = el.getBoundingClientRect();
     setMenuReactOnly(true);
@@ -331,13 +344,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   };
   // Editing one of your own text messages (menu -> Edit): the box below
   // holds its text and Send saves the change instead of sending a new one.
-  const [editing, setEditing] = useState<ChatMessage | null>(null);
-  const [editError, setEditError] = useState('');
-  const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
+  const [editing, setEditing] = useChatState<ChatMessage | null>(null);
+  const [editError, setEditError] = useChatState('');
+  const [forwardMsg, setForwardMsg] = useChatState<ChatMessage | null>(null);
   // Pinned messages of the open chat (bar under the header) and the pin popup.
-  const [pins, setPins] = useState<ChatPin[]>([]);
-  const [pinIndex, setPinIndex] = useState(0);
-  const [pinMsg, setPinMsg] = useState<ChatMessage | null>(null);
+  const [pins, setPins] = useChatState<ChatPin[]>([]);
+  const [pinIndex, setPinIndex] = useChatState(0);
+  const [pinMsg, setPinMsg] = useChatState<ChatMessage | null>(null);
   const fetchPins = useCallback(
     async (roomId: number) => {
       try {
@@ -349,10 +362,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     },
     [token]
   );
-  const [toast, setToast] = useState('');
-  const [whoMsg, setWhoMsg] = useState<ChatMessage | null>(null);
-  const [showMyAbout, setShowMyAbout] = useState(false);
-  const [profileTick, setProfileTick] = useState(0);
+  const [toast, setToast] = useChatState('');
+  const [whoMsg, setWhoMsg] = useChatState<ChatMessage | null>(null);
+  const [showMyAbout, setShowMyAbout] = useChatState(false);
+  const [profileTick, setProfileTick] = useChatState(0);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const patchMessage = useCallback((id: number, patch: Partial<ChatMessage>) => setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m))), []);
   const unsentPatch: Partial<ChatMessage> = { unsent_at: new Date().toISOString(), content: null, has_attachment: false, attachment_filename: null, reactions: [] };
@@ -393,13 +406,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Latest jumpToMessage (it reads `messages`), for a jump after a room opens.
   const jumpToMessageRef = useRef(jumpToMessage);
   jumpToMessageRef.current = jumpToMessage;
-  const [showInfoPanel, setShowInfoPanel] = useState(false);
-  const [members, setMembers] = useState<ChatRoomMember[]>([]);
+  const [showInfoPanel, setShowInfoPanel] = useChatState(false);
+  const [members, setMembers] = useChatState<ChatRoomMember[]>([]);
   // Which room `members` belongs to — the header's member names wait for the right list.
-  const [membersRoomId, setMembersRoomId] = useState<number | null>(null);
+  const [membersRoomId, setMembersRoomId] = useChatState<number | null>(null);
   // Group Info -> Members: type to search (name, Employee ID, designation, department); 50 at a time.
-  const [memberSearch, setMemberSearch] = useState('');
-  const [memberLimit, setMemberLimit] = useState(MEMBERS_PAGE);
+  const [memberSearch, setMemberSearch] = useChatState('');
+  const [memberLimit, setMemberLimit] = useChatState(MEMBERS_PAGE);
   useEffect(() => { setMemberSearch(''); setMemberLimit(MEMBERS_PAGE); }, [activeRoomId, showInfoPanel]);
   const shownMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
@@ -407,11 +420,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   }, [members, memberSearch]);
   // "N unread messages": where this account stopped reading when the chat was opened (asked for before the chat
   // is marked read). Kept while the chat stays open; the thread starts there instead of at the bottom.
-  const [unreadMark, setUnreadMark] = useState<{ roomId: number; afterId: number; count: number } | null>(null);
+  const [unreadMark, setUnreadMark] = useChatState<{ roomId: number; afterId: number; count: number } | null>(null);
   const unreadMarkRef = useRef(unreadMark);
   unreadMarkRef.current = unreadMark;
   // Scrolled up away from the newest message: a ↓ button comes back to it.
-  const [scrolledUp, setScrolledUp] = useState(false);
+  const [scrolledUp, setScrolledUp] = useChatState(false);
   // While the person scrolls: the day of the messages at the top of the thread (gone 1.5 s after scrolling stops).
   // Not for the scrolling the app does itself when a chat opens. Shown by changing only the pill itself (no React
   // state), so scrolling never re-renders the whole chat.
@@ -450,15 +463,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     });
   };
   // Starred messages: this chat's (info panel) or every chat's (list menu).
-  const [starredFor, setStarredFor] = useState<{ roomId: number | null } | null>(null);
+  const [starredFor, setStarredFor] = useChatState<{ roomId: number | null } | null>(null);
   // Search inside the open chat.
-  const [msgSearchOpen, setMsgSearchOpen] = useState(false);
-  const [msgSearch, setMsgSearch] = useState('');
-  const [msgResults, setMsgResults] = useState<ChatMessage[] | null>(null);
+  const [msgSearchOpen, setMsgSearchOpen] = useChatState(false);
+  const [msgSearch, setMsgSearch] = useChatState('');
+  const [msgResults, setMsgResults] = useChatState<ChatMessage[] | null>(null);
   // In-chat search: the newest query wins (a slower, older answer is dropped) and a failed search says so
   // instead of "No messages found".
   const msgSearchSeq = useRef(0);
-  const [msgSearchErr, setMsgSearchErr] = useState<string | null>(null);
+  const [msgSearchErr, setMsgSearchErr] = useChatState<string | null>(null);
   // Search in the open chat (header 🔍, ⋮ -> Search, Contact info -> Search): the box above the messages.
   const openChatSearch = () => {
     setShowInfoPanel(false);
@@ -495,7 +508,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   };
   // Search messages -> 📅 "Search by date": jump to the first message sent on (or after) that day.
   const msgDateRef = useRef<HTMLInputElement>(null);
-  const [msgDateBusy, setMsgDateBusy] = useState(false);
+  const [msgDateBusy, setMsgDateBusy] = useChatState(false);
   const jumpToDate = async (ymd: string) => {
     if (!ymd || !activeRoomId) return;
     const [y, mo, d] = ymd.split('-').map(Number);
@@ -521,9 +534,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   };
   // Search across every chat (the list's search box): messages, files or links.
   type GlobalHit = ChatMessage & { room_name: string; room_type: string };
-  const [globalKind, setGlobalKind] = useState<'messages' | 'files' | 'links'>('messages');
-  const [globalHits, setGlobalHits] = useState<GlobalHit[] | null>(null);
-  const [globalErr, setGlobalErr] = useState('');
+  const [globalKind, setGlobalKind] = useChatState<'messages' | 'files' | 'links'>('messages');
+  const [globalHits, setGlobalHits] = useChatState<GlobalHit[] | null>(null);
+  const [globalErr, setGlobalErr] = useChatState('');
   const globalRunRef = useRef(0);
   useEffect(() => {
     const q = roomSearch.trim();
@@ -552,7 +565,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     return () => clearTimeout(t);
   }, [roomSearch, globalKind, token]);
   // A group call on in the open chat (GroupCallRoutes.ts gcall:room).
-  const [groupCall, setGroupCall] = useState<{ callId: string; kind: 'audio' | 'video'; count: number } | null>(null);
+  const [groupCall, setGroupCall] = useChatState<{ callId: string; kind: 'audio' | 'video'; count: number } | null>(null);
   useEffect(() => {
     setGroupCall(null);
     if (!activeRoomId || !canCall) return;
@@ -563,21 +576,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   }, [activeRoomId, canCall]);
   // Join a group with an invite link — opened from the list, or by a link
   // (…/chat?invite=CODE) this page was opened with.
-  const [joinCode, setJoinCode] = useState<string | null>(() => {
+  const [joinCode, setJoinCode] = useChatState<string | null>(() => {
     try {
       return new URLSearchParams(window.location.search).get('invite');
     } catch {
       return null;
     }
   });
-  const [showNewChatModal, setShowNewChatModal] = useState<'direct' | 'group' | 'community' | null>(null);
-  const [showAddMembers, setShowAddMembers] = useState(false);
-  const [showLinkGroup, setShowLinkGroup] = useState(false);
+  const [showNewChatModal, setShowNewChatModal] = useChatState<'direct' | 'group' | 'community' | null>(null);
+  const [showAddMembers, setShowAddMembers] = useChatState(false);
+  const [showLinkGroup, setShowLinkGroup] = useChatState(false);
   // "Link an existing group" from the Communities section: the community it is for (no chat needs to be open).
-  const [linkGroupFor, setLinkGroupFor] = useState<number | null>(null);
-  const [directory, setDirectory] = useState<ChatDirectoryUser[]>([]);
-  const [dirLoaded, setDirLoaded] = useState(false);
-  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [linkGroupFor, setLinkGroupFor] = useChatState<number | null>(null);
+  const [directory, setDirectory] = useChatState<ChatDirectoryUser[]>([]);
+  const [dirLoaded, setDirLoaded] = useChatState(false);
+  const [loadingMessages, setLoadingMessages] = useChatState(false);
   // Live-measured viewport size/offset (window.visualViewport), NOT a CSS
   // vh/dvh guess or a hardcoded Navbar-height subtraction — both of those
   // turned out unreliable on the actual device this was tested on (a
@@ -588,7 +601,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // driven by real numbers instead of assumptions. null until the first
   // measurement lands, during which .chat-shell's CSS `inset: 0` fallback
   // (index.css) covers the gap.
-  const [viewportSize, setViewportSize] = useState<{ height: number; top: number } | null>(null);
+  const [viewportSize, setViewportSize] = useChatState<{ height: number; top: number } | null>(null);
 
   // Scrolled directly via scrollTop (see scrollMessagesToBottom below), NOT
   // scrollIntoView() on a descendant — scrollIntoView walks up and scrolls
@@ -603,9 +616,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   // Chat's own camera (chat/ChatCamera.tsx): tap for photo, hold for video.
-  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useChatState(false);
   // The emoji picker over the message box; an emoji goes in where the cursor was.
-  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useChatState(false);
   const caretRef = useRef<number | null>(null);
   const emojiBoxRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -642,7 +655,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // AI summary of the unread messages (Module Access -> Chat: AI summary of unread messages): asked for from the
   // "N unread messages" line; the answer shows under it for this person only and is not kept.
   const canSummarize = user.role === 'superadmin' || !!user.can_summarize_chat;
-  const [summary, setSummary] = useState<{ roomId: number; state: 'loading' | 'done' | 'error'; text?: string; error?: string } | null>(null);
+  const [summary, setSummary] = useChatState<{ roomId: number; state: 'loading' | 'done' | 'error'; text?: string; error?: string } | null>(null);
   const summarizeUnread = async (roomId: number, afterId: number) => {
     setSummary({ roomId, state: 'loading' });
     try {
@@ -656,8 +669,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   };
   // Report to HR (Module Access -> Chat: report a message).
   const canReport = user.role === 'superadmin' || !!user.can_report_chat_messages;
-  const [reportMsg, setReportMsg] = useState<ChatMessage | null>(null);
-  const [translations, setTranslations] = useState<Record<number, { state: 'loading' | 'done' | 'error'; text?: string; error?: string }>>({});
+  const [reportMsg, setReportMsg] = useChatState<ChatMessage | null>(null);
+  const [translations, setTranslations] = useChatState<Record<number, { state: 'loading' | 'done' | 'error'; text?: string; error?: string }>>({});
   const translateMessage = async (m: ChatMessage) => {
     setTranslations((p) => ({ ...p, [m.id]: { state: 'loading' } }));
     try {
@@ -672,7 +685,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Transcribe a voice message (Module Access -> Chat: transcribe voice messages): the audio of the tapped voice message goes
   // to the AI service and the written text shows under it, for this person only; nothing is kept.
   const canTranscribe = user.role === 'superadmin' || !!user.can_transcribe_chat;
-  const [transcripts, setTranscripts] = useState<Record<number, { state: 'loading' | 'done' | 'error'; text?: string; error?: string }>>({});
+  const [transcripts, setTranscripts] = useChatState<Record<number, { state: 'loading' | 'done' | 'error'; text?: string; error?: string }>>({});
   const transcribeMessage = async (m: ChatMessage) => {
     setTranscripts((p) => ({ ...p, [m.id]: { state: 'loading' } }));
     try {
@@ -686,7 +699,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   };
   // Last seen & privacy (Module Access -> Chat: last seen & privacy).
   const canPrivacy = user.role === 'superadmin' || !!user.can_use_chat_privacy;
-  const [hideSeen, setHideSeen] = useState(false);
+  const [hideSeen, setHideSeen] = useChatState(false);
   const hideSeenRef = useRef(false);
   hideSeenRef.current = hideSeen;
   const reloadPrivacy = useCallback(async () => {
@@ -696,8 +709,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       if (res.ok) {
         const d = await res.json();
         setHideSeen(!!d.hideLastSeen);
-        if (d.hideLastSeen) setOnlineUserIds(new Set());
-        else getChatSocket()?.emit('presence_list', (ids: number[]) => Array.isArray(ids) && setOnlineUserIds(new Set(ids.map(Number))));
+        if (d.hideLastSeen) setOnlineList([]);
+        else getChatSocket()?.emit('presence_list', (ids: number[]) => Array.isArray(ids) && setOnlineList(ids));
       }
     } catch {
       // offline — the settings keep their last value
@@ -705,15 +718,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   }, [canPrivacy, token]);
   useEffect(() => void reloadPrivacy(), [reloadPrivacy]);
   // "last seen …" in a one-to-one chat's header (only while the other is not online).
-  const [lastSeen, setLastSeen] = useState<{ userId: number; at: string | null } | null>(null);
+  const [lastSeen, setLastSeen] = useChatState<{ userId: number; at: string | null } | null>(null);
   const anyRich = canPoll || canLocation || canContact || canSchedule;
   const [scheduled, reloadScheduled] = useScheduled(token, canSchedule, getChatSocket());
   // The Approvals button (Module Access -> Chat: approvals): own pending approvals, decided here.
   const canApprovals = user.role === 'superadmin' || !!user.can_use_chat_approvals;
-  const [showApprovals, setShowApprovals] = useState(false);
+  const [showApprovals, setShowApprovals] = useChatState(false);
   const [approvalCount, reloadApprovalCount] = useApprovalCount(token, canApprovals);
-  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  const [richComposer, setRichComposer] = useState<RichKind | null>(null);
+  const [attachMenuOpen, setAttachMenuOpen] = useChatState(false);
+  const [richComposer, setRichComposer] = useChatState<RichKind | null>(null);
   useEffect(() => {
     setAttachMenuOpen(false);
     setRichComposer(null);
@@ -723,6 +736,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const attachAccept = canSendVideo ? CHAT_ATTACH_ACCEPT_VIDEO : CHAT_ATTACH_ACCEPT;
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingSentRef = useRef<{ roomId: number | null; at: number }>({ roomId: null, at: 0 });
   // Ref mirror of activeRoomId so the socket listeners below (registered
   // once on mount) always see the CURRENT room without needing to
   // re-subscribe every time the user switches chats.
@@ -756,7 +770,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
 
   const activeRoom = useMemo(() => rooms.find((r) => r.id === activeRoomId) || null, [rooms, activeRoomId]);
   const otherId = activeRoom?.type === 'direct' ? activeRoom.other_participant?.id ?? null : null;
-  const otherOnline = otherId != null && onlineUserIds.has(otherId);
+  const otherOnline = useIsOnline(otherId);
+  useDraftsChanged(user.id, activeRoomId); // the chat list shows "Draft: …" on other chats
   useEffect(() => {
     setLastSeen(null);
     if (!canPrivacy || hideSeen || otherId == null || otherOnline) return;
@@ -911,12 +926,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       }
     };
     const onTyping = ({ roomId, userId, isTyping }: { roomId: number; userId: number; isTyping: boolean }) => {
-      setTypingByRoom((prev) => {
-        const set = new Set(prev[roomId] || []);
-        if (isTyping) set.add(userId);
-        else set.delete(userId);
-        return { ...prev, [roomId]: set };
-      });
+      setTyping(roomId, userId, isTyping); // lib/chatLive.ts — wakes only the "typing..." line
     };
     const onRead = ({ roomId, userId, messageId }: { roomId: number; userId: number; messageId: number }) => {
       if (roomId !== activeRoomIdRef.current) return;
@@ -946,12 +956,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     const onPresence = ({ userId, online }: { userId: number; online: boolean }) => {
       if (hideSeenRef.current) return; // you hide yours: you do not see others' either
-      setOnlineUserIds((prev) => {
-        const next = new Set(prev);
-        if (online) next.add(userId);
-        else next.delete(userId);
-        return next;
-      });
+      setOnline(userId, online); // lib/chatLive.ts — wakes only that person's dot / label
     };
     const onMembersChanged = ({ roomId }: { roomId: number }) => {
       if (roomId === activeRoomIdRef.current) {
@@ -1015,7 +1020,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     socket.on('join_requests_changed', onJoinRequests);
     // Who is online right now — presence_change only reports changes, and
     // the socket is usually connected (for calls) before Chat opens.
-    const askPresence = () => socket.emit('presence_list', (ids: number[]) => Array.isArray(ids) && setOnlineUserIds(new Set(ids.map(Number))));
+    const askPresence = () => socket.emit('presence_list', (ids: number[]) => Array.isArray(ids) && setOnlineList(ids));
     askPresence();
     socket.on('connect', askPresence);
     // The connection came back after a break: send what was waiting, and
@@ -1093,7 +1098,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     setTimeout(() => messageInputRef.current?.focus(), 50);
   };
   // Group info -> a member: their card (chat/MemberSheet.tsx), and the admin actions on them.
-  const [memberSheet, setMemberSheet] = useState<ChatRoomMember | null>(null);
+  const [memberSheet, setMemberSheet] = useChatState<ChatRoomMember | null>(null);
   const toggleMemberAdmin = async (m: ChatRoomMember) => {
     if (!activeRoomId) return;
     await fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/members/${m.user_id}`), {
@@ -1435,7 +1440,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // height and reserve that much space at the bottom of .chat-shell via
   // padding-bottom (merged into the style below) — this works regardless of
   // whether visualViewport itself is reliable on a given device.
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [keyboardHeight, setKeyboardHeight] = useChatState(0);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -1466,9 +1471,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setMessageInput(text);
       if (!activeRoomId) return;
       const socket = getChatSocket();
-      socket?.emit('typing', { roomId: activeRoomId, isTyping: true });
+      // "typing" goes out at most once every 2 s per chat (not on every key);
+      // "stopped" still goes 2 s after the last key.
+      const now = Date.now();
+      const last = typingSentRef.current;
+      if (last.roomId !== activeRoomId || now - last.at >= 2000) {
+        typingSentRef.current = { roomId: activeRoomId, at: now };
+        socket?.emit('typing', { roomId: activeRoomId, isTyping: true });
+      }
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       typingTimeoutRef.current = setTimeout(() => {
+        typingSentRef.current = { roomId: null, at: 0 };
         socket?.emit('typing', { roomId: activeRoomId, isTyping: false });
       }, 2000);
 
@@ -1599,8 +1612,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // wait here with their captions until Send. They are the chat's draft
   // (lib/chatAttachDrafts.ts): closing the preview, going back or to another
   // chat / page keeps them — the bar above the box opens them again.
-  const [attachDrafts, setAttachDrafts] = useState<AttachDraft[] | null>(null);
-  const [attachOpen, setAttachOpen] = useState(false);
+  const [attachDrafts, setAttachDrafts] = useChatState<AttachDraft[] | null>(null);
+  const [attachOpen, setAttachOpen] = useChatState(false);
   const openAttach = useCallback((files: FileList | File[] | null | undefined) => {
     if (!files || !files.length) return;
     // Read the files now: the picker's FileList empties once its value is reset.
@@ -2057,977 +2070,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     return () => window.removeEventListener('paste', onPaste);
   }, [activeRoomId, cannotSend, attachOpen, openAttach]);
   const canEditGroupInfo = !!activeRoom && activeRoom.type !== 'direct' && (isRoomAdmin || user.role === 'superadmin' || !Number(activeRoom.info_admins_only));
-  const typingNamesInActiveRoom = activeRoomId ? [...(typingByRoom[activeRoomId] || [])] : [];
-  const isTypingInActiveRoom = typingNamesInActiveRoom.length > 0;
 
-  return (
-    <div
-      className={variant === 'modal' ? 'flex bg-white w-full h-full min-h-0' : 'chat-shell flex bg-white'}
-      style={
-        variant === 'fullscreen'
-          ? {
-              ...(viewportSize ? { top: viewportSize.top, height: viewportSize.height } : null),
-              ...(keyboardHeight > 0 ? { paddingBottom: keyboardHeight } : null)
-            }
-          : undefined
-      }
-    >
-      {showCallSetup && <CallSetupSheet onClose={() => setShowCallSetup(false)} />}
-      {/* Computer: a thin bar on the left — Chats / Communities (Module Access -> Chat: Communities) / Mail (Credence Mail switch). */}
-      {(canCommunities || canMail) && variant === 'fullscreen' && (
-        <nav className="hidden md:flex w-16 shrink-0 flex-col items-center gap-2 py-3 border-r border-slate-200 bg-slate-50" aria-label="Chat sections" data-testid="chat-rail">
-          {([
-            ['chats', 'Chats', MessageSquare],
-            ...(canCommunities ? [['communities', 'Communities', Shield]] : [])
-          ] as ['chats' | 'communities', string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon]) => {
-            const on = !mailOpen && (k === 'communities' ? listTab === 'communities' : listTab !== 'communities');
-            return (
-              <button
-                key={k}
-                type="button"
-                onClick={() => { setMailOpen(false); setListTab(k); }}
-                aria-label={label}
-                aria-pressed={on}
-                title={label}
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${on ? 'bg-violet-100 text-violet-700' : 'text-slate-500 hover:bg-slate-200/70'}`}
-              >
-                <Icon className="w-5 h-5" />
-              </button>
-            );
-          })}
-          {canMail && (
-            <button
-              type="button"
-              onClick={() => setMailOpen(true)}
-              aria-label={mailUnread ? `Mail, ${mailUnread} unread` : 'Mail'}
-              aria-pressed={mailOpen}
-              title="Mail"
-              data-testid="chat-rail-mail"
-              className={`relative w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${mailOpen ? 'bg-violet-100 text-violet-700' : 'text-slate-500 hover:bg-slate-200/70'}`}
-            >
-              <Mail className="w-5 h-5" />
-              {mailUnread > 0 && !mailOpen && (
-                <span className="absolute top-1 right-0.5 min-w-4 h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-semibold leading-4 text-center">
-                  {mailUnread > 99 ? '99+' : mailUnread}
-                </span>
-              )}
-            </button>
-          )}
-        </nav>
-      )}
-      {mailOpen && canMail && variant === 'fullscreen' && (
-        <div className="hidden md:block flex-1 min-w-0 overflow-auto bg-white" data-testid="chat-mail-pane">
-          <React.Suspense fallback={<div className="p-6 text-sm text-slate-400">Loading mail…</div>}>
-            <CredenceMail token={token} user={user} onBack={() => setMailOpen(false)} />
-          </React.Suspense>
-        </div>
-      )}
-      {/* Sidebar: room list */}
-      <div className={`relative w-full md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px] shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
-          {/* Phones always; on a computer only in the installed app (no
-              browser Back there) — a browser tab has its own. */}
-{!inBubble && (
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Back"
-            title="Back"
-            className={`p-1.5 -ml-1.5 text-slate-500 hover:bg-slate-100 rounded-lg ${variant === 'fullscreen' && isStandalone() ? '' : 'md:hidden'}`}
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          )}
-          <h2 className="font-bold text-slate-900 text-lg flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : 'Chats'}</h2>
-          {canApprovals && (
-            <button type="button" onClick={() => setShowApprovals(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Approvals" aria-label={approvalCount ? `Approvals, ${approvalCount} waiting` : 'Approvals'} data-testid="chat-approvals-button">
-              <ClipboardCheck className="w-5 h-5" />
-              {approvalCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" data-testid="chat-approvals-badge">{approvalCount > 99 ? '99+' : approvalCount}</span>
-              )}
-            </button>
-          )}
-          {canNotices && (
-            <button type="button" onClick={() => setShowNotices(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Notices" aria-label={unreadNotices(chatNotices.notices) ? `Notices, ${unreadNotices(chatNotices.notices)} unread` : 'Notices'} data-testid="chat-notices-button">
-              <Bell className="w-5 h-5" />
-              {unreadNotices(chatNotices.notices) > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" data-testid="chat-notices-badge">{unreadNotices(chatNotices.notices) > 99 ? '99+' : unreadNotices(chatNotices.notices)}</span>
-              )}
-            </button>
-          )}
-          <div className={`relative group ${variant === 'fullscreen' ? 'max-md:hidden' : ''}`}>
-            {/* Opens on hover / focus on a computer, and on a tap too: Safari on
-                iPhone doesn't focus a tapped button, so focus-within alone
-                never opened it there (the Dashboard chat head's window). */}
-            {headMenuOpen && <div className="fixed inset-0 z-10" onClick={() => setHeadMenuOpen(false)} />}
-            <button type="button" onClick={() => setHeadMenuOpen((v) => !v)} aria-label="New chat" aria-expanded={headMenuOpen} className="relative z-20 p-2 text-slate-600 hover:bg-slate-100 rounded-full">
-              <Plus className="w-5 h-5" />
-            </button>
-            <div className={`${headMenuOpen ? 'block' : 'hidden'} group-hover:block group-focus-within:block absolute right-0 top-full mt-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg py-1 w-44 z-20`}>
-              <button type="button" onClick={() => { setHeadMenuOpen(false); setShowNewChatModal('direct'); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-slate-400" /> New Chat
-              </button>
-              <button type="button" onClick={() => { setHeadMenuOpen(false); setShowNewChatModal('group'); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2">
-                <Users className="w-4 h-4 text-slate-400" /> New Group
-              </button>
-              <button type="button" onClick={() => { setHeadMenuOpen(false); setShowNewChatModal('community'); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2">
-                <Shield className="w-4 h-4 text-slate-400" /> New Community
-              </button>
-              <button type="button" onClick={() => { setHeadMenuOpen(false); setJoinCode(''); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2 border-t border-slate-100">
-                <LinkIcon className="w-4 h-4 text-slate-400" /> Join with a link
-              </button>
-            </div>
-          </div>
-          {/* ⋮ — the less used things, so the header stays as light as WhatsApp's. */}
-          <div className="relative">
-            {listMenuOpen && <div className="fixed inset-0 z-10" onClick={() => setListMenuOpen(false)} />}
-            <button
-              type="button"
-              onClick={() => setListMenuOpen((v) => !v)}
-              aria-label="More options"
-              aria-haspopup="menu"
-              aria-expanded={listMenuOpen}
-              title="More options"
-              data-testid="chat-list-menu"
-              className={`relative z-20 p-2 text-slate-600 hover:bg-slate-100 rounded-full ${listMenuOpen ? 'bg-slate-100' : ''}`}
-            >
-              <MoreVertical className="w-5 h-5" />
-            </button>
-            {listMenuOpen && (
-              <div className="absolute right-0 top-full mt-1 w-56 z-20">
-                <div role="menu" aria-label="Chat options" className="liquid-glass liquid-glass-in rounded-[22px] p-1.5">
-                  <button type="button" onClick={() => { setListMenuOpen(false); setStarredFor({ roomId: null }); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
-                    <Star className="w-4 h-4 text-slate-500" /> Starred messages
-                  </button>
-                  <button type="button" onClick={() => { setListMenuOpen(false); setShowMyAbout(true); }} aria-label="My chat profile" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
-                    <UserRound className="w-4 h-4 text-slate-500" /> My chat profile
-                  </button>
-                  <button type="button" onClick={() => { setListMenuOpen(false); setJoinCode(''); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
-                    <LinkIcon className="w-4 h-4 text-slate-500" /> Join with a link
-                  </button>
-                  {/* Popup on a computer: move Chat into its own browser tab (/chat, ChatStandalone.tsx), on the
-                      conversation open here. Not on a phone or in the Android app — no tabs there. */}
-                  {variant === 'modal' && !Capacitor.isNativePlatform() && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setListMenuOpen(false);
-                        window.open(activeRoomId ? `/chat?room=${activeRoomId}` : '/chat', '_blank', 'noopener');
-                        onBack();
-                      }}
-                      aria-label="Open chat in a new tab"
-                      className="max-md:hidden w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60"
-                    >
-                      <ExternalLink className="w-4 h-4 text-slate-500" /> Open in a new tab
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="px-3 pt-3 pb-2 border-b border-slate-100">
-          {(() => {
-            // Head Office / Project and Department fold behind the ⧉ button in the search box (they took four rows).
-            const canFilter = listTab !== 'groups' && (directory.some((d) => d.place) || directory.some((d) => d.department));
-            const active = roomPlaces.length + roomDepts.length;
-            const clear = () => {
-              setRoomDepts([]);
-              setRoomPlaces([]);
-            };
-            return (
-              <>
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={roomSearch}
-                    onChange={(e) => setRoomSearch(e.target.value)}
-                    placeholder="Search chats..."
-                    className={`w-full pl-9 ${canFilter ? 'pr-11' : 'pr-3'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none`}
-                  />
-                  {canFilter && (
-                    <button
-                      type="button"
-                      onClick={() => setShowListFilters((v) => !v)}
-                      aria-label={active ? `Filters, ${active} on` : 'Filters'}
-                      aria-expanded={showListFilters}
-                      title="Head Office / Project and Department"
-                      data-testid="chat-list-filters"
-                      className={`absolute right-1 top-1/2 -translate-y-1/2 p-1.5 rounded-lg ${showListFilters || active ? 'text-white' : 'text-slate-500 hover:bg-slate-200/70'}`}
-                      style={showListFilters || active ? { background: 'var(--g-accent, #7f00ff)' } : undefined}
-                    >
-                      <SlidersHorizontal className="w-4 h-4" />
-                      {active > 0 && !showListFilters && (
-                        <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{active}</span>
-                      )}
-                    </button>
-                  )}
-                </div>
-                {canFilter && showListFilters && (
-                  <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200" data-testid="chat-list-filter-panel">
-                    <PlaceChips people={directory} selected={roomPlaces} onChange={setRoomPlaces} />
-                    {directory.some((d) => d.department) && (
-                      <div className="mt-2 flex items-center gap-2">
-                        <MultiSelectFilter label="Department" options={deptOptionsOf(directory.filter((d) => inPlaces(d, roomPlaces)))} selected={roomDepts} onChange={setRoomDepts} width={260} />
-                        {active > 0 && (
-                          <button type="button" onClick={clear} className="text-xs font-semibold text-slate-500 hover:underline">
-                            Clear
-                          </button>
-                        )}
-                        <button type="button" onClick={() => setShowListFilters(false)} className="ml-auto text-xs font-semibold hover:underline" style={{ color: 'var(--g-accent, #7f00ff)' }}>
-                          Done
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {canFilter && !showListFilters && active > 0 && (
-                  <div className="mt-2 flex items-center gap-2 text-xs text-slate-600" data-testid="chat-list-filter-summary">
-                    <span className="flex-1 min-w-0 truncate">
-                      Showing: {[...roomPlaces.map((k) => PLACE_NAME[k]), ...(roomDepts.length ? [roomDepts.length === 1 ? roomDepts[0] : `${roomDepts.length} departments`] : [])].join(' · ')}
-                    </span>
-                    <button type="button" onClick={clear} className="shrink-0 font-semibold text-slate-500 hover:underline">
-                      Clear
-                    </button>
-                  </div>
-                )}
-              </>
-            );
-          })()}
-          {listTab !== 'calls' && !showArchived && (
-            <ChatListChips chip={chip} setChip={setChip} rooms={rooms} lists={chatLists.lists} onCreate={chatLists.create} onRemove={chatLists.remove} showGroups={canGroupsFilter} />
-          )}
-        </div>
-        <div className={`flex-1 overflow-y-auto ${variant === 'fullscreen' ? 'max-md:pb-28' : ''}`}>
-          {listTab === 'calls' && canCall && callSetupMissing(callSetup) && (
-            <button
-              type="button"
-              onClick={() => setShowCallSetup(true)}
-              className="w-full text-left px-4 py-3 bg-amber-50 border-b border-amber-100 flex items-center gap-3"
-            >
-              <Phone className="w-4 h-4 text-amber-600 shrink-0" />
-              <span className="flex-1 text-xs text-amber-900 leading-snug">
-                <b>Calls may not ring with the app closed.</b> Tap to turn on what this phone needs.
-              </span>
-            </button>
-          )}
-          {listTab === 'calls' && canCall && iosApp && iosPush !== 'granted' && iosPush !== 'unsupported' && (
-            <div className="px-4 py-3 bg-amber-50 border-b border-amber-100 flex items-center gap-3">
-              <Phone className="w-4 h-4 text-amber-600 shrink-0" />
-              <span className="flex-1 text-xs text-amber-900 leading-snug">
-                <b>Turn on notifications</b> so calls reach this iPhone when CredenceHR is closed.
-                {iosPushMsg && <span className="block mt-1 text-rose-700">{iosPushMsg}</span>}
-              </span>
-              <button type="button" onClick={() => void turnOnIosPush()} className="liquid-glass-button rounded-full px-3 py-1.5 text-xs font-semibold shrink-0">
-                Turn on
-              </button>
-            </div>
-          )}
-          {listTab !== 'calls' && showArchived && (
-            <div className="px-4 py-2.5 border-b border-slate-100 flex items-center gap-2 bg-slate-50/70">
-              <button type="button" onClick={() => setShowArchived(false)} className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-200/60" aria-label="Back to chats">
-                <ArrowLeft className="w-4 h-4 text-slate-600" />
-              </button>
-              <span className="text-sm font-bold text-slate-800">Archived</span>
-              <span className="ml-auto text-[11px] text-slate-500">Stay here when new messages come</span>
-            </div>
-          )}
-          {listTab !== 'calls' && !showArchived && !roomSearch.trim() && archivedRooms.length > 0 && (
-            <button type="button" onClick={() => setShowArchived(true)} className="w-full flex items-center gap-3 px-4 py-2.5 border-b border-slate-100 hover:bg-slate-50 text-left">
-              <span className="w-11 flex justify-center shrink-0">
-                <Archive className="w-5 h-5 text-slate-500" />
-              </span>
-              <span className="flex-1 text-sm font-semibold text-slate-700" data-testid="chat-archived-row">
-                Archived <span className="font-normal text-slate-500">({archivedRooms.length})</span>
-              </span>
-              {archivedUnreadMsgs > 0 && (
-                <span
-                  data-testid="chat-archived-unread"
-                  title={`${archivedUnreadMsgs} unread message${archivedUnreadMsgs === 1 ? '' : 's'} in ${archivedUnread} archived chat${archivedUnread === 1 ? '' : 's'}`}
-                  className="bg-emerald-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
-                >
-                  {archivedUnreadMsgs > 99 ? '99+' : archivedUnreadMsgs}
-                </span>
-              )}
-            </button>
-          )}
-          {filteredRooms.length === 0 && showArchived && <div className="p-8 text-center text-sm text-slate-400">No archived chats.</div>}
-          {filteredRooms.length === 0 && !showArchived && roomSearch.trim().length < 2 && (
-            <div className="p-8 text-center text-sm text-slate-400">
-              {roomDepts.length > 0 || roomPlaces.length > 0
-                ? `No chat with anyone in ${roomDepts.length ? 'these departments' : roomPlaces.map((k) => PLACE_NAME[k]).join(' / ')} yet — tap + to start one.`
-                : chip !== 'all' && listTab !== 'calls'
-                  ? chip === 'unread' ? 'No unread chats.' : chip === 'favorites' ? 'No favourites yet — open a chat\'s menu (⌄, or hold it on a phone) and Add to Favorites.' : chip === 'groups' ? 'You are not in any group yet.' : 'No chats in this list yet — open a chat\'s menu and Add to list.'
-                  : listTab === 'groups' ? 'No groups yet.' : listTab === 'calls' ? 'No one-to-one chats to call yet.' : 'No chats yet — tap + to start one.'}
-            </div>
-          )}
-          {filteredRooms.map((room) => {
-            const name = roomDisplayName(room, user.id);
-            const isOnline = room.type === 'direct' && room.other_participant && onlineUserIds.has(room.other_participant.id);
-            const roomDraft = room.id === activeRoomId ? '' : getDraft(user.id, room.id);
-            const roomFiles = room.id === activeRoomId ? 0 : attachDraftCount(user.id, room.id);
-            const previewPrefix = room.last_message_sender_id === user.id && room.last_message_type !== 'system' ? 'You: ' : '';
-            const previewText =
-              room.last_message_type === 'poll'
-                ? `📊 ${room.last_message_content || 'Poll'}`
-                : room.last_message_type === 'location'
-                ? '📍 Location'
-                : room.last_message_type === 'contact'
-                ? room.last_message_content || '👤 Contact'
-                : room.last_message_type === 'image'
-                ? '📷 Photo'
-                : room.last_message_type === 'video'
-                ? '🎥 Video'
-                : room.last_message_type === 'audio'
-                ? '🎤 Voice message'
-                : room.last_message_type === 'file'
-                ? '📎 File'
-                : room.last_message_content || 'No messages yet';
-            return (
-              <button
-                key={room.id}
-                type="button"
-                onClick={() => {
-                  // A hold that opened the menu isn't also a tap.
-                  if (longPress.current.fired) {
-                    longPress.current.fired = false;
-                    return;
-                  }
-                  openRoom(room.id);
-                }}
-                // Computer: right-click opens the chat's menu.
-                onContextMenu={(e) => {
-                  if (listTab === 'calls') return;
-                  e.preventDefault();
-                  setRowMenu({ room, anchor: new DOMRect(e.clientX, e.clientY, 0, 0) });
-                }}
-                // Phone: hold the chat for half a second.
-                onTouchStart={(e) => {
-                  if (listTab === 'calls') return;
-                  const t = e.touches[0];
-                  longPress.current.fired = false;
-                  longPress.current.x = t.clientX;
-                  longPress.current.y = t.clientY;
-                  if (longPress.current.timer) clearTimeout(longPress.current.timer);
-                  longPress.current.timer = setTimeout(() => {
-                    longPress.current.fired = true;
-                    try { navigator.vibrate?.(15); } catch { /* no vibration */ }
-                    setRowMenu({ room, anchor: null });
-                  }, 500);
-                }}
-                onTouchMove={(e) => {
-                  const t = e.touches[0];
-                  if (Math.abs(t.clientX - longPress.current.x) > 10 || Math.abs(t.clientY - longPress.current.y) > 10) {
-                    if (longPress.current.timer) clearTimeout(longPress.current.timer);
-                  }
-                }}
-                onTouchEnd={() => {
-                  if (longPress.current.timer) clearTimeout(longPress.current.timer);
-                }}
-                className={`group/row w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 border-b border-slate-50 text-left select-none ${
-                  activeRoomId === room.id ? 'bg-blue-50' : ''
-                }`}
-              >
-                <div className="relative shrink-0">
-                  {room.type !== 'direct' && !!Number(room.has_avatar) ? (
-                    <GroupAvatar token={token} room={room} color={avatarColor(name)} className="w-11 h-11" />
-                  ) : (
-                  <UserAvatar
-                    userId={room.type === 'direct' ? room.other_participant?.id : null}
-                    name={name}
-                    token={token}
-                    className="w-11 h-11 text-sm"
-                    fallback={room.is_self ? <Bookmark className="w-5 h-5" /> : room.type === 'community' ? <Shield className="w-5 h-5" /> : room.type === 'group' ? <Users className="w-5 h-5" /> : undefined}
-                  />
-                  )}
-                  {isOnline && <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-500 border-2 border-white rounded-full" />}
-                </div>
-                {listTab === 'calls' && canCall ? (
-                  <>
-                    <div className="flex-1 min-w-0">
-                      <span className="block font-semibold text-sm text-slate-900 truncate">{name}</span>
-                      <span className="text-xs text-slate-500">{isOnline ? 'Online' : 'Offline'}</span>
-                    </div>
-                    {(['audio', 'video'] as const).map((k) => (
-                      <span
-                        key={k}
-                        role="button"
-                        tabIndex={0}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          startCall(room, k);
-                        }}
-                        className="p-2 rounded-full text-violet-600 bg-violet-50 active:bg-violet-100"
-                        aria-label={k === 'audio' ? `Audio call ${name}` : `Video call ${name}`}
-                      >
-                        {k === 'audio' ? <Phone className="w-4 h-4" /> : <Video className="w-4 h-4" />}
-                      </span>
-                    ))}
-                  </>
-                ) : (
-                <div className="flex-1 min-w-0">
-                  <div className="flex justify-between items-baseline gap-2">
-                    <span className="font-semibold text-sm text-slate-900 truncate">{name}</span>
-                    {room.last_message_at && <span className="text-[11px] text-slate-400 shrink-0">{listTimeLabel(room.last_message_at)}</span>}
-                  </div>
-                  <div className="flex justify-between items-center gap-2">
-                    <span className="text-xs text-slate-500 truncate">
-                      {roomDraft || roomFiles ? (
-                        <>
-                          <span className="text-emerald-600 font-semibold" data-testid="chat-draft-label">Draft: </span>
-                          {roomFiles ? `📎 ${roomFiles} ${roomFiles === 1 ? 'file' : 'files'}${roomDraft ? ' · ' : ''}` : ''}
-                          {roomDraft.replace(/\s+/g, ' ')}
-                        </>
-                      ) : (
-                        <>
-                          {previewPrefix}
-                          {previewText}
-                        </>
-                      )}
-                    </span>
-                    <span className="shrink-0 flex items-center gap-1">
-                      {isMuted(room) && <BellOff className="w-3.5 h-3.5 text-slate-400" aria-label="Muted" />}
-                      {room.pinned && !showArchived && <Pin className="w-3.5 h-3.5 text-slate-400 rotate-45" aria-label="Pinned" />}
-                      {room.unread_count > 0 && (
-                        <span className={`${isMuted(room) ? 'bg-slate-400' : 'bg-emerald-500'} text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1`}>
-                          {room.unread_count > 99 ? '99+' : room.unread_count}
-                        </span>
-                      )}
-                      {room.unread_count === 0 && room.marked_unread && (
-                        <span className={`w-3 h-3 rounded-full ${isMuted(room) ? 'bg-slate-400' : 'bg-emerald-500'}`} aria-label="Marked as unread" />
-                      )}
-                      {/* Computer: the chat's menu, shown on hover. */}
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`Options for ${name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setRowMenu({ room, anchor: (e.currentTarget as HTMLElement).getBoundingClientRect() });
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setRowMenu({ room, anchor: (e.currentTarget as HTMLElement).getBoundingClientRect() });
-                          }
-                        }}
-                        className={`hidden md:inline-flex w-0 opacity-0 overflow-hidden group-hover/row:w-6 group-hover/row:opacity-100 focus:w-6 focus:opacity-100 h-6 items-center justify-center rounded-full bg-white border border-slate-200 text-slate-500 transition-all ${
-                          rowMenu?.room.id === room.id ? '!w-6 !opacity-100' : ''
-                        }`}
-                      >
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      </span>
-                    </span>
-                  </div>
-                </div>
-                )}
-              </button>
-            );
-          })}
-
-          {roomSearch.trim().length >= 2 && (
-            <div className="border-t border-slate-100" data-testid="chat-global-search">
-              <div className="px-4 pt-3 pb-1 flex items-center gap-1.5">
-                {(['messages', 'files', 'links'] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setGlobalKind(k)}
-                    className={`px-3 py-1 rounded-full text-xs font-semibold border ${globalKind === k ? 'bg-[rgb(var(--g-accent-rgb,127,0,255))] text-white border-transparent' : 'bg-white text-slate-600 border-slate-200'}`}
-                  >
-                    {k === 'messages' ? 'Messages' : k === 'files' ? 'Files' : 'Links'}
-                  </button>
-                ))}
-              </div>
-              {globalHits === null && <div className="px-4 py-3 text-xs text-slate-400">Searching…</div>}
-              {globalHits !== null && globalHits.length === 0 && globalErr && <div data-testid="chat-search-slow" className="px-4 py-3 text-xs text-amber-700">{globalErr}</div>}
-              {globalHits !== null && globalHits.length === 0 && !globalErr && <div className="px-4 py-3 text-xs text-slate-400">{filteredRooms.length ? `No ${globalKind === 'messages' ? 'messages' : globalKind} found.` : 'Nothing found.'}</div>}
-              {globalHits?.map((h) => {
-                const q = roomSearch.trim();
-                const cand = (globalKind === 'files' ? [h.attachment_filename, h.content] : [h.content, h.attachment_filename]).filter(Boolean) as string[];
-                const text = cand.find((c) => c.toLowerCase().includes(q.toLowerCase())) || cand[0] || '';
-                const at = text.toLowerCase().indexOf(q.toLowerCase());
-                const from = at > 30 ? at - 30 : 0;
-                const before = text.slice(from, Math.max(at, 0));
-                const hit = at >= 0 ? text.slice(at, at + q.length) : '';
-                const after = text.slice(at >= 0 ? at + q.length : 0, (at >= 0 ? at + q.length : 0) + 70);
-                return (
-                  <button
-                    key={h.id}
-                    type="button"
-                    data-testid="chat-global-hit"
-                    onClick={async () => {
-                      setRoomSearch('');
-                      if (activeRoomIdRef.current !== h.room_id) {
-                        await openRoom(h.room_id);
-                        setTimeout(() => void jumpToMessageRef.current(h.id), 400);
-                      } else void jumpToMessage(h.id);
-                    }}
-                    className="w-full text-left px-4 py-2 border-b border-slate-100 hover:bg-slate-50"
-                  >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-800 truncate">{h.room_name}</span>
-                      <span className="text-[11px] text-slate-400 shrink-0">{formatDate(h.created_at)}</span>
-                    </div>
-                    <div className="text-xs text-slate-500 truncate">
-                      <span className="text-slate-400">{h.sender_id === user.id ? 'You' : h.sender_name.split(' ')[0]}: </span>
-                      {globalKind === 'files' && <Paperclip className="inline w-3 h-3 mr-1 -mt-0.5" />}
-                      {from > 0 && '…'}
-                      {before}
-                      <mark className="bg-amber-200/80 text-slate-900 rounded px-0.5">{hit}</mark>
-                      {after}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* The Communities section covers the chat list (the phone's bottom bar stays on top of it). */}
-        {canCommunities && listTab === 'communities' && (
-          <ChatCommunities
-            className="absolute inset-0 z-10 bg-white solid-pop chat-cover"
-            token={token}
-            meId={user.id}
-            rooms={rooms}
-            activeRoomId={activeRoomId}
-            reloadKey={rooms.map((r) => `${r.id}:${r.parent_room_id || 0}`).join(',')}
-            onOpen={(id) => void openRoom(id)}
-            onNewCommunity={() => setShowNewChatModal('community')}
-            onLinkGroup={(id) => setLinkGroupFor(id)}
-            onJoined={async (id) => {
-              await fetchRooms();
-              void openRoom(id);
-            }}
-          />
-        )}
-        {headMenu && activeRoom && (
-          <ChatRoomMenu
-            token={token}
-            room={activeRoom}
-            roomName={roomDisplayName(activeRoom, user.id)}
-            anchor={headMenu}
-            pinnedCount={pinnedCount}
-            lists={chatLists.lists}
-            onCreateList={chatLists.create}
-            onClose={() => setHeadMenu(null)}
-            onChanged={fetchRooms}
-            onGone={(id) => {
-              if (activeRoomId === id) {
-                setActiveRoomId(null);
-                setMessages([]);
-              }
-            }}
-            onCleared={(id) => {
-              if (activeRoomId === id) setMessages((prev) => prev.filter((m) => m.starred));
-            }}
-            userId={user.id}
-            header={{
-              onInfo: () => {
-                setShowInfoPanel(true);
-                setProfileTick((t) => t + 1);
-                if (activeRoom.type !== 'direct') fetchMembers(activeRoom.id);
-              },
-              onSearch: openChatSearch,
-              onSelect: () => setSelectIds([]),
-              onDisappearing: () => {
-                setShowInfoPanel(true);
-                setProfileTick((t) => t + 1);
-                setInfoFocus('disappear');
-              },
-              onWallpaper: () => {
-                setShowInfoPanel(true);
-                setProfileTick((t) => t + 1);
-                setInfoFocus('wallpaper');
-              },
-              onCloseChat: () => {
-                setShowInfoPanel(false);
-                setActiveRoomId(null);
-              }
-            }}
-          />
-        )}
-        {rowMenu && (
-          <ChatRoomMenu
-            token={token}
-            room={rooms.find((r) => r.id === rowMenu.room.id) || rowMenu.room}
-            roomName={roomDisplayName(rowMenu.room, user.id)}
-            anchor={rowMenu.anchor}
-            pinnedCount={pinnedCount}
-            lists={chatLists.lists}
-            onCreateList={chatLists.create}
-            onClose={() => setRowMenu(null)}
-            onChanged={fetchRooms}
-            onGone={(id) => {
-              if (activeRoomId === id) {
-                setActiveRoomId(null);
-                setMessages([]);
-              }
-            }}
-            onCleared={(id) => {
-              if (activeRoomId === id) setMessages((prev) => prev.filter((m) => m.starred));
-            }}
-            userId={user.id}
-          />
-        )}
-
-        {/* Phone bottom bar (full-screen Chat only): a floating glass pill
-            with Chats / Groups / Calls / your photo — the active one widens
-            into a labelled pill — and a round "+" beside it for a new chat,
-            group or community. */}
-        {variant === 'fullscreen' && (
-          <div className="md:hidden absolute z-20 left-0 right-0 bottom-0 px-4 pb-[calc(1rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] pt-2 flex items-center gap-3 pointer-events-none">
-            <div className="pointer-events-auto flex-1 flex items-center justify-between gap-1 p-1.5 rounded-full bg-white/75 backdrop-blur-xl border border-white shadow-[0_10px_30px_-10px_rgba(15,23,42,0.35),inset_0_1px_0_rgba(255,255,255,0.9)]">
-              {([
-                ['chats', 'Chats', MessageSquare],
-                ['groups', 'Groups', Users],
-                ...(canCall ? [['calls', 'Calls', Phone]] : []),
-                ...(canCommunities ? [['communities', 'Communities', Shield]] : [])
-              ] as [typeof listTab, string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon], _i, tabs) => {
-                const on = listTab === k;
-                // Four tabs: the active one is marked without its word, so the bar still fits a narrow phone.
-                const wide = on && tabs.length < 4;
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setListTab(k)}
-                    aria-label={label}
-                    aria-pressed={on}
-                    className={`flex items-center justify-center gap-2 h-11 rounded-full transition-all ${
-                      wide ? 'px-4 bg-slate-900/[0.06] text-slate-900 font-semibold text-sm' : on ? 'w-12 bg-slate-900/[0.06] text-slate-900' : 'w-12 text-slate-400'
-                    }`}
-                  >
-                    <Icon className={`w-5 h-5 ${on ? 'text-slate-900' : ''}`} />
-                    {wide && <span>{label}</span>}
-                  </button>
-                );
-              })}
-              {onOpenProfile && (
-                <button
-                  type="button"
-                  onClick={onOpenProfile}
-                  aria-label="My profile"
-                  className="w-12 h-11 flex items-center justify-center rounded-full"
-                >
-                  <MyAvatar token={token} user={user} />
-                </button>
-              )}
-            </div>
-            <div className="pointer-events-auto relative shrink-0">
-              {newMenuOpen && (
-                <>
-                  <div className="fixed inset-0" onClick={() => setNewMenuOpen(false)} />
-                  {/* .liquid-glass sets position: relative, so a wrapper places it. */}
-                  <div className="absolute right-0 bottom-full mb-3 w-48">
-                  <div className="liquid-glass liquid-glass-in rounded-3xl p-1.5">
-                    {([
-                      ['direct', 'New Chat', MessageSquare],
-                      ['group', 'New Group', Users],
-                      ['community', 'New Community', Shield]
-                    ] as ['direct' | 'group' | 'community', string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon]) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => {
-                          setNewMenuOpen(false);
-                          setShowNewChatModal(k);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-sm font-medium text-slate-800 active:bg-white/70"
-                      >
-                        <Icon className="w-4 h-4 text-violet-600" /> {label}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNewMenuOpen(false);
-                        setJoinCode('');
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-sm font-medium text-slate-800 active:bg-white/70"
-                    >
-                      <LinkIcon className="w-4 h-4 text-violet-600" /> Join with a link
-                    </button>
-                  </div>
-                  </div>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => setNewMenuOpen((v) => !v)}
-                aria-label="New chat"
-                aria-expanded={newMenuOpen}
-                className="liquid-glass-button w-14 h-14 rounded-full flex items-center justify-center"
-              >
-                <Plus className={`w-6 h-6 transition-transform ${newMenuOpen ? 'rotate-45' : ''}`} />
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Main chat window */}
-      <div data-chat-pane className={`flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
-        {!activeRoom ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-2">
-            <MessageSquare className="w-12 h-12" />
-            <p className="text-sm">Select a chat to start messaging</p>
-          </div>
-        ) : (
-          <>
-            {/* In the docked popup (variant 'modal') its own close button sits
-                over the top-right corner, so the header keeps clear of it. */}
-            <div className={`p-3 bg-white/85 border-b border-violet-100/70 flex items-center gap-3 ${variant === 'modal' ? 'pr-12' : ''}`}>
-              <button type="button" onClick={() => setActiveRoomId(null)} className="p-1.5 -ml-1 text-slate-500 hover:bg-slate-100 rounded-lg md:hidden">
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                data-testid="chat-header-info"
-                onClick={() => {
-                  if (activeRoom.is_self) return;
-                  setShowInfoPanel((v) => !v);
-                  setProfileTick((t) => t + 1);
-                  if (activeRoom.type !== 'direct') fetchMembers(activeRoom.id);
-                }}
-                className="flex items-center gap-3 flex-1 min-w-0 text-left"
-              >
-                {activeRoom.type !== 'direct' && !!Number(activeRoom.has_avatar) ? (
-                  <GroupAvatar token={token} room={activeRoom} color={avatarColor(roomDisplayName(activeRoom, user.id))} className="w-10 h-10" />
-                ) : (
-                <UserAvatar
-                  userId={activeRoom.type === 'direct' ? activeRoom.other_participant?.id : null}
-                  name={roomDisplayName(activeRoom, user.id)}
-                  token={token}
-                  className="w-10 h-10 text-sm"
-                  fallback={activeRoom.is_self ? <Bookmark className="w-5 h-5" /> : activeRoom.type === 'community' ? <Shield className="w-5 h-5" /> : activeRoom.type === 'group' ? <Users className="w-5 h-5" /> : undefined}
-                />
-                )}
-                <div className="min-w-0">
-                  <h3 className="font-semibold text-sm text-slate-900 truncate">{roomDisplayName(activeRoom, user.id)}</h3>
-                  <span className="block text-xs text-slate-500 truncate" title={!isTypingInActiveRoom && activeRoom.type !== 'direct' ? memberNames : undefined}>
-                    {activeRoom.is_self
-                      ? 'শুধু আপনি দেখতে পান · নিজের জন্য লিখে রাখুন'
-                      : isTypingInActiveRoom
-                      ? 'typing...'
-                      : activeRoom.type === 'direct'
-                      ? activeRoom.other_participant && onlineUserIds.has(activeRoom.other_participant.id)
-                        ? 'Online'
-                        : lastSeenText || 'Tap for contact info'
-                      : memberNames || 'Tap for group info'}
-                  </span>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => (msgSearchOpen ? setMsgSearchOpen(false) : openChatSearch())}
-                className="p-2 rounded-full text-slate-500 hover:bg-slate-100 shrink-0"
-                aria-label="Search in this chat"
-                title="Search in this chat"
-              >
-                <Search className="w-5 h-5" />
-              </button>
-              {/* Audio / video call (CallLayer.tsx) — one-to-one chats, for
-                  accounts with Calls access. */}
-              {/* Group call (GroupCallLayer.tsx) — groups / communities, same Calls access. */}
-              {activeRoom.type !== 'direct' && canCall && !cannotSend && (
-                <div className="flex items-center gap-1 shrink-0">
-                  {(['audio', 'video'] as const).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => groupCallAction(activeRoom, k)}
-                      className="p-2 rounded-full text-violet-600 hover:bg-violet-50"
-                      aria-label={k === 'audio' ? 'Group audio call' : 'Group video call'}
-                      title={k === 'audio' ? 'Group audio call' : 'Group video call'}
-                    >
-                      {k === 'audio' ? <Phone className="w-5 h-5" /> : <Video className="w-5 h-5" />}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {activeRoom.type === 'direct' && activeRoom.other_participant && canCall && (
-                <div className="flex items-center gap-1 shrink-0">
-                  {(['audio', 'video'] as const).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() =>
-                        window.dispatchEvent(
-                          new CustomEvent('credence:start-call', {
-                            detail: {
-                              roomId: activeRoom.id,
-                              peer: { id: activeRoom.other_participant!.id, name: roomDisplayName(activeRoom, user.id) },
-                              kind: k,
-                            },
-                          })
-                        )
-                      }
-                      className="p-2 rounded-full text-violet-600 hover:bg-violet-50"
-                      aria-label={k === 'audio' ? 'Audio call' : 'Video call'}
-                      title={k === 'audio' ? 'Audio call' : 'Video call'}
-                    >
-                      {k === 'audio' ? <Phone className="w-5 h-5" /> : <Video className="w-5 h-5" />}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={(e) => setHeadMenu(headMenu ? null : e.currentTarget.getBoundingClientRect())}
-                className={`p-2 rounded-full text-slate-500 hover:bg-slate-100 shrink-0 ${headMenu ? 'bg-slate-100' : ''}`}
-                aria-label="Menu"
-                aria-haspopup="menu"
-                aria-expanded={!!headMenu}
-                title="Menu"
-                data-testid="chat-head-menu"
-              >
-                <MoreVertical className="w-5 h-5" />
-              </button>
-            </div>
-
-            {groupCall?.callId && activeRoom.type !== 'direct' && canCall && (
-              <div className="px-3 py-2 bg-emerald-50 border-b border-emerald-100 flex items-center gap-2 text-sm">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                <span className="flex-1 min-w-0 truncate text-emerald-800">
-                  Group {groupCall.kind === 'video' ? 'video' : 'audio'} call on · {groupCall.count} joined
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    window.dispatchEvent(
-                      new CustomEvent('credence:join-group-call', { detail: { callId: groupCall.callId, roomId: activeRoom.id, title: roomDisplayName(activeRoom, user.id), kind: groupCall.kind } })
-                    )
-                  }
-                  className="shrink-0 rounded-full bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5"
-                >
-                  Join
-                </button>
-              </div>
-            )}
-            {selectIds !== null && (
-              <div data-testid="chat-select-bar" className="flex items-center gap-1 px-3 py-2 bg-white/90 border-b border-slate-200">
-                <button type="button" onClick={() => setSelectIds(null)} className="p-2 rounded-full text-slate-500 hover:bg-slate-100" aria-label="Stop selecting" title="Stop selecting">
-                  <X className="w-4 h-4" />
-                </button>
-                <span data-testid="chat-select-count" className="text-sm font-semibold text-slate-700 flex-1">{selectIds.length} selected</span>
-                {(() => {
-                  const chosen = messages.filter((m) => selectIds.includes(m.id) && !m.unsent_at);
-                  const none = !chosen.length || selectBusy;
-                  const btn = 'p-2 rounded-full text-slate-600 hover:bg-slate-100 disabled:opacity-35';
-                  return (
-                    <>
-                      <button type="button" disabled={none || !chosen.some((m) => m.content)} className={btn} aria-label="Copy" title="Copy" data-testid="chat-select-copy"
-                        onClick={() => {
-                          const text = chosen.filter((m) => m.content).map((m) => `[${formatDate(m.created_at)} ${timeOnly(m.created_at)}] ${m.sender_id === user.id ? 'You' : m.sender_name}: ${m.content}`).join('\n');
-                          void navigator.clipboard?.writeText(text).catch(() => {});
-                          setToast('Copied.');
-                          setTimeout(() => setToast(''), 2000);
-                          setSelectIds(null);
-                        }}>
-                        <Copy className="w-4 h-4" />
-                      </button>
-                      <button type="button" disabled={none} className={btn} aria-label="Star" title="Star" data-testid="chat-select-star"
-                        onClick={async () => {
-                          setSelectBusy(true);
-                          let done = 0;
-                          for (const m of chosen) {
-                            try {
-                              const r = await fetch(apiUrl(`/api/chat/messages/${m.id}/star`), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ starred: true }) });
-                              if (r.ok) {
-                                patchMessage(m.id, { starred: true });
-                                done++;
-                              }
-                            } catch {}
-                          }
-                          setSelectBusy(false);
-                          setToast(done ? `Starred ${done} message${done === 1 ? '' : 's'}.` : 'Could not star them.');
-                          setTimeout(() => setToast(''), 2500);
-                          setSelectIds(null);
-                        }}>
-                        <Star className="w-4 h-4" />
-                      </button>
-                      <button type="button" disabled={none} className={btn} aria-label="Forward" title="Forward" data-testid="chat-select-forward"
-                        onClick={() => setForwardMany(chosen)}>
-                        <ForwardIcon className="w-4 h-4" />
-                      </button>
-                      <button type="button" disabled={none} className={`${btn} !text-rose-600`} aria-label="Delete for me" title="Delete for me" data-testid="chat-select-delete"
-                        onClick={async () => {
-                          if (!(await confirmDialog(`Delete ${chosen.length} message${chosen.length === 1 ? '' : 's'} for you? Others still see them.`, { tone: 'danger' }))) return;
-                          setSelectBusy(true);
-                          try {
-                            const r = await fetch(apiUrl('/api/chat/messages/hide'), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ messageIds: chosen.map((m) => m.id) }) });
-                            if (r.ok) {
-                              const gone = new Set(chosen.map((m) => m.id));
-                              setMessages((prev) => prev.filter((m) => !gone.has(m.id)));
-                              setSelectIds(null);
-                            } else {
-                              setToast('Could not delete them.');
-                              setTimeout(() => setToast(''), 2500);
-                            }
-                          } catch {
-                            setToast('Could not delete them.');
-                            setTimeout(() => setToast(''), 2500);
-                          }
-                          setSelectBusy(false);
-                        }}>
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </>
-                  );
-                })()}
-              </div>
-            )}
-
-            <PinnedBar
-              pins={pins}
-              index={pinIndex}
-              meId={user.id}
-              onTap={() => {
-                const p = pins[pinIndex % pins.length];
-                if (p) void jumpToMessage(p.message.id);
-                setPinIndex((i) => (i + 1) % Math.max(1, pins.length));
-              }}
-            />
-            {/* The account's wallpaper for this chat (Contact / Group info ->
-                Chat wallpaper); "Soft" — a soft lavender wash — when none is
-                picked. */}
-            <div className="relative flex-1 min-h-0 flex flex-col">
-            <div
-              ref={messagesContainerRef}
-              onScroll={(e) => {
-                const t = e.currentTarget;
-                const far = t.scrollHeight - t.scrollTop - t.clientHeight > 400;
-                setScrolledUp((v) => (v === far ? v : far));
-                showFloatDay(t);
-              }}
-              className="chat-thread flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
-              data-wallpaper={activeRoom.wallpaper || 'soft'}
-              style={{ background: wallpaperCss(activeRoom.wallpaper) }}
-              onClick={(e) => {
-                // A phone (Messenger's way): a tap in the conversation that is
-                // not on a button, link or field puts the keyboard away. A
-                // scroll is not a click, so scrolling keeps it up.
-                const box = messageInputRef.current;
-                if (!box || document.activeElement !== box) return;
-                if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches)) return;
-                if ((e.target as HTMLElement).closest('button, a, input, textarea, select, video, audio, [role="button"], [contenteditable="true"]')) return;
-                box.blur();
-              }}
-              onDragOver={(e) => {
-                if (!cannotSend && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
-              }}
-              onDrop={(e) => {
-                if (cannotSend || !e.dataTransfer?.files?.length) return;
-                e.preventDefault();
-                openAttach(e.dataTransfer.files);
-              }}
-            >
-              {loadingMessages && <div className="text-center text-xs text-slate-400 py-4">Loading...</div>}
-              {shownMessages.flatMap((msg, msgIndex) => {
+  // The message bubbles are drawn again only when something they show
+  // changes — not on every key typed in the message box, which is the one
+  // state left out (useChatState below collects all the others).
+  const listDeps = liveStateSink || [];
+  liveStateSink = null;
+  const messageList = useMemo(
+    () =>
+      shownMessages.flatMap((msg, msgIndex) => {
                 // The day, centred, above the first message of each day ("Today", "Yesterday", "Wednesday", a date).
                 const prevShown = msgIndex > 0 ? shownMessages[msgIndex - 1] : null;
                 const dayText = !prevShown || dayKey(prevShown.created_at) !== dayKey(msg.created_at) ? dayLabel(msg.created_at) : '';
@@ -3466,7 +2517,976 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   ...(divider ? [divider, ...(summaryCard ? [summaryCard] : [])] : []),
                   ...(el ? [el] : [])
                 ];
+              }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [...listDeps, token, user, variant, inBubble, onOpenProfile, chatNotices.notices, chatNotices.error, chatNotices.loaded, chatLists.lists, callSetup, scheduled, approvalCount, profile, outbox, otherOnline]
+  );
+
+  return (
+    <div
+      className={variant === 'modal' ? 'flex bg-white w-full h-full min-h-0' : 'chat-shell flex bg-white'}
+      style={
+        variant === 'fullscreen'
+          ? {
+              ...(viewportSize ? { top: viewportSize.top, height: viewportSize.height } : null),
+              ...(keyboardHeight > 0 ? { paddingBottom: keyboardHeight } : null)
+            }
+          : undefined
+      }
+    >
+      {showCallSetup && <CallSetupSheet onClose={() => setShowCallSetup(false)} />}
+      {/* Computer: a thin bar on the left — Chats / Communities (Module Access -> Chat: Communities) / Mail (Credence Mail switch). */}
+      {(canCommunities || canMail) && variant === 'fullscreen' && (
+        <nav className="hidden md:flex w-16 shrink-0 flex-col items-center gap-2 py-3 border-r border-slate-200 bg-slate-50" aria-label="Chat sections" data-testid="chat-rail">
+          {([
+            ['chats', 'Chats', MessageSquare],
+            ...(canCommunities ? [['communities', 'Communities', Shield]] : [])
+          ] as ['chats' | 'communities', string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon]) => {
+            const on = !mailOpen && (k === 'communities' ? listTab === 'communities' : listTab !== 'communities');
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => { setMailOpen(false); setListTab(k); }}
+                aria-label={label}
+                aria-pressed={on}
+                title={label}
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${on ? 'bg-violet-100 text-violet-700' : 'text-slate-500 hover:bg-slate-200/70'}`}
+              >
+                <Icon className="w-5 h-5" />
+              </button>
+            );
+          })}
+          {canMail && (
+            <button
+              type="button"
+              onClick={() => setMailOpen(true)}
+              aria-label={mailUnread ? `Mail, ${mailUnread} unread` : 'Mail'}
+              aria-pressed={mailOpen}
+              title="Mail"
+              data-testid="chat-rail-mail"
+              className={`relative w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${mailOpen ? 'bg-violet-100 text-violet-700' : 'text-slate-500 hover:bg-slate-200/70'}`}
+            >
+              <Mail className="w-5 h-5" />
+              {mailUnread > 0 && !mailOpen && (
+                <span className="absolute top-1 right-0.5 min-w-4 h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-semibold leading-4 text-center">
+                  {mailUnread > 99 ? '99+' : mailUnread}
+                </span>
+              )}
+            </button>
+          )}
+        </nav>
+      )}
+      {mailOpen && canMail && variant === 'fullscreen' && (
+        <div className="hidden md:block flex-1 min-w-0 overflow-auto bg-white" data-testid="chat-mail-pane">
+          <React.Suspense fallback={<div className="p-6 text-sm text-slate-400">Loading mail…</div>}>
+            <CredenceMail token={token} user={user} onBack={() => setMailOpen(false)} />
+          </React.Suspense>
+        </div>
+      )}
+      {/* Sidebar: room list */}
+      <div className={`relative w-full md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px] shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
+        <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
+          {/* Phones always; on a computer only in the installed app (no
+              browser Back there) — a browser tab has its own. */}
+{!inBubble && (
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back"
+            title="Back"
+            className={`p-1.5 -ml-1.5 text-slate-500 hover:bg-slate-100 rounded-lg ${variant === 'fullscreen' && isStandalone() ? '' : 'md:hidden'}`}
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          )}
+          <h2 className="font-bold text-slate-900 text-lg flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : 'Chats'}</h2>
+          {canApprovals && (
+            <button type="button" onClick={() => setShowApprovals(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Approvals" aria-label={approvalCount ? `Approvals, ${approvalCount} waiting` : 'Approvals'} data-testid="chat-approvals-button">
+              <ClipboardCheck className="w-5 h-5" />
+              {approvalCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" data-testid="chat-approvals-badge">{approvalCount > 99 ? '99+' : approvalCount}</span>
+              )}
+            </button>
+          )}
+          {canNotices && (
+            <button type="button" onClick={() => setShowNotices(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Notices" aria-label={unreadNotices(chatNotices.notices) ? `Notices, ${unreadNotices(chatNotices.notices)} unread` : 'Notices'} data-testid="chat-notices-button">
+              <Bell className="w-5 h-5" />
+              {unreadNotices(chatNotices.notices) > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" data-testid="chat-notices-badge">{unreadNotices(chatNotices.notices) > 99 ? '99+' : unreadNotices(chatNotices.notices)}</span>
+              )}
+            </button>
+          )}
+          <div className={`relative group ${variant === 'fullscreen' ? 'max-md:hidden' : ''}`}>
+            {/* Opens on hover / focus on a computer, and on a tap too: Safari on
+                iPhone doesn't focus a tapped button, so focus-within alone
+                never opened it there (the Dashboard chat head's window). */}
+            {headMenuOpen && <div className="fixed inset-0 z-10" onClick={() => setHeadMenuOpen(false)} />}
+            <button type="button" onClick={() => setHeadMenuOpen((v) => !v)} aria-label="New chat" aria-expanded={headMenuOpen} className="relative z-20 p-2 text-slate-600 hover:bg-slate-100 rounded-full">
+              <Plus className="w-5 h-5" />
+            </button>
+            <div className={`${headMenuOpen ? 'block' : 'hidden'} group-hover:block group-focus-within:block absolute right-0 top-full mt-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg py-1 w-44 z-20`}>
+              <button type="button" onClick={() => { setHeadMenuOpen(false); setShowNewChatModal('direct'); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-slate-400" /> New Chat
+              </button>
+              <button type="button" onClick={() => { setHeadMenuOpen(false); setShowNewChatModal('group'); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2">
+                <Users className="w-4 h-4 text-slate-400" /> New Group
+              </button>
+              <button type="button" onClick={() => { setHeadMenuOpen(false); setShowNewChatModal('community'); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2">
+                <Shield className="w-4 h-4 text-slate-400" /> New Community
+              </button>
+              <button type="button" onClick={() => { setHeadMenuOpen(false); setJoinCode(''); }} className="w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex items-center gap-2 border-t border-slate-100">
+                <LinkIcon className="w-4 h-4 text-slate-400" /> Join with a link
+              </button>
+            </div>
+          </div>
+          {/* ⋮ — the less used things, so the header stays as light as WhatsApp's. */}
+          <div className="relative">
+            {listMenuOpen && <div className="fixed inset-0 z-10" onClick={() => setListMenuOpen(false)} />}
+            <button
+              type="button"
+              onClick={() => setListMenuOpen((v) => !v)}
+              aria-label="More options"
+              aria-haspopup="menu"
+              aria-expanded={listMenuOpen}
+              title="More options"
+              data-testid="chat-list-menu"
+              className={`relative z-20 p-2 text-slate-600 hover:bg-slate-100 rounded-full ${listMenuOpen ? 'bg-slate-100' : ''}`}
+            >
+              <MoreVertical className="w-5 h-5" />
+            </button>
+            {listMenuOpen && (
+              <div className="absolute right-0 top-full mt-1 w-56 z-20">
+                <div role="menu" aria-label="Chat options" className="liquid-glass liquid-glass-in rounded-[22px] p-1.5">
+                  <button type="button" onClick={() => { setListMenuOpen(false); setStarredFor({ roomId: null }); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
+                    <Star className="w-4 h-4 text-slate-500" /> Starred messages
+                  </button>
+                  <button type="button" onClick={() => { setListMenuOpen(false); setShowMyAbout(true); }} aria-label="My chat profile" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
+                    <UserRound className="w-4 h-4 text-slate-500" /> My chat profile
+                  </button>
+                  <button type="button" onClick={() => { setListMenuOpen(false); setJoinCode(''); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
+                    <LinkIcon className="w-4 h-4 text-slate-500" /> Join with a link
+                  </button>
+                  {/* Popup on a computer: move Chat into its own browser tab (/chat, ChatStandalone.tsx), on the
+                      conversation open here. Not on a phone or in the Android app — no tabs there. */}
+                  {variant === 'modal' && !Capacitor.isNativePlatform() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setListMenuOpen(false);
+                        window.open(activeRoomId ? `/chat?room=${activeRoomId}` : '/chat', '_blank', 'noopener');
+                        onBack();
+                      }}
+                      aria-label="Open chat in a new tab"
+                      className="max-md:hidden w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60"
+                    >
+                      <ExternalLink className="w-4 h-4 text-slate-500" /> Open in a new tab
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="px-3 pt-3 pb-2 border-b border-slate-100">
+          {(() => {
+            // Head Office / Project and Department fold behind the ⧉ button in the search box (they took four rows).
+            const canFilter = listTab !== 'groups' && (directory.some((d) => d.place) || directory.some((d) => d.department));
+            const active = roomPlaces.length + roomDepts.length;
+            const clear = () => {
+              setRoomDepts([]);
+              setRoomPlaces([]);
+            };
+            return (
+              <>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={roomSearch}
+                    onChange={(e) => setRoomSearch(e.target.value)}
+                    placeholder="Search chats..."
+                    className={`w-full pl-9 ${canFilter ? 'pr-11' : 'pr-3'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none`}
+                  />
+                  {canFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setShowListFilters((v) => !v)}
+                      aria-label={active ? `Filters, ${active} on` : 'Filters'}
+                      aria-expanded={showListFilters}
+                      title="Head Office / Project and Department"
+                      data-testid="chat-list-filters"
+                      className={`absolute right-1 top-1/2 -translate-y-1/2 p-1.5 rounded-lg ${showListFilters || active ? 'text-white' : 'text-slate-500 hover:bg-slate-200/70'}`}
+                      style={showListFilters || active ? { background: 'var(--g-accent, #7f00ff)' } : undefined}
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
+                      {active > 0 && !showListFilters && (
+                        <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{active}</span>
+                      )}
+                    </button>
+                  )}
+                </div>
+                {canFilter && showListFilters && (
+                  <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200" data-testid="chat-list-filter-panel">
+                    <PlaceChips people={directory} selected={roomPlaces} onChange={setRoomPlaces} />
+                    {directory.some((d) => d.department) && (
+                      <div className="mt-2 flex items-center gap-2">
+                        <MultiSelectFilter label="Department" options={deptOptionsOf(directory.filter((d) => inPlaces(d, roomPlaces)))} selected={roomDepts} onChange={setRoomDepts} width={260} />
+                        {active > 0 && (
+                          <button type="button" onClick={clear} className="text-xs font-semibold text-slate-500 hover:underline">
+                            Clear
+                          </button>
+                        )}
+                        <button type="button" onClick={() => setShowListFilters(false)} className="ml-auto text-xs font-semibold hover:underline" style={{ color: 'var(--g-accent, #7f00ff)' }}>
+                          Done
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {canFilter && !showListFilters && active > 0 && (
+                  <div className="mt-2 flex items-center gap-2 text-xs text-slate-600" data-testid="chat-list-filter-summary">
+                    <span className="flex-1 min-w-0 truncate">
+                      Showing: {[...roomPlaces.map((k) => PLACE_NAME[k]), ...(roomDepts.length ? [roomDepts.length === 1 ? roomDepts[0] : `${roomDepts.length} departments`] : [])].join(' · ')}
+                    </span>
+                    <button type="button" onClick={clear} className="shrink-0 font-semibold text-slate-500 hover:underline">
+                      Clear
+                    </button>
+                  </div>
+                )}
+              </>
+            );
+          })()}
+          {listTab !== 'calls' && !showArchived && (
+            <ChatListChips chip={chip} setChip={setChip} rooms={rooms} lists={chatLists.lists} onCreate={chatLists.create} onRemove={chatLists.remove} showGroups={canGroupsFilter} />
+          )}
+        </div>
+        <div className={`flex-1 overflow-y-auto ${variant === 'fullscreen' ? 'max-md:pb-28' : ''}`}>
+          {listTab === 'calls' && canCall && callSetupMissing(callSetup) && (
+            <button
+              type="button"
+              onClick={() => setShowCallSetup(true)}
+              className="w-full text-left px-4 py-3 bg-amber-50 border-b border-amber-100 flex items-center gap-3"
+            >
+              <Phone className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="flex-1 text-xs text-amber-900 leading-snug">
+                <b>Calls may not ring with the app closed.</b> Tap to turn on what this phone needs.
+              </span>
+            </button>
+          )}
+          {listTab === 'calls' && canCall && iosApp && iosPush !== 'granted' && iosPush !== 'unsupported' && (
+            <div className="px-4 py-3 bg-amber-50 border-b border-amber-100 flex items-center gap-3">
+              <Phone className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="flex-1 text-xs text-amber-900 leading-snug">
+                <b>Turn on notifications</b> so calls reach this iPhone when CredenceHR is closed.
+                {iosPushMsg && <span className="block mt-1 text-rose-700">{iosPushMsg}</span>}
+              </span>
+              <button type="button" onClick={() => void turnOnIosPush()} className="liquid-glass-button rounded-full px-3 py-1.5 text-xs font-semibold shrink-0">
+                Turn on
+              </button>
+            </div>
+          )}
+          {listTab !== 'calls' && showArchived && (
+            <div className="px-4 py-2.5 border-b border-slate-100 flex items-center gap-2 bg-slate-50/70">
+              <button type="button" onClick={() => setShowArchived(false)} className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-200/60" aria-label="Back to chats">
+                <ArrowLeft className="w-4 h-4 text-slate-600" />
+              </button>
+              <span className="text-sm font-bold text-slate-800">Archived</span>
+              <span className="ml-auto text-[11px] text-slate-500">Stay here when new messages come</span>
+            </div>
+          )}
+          {listTab !== 'calls' && !showArchived && !roomSearch.trim() && archivedRooms.length > 0 && (
+            <button type="button" onClick={() => setShowArchived(true)} className="w-full flex items-center gap-3 px-4 py-2.5 border-b border-slate-100 hover:bg-slate-50 text-left">
+              <span className="w-11 flex justify-center shrink-0">
+                <Archive className="w-5 h-5 text-slate-500" />
+              </span>
+              <span className="flex-1 text-sm font-semibold text-slate-700" data-testid="chat-archived-row">
+                Archived <span className="font-normal text-slate-500">({archivedRooms.length})</span>
+              </span>
+              {archivedUnreadMsgs > 0 && (
+                <span
+                  data-testid="chat-archived-unread"
+                  title={`${archivedUnreadMsgs} unread message${archivedUnreadMsgs === 1 ? '' : 's'} in ${archivedUnread} archived chat${archivedUnread === 1 ? '' : 's'}`}
+                  className="bg-emerald-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
+                >
+                  {archivedUnreadMsgs > 99 ? '99+' : archivedUnreadMsgs}
+                </span>
+              )}
+            </button>
+          )}
+          {filteredRooms.length === 0 && showArchived && <div className="p-8 text-center text-sm text-slate-400">No archived chats.</div>}
+          {filteredRooms.length === 0 && !showArchived && roomSearch.trim().length < 2 && (
+            <div className="p-8 text-center text-sm text-slate-400">
+              {roomDepts.length > 0 || roomPlaces.length > 0
+                ? `No chat with anyone in ${roomDepts.length ? 'these departments' : roomPlaces.map((k) => PLACE_NAME[k]).join(' / ')} yet — tap + to start one.`
+                : chip !== 'all' && listTab !== 'calls'
+                  ? chip === 'unread' ? 'No unread chats.' : chip === 'favorites' ? 'No favourites yet — open a chat\'s menu (⌄, or hold it on a phone) and Add to Favorites.' : chip === 'groups' ? 'You are not in any group yet.' : 'No chats in this list yet — open a chat\'s menu and Add to list.'
+                  : listTab === 'groups' ? 'No groups yet.' : listTab === 'calls' ? 'No one-to-one chats to call yet.' : 'No chats yet — tap + to start one.'}
+            </div>
+          )}
+          {filteredRooms.map((room) => {
+            const name = roomDisplayName(room, user.id);
+            const dotUserId = room.type === 'direct' ? room.other_participant?.id : null;
+            const roomDraft = room.id === activeRoomId ? '' : getDraft(user.id, room.id);
+            const roomFiles = room.id === activeRoomId ? 0 : attachDraftCount(user.id, room.id);
+            const previewPrefix = room.last_message_sender_id === user.id && room.last_message_type !== 'system' ? 'You: ' : '';
+            const previewText =
+              room.last_message_type === 'poll'
+                ? `📊 ${room.last_message_content || 'Poll'}`
+                : room.last_message_type === 'location'
+                ? '📍 Location'
+                : room.last_message_type === 'contact'
+                ? room.last_message_content || '👤 Contact'
+                : room.last_message_type === 'image'
+                ? '📷 Photo'
+                : room.last_message_type === 'video'
+                ? '🎥 Video'
+                : room.last_message_type === 'audio'
+                ? '🎤 Voice message'
+                : room.last_message_type === 'file'
+                ? '📎 File'
+                : room.last_message_content || 'No messages yet';
+            return (
+              <button
+                key={room.id}
+                type="button"
+                onClick={() => {
+                  // A hold that opened the menu isn't also a tap.
+                  if (longPress.current.fired) {
+                    longPress.current.fired = false;
+                    return;
+                  }
+                  openRoom(room.id);
+                }}
+                // Computer: right-click opens the chat's menu.
+                onContextMenu={(e) => {
+                  if (listTab === 'calls') return;
+                  e.preventDefault();
+                  setRowMenu({ room, anchor: new DOMRect(e.clientX, e.clientY, 0, 0) });
+                }}
+                // Phone: hold the chat for half a second.
+                onTouchStart={(e) => {
+                  if (listTab === 'calls') return;
+                  const t = e.touches[0];
+                  longPress.current.fired = false;
+                  longPress.current.x = t.clientX;
+                  longPress.current.y = t.clientY;
+                  if (longPress.current.timer) clearTimeout(longPress.current.timer);
+                  longPress.current.timer = setTimeout(() => {
+                    longPress.current.fired = true;
+                    try { navigator.vibrate?.(15); } catch { /* no vibration */ }
+                    setRowMenu({ room, anchor: null });
+                  }, 500);
+                }}
+                onTouchMove={(e) => {
+                  const t = e.touches[0];
+                  if (Math.abs(t.clientX - longPress.current.x) > 10 || Math.abs(t.clientY - longPress.current.y) > 10) {
+                    if (longPress.current.timer) clearTimeout(longPress.current.timer);
+                  }
+                }}
+                onTouchEnd={() => {
+                  if (longPress.current.timer) clearTimeout(longPress.current.timer);
+                }}
+                className={`group/row w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 border-b border-slate-50 text-left select-none ${
+                  activeRoomId === room.id ? 'bg-blue-50' : ''
+                }`}
+              >
+                <div className="relative shrink-0">
+                  {room.type !== 'direct' && !!Number(room.has_avatar) ? (
+                    <GroupAvatar token={token} room={room} color={avatarColor(name)} className="w-11 h-11" />
+                  ) : (
+                  <UserAvatar
+                    userId={room.type === 'direct' ? room.other_participant?.id : null}
+                    name={name}
+                    token={token}
+                    className="w-11 h-11 text-sm"
+                    fallback={room.is_self ? <Bookmark className="w-5 h-5" /> : room.type === 'community' ? <Shield className="w-5 h-5" /> : room.type === 'group' ? <Users className="w-5 h-5" /> : undefined}
+                  />
+                  )}
+                  <OnlineDot userId={dotUserId} />
+                </div>
+                {listTab === 'calls' && canCall ? (
+                  <>
+                    <div className="flex-1 min-w-0">
+                      <span className="block font-semibold text-sm text-slate-900 truncate">{name}</span>
+                      <span className="text-xs text-slate-500"><OnlineText userId={dotUserId} offline="Offline" /></span>
+                    </div>
+                    {(['audio', 'video'] as const).map((k) => (
+                      <span
+                        key={k}
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startCall(room, k);
+                        }}
+                        className="p-2 rounded-full text-violet-600 bg-violet-50 active:bg-violet-100"
+                        aria-label={k === 'audio' ? `Audio call ${name}` : `Video call ${name}`}
+                      >
+                        {k === 'audio' ? <Phone className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+                      </span>
+                    ))}
+                  </>
+                ) : (
+                <div className="flex-1 min-w-0">
+                  <div className="flex justify-between items-baseline gap-2">
+                    <span className="font-semibold text-sm text-slate-900 truncate">{name}</span>
+                    {room.last_message_at && <span className="text-[11px] text-slate-400 shrink-0">{listTimeLabel(room.last_message_at)}</span>}
+                  </div>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-xs text-slate-500 truncate">
+                      {roomDraft || roomFiles ? (
+                        <>
+                          <span className="text-emerald-600 font-semibold" data-testid="chat-draft-label">Draft: </span>
+                          {roomFiles ? `📎 ${roomFiles} ${roomFiles === 1 ? 'file' : 'files'}${roomDraft ? ' · ' : ''}` : ''}
+                          {roomDraft.replace(/\s+/g, ' ')}
+                        </>
+                      ) : (
+                        <>
+                          {previewPrefix}
+                          {previewText}
+                        </>
+                      )}
+                    </span>
+                    <span className="shrink-0 flex items-center gap-1">
+                      {isMuted(room) && <BellOff className="w-3.5 h-3.5 text-slate-400" aria-label="Muted" />}
+                      {room.pinned && !showArchived && <Pin className="w-3.5 h-3.5 text-slate-400 rotate-45" aria-label="Pinned" />}
+                      {room.unread_count > 0 && (
+                        <span className={`${isMuted(room) ? 'bg-slate-400' : 'bg-emerald-500'} text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1`}>
+                          {room.unread_count > 99 ? '99+' : room.unread_count}
+                        </span>
+                      )}
+                      {room.unread_count === 0 && room.marked_unread && (
+                        <span className={`w-3 h-3 rounded-full ${isMuted(room) ? 'bg-slate-400' : 'bg-emerald-500'}`} aria-label="Marked as unread" />
+                      )}
+                      {/* Computer: the chat's menu, shown on hover. */}
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Options for ${name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRowMenu({ room, anchor: (e.currentTarget as HTMLElement).getBoundingClientRect() });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setRowMenu({ room, anchor: (e.currentTarget as HTMLElement).getBoundingClientRect() });
+                          }
+                        }}
+                        className={`hidden md:inline-flex w-0 opacity-0 overflow-hidden group-hover/row:w-6 group-hover/row:opacity-100 focus:w-6 focus:opacity-100 h-6 items-center justify-center rounded-full bg-white border border-slate-200 text-slate-500 transition-all ${
+                          rowMenu?.room.id === room.id ? '!w-6 !opacity-100' : ''
+                        }`}
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </span>
+                    </span>
+                  </div>
+                </div>
+                )}
+              </button>
+            );
+          })}
+
+          {roomSearch.trim().length >= 2 && (
+            <div className="border-t border-slate-100" data-testid="chat-global-search">
+              <div className="px-4 pt-3 pb-1 flex items-center gap-1.5">
+                {(['messages', 'files', 'links'] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setGlobalKind(k)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold border ${globalKind === k ? 'bg-[rgb(var(--g-accent-rgb,127,0,255))] text-white border-transparent' : 'bg-white text-slate-600 border-slate-200'}`}
+                  >
+                    {k === 'messages' ? 'Messages' : k === 'files' ? 'Files' : 'Links'}
+                  </button>
+                ))}
+              </div>
+              {globalHits === null && <div className="px-4 py-3 text-xs text-slate-400">Searching…</div>}
+              {globalHits !== null && globalHits.length === 0 && globalErr && <div data-testid="chat-search-slow" className="px-4 py-3 text-xs text-amber-700">{globalErr}</div>}
+              {globalHits !== null && globalHits.length === 0 && !globalErr && <div className="px-4 py-3 text-xs text-slate-400">{filteredRooms.length ? `No ${globalKind === 'messages' ? 'messages' : globalKind} found.` : 'Nothing found.'}</div>}
+              {globalHits?.map((h) => {
+                const q = roomSearch.trim();
+                const cand = (globalKind === 'files' ? [h.attachment_filename, h.content] : [h.content, h.attachment_filename]).filter(Boolean) as string[];
+                const text = cand.find((c) => c.toLowerCase().includes(q.toLowerCase())) || cand[0] || '';
+                const at = text.toLowerCase().indexOf(q.toLowerCase());
+                const from = at > 30 ? at - 30 : 0;
+                const before = text.slice(from, Math.max(at, 0));
+                const hit = at >= 0 ? text.slice(at, at + q.length) : '';
+                const after = text.slice(at >= 0 ? at + q.length : 0, (at >= 0 ? at + q.length : 0) + 70);
+                return (
+                  <button
+                    key={h.id}
+                    type="button"
+                    data-testid="chat-global-hit"
+                    onClick={async () => {
+                      setRoomSearch('');
+                      if (activeRoomIdRef.current !== h.room_id) {
+                        await openRoom(h.room_id);
+                        setTimeout(() => void jumpToMessageRef.current(h.id), 400);
+                      } else void jumpToMessage(h.id);
+                    }}
+                    className="w-full text-left px-4 py-2 border-b border-slate-100 hover:bg-slate-50"
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm font-semibold text-slate-800 truncate">{h.room_name}</span>
+                      <span className="text-[11px] text-slate-400 shrink-0">{formatDate(h.created_at)}</span>
+                    </div>
+                    <div className="text-xs text-slate-500 truncate">
+                      <span className="text-slate-400">{h.sender_id === user.id ? 'You' : h.sender_name.split(' ')[0]}: </span>
+                      {globalKind === 'files' && <Paperclip className="inline w-3 h-3 mr-1 -mt-0.5" />}
+                      {from > 0 && '…'}
+                      {before}
+                      <mark className="bg-amber-200/80 text-slate-900 rounded px-0.5">{hit}</mark>
+                      {after}
+                    </div>
+                  </button>
+                );
               })}
+            </div>
+          )}
+        </div>
+
+        {/* The Communities section covers the chat list (the phone's bottom bar stays on top of it). */}
+        {canCommunities && listTab === 'communities' && (
+          <ChatCommunities
+            className="absolute inset-0 z-10 bg-white solid-pop chat-cover"
+            token={token}
+            meId={user.id}
+            rooms={rooms}
+            activeRoomId={activeRoomId}
+            reloadKey={rooms.map((r) => `${r.id}:${r.parent_room_id || 0}`).join(',')}
+            onOpen={(id) => void openRoom(id)}
+            onNewCommunity={() => setShowNewChatModal('community')}
+            onLinkGroup={(id) => setLinkGroupFor(id)}
+            onJoined={async (id) => {
+              await fetchRooms();
+              void openRoom(id);
+            }}
+          />
+        )}
+        {headMenu && activeRoom && (
+          <ChatRoomMenu
+            token={token}
+            room={activeRoom}
+            roomName={roomDisplayName(activeRoom, user.id)}
+            anchor={headMenu}
+            pinnedCount={pinnedCount}
+            lists={chatLists.lists}
+            onCreateList={chatLists.create}
+            onClose={() => setHeadMenu(null)}
+            onChanged={fetchRooms}
+            onGone={(id) => {
+              if (activeRoomId === id) {
+                setActiveRoomId(null);
+                setMessages([]);
+              }
+            }}
+            onCleared={(id) => {
+              if (activeRoomId === id) setMessages((prev) => prev.filter((m) => m.starred));
+            }}
+            userId={user.id}
+            header={{
+              onInfo: () => {
+                setShowInfoPanel(true);
+                setProfileTick((t) => t + 1);
+                if (activeRoom.type !== 'direct') fetchMembers(activeRoom.id);
+              },
+              onSearch: openChatSearch,
+              onSelect: () => setSelectIds([]),
+              onDisappearing: () => {
+                setShowInfoPanel(true);
+                setProfileTick((t) => t + 1);
+                setInfoFocus('disappear');
+              },
+              onWallpaper: () => {
+                setShowInfoPanel(true);
+                setProfileTick((t) => t + 1);
+                setInfoFocus('wallpaper');
+              },
+              onCloseChat: () => {
+                setShowInfoPanel(false);
+                setActiveRoomId(null);
+              }
+            }}
+          />
+        )}
+        {rowMenu && (
+          <ChatRoomMenu
+            token={token}
+            room={rooms.find((r) => r.id === rowMenu.room.id) || rowMenu.room}
+            roomName={roomDisplayName(rowMenu.room, user.id)}
+            anchor={rowMenu.anchor}
+            pinnedCount={pinnedCount}
+            lists={chatLists.lists}
+            onCreateList={chatLists.create}
+            onClose={() => setRowMenu(null)}
+            onChanged={fetchRooms}
+            onGone={(id) => {
+              if (activeRoomId === id) {
+                setActiveRoomId(null);
+                setMessages([]);
+              }
+            }}
+            onCleared={(id) => {
+              if (activeRoomId === id) setMessages((prev) => prev.filter((m) => m.starred));
+            }}
+            userId={user.id}
+          />
+        )}
+
+        {/* Phone bottom bar (full-screen Chat only): a floating glass pill
+            with Chats / Groups / Calls / your photo — the active one widens
+            into a labelled pill — and a round "+" beside it for a new chat,
+            group or community. */}
+        {variant === 'fullscreen' && (
+          <div className="md:hidden absolute z-20 left-0 right-0 bottom-0 px-4 pb-[calc(1rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] pt-2 flex items-center gap-3 pointer-events-none">
+            <div className="pointer-events-auto flex-1 flex items-center justify-between gap-1 p-1.5 rounded-full bg-white/75 backdrop-blur-xl border border-white shadow-[0_10px_30px_-10px_rgba(15,23,42,0.35),inset_0_1px_0_rgba(255,255,255,0.9)]">
+              {([
+                ['chats', 'Chats', MessageSquare],
+                ['groups', 'Groups', Users],
+                ...(canCall ? [['calls', 'Calls', Phone]] : []),
+                ...(canCommunities ? [['communities', 'Communities', Shield]] : [])
+              ] as [typeof listTab, string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon], _i, tabs) => {
+                const on = listTab === k;
+                // Four tabs: the active one is marked without its word, so the bar still fits a narrow phone.
+                const wide = on && tabs.length < 4;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setListTab(k)}
+                    aria-label={label}
+                    aria-pressed={on}
+                    className={`flex items-center justify-center gap-2 h-11 rounded-full transition-all ${
+                      wide ? 'px-4 bg-slate-900/[0.06] text-slate-900 font-semibold text-sm' : on ? 'w-12 bg-slate-900/[0.06] text-slate-900' : 'w-12 text-slate-400'
+                    }`}
+                  >
+                    <Icon className={`w-5 h-5 ${on ? 'text-slate-900' : ''}`} />
+                    {wide && <span>{label}</span>}
+                  </button>
+                );
+              })}
+              {onOpenProfile && (
+                <button
+                  type="button"
+                  onClick={onOpenProfile}
+                  aria-label="My profile"
+                  className="w-12 h-11 flex items-center justify-center rounded-full"
+                >
+                  <MyAvatar token={token} user={user} />
+                </button>
+              )}
+            </div>
+            <div className="pointer-events-auto relative shrink-0">
+              {newMenuOpen && (
+                <>
+                  <div className="fixed inset-0" onClick={() => setNewMenuOpen(false)} />
+                  {/* .liquid-glass sets position: relative, so a wrapper places it. */}
+                  <div className="absolute right-0 bottom-full mb-3 w-48">
+                  <div className="liquid-glass liquid-glass-in rounded-3xl p-1.5">
+                    {([
+                      ['direct', 'New Chat', MessageSquare],
+                      ['group', 'New Group', Users],
+                      ['community', 'New Community', Shield]
+                    ] as ['direct' | 'group' | 'community', string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => {
+                          setNewMenuOpen(false);
+                          setShowNewChatModal(k);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-sm font-medium text-slate-800 active:bg-white/70"
+                      >
+                        <Icon className="w-4 h-4 text-violet-600" /> {label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewMenuOpen(false);
+                        setJoinCode('');
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-sm font-medium text-slate-800 active:bg-white/70"
+                    >
+                      <LinkIcon className="w-4 h-4 text-violet-600" /> Join with a link
+                    </button>
+                  </div>
+                  </div>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setNewMenuOpen((v) => !v)}
+                aria-label="New chat"
+                aria-expanded={newMenuOpen}
+                className="liquid-glass-button w-14 h-14 rounded-full flex items-center justify-center"
+              >
+                <Plus className={`w-6 h-6 transition-transform ${newMenuOpen ? 'rotate-45' : ''}`} />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Main chat window */}
+      <div data-chat-pane className={`flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
+        {!activeRoom ? (
+          <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-2">
+            <MessageSquare className="w-12 h-12" />
+            <p className="text-sm">Select a chat to start messaging</p>
+          </div>
+        ) : (
+          <>
+            {/* In the docked popup (variant 'modal') its own close button sits
+                over the top-right corner, so the header keeps clear of it. */}
+            <div className={`p-3 bg-white/85 border-b border-violet-100/70 flex items-center gap-3 ${variant === 'modal' ? 'pr-12' : ''}`}>
+              <button type="button" onClick={() => setActiveRoomId(null)} className="p-1.5 -ml-1 text-slate-500 hover:bg-slate-100 rounded-lg md:hidden">
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                data-testid="chat-header-info"
+                onClick={() => {
+                  if (activeRoom.is_self) return;
+                  setShowInfoPanel((v) => !v);
+                  setProfileTick((t) => t + 1);
+                  if (activeRoom.type !== 'direct') fetchMembers(activeRoom.id);
+                }}
+                className="flex items-center gap-3 flex-1 min-w-0 text-left"
+              >
+                {activeRoom.type !== 'direct' && !!Number(activeRoom.has_avatar) ? (
+                  <GroupAvatar token={token} room={activeRoom} color={avatarColor(roomDisplayName(activeRoom, user.id))} className="w-10 h-10" />
+                ) : (
+                <UserAvatar
+                  userId={activeRoom.type === 'direct' ? activeRoom.other_participant?.id : null}
+                  name={roomDisplayName(activeRoom, user.id)}
+                  token={token}
+                  className="w-10 h-10 text-sm"
+                  fallback={activeRoom.is_self ? <Bookmark className="w-5 h-5" /> : activeRoom.type === 'community' ? <Shield className="w-5 h-5" /> : activeRoom.type === 'group' ? <Users className="w-5 h-5" /> : undefined}
+                />
+                )}
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-sm text-slate-900 truncate">{roomDisplayName(activeRoom, user.id)}</h3>
+                  <HeadStatus
+                    roomId={activeRoom.id}
+                    isSelf={!!activeRoom.is_self}
+                    isDirect={activeRoom.type === 'direct'}
+                    otherId={activeRoom.other_participant?.id}
+                    lastSeenText={lastSeenText}
+                    memberNames={memberNames}
+                  />
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => (msgSearchOpen ? setMsgSearchOpen(false) : openChatSearch())}
+                className="p-2 rounded-full text-slate-500 hover:bg-slate-100 shrink-0"
+                aria-label="Search in this chat"
+                title="Search in this chat"
+              >
+                <Search className="w-5 h-5" />
+              </button>
+              {/* Audio / video call (CallLayer.tsx) — one-to-one chats, for
+                  accounts with Calls access. */}
+              {/* Group call (GroupCallLayer.tsx) — groups / communities, same Calls access. */}
+              {activeRoom.type !== 'direct' && canCall && !cannotSend && (
+                <div className="flex items-center gap-1 shrink-0">
+                  {(['audio', 'video'] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => groupCallAction(activeRoom, k)}
+                      className="p-2 rounded-full text-violet-600 hover:bg-violet-50"
+                      aria-label={k === 'audio' ? 'Group audio call' : 'Group video call'}
+                      title={k === 'audio' ? 'Group audio call' : 'Group video call'}
+                    >
+                      {k === 'audio' ? <Phone className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {activeRoom.type === 'direct' && activeRoom.other_participant && canCall && (
+                <div className="flex items-center gap-1 shrink-0">
+                  {(['audio', 'video'] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() =>
+                        window.dispatchEvent(
+                          new CustomEvent('credence:start-call', {
+                            detail: {
+                              roomId: activeRoom.id,
+                              peer: { id: activeRoom.other_participant!.id, name: roomDisplayName(activeRoom, user.id) },
+                              kind: k,
+                            },
+                          })
+                        )
+                      }
+                      className="p-2 rounded-full text-violet-600 hover:bg-violet-50"
+                      aria-label={k === 'audio' ? 'Audio call' : 'Video call'}
+                      title={k === 'audio' ? 'Audio call' : 'Video call'}
+                    >
+                      {k === 'audio' ? <Phone className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={(e) => setHeadMenu(headMenu ? null : e.currentTarget.getBoundingClientRect())}
+                className={`p-2 rounded-full text-slate-500 hover:bg-slate-100 shrink-0 ${headMenu ? 'bg-slate-100' : ''}`}
+                aria-label="Menu"
+                aria-haspopup="menu"
+                aria-expanded={!!headMenu}
+                title="Menu"
+                data-testid="chat-head-menu"
+              >
+                <MoreVertical className="w-5 h-5" />
+              </button>
+            </div>
+
+            {groupCall?.callId && activeRoom.type !== 'direct' && canCall && (
+              <div className="px-3 py-2 bg-emerald-50 border-b border-emerald-100 flex items-center gap-2 text-sm">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                <span className="flex-1 min-w-0 truncate text-emerald-800">
+                  Group {groupCall.kind === 'video' ? 'video' : 'audio'} call on · {groupCall.count} joined
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new CustomEvent('credence:join-group-call', { detail: { callId: groupCall.callId, roomId: activeRoom.id, title: roomDisplayName(activeRoom, user.id), kind: groupCall.kind } })
+                    )
+                  }
+                  className="shrink-0 rounded-full bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5"
+                >
+                  Join
+                </button>
+              </div>
+            )}
+            {selectIds !== null && (
+              <div data-testid="chat-select-bar" className="flex items-center gap-1 px-3 py-2 bg-white/90 border-b border-slate-200">
+                <button type="button" onClick={() => setSelectIds(null)} className="p-2 rounded-full text-slate-500 hover:bg-slate-100" aria-label="Stop selecting" title="Stop selecting">
+                  <X className="w-4 h-4" />
+                </button>
+                <span data-testid="chat-select-count" className="text-sm font-semibold text-slate-700 flex-1">{selectIds.length} selected</span>
+                {(() => {
+                  const chosen = messages.filter((m) => selectIds.includes(m.id) && !m.unsent_at);
+                  const none = !chosen.length || selectBusy;
+                  const btn = 'p-2 rounded-full text-slate-600 hover:bg-slate-100 disabled:opacity-35';
+                  return (
+                    <>
+                      <button type="button" disabled={none || !chosen.some((m) => m.content)} className={btn} aria-label="Copy" title="Copy" data-testid="chat-select-copy"
+                        onClick={() => {
+                          const text = chosen.filter((m) => m.content).map((m) => `[${formatDate(m.created_at)} ${timeOnly(m.created_at)}] ${m.sender_id === user.id ? 'You' : m.sender_name}: ${m.content}`).join('\n');
+                          void navigator.clipboard?.writeText(text).catch(() => {});
+                          setToast('Copied.');
+                          setTimeout(() => setToast(''), 2000);
+                          setSelectIds(null);
+                        }}>
+                        <Copy className="w-4 h-4" />
+                      </button>
+                      <button type="button" disabled={none} className={btn} aria-label="Star" title="Star" data-testid="chat-select-star"
+                        onClick={async () => {
+                          setSelectBusy(true);
+                          let done = 0;
+                          for (const m of chosen) {
+                            try {
+                              const r = await fetch(apiUrl(`/api/chat/messages/${m.id}/star`), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ starred: true }) });
+                              if (r.ok) {
+                                patchMessage(m.id, { starred: true });
+                                done++;
+                              }
+                            } catch {}
+                          }
+                          setSelectBusy(false);
+                          setToast(done ? `Starred ${done} message${done === 1 ? '' : 's'}.` : 'Could not star them.');
+                          setTimeout(() => setToast(''), 2500);
+                          setSelectIds(null);
+                        }}>
+                        <Star className="w-4 h-4" />
+                      </button>
+                      <button type="button" disabled={none} className={btn} aria-label="Forward" title="Forward" data-testid="chat-select-forward"
+                        onClick={() => setForwardMany(chosen)}>
+                        <ForwardIcon className="w-4 h-4" />
+                      </button>
+                      <button type="button" disabled={none} className={`${btn} !text-rose-600`} aria-label="Delete for me" title="Delete for me" data-testid="chat-select-delete"
+                        onClick={async () => {
+                          if (!(await confirmDialog(`Delete ${chosen.length} message${chosen.length === 1 ? '' : 's'} for you? Others still see them.`, { tone: 'danger' }))) return;
+                          setSelectBusy(true);
+                          try {
+                            const r = await fetch(apiUrl('/api/chat/messages/hide'), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ messageIds: chosen.map((m) => m.id) }) });
+                            if (r.ok) {
+                              const gone = new Set(chosen.map((m) => m.id));
+                              setMessages((prev) => prev.filter((m) => !gone.has(m.id)));
+                              setSelectIds(null);
+                            } else {
+                              setToast('Could not delete them.');
+                              setTimeout(() => setToast(''), 2500);
+                            }
+                          } catch {
+                            setToast('Could not delete them.');
+                            setTimeout(() => setToast(''), 2500);
+                          }
+                          setSelectBusy(false);
+                        }}>
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+
+            <PinnedBar
+              pins={pins}
+              index={pinIndex}
+              meId={user.id}
+              onTap={() => {
+                const p = pins[pinIndex % pins.length];
+                if (p) void jumpToMessage(p.message.id);
+                setPinIndex((i) => (i + 1) % Math.max(1, pins.length));
+              }}
+            />
+            {/* The account's wallpaper for this chat (Contact / Group info ->
+                Chat wallpaper); "Soft" — a soft lavender wash — when none is
+                picked. */}
+            <div className="relative flex-1 min-h-0 flex flex-col">
+            <div
+              ref={messagesContainerRef}
+              onScroll={(e) => {
+                const t = e.currentTarget;
+                const far = t.scrollHeight - t.scrollTop - t.clientHeight > 400;
+                setScrolledUp((v) => (v === far ? v : far));
+                showFloatDay(t);
+              }}
+              className="chat-thread flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
+              data-wallpaper={activeRoom.wallpaper || 'soft'}
+              style={{ background: wallpaperCss(activeRoom.wallpaper) }}
+              onClick={(e) => {
+                // A phone (Messenger's way): a tap in the conversation that is
+                // not on a button, link or field puts the keyboard away. A
+                // scroll is not a click, so scrolling keeps it up.
+                const box = messageInputRef.current;
+                if (!box || document.activeElement !== box) return;
+                if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches)) return;
+                if ((e.target as HTMLElement).closest('button, a, input, textarea, select, video, audio, [role="button"], [contenteditable="true"]')) return;
+                box.blur();
+              }}
+              onDragOver={(e) => {
+                if (!cannotSend && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                if (cannotSend || !e.dataTransfer?.files?.length) return;
+                e.preventDefault();
+                openAttach(e.dataTransfer.files);
+              }}
+            >
+              {loadingMessages && <div className="text-center text-xs text-slate-400 py-4">Loading...</div>}
+              {messageList}
             </div>
               {/* While scrolling: the day of the messages at the top, so a long chat says where you are. */}
               <div
@@ -3975,7 +3995,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <div className="font-semibold text-lg text-slate-900">{roomDisplayName(activeRoom, user.id)}</div>
               {activeRoom.type === 'direct' ? (
                 <div className="text-xs text-slate-500">
-                  {activeRoom.other_participant && onlineUserIds.has(activeRoom.other_participant.id) ? 'Online' : profile?.person?.username ? `@${profile.person.username}` : 'Offline'}
+                  <OnlineText userId={activeRoom.other_participant?.id} offline={profile?.person?.username ? `@${profile.person.username}` : 'Offline'} />
                 </div>
               ) : (
                 <div className="text-xs text-slate-400">{activeRoom.type === 'community' ? 'Community' : 'Group'} · {members.length} members</div>
