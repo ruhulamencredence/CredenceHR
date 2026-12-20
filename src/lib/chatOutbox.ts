@@ -33,7 +33,7 @@ export interface OutboxItem {
   replyToId?: number | null;
   // Members picked from the @ list (ids) — the server keeps them so a shared name does not ping the wrong person.
   mentionIds?: number[];
-  replyPreview?: { content: string | null; sender: string | null };
+  replyPreview?: { content: string | null; sender: string | null; roomId?: number | null; roomTitle?: string | null };
   blob?: Blob;
   messageType?: 'image' | 'file' | 'audio' | 'video';
   filename?: string;
@@ -362,7 +362,7 @@ async function transmit(it: OutboxItem) {
 export function sendText(roomId: number, content: string, replyTo?: ChatMessage | null, mentionIds?: number[]) {
   const it: OutboxItem = {
     clientId: newId(), localId: -(++counter), roomId, kind: 'text', content, replyToId: replyTo?.id || null, ...(mentionIds?.length ? { mentionIds } : {}),
-    replyPreview: replyTo ? { content: replyTo.content, sender: replyTo.sender_name } : undefined,
+    replyPreview: replyTo ? { content: replyTo.content, sender: replyTo.sender_name, roomId: replyTo.private_from?.id ?? null, roomTitle: replyTo.private_from?.title ?? null } : undefined,
     state: 'sending', retryable: true, createdAt: new Date().toISOString()
   };
   items = [...items, it];
@@ -443,6 +443,7 @@ export function outboxAsMessage(it: OutboxItem): ChatMessage & { _pending: 'send
     content: it.content ?? null, attachment_filename: it.filename ?? null, attachment_mimetype: it.mimetype ?? null,
     has_attachment: false, reply_to_id: it.replyToId ?? null,
     reply_to_content: it.replyPreview?.content ?? null, reply_to_sender_name: it.replyPreview?.sender ?? null,
+    reply_room_id: it.replyPreview?.roomId ?? null, reply_room_title: it.replyPreview?.roomTitle ?? null,
     created_at: it.createdAt, client_id: it.clientId,
     _pending: it.state, _error: it.error, _retryable: it.retryable, _progress: it.progress
   } as any;
