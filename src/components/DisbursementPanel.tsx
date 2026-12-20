@@ -92,7 +92,8 @@ interface FilterOptions {
   branch_place?: Record<string, 'head_office' | 'project'>;
   disbursers: { id: number; name: string }[];
   categories: string[];
-  // Everyone who has a bill (the Employee picker) — needs only this page's access, not the Users module.
+  // The Employee picker: every active employee plus anyone with a bill (one without a login has a negative id) —
+  // needs only this page's access, not the Users module.
   people?: { id: number; name: string; role?: string; employee_code?: string | null; designation?: string | null; department?: string | null; branch?: string | null }[];
 }
 const PLACE_LABEL: Record<string, string> = { head_office: 'Head Office', project: 'Project' };
