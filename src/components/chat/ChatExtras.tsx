@@ -16,9 +16,10 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, Share, MessageSquareText, UserRound } from 'lucide-react';
+import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, MessageSquareText, UserRound } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
+import { ForwardIcon } from './ForwardIcon';
 import { formatDate } from '../../lib/formatDate';
 import type { ChatMessage, ChatReaction, ChatRoom, ChatDirectoryUser } from '../../types';
 import { UserAvatar } from '../UserAvatar';
@@ -196,6 +197,8 @@ export const MessageMenu: React.FC<{
   onMessageSender?: () => void;
   // "Reply privately": the sender's one-to-one chat with this message quoted (same switch).
   onReplyPrivately?: () => void;
+  // The ☺ beside a message (computer): only the reactions (and + for every emoji), no actions.
+  reactOnly?: boolean;
   // Computer: where to open it beside the message (right-click point / the ⌄ button). Absent = the popup.
   at?: { x: number; y: number } | null;
   onClose: () => void;
@@ -203,7 +206,7 @@ export const MessageMenu: React.FC<{
   onHidden: () => void;
   onUnsent: () => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSelect, onReport, onMessageSender, onReplyPrivately, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSelect, onReport, onMessageSender, onReplyPrivately, reactOnly, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // The "+" after the six quick reactions: any emoji.
@@ -316,7 +319,7 @@ export const MessageMenu: React.FC<{
         onClose();
       }),
     !unsent &&
-      item('forward', <Share className="w-4 h-4" />, 'Forward', () => {
+      item('forward', <ForwardIcon className="w-4 h-4" />, 'Forward', () => {
         onForward();
         onClose();
       }),
@@ -443,7 +446,10 @@ export const MessageMenu: React.FC<{
         onMouseDown={(e) => {
           if (e.target === e.currentTarget && !busy) onClose();
         }}
-        onWheel={() => !busy && onClose()}
+        // A wheel outside the menu (the chat behind) closes it; inside — the emoji list — it just scrolls.
+        onWheel={(e) => {
+          if (!busy && !boxRef.current?.contains(e.target as Node)) onClose();
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           if (e.target === e.currentTarget && !busy) onClose();
@@ -452,13 +458,17 @@ export const MessageMenu: React.FC<{
         <div ref={boxRef} className="fixed w-[268px] flex flex-col gap-2" style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
           {reactionBar}
           {moreBox}
-          <div className="liquid-glass liquid-glass-in rounded-2xl overflow-hidden py-1.5" role="menu" aria-label="Message actions">
-            {main}
-            {main.length > 0 && <div className="my-1 mx-3 border-t border-slate-200/70" />}
-            {last}
-            {note}
-            {errorBox}
-          </div>
+          {reactOnly ? (
+            errorBox
+          ) : (
+            <div className="liquid-glass liquid-glass-in rounded-2xl overflow-hidden py-1.5" role="menu" aria-label="Message actions">
+              {main}
+              {main.length > 0 && <div className="my-1 mx-3 border-t border-slate-200/70" />}
+              {last}
+              {note}
+              {errorBox}
+            </div>
+          )}
         </div>
       </div>,
       document.body
@@ -893,14 +903,14 @@ export const ForwardPopup: React.FC<{
   return (
     <Popup
       title={msgs && msgs.length > 1 ? `Forward ${msgs.length} messages` : 'Forward message'}
-      icon={<Share className="w-4 h-4" />}
+      icon={<ForwardIcon className="w-4 h-4" />}
       size="md"
       onClose={busy ? () => {} : onClose}
       footer={
         <>
           <button type="button" className={ghostBtn} onClick={onClose} disabled={busy}>Cancel</button>
           <button type="button" className={primaryBtn} onClick={() => void send()} disabled={busy || !picked.length}>
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share className="w-4 h-4" />} Forward{picked.length ? ` (${picked.length})` : ''}
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ForwardIcon className="w-4 h-4" />} Forward{picked.length ? ` (${picked.length})` : ''}
           </button>
         </>
       }

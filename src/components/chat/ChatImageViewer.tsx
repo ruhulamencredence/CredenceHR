@@ -35,12 +35,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Copy, Download, Share2, Flag, Ban, Forward, MessageSquareShare, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Smile, Star, Trash2, X, ZoomIn, ZoomOut, Share } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Download, Share2, Flag, Ban, Forward, MessageSquareShare, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { UserAvatar } from '../UserAvatar';
 import { apiUrl } from '../../lib/api';
 import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { ChatPhotoMarkup } from './ChatPhotoMarkup';
+import { ForwardIcon } from './ForwardIcon';
 
 export interface ChatImageItem {
   id: number;
@@ -669,7 +670,7 @@ export const ChatImageViewer: React.FC<{
           {
             key: 'forward',
             label: 'Forward',
-            icon: <Share className="w-5 h-5" />,
+            icon: <ForwardIcon className="w-5 h-5" />,
             onClick: () => actions.forward(id),
             phone: 'bar' as const
           }

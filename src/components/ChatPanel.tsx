@@ -19,12 +19,13 @@ import { ChatDocViewer, type ChatDocItem } from './chat/ChatDocViewer';
 import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
 import { MemberSheet } from './chat/MemberSheet';
+import { ForwardIcon } from './chat/ForwardIcon';
 import { MultiSelectFilter } from './MultiSelectFilter';
 import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, Share } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatCamera } from './chat/ChatCamera';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -90,6 +91,8 @@ const MyAvatar: React.FC<{ token: string; user: User }> = ({ token, user }) => (
 
 // A member as people know them: what to search by, and the line shown under the name (Employee ID · Designation · Department).
 const memberHay = (m: ChatRoomMember) => [m.name, m.employee_code, m.designation, m.department, m.username].map((v) => String(v || '').toLowerCase()).join(' ');
+// The round buttons beside a message on a computer (React, Forward).
+const HOVER_CHIP = 'w-8 h-8 rounded-full bg-white/95 border border-slate-200 shadow-sm flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-white';
 const memberSub = (m: ChatRoomMember) => [m.employee_code, m.designation, m.department].filter(Boolean).join(' · ');
 const MEMBERS_PAGE = 50;
 
@@ -318,6 +321,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [menuMsg, setMenuMsg] = useState<ChatMessage | null>(null);
   // Where the message menu opens on a computer (right-click point / the ⌄ button), like WhatsApp; null = the popup (phone long-press).
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  // The ☺ beside a message: the same menu, showing only the reactions.
+  const [menuReactOnly, setMenuReactOnly] = useState(false);
+  const openReact = (m: ChatMessage, el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    setMenuReactOnly(true);
+    setMenuAt({ x: r.left, y: Math.max(8, r.top - 56) });
+    setMenuMsg(m);
+  };
   // Editing one of your own text messages (menu -> Edit): the box below
   // holds its text and Send saves the change instead of sending a new one.
   const [editing, setEditing] = useState<ChatMessage | null>(null);
@@ -2941,7 +2952,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       </button>
                       <button type="button" disabled={none} className={btn} aria-label="Forward" title="Forward" data-testid="chat-select-forward"
                         onClick={() => setForwardMany(chosen)}>
-                        <Share className="w-4 h-4" />
+                        <ForwardIcon className="w-4 h-4" />
                       </button>
                       <button type="button" disabled={none} className={`${btn} !text-rose-600`} aria-label="Delete for me" title="Delete for me" data-testid="chat-select-delete"
                         onClick={async () => {
@@ -3126,6 +3137,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   if (selecting) return;
                   const target = albumPick(t || null);
                   if (target._pending) return;
+                  setMenuReactOnly(false);
                   setMenuAt(at || null);
                   setMenuMsg(target);
                 };
@@ -3196,14 +3208,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         {picked && <Check className="w-3.5 h-3.5" />}
                       </span>
                     )}
-                    {/* Computer: Reply / Forward beside your own message. */}
-                    {isMe && !unsent && !selecting && (
-                      <span className="hidden md:flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
-                        <button type="button" onClick={() => setForwardMsg(msg)} className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80" aria-label="Forward" title="Forward">
-                          <Share className="w-4 h-4" />
+                    {/* Computer: React and Forward beside your own message (WhatsApp-style); Reply etc. are in its menu. */}
+                    {isMe && !unsent && !selecting && !msg._pending && (
+                      <span className="hidden md:flex items-center gap-1.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
+                        <button type="button" onClick={(e) => openReact(msg, e.currentTarget)} className={HOVER_CHIP} aria-label="React" title="React" data-testid="chat-hover-react">
+                          <Smile className="w-[18px] h-[18px]" />
                         </button>
-                        <button type="button" onClick={startReply} disabled={cannotSend} className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80 disabled:hidden" aria-label="Reply" title="Reply">
-                          <Reply className="w-4 h-4" />
+                        <button type="button" onClick={() => setForwardMsg(msg)} className={HOVER_CHIP} aria-label="Forward" title="Forward" data-testid="chat-hover-forward">
+                          <ForwardIcon className="w-[18px] h-[18px]" />
                         </button>
                       </span>
                     )}
@@ -3265,7 +3277,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           <>
                             {!!msg.is_forwarded && (
                               <div className="flex items-center gap-1 text-[11px] italic text-slate-400 mb-0.5">
-                                <Share className="w-3 h-3" /> Forwarded
+                                <ForwardIcon className="w-3 h-3" /> Forwarded
                               </div>
                             )}
                             {msg.reply_to_id && (
@@ -3435,26 +3447,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         </div>
                       )}
                     </div>
-                    {/* Computer: Reply / Forward beside someone else's message. */}
-                    {!isMe && !unsent && (
-                      <span className="hidden md:flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
-                        <button type="button" onClick={startReply} disabled={cannotSend} className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80 disabled:hidden" aria-label="Reply" title="Reply (everyone in this chat)">
-                          <Reply className="w-4 h-4" />
+                    {/* Computer: Forward and React beside someone else's message (WhatsApp-style); Reply, Reply privately… are in its menu. */}
+                    {!isMe && !unsent && !selecting && !msg._pending && (
+                      <span className="hidden md:flex items-center gap-1.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
+                        <button type="button" onClick={() => setForwardMsg(msg)} className={HOVER_CHIP} aria-label="Forward" title="Forward" data-testid="chat-hover-forward">
+                          <ForwardIcon className="w-[18px] h-[18px]" />
                         </button>
-                        {canMessageMember && activeRoom.type !== 'direct' && !msg._pending && (
-                          <button
-                            type="button"
-                            data-testid="chat-reply-private"
-                            onClick={() => void replyPrivately(msg, { id: activeRoom.id, title: roomDisplayName(activeRoom, user.id) })}
-                            className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80"
-                            aria-label={`Reply privately to ${msg.sender_name}`}
-                            title={`Reply privately to ${msg.sender_name}`}
-                          >
-                            <UserRound className="w-4 h-4" />
-                          </button>
-                        )}
-                        <button type="button" onClick={() => setForwardMsg(msg)} className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80" aria-label="Forward" title="Forward">
-                          <Share className="w-4 h-4" />
+                        <button type="button" onClick={(e) => openReact(msg, e.currentTarget)} className={HOVER_CHIP} aria-label="React" title="React" data-testid="chat-hover-react">
+                          <Smile className="w-[18px] h-[18px]" />
                         </button>
                       </span>
                     )}
@@ -4325,6 +4325,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           token={token}
           msg={menuMsg}
           at={menuAt}
+          reactOnly={menuReactOnly && !!menuAt}
           meId={user.id}
           isRoomAdmin={activeRoom.type !== 'direct' && isRoomAdmin}
           confirm={(m) => confirmDialog(m, { tone: 'danger' })}

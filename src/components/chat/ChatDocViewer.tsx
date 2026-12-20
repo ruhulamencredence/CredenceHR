@@ -22,12 +22,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, ChevronDown, ChevronUp, Download, Flag, Loader2, MessageSquareShare, MoreVertical, Pin, PinOff, Reply, Search, Share, Share2, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Ban, ChevronDown, ChevronUp, Download, Flag, Loader2, MessageSquareShare, MoreVertical, Pin, PinOff, Reply, Search, Share2, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { UserAvatar } from '../UserAvatar';
 import { loadPdfjs } from '../../lib/pdfjs';
 import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { chatAttachmentUrl, type ChatViewerActions } from './ChatImageViewer';
+import { ForwardIcon } from './ForwardIcon';
 
 export interface ChatDocItem {
   id: number;
@@ -333,7 +334,7 @@ export const ChatDocViewer: React.FC<{
           s.pinned
             ? { key: 'unpin', label: 'Unpin', icon: <PinOff className="w-5 h-5" />, onClick: () => void run('pin', () => actions.unpin(id)), phone: 'menu' as const, disabled: busy === 'pin' }
             : { key: 'pin', label: 'Pin', icon: <Pin className="w-5 h-5" />, onClick: () => actions.pin(id), phone: 'menu' as const },
-          { key: 'forward', label: 'Forward', icon: <Share className="w-5 h-5" />, onClick: () => actions.forward(id), phone: 'bar' as const }
+          { key: 'forward', label: 'Forward', icon: <ForwardIcon className="w-5 h-5" />, onClick: () => actions.forward(id), phone: 'bar' as const }
         ]
       : []),
     { key: 'download', label: 'Download', icon: <Download className="w-5 h-5" />, onClick: () => void download(), phone: 'bar', disabled: saving }
