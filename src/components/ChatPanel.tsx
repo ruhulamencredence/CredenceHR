@@ -2706,7 +2706,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       </div>
 
       {/* Main chat window */}
-      <div className={`flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
+      <div data-chat-pane className={`flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
         {!activeRoom ? (
           <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-2">
             <MessageSquare className="w-12 h-12" />
@@ -4322,6 +4322,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           // Closing keeps the files as this chat's draft; removing the last one ends it.
           onCancel={() => setAttachOpen(false)}
           onSend={(d) => void sendDrafts(d)}
+          canEdit={user.role === 'superadmin' || !!user.can_edit_chat_photos}
+          replyTo={
+            replyTo
+              ? {
+                  name: replyTo.sender_id === user.id ? 'yourself' : replyTo.sender_name || '',
+                  text: replyTo.content || (replyTo.message_type === 'image' ? '📷 Photo' : replyTo.message_type === 'video' ? '🎥 Video' : replyTo.message_type === 'audio' ? '🎤 Voice message' : `📎 ${replyTo.attachment_filename || 'File'}`)
+                }
+              : null
+          }
         />
       )}
       {reportMsg && (

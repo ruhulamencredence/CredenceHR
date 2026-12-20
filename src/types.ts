@@ -1037,6 +1037,8 @@ export interface User {
   can_use_chat_privacy?: boolean;
   // Chat -> message yourself ("My notes", ChatRoutes.ts /api/chat/self).
   can_use_chat_notes?: boolean;
+  // Chat -> edit photos before sending (draw, text, box, blur, crop).
+  can_edit_chat_photos?: boolean;
   // Chat: scheduled messages (Module Access -> Chat; off until given).
   can_schedule_chat_message?: boolean;
   // Chat: the Approvals button (Module Access -> Chat; off until given).

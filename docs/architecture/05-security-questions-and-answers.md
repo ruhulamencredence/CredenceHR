@@ -520,3 +520,6 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 **প্রশ্ন: Leave Manage-এর নতুন Reports (Leave Balance, Leave Analysis, Leave Summary, Approver History) কারা দেখতে পারে?**
 শুধু যাঁদের Leave Manage আছে **এবং** Module Access → Leave Manage-এ সেই report-এর টিক দেওয়া আছে — প্রতিটা report আলাদা টিক। আগে থেকে Leave Manage আছে এমন কেউ টিক ছাড়া পান না; টিক না থাকলে Reports ভাগ দেখায় না আর server-ও ৪০৩ দেয়। Superadmin সব পান। Report শুধু পড়ে, কিছু বদলায় না, আর নিজের কোম্পানির কর্মীদেরই দেখায়।
 
+**প্রশ্ন: Chat-এ ছবি এডিট করলে আসল ছবি কি server-এ যায়?**
+না। আঁকা, লেখা, blur, crop — সব ব্যবহারকারীর ফোন / কম্পিউটারেই হয়; Send-এ শুধু এডিট করা ছবিটা যায়। Blur করা অংশ পাঠানো ছবিতে পড়া যায় না। সুবিধাটা Module Access-এর "Chat: edit photos before sending" টিক যাঁর আছে শুধু তাঁর (শুরুতে কারো নেই); টিক দিতে Module Access দেওয়ার অধিকার লাগে।
+
