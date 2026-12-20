@@ -37,6 +37,7 @@ export type SelfServiceFeature =
   | 'can_save_ride_places'
   | 'can_update_check_out'
   | 'can_add_adhoc_approver'
+  | 'can_view_approval_history'
   | 'can_use_assistant_voice'
   | 'can_sign_documents'
   | 'can_view_payslip'
@@ -57,6 +58,7 @@ const SELF_SERVICE_ENDPOINT: Record<SelfServiceFeature, string> = {
   can_save_ride_places: 'ride-places-access',
   can_update_check_out: 'check-out-update-access',
   can_add_adhoc_approver: 'adhoc-approver-access',
+  can_view_approval_history: 'approval-history-access',
   can_use_assistant_voice: 'assistant-voice-access',
   can_sign_documents: 'sign-documents-access',
   can_view_payslip: 'payslip-access',
@@ -85,6 +87,7 @@ export const TEMPLATE_FEATURES: { key: TemplateFeature; label: string; selfServi
   { key: 'can_save_ride_places', label: 'Book a Ride — saved places', selfService: true },
   { key: 'can_update_check_out', label: 'Remote Attendance — update Out Time', selfService: true },
   { key: 'can_add_adhoc_approver', label: 'Approvals — add an ad-hoc approver', selfService: true },
+  { key: 'can_view_approval_history', label: 'Approval history of own requests', selfService: true },
   { key: 'can_use_assistant_voice', label: 'AI Assistant — voice', selfService: true },
   { key: 'can_sign_documents', label: 'Documents to Sign', selfService: true },
   { key: 'can_view_payslip', label: 'My Payslip', selfService: true },

@@ -101,6 +101,7 @@ type FlagKey =
   | 'can_save_ride_places'
   | 'can_update_check_out'
   | 'can_add_adhoc_approver'
+  | 'can_view_approval_history'
   | 'can_use_assistant_voice'
   | 'can_sign_documents'
   | 'can_view_payslip'
@@ -189,6 +190,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_take_break', label: 'Break Time', desc: 'Start and end their breaks in the app.', section: 'attendance', endpoint: 'break-access' },
   { key: 'can_save_ride_places', label: 'Book a Ride — saved places', desc: 'Save pickup / drop places (Home, Work…) with a note for the driver, and pick them first next time.', section: 'general', endpoint: 'ride-places-access' },
   { key: 'can_add_adhoc_approver', label: 'Approvals — add an ad-hoc approver', desc: 'On a request waiting on them, ask one more person to approve first; it comes back to them after that person approves.', section: 'general', endpoint: 'adhoc-approver-access' },
+  { key: 'can_view_approval_history', label: 'Approval history of own requests', desc: 'On their own Bill Claim and Leave Application: every approval layer, with who acted, what they did (Approved / Returned / Rejected), when, and the remarks they wrote, plus who has it now. Without it they see only who it is waiting on and the final reason, as before.', section: 'general', endpoint: 'approval-history-access' },
   { key: 'can_give_feedback', label: 'Give feedback', desc: 'Rate the app and send problems or ideas (and the 7-day "How do you like the app?").', section: 'general', endpoint: 'feedback-access' },
   { key: 'can_use_fingerprint', label: 'Fingerprint login', desc: 'Sign in with fingerprint / face on their own phone (app) or computer (passkey), turned on from Profile. Turning this off removes the saved fingerprints.', section: 'general', endpoint: 'fingerprint-access' },
 

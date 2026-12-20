@@ -2159,6 +2159,13 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   } catch (err: any) {
     if (err.code !== "ER_DUP_FIELDNAME") console.warn("⚠️ Could not add users.can_add_adhoc_approver: " + err.message);
   }
+  // Self Service -> see the approval history of their own Bill Claim / Leave
+  // (each layer's name, action, time and remarks). Off by default; Superadmin always.
+  try {
+    await dbPool.query("ALTER TABLE users ADD COLUMN can_view_approval_history TINYINT(1) NOT NULL DEFAULT 0");
+  } catch (err: any) {
+    if (err.code !== "ER_DUP_FIELDNAME") console.warn("⚠️ Could not add users.can_view_approval_history: " + err.message);
+  }
   // AI Assistant — voice (speak a question, hear the answer). Off by default;
   // the speech goes to Google (Gemini) to be written down (AiAssistantRoutes.ts).
   try {

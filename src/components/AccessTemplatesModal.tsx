@@ -42,7 +42,7 @@ const FEATURE_GROUPS: { label: string; keys: TemplateFeature[] }[] = [
   { label: 'Attendance & Time', keys: ['can_use_attendance', 'can_update_check_out', 'can_view_timesheet', 'can_take_break', 'can_view_roster', 'can_use_tracking'] },
   { label: 'Leave', keys: ['can_view_leave_application', 'can_view_leave_summary'] },
   { label: 'Claims & Pay', keys: ['can_view_movement_claims', 'can_view_bill_claims', 'can_view_payslip', 'can_view_loan_request', 'can_view_mobile_bill'] },
-  { label: 'Work & Tools', keys: ['can_view_tasks', 'can_view_targets', 'can_use_mail', 'can_sign_documents', 'can_request_items', 'can_view_service_book', 'can_save_ride_places', 'can_add_adhoc_approver', 'can_use_assistant_voice'] },
+  { label: 'Work & Tools', keys: ['can_view_tasks', 'can_view_targets', 'can_use_mail', 'can_sign_documents', 'can_request_items', 'can_view_service_book', 'can_save_ride_places', 'can_add_adhoc_approver', 'can_view_approval_history', 'can_use_assistant_voice'] },
   { label: 'PEPM', keys: ['can_edit_delivery_date', 'can_job_edit'] }
 ];
 

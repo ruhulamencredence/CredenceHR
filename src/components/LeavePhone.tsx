@@ -273,7 +273,9 @@ export const LeaveDetailSheet: React.FC<{
   onClose: () => void;
   onWithdraw: () => void;
   onApplyAgain: () => void;
-}> = ({ app: a, typeLabel, onClose, onWithdraw, onApplyAgain }) => {
+  /** Approval history (users.can_view_approval_history), under the details. */
+  history?: React.ReactNode;
+}> = ({ app: a, typeLabel, onClose, onWithdraw, onApplyAgain, history }) => {
   const start = String(a.start_date).slice(0, 10);
   const end = String(a.end_date).slice(0, 10);
   const st = STATUS[a.status];
@@ -320,6 +322,7 @@ export const LeaveDetailSheet: React.FC<{
               </div>
             ))}
           </dl>
+          {history && <div className="mt-3">{history}</div>}
           {a.status === 'pending' &&
             (a.filed_by ? (
               <p className="mt-3 text-[11px] text-slate-500 text-center">HR filed this leave for you — ask HR to withdraw it.</p>
