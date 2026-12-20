@@ -16,7 +16,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, Share } from 'lucide-react';
+import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, Share, MessageSquareText } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
@@ -192,6 +192,8 @@ export const MessageMenu: React.FC<{
   onSelect?: () => void;
   // Report to HR (Module Access -> Chat: report a message): shown only when allowed, never on your own message.
   onReport?: () => void;
+  // "Message <name>" (Module Access -> Chat: message a group member): someone else's message in a group.
+  onMessageSender?: () => void;
   // Computer: where to open it beside the message (right-click point / the ⌄ button). Absent = the popup.
   at?: { x: number; y: number } | null;
   onClose: () => void;
@@ -199,7 +201,7 @@ export const MessageMenu: React.FC<{
   onHidden: () => void;
   onUnsent: () => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSelect, onReport, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSelect, onReport, onMessageSender, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // The "+" after the six quick reactions: any emoji.
@@ -290,6 +292,12 @@ export const MessageMenu: React.FC<{
     !unsent &&
       item('reply', <Reply className="w-4 h-4" />, 'Reply', () => {
         onReply();
+        onClose();
+      }),
+    !mine &&
+      onMessageSender &&
+      item('message-sender', <MessageSquareText className="w-4 h-4" />, `Message ${msg.sender_name || 'them'}`, () => {
+        onMessageSender();
         onClose();
       }),
     !unsent &&

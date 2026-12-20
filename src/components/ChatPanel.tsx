@@ -621,6 +621,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const canPoll = user.role === 'superadmin' || !!user.can_send_chat_poll;
   const canLocation = user.role === 'superadmin' || !!user.can_send_chat_location;
   const canContact = user.role === 'superadmin' || !!user.can_send_chat_contact;
+  // "Message <name>" on someone's message in a group (Module Access -> Chat: message a group member).
+  const canMessageMember = user.role === 'superadmin' || !!user.can_message_group_members;
   const canSchedule = user.role === 'superadmin' || !!user.can_schedule_chat_message;
   // Translate (Module Access -> Chat: translate messages): the text of the tapped message goes to the AI
   // service and the answer shows under it, for this person only; nothing is kept.
@@ -4246,6 +4248,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onTranscribe={canTranscribe ? () => void transcribeMessage(menuMsg) : undefined}
           onSelect={canSelect ? () => setSelectIds(selectableIdsOf(menuMsg.id).slice(0, SELECT_MAX)) : undefined}
           onReport={canReport ? () => setReportMsg(menuMsg) : undefined}
+          onMessageSender={
+            canMessageMember && activeRoom.type !== 'direct' && menuMsg.message_type !== 'system' && menuMsg.sender_id && menuMsg.sender_id !== user.id
+              ? () => void openDirectWith(menuMsg.sender_id)
+              : undefined
+          }
           onClose={() => setMenuMsg(null)}
           onReply={() => {
             setEditing(null);
