@@ -25,7 +25,7 @@ import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatCamera } from './chat/ChatCamera';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -39,6 +39,8 @@ import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { getDraft, setDraft, useDraftsChanged } from '../lib/chatDrafts';
 import { setTyping, setOnline, setOnlineList, useIsOnline } from '../lib/chatLive';
 import { HeadStatus, OnlineDot, OnlineText } from './chat/LiveBits';
+import { ChatInstallSheet } from './chat/ChatInstallSheet';
+import { isChatAppWindow, takeInstallParam } from '../lib/chatInstall';
 import { attachDraftCount, getAttachDrafts, loadAttachDraftIndex, saveAttachDrafts, useAttachDraftsVersion } from '../lib/chatAttachDrafts';
 import { EmojiPicker } from './chat/EmojiPicker';
 import { VoiceNote } from './chat/VoiceNote';
@@ -248,6 +250,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [headMenuOpen, setHeadMenuOpen] = useChatState(false);
   // The chat list's ⋮ (Starred messages, My chat profile, …) and its folded filters (Head Office / Project, Department).
   const [listMenuOpen, setListMenuOpen] = useChatState(false);
+  // ⋮ -> Install Credence Chat (a browser only; /chat?install=1 opens it straight away).
+  const [showChatInstall, setShowChatInstall] = useChatState(() => !inBubble && !Capacitor.isNativePlatform() && takeInstallParam());
+  const canInstallChat = !inBubble && !Capacitor.isNativePlatform() && !isChatAppWindow();
   const [showListFilters, setShowListFilters] = useChatState(false);
   const canCall = !inBubble && (user.role === 'superadmin' || !!user.can_use_calls);
   // Android app: what this phone allows for calls with the app closed (CallSetupCard.tsx).
@@ -755,6 +760,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // open popup or the info panel closes first.
   useBackButtonClose(activeRoomId !== null, () => setActiveRoomId(null));
   useBackButtonClose(!!showNewChatModal, () => setShowNewChatModal(null));
+  useBackButtonClose(showChatInstall, () => setShowChatInstall(false));
   useBackButtonClose(showInfoPanel, () => setShowInfoPanel(false));
   useEffect(() => {
     if (!showInfoPanel || !infoFocus) return;
@@ -2080,9 +2086,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // state left out (useChatState below collects all the others).
   const listDeps = liveStateSink || [];
   liveStateSink = null;
+  // Worked out before render, so also on the chat list after Back (no open
+  // chat, last chat's messages still held): nothing to draw then.
   const messageList = useMemo(
     () =>
-      shownMessages.flatMap((msg, msgIndex) => {
+      !activeRoom ? [] : shownMessages.flatMap((msg, msgIndex) => {
                 // The day, centred, above the first message of each day ("Today", "Yesterday", "Wednesday", a date).
                 const prevShown = msgIndex > 0 ? shownMessages[msgIndex - 1] : null;
                 const dayText = !prevShown || dayKey(prevShown.created_at) !== dayKey(msg.created_at) ? dayLabel(msg.created_at) : '';
@@ -2671,6 +2679,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <button type="button" onClick={() => { setListMenuOpen(false); setJoinCode(''); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
                     <LinkIcon className="w-4 h-4 text-slate-500" /> Join with a link
                   </button>
+                  {canInstallChat && (
+                    <button type="button" onClick={() => { setListMenuOpen(false); setShowChatInstall(true); }} data-testid="chat-install" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
+                      <Download className="w-4 h-4 text-slate-500" /> Install Credence Chat
+                    </button>
+                  )}
                   {onOpenHr && (
                     <button type="button" onClick={() => { setListMenuOpen(false); onOpenHr(); }} data-testid="chat-open-hr" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
                       <LayoutGrid className="w-4 h-4 text-slate-500" /> Open CredenceHR
@@ -4529,6 +4542,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[100] px-4 py-2 rounded-full bg-slate-900/85 text-white text-xs shadow-lg">{toast}</div>
       )}
+      {showChatInstall && canInstallChat && <ChatInstallSheet onClose={() => setShowChatInstall(false)} />}
       {showMyAbout && <MyAboutPopup token={token} onClose={() => setShowMyAbout(false)} privacyEnabled={canPrivacy} onPrivacyChanged={reloadPrivacy} />}
 
       {/* New Chat / Group / Community modal */}

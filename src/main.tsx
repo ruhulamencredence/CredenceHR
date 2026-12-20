@@ -13,6 +13,7 @@ import { installCompanyHeader } from './lib/company.ts';
 import { applyColorMode, getSavedColorMode } from './lib/colorMode.ts';
 import { installChunkReload, retryImport } from './lib/chunkReload.ts';
 import { installAppShellUpdates } from './lib/appShell.ts';
+import { watchChatInstall } from './lib/chatInstall.ts';
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
 import { BootLoaderDone } from './lib/bootLoader.tsx';
 import { BootIntroAnimation, shouldShowBootIntro } from './components/BootIntroAnimation.tsx';
@@ -117,6 +118,8 @@ applyHeaderGlow(getSavedHeaderGlow());
 // the main app tab) — the server's catch-all route (server.ts) serves this
 // same index.html for it, so it's this pathname check that decides which
 // root component actually mounts. Every other path renders the normal app.
+// Keep the browser's "Install Credence Chat" offer for Chat's ⋮ (chatInstall.ts).
+watchChatInstall();
 const isStandaloneChat = window.location.pathname === '/chat';
 // /privacy is the public Privacy Policy (the link given to Google Play) —
 // readable without signing in, so it skips <App /> and its sign-in screen.
