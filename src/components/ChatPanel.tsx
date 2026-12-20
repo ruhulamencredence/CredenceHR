@@ -15,6 +15,7 @@
 // 'receive_message' socket event to every member's open ChatPanel.
 
 import { ChatImageViewer, type ChatImageItem, type ChatViewerActions } from './chat/ChatImageViewer';
+import { ChatDocViewer, type ChatDocItem } from './chat/ChatDocViewer';
 import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
 import { MultiSelectFilter } from './MultiSelectFilter';
@@ -128,6 +129,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const messagesRoomRef = useRef<number | null>(null);
   // The photo viewer: which photos (this conversation's, or the Photos grid's) and where to start.
   const [photoViewer, setPhotoViewer] = useState<{ images: ChatImageItem[]; startId: number } | null>(null);
+  // A PDF opened from the chat: full-screen like WhatsApp (chat/ChatDocViewer.tsx).
+  const [docViewer, setDocViewer] = useState<ChatDocItem | null>(null);
+  const closeViewers = () => {
+    setPhotoViewer(null);
+    setDocViewer(null);
+  };
   const conversationPhotos = useCallback(
     (): ChatImageItem[] =>
       messages
@@ -341,6 +348,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // window.open of a blob did nothing inside the phone app.
   const openChatAttachment = (id: number) => {
     const m = messages.find((x) => x.id === id);
+    const name = m?.attachment_filename || '';
+    if (m && (m.attachment_mimetype === 'application/pdf' || /\.pdf$/i.test(name))) {
+      setDocViewer({ id, sender_id: m.sender_id, sender_name: m.sender_id === user.id ? 'You' : m.sender_name, created_at: m.created_at, filename: name || null });
+      return;
+    }
     openAttachment(token, `/api/chat/messages/${id}/attachment`, m?.attachment_filename || null);
   };
   // Brings a quoted message into view (tapping a reply's quote) and flashes it.
@@ -1899,14 +1911,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       };
     },
     showInChat: (id) => {
-      setPhotoViewer(null);
+      closeViewers();
       if (window.innerWidth < 768) setShowInfoPanel(false);
       void jumpToMessage(id, 60);
     },
     reply: (id) => {
       const m = viewerMsg(id);
       if (!m) return;
-      setPhotoViewer(null);
+      closeViewers();
       setEditing(null);
       setReplyTo(m);
       setTimeout(() => messageInputRef.current?.focus(), 50);
@@ -1914,13 +1926,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     forward: (id) => {
       const m = viewerMsg(id);
       if (!m) return;
-      setPhotoViewer(null);
+      closeViewers();
       setForwardMsg(m);
     },
     pin: (id) => {
       const m = viewerMsg(id);
       if (!m) return;
-      setPhotoViewer(null);
+      closeViewers();
       setPinMsg(m);
     },
     unpin: async (id) => {
@@ -1938,7 +1950,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     report: (id) => {
       const m = viewerMsg(id);
       if (!m) return;
-      setPhotoViewer(null);
+      closeViewers();
       setReportMsg(m);
     },
     deleteForMe: async (id) => {
@@ -4445,6 +4457,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           }}
         />
       )}
+      {docViewer && <ChatDocViewer token={token} item={docViewer} actions={viewerActions} onClose={() => setDocViewer(null)} />}
       {photoViewer && (
         <ChatImageViewer
           token={token}
