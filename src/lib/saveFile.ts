@@ -140,12 +140,15 @@ type GallerySaver = {
   save(o: { path: string; name: string; mime: string }): Promise<{ uri: string; kind: "image" | "video" | "file"; mime: string }>;
   open(o: { uri: string; mime: string }): Promise<void>;
 };
-let gallerySaver: GallerySaver | null | undefined;
-async function getGallerySaver(): Promise<GallerySaver | null> {
+// Kept inside an object: a Capacitor plugin answers *every* property, `then`
+// included, so an async function returning the plugin itself is taken for a
+// promise and its `await` never ends (the first build's Download did nothing).
+let gallerySaver: { plugin: GallerySaver } | null | undefined;
+async function getGallerySaver(): Promise<{ plugin: GallerySaver } | null> {
   if (gallerySaver !== undefined) return gallerySaver;
   try {
     const { Capacitor, registerPlugin } = await import("@capacitor/core");
-    gallerySaver = Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("GallerySaver") ? registerPlugin<GallerySaver>("GallerySaver") : null;
+    gallerySaver = Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("GallerySaver") ? { plugin: registerPlugin<GallerySaver>("GallerySaver") } : null;
   } catch {
     gallerySaver = null;
   }
@@ -199,7 +202,7 @@ export async function saveBlobCrossPlatform(blob: Blob, filename: string): Promi
       const { Filesystem, Directory } = await import("@capacitor/filesystem");
       const data = await blobBase64(blob);
       const written = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache });
-      const saver = await getGallerySaver();
+      const saver = (await getGallerySaver())?.plugin;
       if (saver) {
         try {
           const saved = await saver.save({ path: written.uri, name, mime: blob.type || "application/octet-stream" });
