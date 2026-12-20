@@ -806,7 +806,7 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_edit_chat_photos column: " + err.message);
   }
   try {
-    // Chat -> "Message <name>" on a group member's message (chat/ChatExtras.tsx MessageMenu): OFF until given in Module Access.
+    // Chat -> "Message <name>" on a group member's message (chat/ChatExtras.tsx MessageMenu): ON by default (chatDefaults below).
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_message_group_members TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_message_group_members column: " + err.message);
@@ -2749,7 +2749,8 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
       "can_send_chat_video", "can_use_link_preview", "can_send_chat_poll", "can_send_chat_location", "can_send_chat_contact",
       "can_schedule_chat_message", "can_use_chat_bubbles", "can_select_chat_messages", "can_view_chat_albums",
       "can_use_chat_notify_options", "can_use_chat_threads", "can_view_chat_notices", "can_use_chat_groups_filter",
-      "can_view_chat_communities", "can_use_chat_linked_groups", "can_use_chat_join_controls", "can_share_screen"
+      "can_view_chat_communities", "can_use_chat_linked_groups", "can_use_chat_join_controls", "can_share_screen",
+      "can_message_group_members"
     ];
     for (const col of chatDefaults) {
       try {
@@ -2765,6 +2766,16 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
       }
     } catch (err: any) {
       console.warn("⚠️ Could not turn the Chat extras on: " + err.message);
+    }
+    // Added after the marker above had run: "Message <name>" in groups goes on
+    // ONCE for every existing account (20 Dec 2026); an admin's untick stays.
+    try {
+      if (!(await getStartupMarker(dbPool, "chat_member_message_on_by_default"))) {
+        const [r]: any = await dbPool.query(`UPDATE users SET can_message_group_members = 1`);
+        await setStartupMarker(dbPool, "chat_member_message_on_by_default", String(r?.affectedRows ?? ""));
+      }
+    } catch (err: any) {
+      console.warn("⚠️ Could not turn Chat: message a group member on: " + err.message);
     }
   }
 
