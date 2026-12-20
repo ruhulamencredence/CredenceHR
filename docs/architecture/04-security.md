@@ -632,3 +632,7 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 ## Chat — Reply privately (২০ ডিসেম্বর)
 
 One-to-one chat-এ group-এর মেসেজ quote করা যায় (উপরের "reply শুধু একই chat-এর মেসেজে" নিয়মের একমাত্র ব্যতিক্রম), শুধু যখন `privateReplyRoom` (`ChatRoutes.ts`) সব শর্ত মেলায়: পাঠানো মানুষের `can_message_group_members` টিক (বা Superadmin), লক্ষ্য chat `direct` আর পাঠানো মানুষ তার সদস্য, quote করা মেসেজ `direct` নয় এমন chat-এর এবং মোছা / unsend / মেয়াদ-শেষ নয়, আর direct chat-এর **দুজনেই** সেই group-এর বর্তমান সদস্য। তাই quote-এ এমন কিছু দেখায় না যা দুজনের কেউ group-এ আগে থেকেই পড়তে পারতেন না। কোন group থেকে তা `chat_messages.reply_room_id`-এ থাকে; পড়ার সময় quote জোড়া হয় শুধু `COALESCE(reply_room_id, room_id)`-এর মেসেজ থেকে, group-এর নাম `chat_rooms.title` থেকে। পরে কেউ group ছাড়লেও তাঁদের one-to-one chat-এ পাঠানোর সময়ের quote থেকে যায় (WhatsApp-এর মতো)।
+
+## Chat — Group info-তে সদস্যের কার্ড (২০ ডিসেম্বর)
+
+নতুন `GET /api/chat/rooms/:id/members/:userId/profile` একজন সদস্যের নাম, About, Employee ID, পদ, Department, Branch, অফিসের phone / email আর দুজনের common group দেয় — one-to-one chat-এর Contact info যা দেখায় ঠিক তা-ই (একই `personCard` helper; ব্যক্তিগত mobile নয়)। দেয় শুধু যখন: chat চালু (`requireChat`), যিনি চাইছেন তাঁর `can_message_group_members` টিক (বা Superadmin), room-টা group / community (direct নয়), আর চাওয়া মানুষ ও যাঁর তথ্য — দুজনেই সেই room-এর সদস্য। অন্য ক্ষেত্রে ৪০৩ / ৪০৪। আগেও যে কেউ New chat দিয়ে direct chat খুলে Contact info-তে এই তথ্য দেখতে পারতেন, তাই নতুন কিছু খোলা হয়নি; এখানে আরও সরু — শুধু একই group-এর সদস্যদের।
