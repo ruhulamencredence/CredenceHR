@@ -433,6 +433,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>আবেদনকারী কি approver-দের remark দেখতে পান? অন্য কারও আবেদনের remark?</td>
+<td>শুধু নিজের Bill Claim / Leave-এর, আর শুধু যদি Module Access-এ <strong>Approval history of own requests</strong> (<code>users.can_view_approval_history</code>, শুরুতে বন্ধ) চালু থাকে; Superadmin সবসময়। সিদ্ধান্ত দেওয়া Layer-এর remark-ই দেখা যায়, আগে নয়। Server যাচাই করে (<code>GET /api/my-requests/approval-history</code>): switch বন্ধ হলে 403, আবেদন অন্যের হলে 404।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>কোনো মডিউলের অনুমতি থাকলেই কি Excel দিয়ে একসাথে অনেক ডাটা ঢোকানো যায়?</td>
 <td>না। HR Data Import আলাদা মডিউল (<code>data_import</code>), আর প্রতিটি ধরন (Employee, Leave, Check In/Out, Conveyance, Remote/Office Attendance) আলাদা টিক — সব শুরুতে বন্ধ। মডিউল + সেই টিক দুটোই না থাকলে সার্ভার 403 দেয় (<code>DataImportRoutes.ts</code>)। Superadmin সবসময় পারেন।</td>
 <td>✅</td>
