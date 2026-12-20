@@ -1079,4 +1079,10 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <li>কোনো server route বা অনুমতি বদলায়নি: ফাইল আগের মতোই <code>GET /api/chat/...</code> দিয়ে, room-এর সদস্য আর Chat module যাচাই করে আসে।</li>
 <li><code>GallerySaverPlugin.java</code> শুধু app-এর নিজের cache folder-এর ফাইল নেয় (canonical path যাচাই), অন্য কোনো জায়গার ফাইল নয়; copy শেষে cache-এর ফাইল মুছে দেয়। View শুধু <code>content://</code> ঠিকানা খোলে।</li>
 <li>নতুন Android permission <code>WRITE_EXTERNAL_STORAGE</code>, শুধু Android 7–9-এর জন্য (<code>maxSdkVersion=28</code>), প্রথম Download-এ চায়; না দিলে আগের Share sheet। Android 10+ MediaStore দিয়ে কোনো permission ছাড়াই রাখে, phone-এর অন্য ফাইল পড়ার ক্ষমতা app পায় না।</li>
+</ul>
+<h2 id="chat">Chat — ছবি পাঠানোর আগে এডিট (২০ ডিসেম্বর)</h2>
+<ul>
+<li>নতুন per-account switch <code>users.can_edit_chat_photos</code> (শুরুতে বন্ধ, Superadmin সবসময়), <code>PUT /api/users/:id/chat-photo-edit-access</code> — <code>requireModuleGrantAccess</code> + <code>requireUserTargetUnlessSuperadmin</code>, শুধু Admin / User account-এ।</li>
+<li>এডিট পুরোটাই ব্যবহারকারীর device-এ (canvas); server আগের মতোই একটা ছবি পায় আর আগের সব যাচাই (room-এর সদস্য, admin-only group, ৫০ MB) করে — তাই switch-টা UI-র; server-এ কোনো নতুন পথ বা ফাইল-ধরন খোলে না।</li>
+<li>Blur হলো pixelate (ছবির সেই অংশ ছোট করে আবার বড় করা) — পাঠানো ছবিতে আসল লেখা থাকে না; তবে মূল (এডিটের আগের) ফাইল draft-এ device-এর IndexedDB-তে থাকে, যতক্ষণ না পাঠানো বা বাদ দেওয়া হয় (আগের draft-নিয়মের মতো)।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
