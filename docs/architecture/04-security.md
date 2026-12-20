@@ -624,3 +624,7 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 - Blur হলো pixelate (ছবির সেই অংশ ছোট করে আবার বড় করা) — পাঠানো ছবিতে আসল লেখা থাকে না; তবে মূল (এডিটের আগের) ফাইল draft-এ device-এর IndexedDB-তে থাকে, যতক্ষণ না পাঠানো বা বাদ দেওয়া হয় (আগের draft-নিয়মের মতো)।
 - PDF-এর প্রথম পাতা (২০ ডিসেম্বর): `POST /api/chat/messages/:id/thumb` এখন PDF ফাইলেও নেয় — শুধু সেই message-এর পাঠানো মানুষ, আসল JPEG (FF D8 FF, ≤300 KB), ফাইলপ্রতি একবার; `pages` / `bytes` সংখ্যা হিসেবে সীমার মধ্যে নেওয়া। দেখা আগের attachment নিয়মে (room-এর সদস্য)। ফাইলের caption-এ বাছা @mention text message-এর একই যাচাই পায় (room-এর সদস্য, নাম caption-এ আছে, @all-এর অনুমতি ও সীমা)। ফাইলের ভেতরের path client-এ পাঠানো হয় না।
 
+
+## Chat — reply শুধু একই chat-এর মেসেজে (২০ ডিসেম্বর)
+
+ফাঁক ছিল: message পাঠানোর সময় (`POST /api/chat/rooms/:id/messages` — লেখা ও ফাইল, আর socket-এর `send_message`) `replyToId` যাচাই হতো না। উত্তরে quote-এর লেখা আর পাঠানোর জনের নাম ফেরত আসে (`MESSAGE_SELECT`), আর message id ক্রমিক, তাই Chat আছে এমন যে কেউ API দিয়ে নিজের chat-এ "reply" পাঠিয়ে অন্যদের chat-এর (one-to-one, group) লেখা একে একে পড়তে পারত (ফাইল নয়, শুধু নাম)। App-এর সাধারণ ব্যবহারে এটা হতো না; local test-এ ধরা পড়ে। এখন: `insertChatMessage` (`ChatRoutes.ts`, message রাখার একমাত্র পথ) quote করা message একই chat-এর না হলে `replyToId` বাদ দেয় — message সাধারণ message হিসেবে যায়। আর পড়ার দিকেও quote জোড়া হয় শুধু একই chat-এর message থেকে (`rt.room_id = cm.room_id`), তাই আগে কোনো এমন সারি থাকলেও কিছু দেখায় না (যাচাইয়ের সময় database-এ এমন সারি ছিল না)।
