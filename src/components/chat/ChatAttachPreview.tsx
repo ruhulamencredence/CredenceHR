@@ -89,6 +89,105 @@ function KindIcon({ file, className }: { file: File; className?: string }) {
   return <FileIcon className={className} />;
 }
 
+/** "report.final.pdf" -> base "report.final", ext ".pdf" (no extension -> ""). */
+export function splitName(name: string) {
+  const i = name.lastIndexOf('.');
+  return i > 0 && i < name.length - 1 ? { base: name.slice(0, i), ext: name.slice(i) } : { base: name, ext: '' };
+}
+
+const EXT_TILE: [RegExp, string][] = [
+  [/^pdf$/, 'bg-red-500'],
+  [/^(jpe?g|png|webp|gif|bmp|heic|heif|svg)$/, 'bg-emerald-500'],
+  [/^(mp4|mov|webm|mkv|avi|3gp)$/, 'bg-violet-500'],
+  [/^(xlsx?|csv)$/, 'bg-green-600'],
+  [/^(docx?|txt|rtf)$/, 'bg-blue-500'],
+  [/^(pptx?)$/, 'bg-orange-500'],
+  [/^(zip|rar|7z)$/, 'bg-amber-500']
+];
+
+/** Under the preview: the file's type, its name in large type (rename it here)
+ *  and a button that puts the name into the caption. */
+function FileCard({ file, dark, index, total, pages, onRename, onAddToCaption }: {
+  file: File;
+  dark: boolean;
+  index: number;
+  total: number;
+  pages?: number;
+  onRename: (base: string) => void;
+  onAddToCaption: () => void;
+}) {
+  const { base, ext } = splitName(file.name);
+  const e = ext.slice(1).toLowerCase();
+  const tile = EXT_TILE.find(([re]) => re.test(e))?.[1] || 'bg-slate-500';
+  const [editing, setEditing] = useState(false);
+  const [val, setVal] = useState(base);
+  useEffect(() => {
+    setEditing(false);
+    setVal(base);
+  }, [file, base]);
+  const done = () => {
+    onRename(val);
+    setEditing(false);
+  };
+  const chip = `inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${dark ? 'bg-white/10 text-white/85 hover:bg-white/20' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
+  return (
+    <div data-testid="attach-file-card" className={`shrink-0 mt-2 mx-auto w-full max-w-md flex items-center gap-3 rounded-2xl px-3 py-2 ${dark ? 'bg-white/[0.07]' : 'bg-white border border-slate-200'}`}>
+      <div className={`shrink-0 w-10 h-10 rounded-xl ${tile} text-white flex items-center justify-center text-[10px] font-extrabold tracking-wide`}>
+        {(e || 'FILE').slice(0, 4).toUpperCase()}
+      </div>
+      <div className="min-w-0 flex-1">
+        {editing ? (
+          <div className="flex items-center gap-1">
+            <input
+              autoFocus
+              value={val}
+              maxLength={180}
+              data-testid="attach-rename-input"
+              aria-label="File name"
+              onChange={(ev) => setVal(ev.target.value)}
+              onFocus={(ev) => ev.currentTarget.select()}
+              onKeyDown={(ev) => {
+                if (ev.key === 'Enter') {
+                  ev.preventDefault();
+                  done();
+                } else if (ev.key === 'Escape') {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  setVal(base);
+                  setEditing(false);
+                }
+              }}
+              onBlur={done}
+              className={`min-w-0 flex-1 select-text rounded-lg border px-2 py-1 text-[15px] font-bold outline-none focus:border-orange-400 ${dark ? 'bg-white/10 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'}`}
+            />
+            <span className={`shrink-0 text-sm font-semibold ${dark ? 'text-white/60' : 'text-slate-500'}`}>{ext}</span>
+          </div>
+        ) : (
+          <p data-testid="attach-file-name" title={file.name} className={`text-[15px] font-bold leading-snug break-all line-clamp-2 ${dark ? 'text-white' : 'text-slate-900'}`}>
+            {base}
+          </p>
+        )}
+        <p className={`mt-0.5 text-[11px] truncate ${dark ? 'text-white/55' : 'text-slate-500'}`}>
+          {index ? <b className={dark ? 'text-white/85' : 'text-slate-700'}>{index} of {total} · </b> : null}
+          {ext ? `${ext} · ` : ''}
+          {sizeText(file.size)}
+          {pages ? ` · ${pages} page${pages === 1 ? '' : 's'}` : ''}
+        </p>
+        {!editing && (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <button type="button" data-testid="attach-rename" onClick={() => setEditing(true)} className={chip}>
+              <Pencil className="w-3 h-3" /> নাম বদলান
+            </button>
+            <button type="button" data-testid="attach-name-to-caption" onMouseDown={(ev) => ev.preventDefault()} onClick={onAddToCaption} className={chip}>
+              <Plus className="w-3 h-3" /> Caption-এ দিন
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Object URLs for the image drafts, revoked when they go (and on close). */
 function useImageUrls(drafts: AttachDraft[]) {
   const cache = useRef(new Map<string, string>());
@@ -452,6 +551,8 @@ export const ChatAttachPreview: React.FC<{
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      // Esc in the rename box only leaves renaming.
+      if ((e.target as HTMLElement | null)?.dataset?.testid === 'attach-rename-input') return;
       if (mentionQ !== null) return setMentionQ(null);
       if (textAt) return setTextAt(null);
       if (cropRect || tool) {
@@ -483,6 +584,35 @@ export const ChatAttachPreview: React.FC<{
     if (key === active?.key) setActiveKey(next[Math.min(i, next.length - 1)].key);
   };
   const setCaption = (caption: string) => onChange(drafts.map((d) => (d.key === active?.key ? { ...d, caption } : d)));
+  /** Rename the file being shown: the extension stays, the new name is what is sent. */
+  const renameActive = (base: string) => {
+    if (!active) return;
+    const { ext } = splitName(active.file.name);
+    const clean = base.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 180);
+    if (!clean || clean + ext === active.file.name) return;
+    const f = new File([active.file], clean + ext, { type: active.file.type, lastModified: active.file.lastModified });
+    onChange(drafts.map((d) => (d.key === active.key ? { ...d, file: f } : d)));
+  };
+  /** Put the file name (without its extension) into the caption, at the cursor. */
+  const addNameToCaption = () => {
+    if (!active) return;
+    const name = splitName(active.file.name).base;
+    const el = captionRef.current;
+    const cap = active.caption;
+    const at = el && document.activeElement === el ? el.selectionStart : cap.length;
+    const end = el && document.activeElement === el ? el.selectionEnd : cap.length;
+    const before = cap.slice(0, at);
+    const after = cap.slice(end);
+    const pre = before && !/\s$/.test(before) ? ' ' : '';
+    const post = after && !/^\s/.test(after) ? ' ' : '';
+    const next = (before + pre + name + post + after).slice(0, 4000);
+    setCaption(next);
+    const pos = (before + pre + name).length;
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(pos, pos);
+    });
+  };
   const rotate = () => {
     if (!active) return;
     if (editable) push({ t: 'rotate' });
@@ -714,14 +844,15 @@ export const ChatAttachPreview: React.FC<{
             </div>
           )}
         </div>
-        <p className={`shrink-0 mt-1 text-[11px] truncate text-center ${dark ? 'text-white/50' : 'text-slate-500'}`}>
-          {drafts.length > 1 && <b className={dark ? 'text-white' : 'text-slate-800'}>{drafts.findIndex((d) => d.key === active.key) + 1} of {drafts.length} · </b>}
-          {url || pdfOf(active.key)
-            ? `${active.file.name} · ${sizeText(active.file.size)}${pdfOf(active.key) ? ` · PDF, ${pdfOf(active.key)!.pages} page${pdfOf(active.key)!.pages === 1 ? '' : 's'}` : ''}`
-            : drafts.length > 1
-              ? active.file.name
-              : ' '}
-        </p>
+        <FileCard
+          file={active.file}
+          dark={dark}
+          index={drafts.length > 1 ? drafts.findIndex((d) => d.key === active.key) + 1 : 0}
+          total={drafts.length}
+          pages={pdfOf(active.key)?.pages}
+          onRename={renameActive}
+          onAddToCaption={addNameToCaption}
+        />
         {active.file.size > MAX_BYTES && <p className="shrink-0 text-xs text-red-500 text-center">This file is over 50 MB — remove it to send the rest.</p>}
       </div>
 
