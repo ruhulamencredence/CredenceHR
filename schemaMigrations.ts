@@ -804,6 +804,12 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_edit_chat_photos TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_edit_chat_photos column: " + err.message);
+  }
+  try {
+    // Chat -> "Message <name>" on a group member's message (chat/ChatExtras.tsx MessageMenu): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_message_group_members TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_message_group_members column: " + err.message);
   }  // The small profile photo every avatar shows (profileRoutes.ts photoThumb):
   // made once from photo_data, cleared when the photo changes.
   try {
