@@ -2,6 +2,8 @@
 <resources>
     <string name="app_name">CredenceHR</string>
     <string name="title_activity_main">CredenceHR</string>
+    <!-- The second home-screen icon that opens only Chat (AndroidManifest .ChatLauncher). -->
+    <string name="chat_app_name">Credence Chat</string>
     <string name="package_name">com.mprtracker.app</string>
     <string name="custom_url_scheme">com.mprtracker.app</string>
 

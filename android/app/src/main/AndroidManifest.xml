@@ -39,6 +39,25 @@
             </intent-filter>
         </activity>
 
+        <!-- "Credence Chat": a second home-screen icon of the same app that
+             opens straight into Chat only (MainActivity.handleLaunch ->
+             ChatAppPlugin -> src/lib/chatApp.ts). Off until the page turns it
+             on for an account that may use Chat (ChatAppPlugin.setIcon), so
+             nobody without Chat sees it. -->
+        <activity-alias
+            android:name=".ChatLauncher"
+            android:targetActivity=".MainActivity"
+            android:label="@string/chat_app_name"
+            android:icon="@mipmap/ic_launcher_chat"
+            android:roundIcon="@mipmap/ic_launcher_chat_round"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

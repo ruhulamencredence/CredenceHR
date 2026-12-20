@@ -143,6 +143,7 @@ import { ensureLocationConsent } from './lib/locationDisclosure';
 import { connectChatSocket, disconnectChatSocket } from './lib/chatSocket';
 import { initPushNotifications, clearPushToken } from './lib/pushNotifications';
 import { syncWebPush, disableWebPush, listenWebPushOpens } from './lib/webPush';
+import { listenChatAppLaunch, setChatAppIcon } from './lib/chatApp';
 import { WebPushPrompt } from './components/WebPushPrompt';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
 import { setActiveCompanyId } from './lib/company';
@@ -342,6 +343,15 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
   }, []);
   // Module Access -> Chat (on unless turned off for this account).
   const chatOn = chatAllowed(user);
+  // "Credence Chat" (lib/chatApp.ts): opened from the Chat icon (Android) or
+  // the app icon's "Chat" shortcut (iPhone) — Chat only: its list has no ←
+  // (Back puts the app away) and ⋮ -> "Open CredenceHR" (or the CredenceHR
+  // icon) goes to the full app.
+  const [chatAppMode, setChatAppMode] = useState(false);
+  const chatAppModeRef = useRef(false);
+  chatAppModeRef.current = chatAppMode;
+  const chatOnRef = useRef(chatOn);
+  chatOnRef.current = chatOn;
   // Messages that were still waiting when the app was closed (a text, a picked file, a poll, a location…) go as soon as the
   // app is opened again, without having to open Chat first (lib/chatOutbox.ts).
   useEffect(() => {
@@ -661,6 +671,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     setShowProfilePage(false);
     setShowChat(false);
     setShowAlertsPage(false);
+    setChatAppIcon(false);
     if (token) clearPushToken(token);
     // This browser stops getting the signed-out account's desktop notifications.
     void disableWebPush(token);
@@ -833,6 +844,33 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     return () => window.removeEventListener('credence:open-chat-room', onOpen);
   }, [chatOn]);
 
+  // The Android "Credence Chat" icon is there only for an account that may use Chat.
+  useEffect(() => {
+    if (token) setChatAppIcon(chatOn);
+  }, [token, chatOn]);
+  useEffect(() => {
+    if (!token) return;
+    return listenChatAppLaunch((mode) => {
+      if (mode === 'chat') {
+        if (!chatOnRef.current) return;
+        setSelfServiceView(null);
+        setShowProfilePage(false);
+        setShowAlertsPage(false);
+        setShowChatPopup(false);
+        setChatAppMode(true);
+        setShowChat(true);
+      } else if (chatAppModeRef.current) {
+        // The CredenceHR icon: the full app again.
+        setChatAppMode(false);
+        setShowChat(false);
+      }
+    });
+  }, [token]);
+  // Chat closed some other way (its profile button, an Alerts tap…): the full app.
+  useEffect(() => {
+    if (!showChat) setChatAppMode(false);
+  }, [showChat]);
+
   // Push notifications — registers this device's FCM token (no-op on web /
   // without Firebase configured, see pushNotifications.ts). Tapping a Chat
   // push while the app was backgrounded/closed jumps straight into that
@@ -967,6 +1005,11 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
   adminTabRef.current = adminActiveTab;
   const pageBackRef = useRef<() => boolean>(() => false);
   pageBackRef.current = () => {
+    if (showChat && chatAppMode) {
+      // Chat only ("Credence Chat"): Back on the chat list puts the app away, like any chat app.
+      void import('@capacitor/app').then(({ App: CapacitorApp }) => CapacitorApp.minimizeApp()).catch(() => {});
+      return true;
+    }
     if (showChat) {
       setShowChat(false);
       return true;
@@ -1792,6 +1835,14 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
             user={user}
             token={token || ''}
             onBack={() => setShowChat(false)}
+            onOpenHr={
+              chatAppMode
+                ? () => {
+                    setChatAppMode(false);
+                    setShowChat(false);
+                  }
+                : undefined
+            }
             initialRoomId={pendingChatRoomId}
             onInitialRoomHandled={() => setPendingChatRoomId(null)}
             onOpenProfile={() => {
