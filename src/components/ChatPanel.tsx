@@ -2080,9 +2080,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // state left out (useChatState below collects all the others).
   const listDeps = liveStateSink || [];
   liveStateSink = null;
+  // Worked out before render, so also on the chat list after Back (no open
+  // chat, last chat's messages still held): nothing to draw then.
   const messageList = useMemo(
     () =>
-      shownMessages.flatMap((msg, msgIndex) => {
+      !activeRoom ? [] : shownMessages.flatMap((msg, msgIndex) => {
                 // The day, centred, above the first message of each day ("Today", "Yesterday", "Wednesday", a date).
                 const prevShown = msgIndex > 0 ? shownMessages[msgIndex - 1] : null;
                 const dayText = !prevShown || dayKey(prevShown.created_at) !== dayKey(msg.created_at) ? dayLabel(msg.created_at) : '';
