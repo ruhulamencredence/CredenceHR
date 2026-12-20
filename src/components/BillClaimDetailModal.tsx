@@ -13,6 +13,7 @@ import { BillClaimStatusBadge } from './BillClaimStatusBadge';
 import { ClaimBillLines } from './ClaimBillLines';
 import { AttachmentViewer } from './AttachmentViewer';
 import { claimNo } from '../lib/claimNo';
+import { MyApprovalHistory } from './MyApprovalHistory';
 
 interface BillClaimDetailModalProps {
   claim: BillClaim;
@@ -21,6 +22,9 @@ interface BillClaimDetailModalProps {
   onEdit?: () => void;
   // Loads the claim's edit trail (GET /api/bill-claims/:id/history).
   token?: string;
+  // users.can_view_approval_history (Superadmin always): every approval
+  // layer with its remarks, in place of the one-line "Waiting on" box.
+  canSeeApprovalHistory?: boolean;
 }
 
 interface ClaimHistoryRow {
@@ -45,7 +49,8 @@ const HISTORY_LABEL: Record<ClaimHistoryRow['action'], string> = {
 // Preview/Download link (if an attachment was uploaded), and Admin Remarks
 // whenever the claim has been reviewed (always shown on Rejected, optionally
 // present on Approved).
-export const BillClaimDetailModal: React.FC<BillClaimDetailModalProps> = ({ claim, onClose, onEdit, token }) => {
+export const BillClaimDetailModal: React.FC<BillClaimDetailModalProps> = ({ claim, onClose, onEdit, token, canSeeApprovalHistory }) => {
+  const showApprovalHistory = !!canSeeApprovalHistory && !!token;
   const [history, setHistory] = useState<ClaimHistoryRow[]>([]);
   useEffect(() => {
     if (!token) return;
@@ -129,7 +134,8 @@ export const BillClaimDetailModal: React.FC<BillClaimDetailModalProps> = ({ clai
             </div>
           )}
 
-          {claim.status === 'pending' && claim.edit_mode !== 'returned' && claim.approval?.no_approver && (
+          {showApprovalHistory && token && <MyApprovalHistory token={token} type="bill_claim" id={claim.id} />}
+          {!showApprovalHistory && claim.status === 'pending' && claim.edit_mode !== 'returned' && claim.approval?.no_approver && (
             <div className="flex items-start gap-2 text-xs px-3 py-2.5 rounded-xl bg-amber-50 text-amber-700">
               <Clock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <div>
@@ -138,7 +144,7 @@ export const BillClaimDetailModal: React.FC<BillClaimDetailModalProps> = ({ clai
               </div>
             </div>
           )}
-          {claim.status === 'pending' && claim.edit_mode !== 'returned' && claim.approval?.current_approver_name && (
+          {!showApprovalHistory && claim.status === 'pending' && claim.edit_mode !== 'returned' && claim.approval?.current_approver_name && (
             <div className="flex items-start gap-2 text-xs px-3 py-2.5 rounded-xl bg-amber-50 text-amber-700">
               <Clock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <div>

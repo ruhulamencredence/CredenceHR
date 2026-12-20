@@ -803,6 +803,186 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
     }
   }
 
+  // Self Service -> Approval history of the caller's OWN Bill Claim or Leave
+  // Application: every layer with who acted, what they did, when and their
+  // remarks, plus who has it now. Off by default per account
+  // (users.can_view_approval_history, Module Access); Superadmin always.
+  // Only the person the request is for may read it — never anyone else's.
+  app.get("/api/my-requests/approval-history", authenticateToken, async (req: any, res) => {
+    try {
+      const me = Number(req.user.id);
+      if (req.user.role !== "superadmin") {
+        const f: any[] = (await queryDB("SELECT can_view_approval_history FROM users WHERE id = ?", [me])) || [];
+        if (!f[0] || Number(f[0].can_view_approval_history) !== 1) return res.status(403).json({ error: "Approval history isn't turned on for your account." });
+      }
+      const type = String(req.query.type || "");
+      const id = Number(req.query.id);
+      if (!["bill_claim", "leave_application"].includes(type) || !Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "type and id are required." });
+
+      const row: any = (((await queryDB(type === "bill_claim" ? "SELECT * FROM bill_claims WHERE id = ?" : "SELECT * FROM leave_applications WHERE id = ?", [id])) as any[]) || [])[0];
+      // Not theirs reads the same as not there.
+      if (!row || Number(row.user_id) !== me) return res.status(404).json({ error: "Not found." });
+
+      const request: any = (((await queryDB("SELECT * FROM approval_requests WHERE source_type = ? AND source_id = ? ORDER BY id DESC LIMIT 1", [type, id])) as any[]) || [])[0] || null;
+      let acts: any[] = [];
+      try {
+        acts = request ? JSON.parse(request.actions_json || "[]") : [];
+      } catch {
+        acts = [];
+      }
+      if (!Array.isArray(acts)) acts = [];
+
+      // Names / designations of everyone in the trail.
+      const uids = new Set<number>();
+      for (const a of acts) {
+        if (a?.approver_id) uids.add(Number(a.approver_id));
+        if (a?.adhoc_to_id) uids.add(Number(a.adhoc_to_id));
+      }
+      for (const k of ["reliever_id", "approver_id", "decided_by"]) if (row[k]) uids.add(Number(row[k]));
+      const ids = Array.from(uids).filter((n) => Number.isFinite(n) && n > 0);
+      const nameOf = new Map<number, string>();
+      const roleOf = new Map<number, string>();
+      if (ids.length) {
+        const ph = ids.map(() => "?").join(",");
+        for (const u of ((await queryDB(`SELECT id, name FROM users WHERE id IN (${ph})`, ids)) as any[]) || []) nameOf.set(Number(u.id), u.name);
+        for (const e of ((await queryDB(`SELECT user_id, designation, department FROM all_employees WHERE user_id IN (${ph})`, ids).catch(() => [])) as any[]) || []) {
+          if (!roleOf.has(Number(e.user_id))) roleOf.set(Number(e.user_id), e.designation || e.department || "");
+        }
+      }
+
+      // "Layer 2 · Accounts" — the Supervisor / Head of Department steps in
+      // front of a Template's own layers, then the Template's step labels.
+      const tplLabels = new Map<number, string>();
+      if (request?.template_id) {
+        for (const s of ((await queryDB("SELECT step_order, label FROM approval_template_steps WHERE template_id = ?", [request.template_id])) as any[]) || []) {
+          if (s.label) tplLabels.set(Number(s.step_order), String(s.label));
+        }
+      }
+      const layerName = (n: number) => {
+        if (!request || !n) return null;
+        const sup = request.supervisor_step_user_id ? 1 : 0;
+        const head = request.head_step_user_id ? 1 : 0;
+        let label: string | null = null;
+        if (sup && n === 1) label = "Supervisor";
+        else if (head && n === sup + 1) label = "Head of Department";
+        else label = tplLabels.get(n - sup - head) || null;
+        return `Layer ${n}${label ? ` \u00b7 ${label}` : ""}`;
+      };
+
+      type Step = {
+        kind: "submitted" | "resubmitted" | "reliever" | "action" | "adhoc" | "current" | "withdrawn";
+        who: string | null;
+        layer: string | null;
+        role: string | null;
+        action: string | null;
+        remarks: string | null;
+        at: string | null;
+        change: string | null;
+        earlier: boolean;
+        no_approver?: boolean;
+      };
+      const steps: Step[] = [];
+      const push = (s: Partial<Step>) =>
+        steps.push({ kind: "action", who: null, layer: null, role: null, action: null, remarks: null, at: null, change: null, earlier: false, ...s } as Step);
+      const iso = (v: any) => (v ? new Date(v).toISOString() : null);
+
+      push({ kind: "submitted", at: iso(row.first_submitted_at || row.created_at) });
+
+      // Leave: the Reliever accepts before the approvers see it.
+      let relieverPending = false;
+      if (type === "leave_application" && row.reliever_id) {
+        const rs = String(row.reliever_status || "pending");
+        relieverPending = rs === "pending" && row.status === "pending";
+        push({
+          kind: relieverPending ? "current" : "reliever",
+          who: nameOf.get(Number(row.reliever_id)) || null,
+          layer: "Reliever",
+          role: roleOf.get(Number(row.reliever_id)) || null,
+          action: rs === "approved" ? "accepted" : rs === "rejected" ? "declined" : "pending",
+          remarks: row.reliever_remarks || null,
+          at: relieverPending ? iso(row.created_at) : iso(row.reliever_decided_at)
+        });
+      }
+
+      const tk = (n: number) => `\u09f3${Number(n).toLocaleString("en-US")}`;
+      let prevAmount = type === "bill_claim" ? Number(row.amount) : null;
+      let lastAt: string | null = steps[steps.length - 1]?.at || null;
+      for (const a of acts) {
+        if (!a || !a.action) continue;
+        const uid = a.approver_id ? Number(a.approver_id) : 0;
+        if (a.action === "resubmitted") {
+          for (const s of steps) if (s.kind !== "submitted") s.earlier = true;
+          push({ kind: "resubmitted", at: iso(a.acted_at) });
+        } else if (a.action === "adhoc_added") {
+          push({
+            kind: "adhoc",
+            who: a.approver_name || nameOf.get(uid) || null,
+            layer: layerName(Number(a.step_order)),
+            role: roleOf.get(uid) || null,
+            action: "adhoc_added",
+            change: `Asked ${a.adhoc_to_name || nameOf.get(Number(a.adhoc_to_id)) || "someone"} to approve first`,
+            remarks: a.remarks || null,
+            at: iso(a.acted_at)
+          });
+        } else {
+          let change: string | null = null;
+          if (type === "bill_claim" && a.approved_amount != null) {
+            if (a.amount_edited && prevAmount != null) change = `Approved amount ${tk(prevAmount)} \u2192 ${tk(Number(a.approved_amount))}`;
+            prevAmount = Number(a.approved_amount);
+          }
+          push({
+            who: a.approver_name || nameOf.get(uid) || null,
+            layer: layerName(Number(a.step_order)),
+            role: roleOf.get(uid) || null,
+            action: String(a.action),
+            remarks: a.remarks || null,
+            at: iso(a.acted_at),
+            change
+          });
+        }
+        lastAt = iso(a.acted_at) || lastAt;
+      }
+
+      // Who has it now.
+      if (request && request.status === "pending" && !relieverPending) {
+        if (Number(request.awaiting_approver) === 1) {
+          push({ kind: "current", no_approver: true, action: "pending", at: lastAt });
+        } else {
+          const now = await getCurrentStepApprovers(request).catch(() => []);
+          const adhoc = !!request.adhoc_approver_id;
+          push({
+            kind: "current",
+            who: now.length ? now.map((x: any) => x.user_name || `User #${x.user_id}`).join(" or ") : null,
+            no_approver: now.length === 0,
+            layer: adhoc ? "Asked to approve first" : layerName(Number(request.current_step)),
+            role: now.length === 1 ? roleOf.get(Number(now[0].user_id)) || null : null,
+            action: "pending",
+            at: lastAt
+          });
+        }
+      } else if (!request && type === "leave_application" && !relieverPending) {
+        // A leave with a single direct approver (no approval workflow row).
+        if (row.status === "pending") {
+          push({ kind: "current", who: row.approver_id ? nameOf.get(Number(row.approver_id)) || null : null, no_approver: !row.approver_id, layer: "Approver", action: "pending", at: lastAt });
+        } else if (row.decided_by && (row.status === "approved" || row.status === "rejected")) {
+          push({ who: nameOf.get(Number(row.decided_by)) || null, layer: "Approver", role: roleOf.get(Number(row.decided_by)) || null, action: row.status, remarks: row.remarks || null, at: iso(row.decided_at) });
+        }
+      }
+      if (type === "leave_application" && (row.status === "withdrawn" || row.status === "cancelled")) {
+        push({ kind: "withdrawn", action: row.status, remarks: row.cancel_reason || null, at: iso(row.cancelled_at) });
+      }
+
+      res.json({
+        status: request ? request.status : row.status,
+        total_layers: request ? Number(request.total_steps) || null : null,
+        current_layer: request && request.status === "pending" ? Number(request.current_step) : null,
+        steps
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get("/api/my-approvals", authenticateToken, async (req: any, res) => {
     try {
       const myId = Number(req.user.id);

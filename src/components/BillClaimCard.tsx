@@ -27,6 +27,8 @@ interface BillClaimCardProps {
   // (alongside Budget/Jobs/Entries/Attendance/My Claims) — same "Back to Menu"
   // pattern those cards already use. Omit on desktop, where it's always visible.
   onBack?: () => void;
+  // users.can_view_approval_history — every approval layer with its remarks in the claim popup.
+  canSeeApprovalHistory?: boolean;
 }
 
 type ClaimTab = BillClaimStatus;
@@ -51,7 +53,7 @@ const TABS: { key: ClaimTab; label: string }[] = [
 // optional Description/attachment) for Admin approval, and browse their own
 // submission history with status badges. Top header carries the "+ New Claim"
 // action; the body is the "My Bill Claims" history list.
-export const BillClaimCard: React.FC<BillClaimCardProps> = ({ token, onBack }) => {
+export const BillClaimCard: React.FC<BillClaimCardProps> = ({ token, onBack, canSeeApprovalHistory }) => {
   // Same isNativeApp split as Timesheet.tsx/LeaveManage.tsx — the
   // "Main / Bill Claim" module-path breadcrumb is a web-only
   // affordance (native app users navigate this same page via the mobile
@@ -407,6 +409,7 @@ useLiveRefresh(() => fetchClaims(true));
         <BillClaimDetailModal
           claim={viewingClaim}
           token={token}
+          canSeeApprovalHistory={canSeeApprovalHistory}
           onClose={() => setViewingClaim(null)}
           onEdit={() => {
             setEditingClaim(viewingClaim);

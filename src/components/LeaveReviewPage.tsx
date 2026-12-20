@@ -12,6 +12,7 @@ import { apiUrl } from '../lib/api';
 import { formatDate } from '../lib/formatDate';
 import { promptDialog } from '../lib/confirmDialog';
 import { NewLeaveApplicationModal } from './NewLeaveApplicationModal';
+import { MyApprovalHistory } from './MyApprovalHistory';
 import { useIsPhone } from './TimesheetPhone';
 import { LeaveDetailSheet, LeaveGauge, LeavePhoneCard, LeaveTypeInfo, leaveTypeStyle } from './LeavePhone';
 
@@ -23,6 +24,9 @@ interface LeaveReviewPageProps {
   onBack: () => void;
   // False while the phone's bottom nav keeps this page mounted but hidden.
   active?: boolean;
+  // users.can_view_approval_history — a History link on each leave that
+  // opens every approval step with its remarks.
+  canSeeApprovalHistory?: boolean;
 }
 
 // Server-resolved label (LeaveApplication.leave_type_label) covers both the
@@ -52,7 +56,7 @@ const TABS: { key: ReviewTab; label: string }[] = [
 // Sick/Leave-without-Pay + custom categories) — merged in from the old
 // separate "My Leave" page (MyLeave.tsx, now deleted) so there's one
 // "Leave Application" interface instead of two.
-export const LeaveReviewPage: React.FC<LeaveReviewPageProps> = ({ token, onBack, active = true }) => {
+export const LeaveReviewPage: React.FC<LeaveReviewPageProps> = ({ token, onBack, active = true, canSeeApprovalHistory = false }) => {
   const [applications, setApplications] = useState<LeaveApplication[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<ReviewTab>('pending');
@@ -123,6 +127,8 @@ useLiveRefresh(() => load(true));
   const [reapply, setReapply] = useState<LeaveApplication | null>(null);
   // The tapped application (card or row): its details + Withdraw / Apply again.
   const [openApp, setOpenApp] = useState<LeaveApplication | null>(null);
+  // Leave whose approval history is open (canSeeApprovalHistory only).
+  const [historyOpen, setHistoryOpen] = useState<number | null>(null);
   const withdraw = async (a: LeaveApplication) => {
     const dates = String(a.start_date).slice(0, 10) === String(a.end_date).slice(0, 10) ? formatDate(a.start_date) : `${formatDate(a.start_date)} – ${formatDate(a.end_date)}`;
     const n = Number(a.day_count);
@@ -386,13 +392,15 @@ useLiveRefresh(() => load(true));
                   <th className="px-4 py-3">Purpose</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Approver / Decided By</th>
+                  {canSeeApprovalHistory && <th className="px-4 py-3">History</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {[...applications]
                   .sort((a, b) => Number(b.id) - Number(a.id))
                   .map((a) => (
-                    <tr key={a.id} onClick={() => setOpenApp(a)} className="hover:bg-slate-50 cursor-pointer">
+                    <React.Fragment key={a.id}>
+                    <tr onClick={() => setOpenApp(a)} className="hover:bg-slate-50 cursor-pointer">
                       <td className="px-4 py-3 font-medium text-slate-900">{formatDate(a.apply_date)}</td>
                       <td className="px-4 py-3 text-slate-600">{leaveTypeLabel(a)}</td>
                       <td className="px-4 py-3 text-slate-600">{formatDate(a.start_date)}</td>
@@ -416,7 +424,29 @@ useLiveRefresh(() => load(true));
                           <span className="block text-[11px] text-slate-400 mt-0.5">Reason: {a.cancel_reason}</span>
                         )}
                       </td>
+                      {canSeeApprovalHistory && (
+                        <td className="px-4 py-3">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHistoryOpen((v) => (v === a.id ? null : a.id));
+                            }}
+                            className="text-[13px] font-semibold text-blue-600 hover:underline whitespace-nowrap"
+                          >
+                            {historyOpen === a.id ? 'Hide ▾' : 'History ▸'}
+                          </button>
+                        </td>
+                      )}
                     </tr>
+                    {canSeeApprovalHistory && historyOpen === a.id && (
+                      <tr>
+                        <td colSpan={9} className="px-4 pb-4 pt-1 bg-slate-50/40">
+                          <MyApprovalHistory token={token} type="leave_application" id={a.id} layout="horizontal" />
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   ))}
               </tbody>
             </table>
@@ -504,6 +534,22 @@ useLiveRefresh(() => load(true));
                     <span className="font-medium text-slate-600">Reason:</span> {a.cancel_reason}
                   </div>
                 )}
+                {canSeeApprovalHistory && (
+                  <div className="mt-2" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryOpen((v) => (v === a.id ? null : a.id))}
+                      className="text-[11px] font-semibold text-blue-600"
+                    >
+                      {historyOpen === a.id ? 'Hide approval history ▾' : 'Approval history ▸'}
+                    </button>
+                    {historyOpen === a.id && (
+                      <div className="mt-2">
+                        <MyApprovalHistory token={token} type="leave_application" id={a.id} />
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -544,6 +590,7 @@ useLiveRefresh(() => load(true));
           onClose={() => setOpenApp(null)}
           onWithdraw={() => withdraw(openApp)}
           onApplyAgain={() => applyAgain(openApp)}
+          history={canSeeApprovalHistory ? <MyApprovalHistory token={token} type="leave_application" id={openApp.id} /> : undefined}
         />
       )}
       {showNewModal && (

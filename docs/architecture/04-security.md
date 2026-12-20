@@ -643,3 +643,7 @@ One-to-one chat-এ group-এর মেসেজ quote করা যায় (�
 ## Chat — Group info-তে সদস্যের কার্ড (২০ ডিসেম্বর)
 
 নতুন `GET /api/chat/rooms/:id/members/:userId/profile` একজন সদস্যের নাম, About, Employee ID, পদ, Department, Branch, অফিসের phone / email আর দুজনের common group দেয় — one-to-one chat-এর Contact info যা দেখায় ঠিক তা-ই (একই `personCard` helper; ব্যক্তিগত mobile নয়)। দেয় শুধু যখন: chat চালু (`requireChat`), যিনি চাইছেন তাঁর `can_message_group_members` টিক (বা Superadmin), room-টা group / community (direct নয়), আর চাওয়া মানুষ ও যাঁর তথ্য — দুজনেই সেই room-এর সদস্য। অন্য ক্ষেত্রে ৪০৩ / ৪০৪। আগেও যে কেউ New chat দিয়ে direct chat খুলে Contact info-তে এই তথ্য দেখতে পারতেন, তাই নতুন কিছু খোলা হয়নি; এখানে আরও সরু — শুধু একই group-এর সদস্যদের।
+
+## আবেদনকারীর Approval history (২০ ডিসেম্বর)
+`GET /api/my-requests/approval-history` (`ApprovalRoutes.ts`) কর্মীকে তাঁর নিজের Bill Claim বা Leave Application-এর প্রতিটা Layer-এর approver-এর নাম, সিদ্ধান্ত, সময় আর remark দেখায়। দুই স্তরে আটকানো: (১) Module Access-এর switch `users.can_view_approval_history` শুরুতে বন্ধ — বন্ধ থাকলে server 403 দেয় আর পাতায় History অংশ / কলাম দেখায় না (Superadmin সবসময়); (২) আবেদনটা যাঁর (`bill_claims.user_id` / `leave_applications.user_id`) শুধু তিনিই পান — অন্য কারও id দিলে 404, Superadmin-ও অন্যের আবেদন এই পথে পান না (অন্যের আবেদন দেখার পথ আগের মতো Approval Details)। কেবল যে Layer সিদ্ধান্ত দিয়েছে তার remark যায়; approver-রা জানেন যে switch চালু থাকলে আবেদনকারী তাঁদের remark দেখবেন। শুধু পড়া — কিছু বদলায় না।
+

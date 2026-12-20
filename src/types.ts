@@ -1078,6 +1078,9 @@ export interface User {
   // Approve Application -> "Add approver": ask one more person to approve a
   // request waiting on them first (ApprovalRoutes.ts) — off by default.
   can_add_adhoc_approver?: boolean;
+  // Self Service -> approval history of their own Bill Claim / Leave: each
+  // layer's name, action, time and remarks (off by default).
+  can_view_approval_history?: boolean;
   // AI Assistant -> speak a question / hear the answer (off by default).
   can_use_assistant_voice?: boolean;
   // Self Service -> Documents to Sign (ESignRoutes.ts) — off by default.

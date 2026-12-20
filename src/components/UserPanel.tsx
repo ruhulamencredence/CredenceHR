@@ -3449,7 +3449,7 @@ export const UserPanel: React.FC<UserPanelProps> = ({ token, user, claimsNavRequ
       {canSeeBillClaim && seen('billClaim') && (
       <div className={mobileActiveSection === 'billClaim' ? 'block max-md:!mt-0 mobile-page-in' : 'hidden'}>
         <React.Suspense fallback={<SelfBodySkeleton shape="list" className="px-3 pt-3" />}>
-        <BillClaimCard token={token} onBack={() => goToMobileSection(null)} />
+        <BillClaimCard token={token} onBack={() => goToMobileSection(null)} canSeeApprovalHistory={user.role === 'superadmin' || !!user.can_view_approval_history} />
         </React.Suspense>
       </div>
       )}
@@ -3467,7 +3467,7 @@ export const UserPanel: React.FC<UserPanelProps> = ({ token, user, claimsNavRequ
           </div>
         )}
         <React.Suspense fallback={<SelfBodySkeleton shape={isDesktop ? 'list' : 'leave'} className="px-3 pt-3" />}>
-        <LeaveReviewPage token={token} onBack={() => goToMobileSection(null)} active={mobileActiveSection === 'leave'} />
+        <LeaveReviewPage token={token} onBack={() => goToMobileSection(null)} active={mobileActiveSection === 'leave'} canSeeApprovalHistory={user.role === 'superadmin' || !!user.can_view_approval_history} />
         </React.Suspense>
       </div>
       )}
