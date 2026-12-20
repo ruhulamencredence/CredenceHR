@@ -16,6 +16,8 @@
 //     previous / next page, Zoom in / Zoom out (Ctrl + / Ctrl −, Ctrl + wheel);
 //   - Search (Ctrl F): every match yellow, the current one orange, "2 of 7"
 //     and ↑ ↓ (Enter / Shift Enter) to move between them;
+//   - the words can be selected and copied (a pdf.js text layer over each
+//     page; scanned PDFs, pictures only, have no words to copy);
 //   - ✕, Esc or the phone's Back button closes it.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -609,6 +611,7 @@ const PdfPage: React.FC<{
 }> = ({ doc, n, width, height, root, hits, setRef }) => {
   const wrap = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   const drawn = useRef(0);
   useEffect(() => {
@@ -643,6 +646,28 @@ const PdfPage: React.FC<{
       c.height = off.height;
       c.getContext('2d')!.drawImage(off, 0, 0);
       drawn.current = width;
+      // The words as invisible, selectable text over the picture, so they can be copied (pdf.js TextLayer).
+      const tdiv = textRef.current;
+      if (!tdiv) return;
+      try {
+        const pdfjs = await loadPdfjs();
+        const cssVp = page.getViewport({ scale: width / base.width });
+        const holder = document.createElement('div');
+        holder.className = 'chat-doc-text';
+        holder.style.setProperty('--total-scale-factor', String(cssVp.scale));
+        const tl = new (pdfjs as any).TextLayer({ textContentSource: await page.getTextContent(), container: holder, viewport: cssVp });
+        await tl.render();
+        if (cancelled) return;
+        const end = document.createElement('div');
+        end.className = 'endOfContent';
+        holder.append(end);
+        // Dragging over empty space keeps selecting the words (as in pdf.js's own viewer).
+        holder.addEventListener('mousedown', () => holder.classList.add('selecting'));
+        window.addEventListener('mouseup', () => holder.classList.remove('selecting'));
+        tdiv.replaceChildren(holder);
+      } catch {
+        /* the page still shows; only copying is unavailable */
+      }
     }, drawn.current ? 120 : 0);
     return () => {
       cancelled = true;
@@ -669,6 +694,7 @@ const PdfPage: React.FC<{
           style={{ left: h.box.left, top: h.box.top, width: h.box.width, height: h.box.height }}
         />
       ))}
+      <div ref={textRef} className="absolute inset-0" />
     </div>
   );
 };
