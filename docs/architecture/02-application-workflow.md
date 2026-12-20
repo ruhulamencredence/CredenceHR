@@ -308,6 +308,8 @@ flowchart TD
 - **Timesheet Corrections** (নতুন Admin Panel module `timesheet_corrections`, ডিফল্টে বন্ধ; `TimesheetCorrectionRoutes.ts`, `TimesheetCorrectionsPanel.tsx`): শুধু Timesheet থেকে চাওয়া সময় বদল (project-এর বাইরের In / Out নয়)। `GET /api/timesheet-corrections?status=pending|approved|rejected` — কর্মী, তারিখ, project, এখনকার সময় (কাটা) → চাওয়া সময় (মোটা), কারণ, ফাইল, এখন কার অপেক্ষায় / কে সিদ্ধান্ত দিয়েছেন। Search (নাম, ID, পদ, Department, project), Department filter, Excel। Approve / Reject এক সারিতে বা টিক দিয়ে একসাথে (Reject-এ কারণ বাধ্যতামূলক)। Approval chain থাকলে `/api/my-approvals/:id/act` (শুধু সেই ধাপের approver বা Superadmin), না থাকলে `/api/attendance/corrections/:id/decision`। Sidebar-এ নিজের সংখ্যা (pending সংশোধন, একবার করে); Dashboard-এর "Pending Attendance Recon." tile চাপলে এই পাতা।
 - নিজের সংশোধন নিজে approve / reject করা যায় না (Superadmin ছাড়া)।
 
+**Bill Disbursement-এর Employee তালিকা (২০ ডিসেম্বর):** Department বাছলে Employee ঘরে কর্মীর তালিকা আগে আসত `/api/users?slim=1` থেকে — সেটা Users module চায়, তাই শুধু Disbursement module যাঁর আছে তাঁর তালিকা খালি থাকত ("All in … (0)")। এখন তালিকা আসে পাতার নিজের `GET /api/conveyance-bills/filter-options`-এর `people` থেকে (যাঁদের bill আছে, নাম · Employee ID · পদ · Department · Branch) — Disbursement / Bill Claim-এর আগের অনুমতি ও scope-এই; নতুন অনুমতি নেই।
+
 ## Bill Disbursement → Claim Report (২ ডিসেম্বর)
 
 PiHR-এর Claim Report-এর মতো: Bill Disbursement-এ নতুন tab **Claim Report** (`ClaimReportPanel.tsx`, `BillClaimReport.ts`)।
