@@ -2399,7 +2399,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_use_chat_privacy` | tinyint(1) | না | default 0 | |
 | `can_use_chat_notes` | tinyint(1) | না | default 0 | |
 | `can_edit_chat_photos` | tinyint(1) | না | default 0 | |
-| `can_message_group_members` | tinyint(1) | না | default 0 | |
+| `can_message_group_members` | tinyint(1) | না | default 1 | |
 | `can_share_screen` | tinyint(1) | না | default 1 | |
 | `can_use_chat_notify_options` | tinyint(1) | না | default 1 | |
 | `can_view_chat_albums` | tinyint(1) | না | default 1 | |
