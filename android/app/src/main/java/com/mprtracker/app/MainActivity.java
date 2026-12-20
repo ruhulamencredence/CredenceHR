@@ -192,6 +192,15 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         handleCallIntent(intent);
         handleChatIntent(intent);
+        handleLaunch(intent);
+    }
+
+    // Opened from a home-screen icon: "Credence Chat" (.ChatLauncher) opens
+    // Chat only, "CredenceHR" the full app (ChatAppPlugin -> src/lib/chatApp.ts).
+    private void handleLaunch(Intent intent) {
+        if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction()) || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return;
+        String cls = intent.getComponent() != null ? intent.getComponent().getClassName() : "";
+        ChatAppPlugin.setLaunch(cls.endsWith(".ChatLauncher") ? "chat" : "hr");
     }
     private ActivityResultLauncher<String[]> mediaPermissionLauncher;
 
@@ -218,6 +227,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(ChatNotifyPlugin.class);
         registerPlugin(GallerySaverPlugin.class);
+        registerPlugin(ChatAppPlugin.class);
         super.onCreate(savedInstanceState);
         // Over the lock screen for a call: Back leaves to the lock screen (the
         // call goes on) instead of going back into the rest of the app.
@@ -236,6 +246,7 @@ public class MainActivity extends BridgeActivity {
         });
         handleCallIntent(getIntent());
         handleChatIntent(getIntent());
+        handleLaunch(getIntent());
 
         // Set up edge-to-edge natively, synchronously, right here -- rather
         // than solely relying on App.tsx's StatusBar.setOverlaysWebView({

@@ -64,6 +64,19 @@
     </array>
     <key>UIViewControllerBasedStatusBarAppearance</key>
     <true/>
+    <!-- Hold the app icon: "Chat" opens Chat only (SceneDelegate.swift ->
+         credencehr://chat -> src/lib/chatApp.ts). -->
+    <key>UIApplicationShortcutItems</key>
+    <array>
+      <dict>
+        <key>UIApplicationShortcutItemType</key>
+        <string>com.credence.chat</string>
+        <key>UIApplicationShortcutItemTitle</key>
+        <string>Chat</string>
+        <key>UIApplicationShortcutItemIconType</key>
+        <string>UIApplicationShortcutIconTypeMessage</string>
+      </dict>
+    </array>
     <key>UIApplicationSceneManifest</key>
     <dict>
       <key>UIApplicationSupportsMultipleScenes</key>

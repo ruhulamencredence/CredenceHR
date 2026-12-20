@@ -25,7 +25,7 @@ import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatCamera } from './chat/ChatCamera';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -83,6 +83,10 @@ interface ChatPanelProps {
   // behind the chat list, so its ← is left out; no calls from there (the app
   // itself holds calls), so no call buttons or Calls tab.
   inBubble?: boolean;
+  // Opened as "Credence Chat" (the Chat icon / shortcut, lib/chatApp.ts): no
+  // page behind the chat list, so its ← is left out, and the ⋮ menu has
+  // "Open CredenceHR" to go to the rest of the app.
+  onOpenHr?: () => void;
 }
 
 // Phone bottom bar: the signed-in account's own photo (initials until /
@@ -137,7 +141,7 @@ function useChatState<S>(init: S | (() => S)): [S, React.Dispatch<React.SetState
   return r;
 }
 
-export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile, inBubble }) => {
+export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initialRoomId, onInitialRoomHandled, variant = 'fullscreen', onOpenProfile, inBubble, onOpenHr }) => {
   liveStateSink = []; // see useChatState
   // The last chat list seen on this device first (lib/chatCache.ts), refreshed from the server right after.
   const [rooms, setRooms] = useChatState<ChatRoom[]>(() => loadCachedRooms(user.id));
@@ -2589,7 +2593,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
           {/* Phones always; on a computer only in the installed app (no
               browser Back there) — a browser tab has its own. */}
-{!inBubble && (
+{!inBubble && !onOpenHr && (
           <button
             type="button"
             onClick={onBack}
@@ -2667,6 +2671,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <button type="button" onClick={() => { setListMenuOpen(false); setJoinCode(''); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
                     <LinkIcon className="w-4 h-4 text-slate-500" /> Join with a link
                   </button>
+                  {onOpenHr && (
+                    <button type="button" onClick={() => { setListMenuOpen(false); onOpenHr(); }} data-testid="chat-open-hr" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
+                      <LayoutGrid className="w-4 h-4 text-slate-500" /> Open CredenceHR
+                    </button>
+                  )}
                   {/* Popup on a computer: move Chat into its own browser tab (/chat, ChatStandalone.tsx), on the
                       conversation open here. Not on a phone or in the Android app — no tabs there. */}
                   {variant === 'modal' && !Capacitor.isNativePlatform() && (

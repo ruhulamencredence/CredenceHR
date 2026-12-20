@@ -23,6 +23,22 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="CredenceHR" />
     <link rel="apple-touch-icon" href="/icons/app-180.png?v=smile1" />
+    <!-- /chat (ChatStandalone.tsx) installs as its own app, "Credence Chat":
+         its own manifest (public/chat.webmanifest, opens only Chat) and icon,
+         so Chrome / Edge "Install" and iPhone "Add to Home Screen" there give
+         a Chat icon of its own. Not inside the Android / iOS app (it has its
+         own Chat icon / shortcut) or the chat bubble. -->
+    <script>
+      try {
+        if (/^\/chat(\/|$)/.test(location.pathname) && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) && !/[?&]bubble=1/.test(location.search)) {
+          document.querySelector('link[rel="manifest"]').setAttribute('href', '/chat.webmanifest');
+          document.querySelector('link[rel="apple-touch-icon"]').setAttribute('href', '/icons/chat-180.png');
+          document.querySelector('meta[name="apple-mobile-web-app-title"]').setAttribute('content', 'Credence Chat');
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#f26a1b');
+          document.title = 'Credence Chat';
+        }
+      } catch (e) {}
+    </script>
     <title>CredenceHR</title>
     <meta name="description" content="CredenceHR by Credence." />
     <meta property="og:title" content="CredenceHR" />
