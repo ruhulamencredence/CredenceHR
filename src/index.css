@@ -1943,3 +1943,14 @@ html.in-bubble [contenteditable='true'] {
   -webkit-user-select: text;
   user-select: text;
 }
+
+/* Chat PDF viewer (chat/ChatDocViewer.tsx): pdf.js text layer — invisible, selectable words over each page, so text can be copied. */
+.chat-doc-text { position: absolute; inset: 0; width: 100% !important; height: 100% !important; overflow: clip; line-height: 1; text-align: initial; letter-spacing: normal; word-spacing: normal; -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; z-index: 2; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.chat-doc-text span, .chat-doc-text br { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; -webkit-user-select: text; user-select: text; }
+.chat-doc-text > :not(.markedContent), .chat-doc-text .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.chat-doc-text .markedContent { display: contents; }
+.chat-doc-text span[role="img"] { -webkit-user-select: none; user-select: none; cursor: default; }
+.chat-doc-text ::selection { background: rgba(0, 100, 255, 0.3); color: transparent; }
+.chat-doc-text br::selection { background: transparent; }
+.chat-doc-text .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; -webkit-user-select: none; user-select: none; }
+.chat-doc-text.selecting .endOfContent { top: 0; }
