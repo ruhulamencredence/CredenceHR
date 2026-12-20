@@ -19,6 +19,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, applyOp, editedFile, loadBitmap, renderEdits } from '../../lib/chatPhotoEdit';
+import { loadPdfjs } from '../../lib/pdfjs';
 
 export interface AttachDraft {
   key: string;
@@ -28,6 +29,8 @@ export interface AttachDraft {
   rotation?: number;
   /** Edits on a photo (can_edit_chat_photos), drawn onto it when it is sent. */
   ops?: EditOp[];
+  /** Members picked from the @ list in the caption (worked out at Send). */
+  mentionIds?: number[];
 }
 
 /** A photo that can be turned here (not a GIF — it would lose its animation — or an SVG). */
@@ -134,6 +137,53 @@ function usePaneRect() {
   return rect;
 }
 
+const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+/** The first page of each PDF as a picture, with its page count (made on the device, like WhatsApp's preview). */
+function usePdfPreviews(drafts: AttachDraft[]) {
+  const made = useRef(new Map<string, { url: string; pages: number } | null>());
+  const [, bump] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    for (const d of drafts) {
+      if (!isPdf(d.file) || made.current.has(d.key)) continue;
+      made.current.set(d.key, null);
+      (async () => {
+        try {
+          const pdfjs = await loadPdfjs();
+          const doc = await pdfjs.getDocument({ data: new Uint8Array(await d.file.arrayBuffer()) }).promise;
+          const page = await doc.getPage(1);
+          const v1 = page.getViewport({ scale: 1 });
+          const viewport = page.getViewport({ scale: Math.min(2, 1100 / v1.width) });
+          const c = document.createElement('canvas');
+          c.width = Math.round(viewport.width);
+          c.height = Math.round(viewport.height);
+          const g = c.getContext('2d')!;
+          g.fillStyle = '#fff';
+          g.fillRect(0, 0, c.width, c.height);
+          await page.render({ canvasContext: g, viewport, canvas: c } as any).promise;
+          const blob: Blob | null = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+          const pages = doc.numPages;
+          void (doc as any).cleanup?.();
+          if (blob) made.current.set(d.key, { url: URL.createObjectURL(blob), pages });
+        } catch {
+          // a locked or broken PDF keeps its icon
+        }
+        if (alive) bump((n) => n + 1);
+      })();
+    }
+    return () => {
+      alive = false;
+    };
+  }, [drafts]);
+  useEffect(
+    () => () => {
+      made.current.forEach((v) => v && URL.revokeObjectURL(v.url));
+    },
+    []
+  );
+  return (key: string) => made.current.get(key) || null;
+}
+
 export const ChatAttachPreview: React.FC<{
   drafts: AttachDraft[];
   roomName: string;
@@ -145,10 +195,15 @@ export const ChatAttachPreview: React.FC<{
   canEdit?: boolean;
   /** The message being replied to (the first file goes as the reply). */
   replyTo?: { name: string; text: string } | null;
-}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null }) => {
+  /** A group's other members, for @ in a caption (empty in a one-to-one chat). */
+  mentionMembers?: { id: number; name: string; sub: string }[];
+  /** "@all" may be offered (Chat: @all in groups). */
+  canMentionAll?: boolean;
+}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, mentionMembers = [], canMentionAll = false }) => {
   const [activeKey, setActiveKey] = useState(drafts[0]?.key);
   const active = drafts.find((d) => d.key === activeKey) || drafts[0];
   const urls = useImageUrls(drafts);
+  const pdfOf = usePdfPreviews(drafts);
   const addRef = useRef<HTMLInputElement>(null);
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const tooBig = drafts.filter((d) => d.file.size > MAX_BYTES);
@@ -173,6 +228,39 @@ export const ChatAttachPreview: React.FC<{
   const [cropRect, setCropRect] = useState<[number, number, number, number] | null>(null);
   const [textAt, setTextAt] = useState<{ x: number; y: number; left: number; top: number } | null>(null);
   const [textVal, setTextVal] = useState('');
+  // @ in the caption: what is typed after "@", and who was picked (draft -> name -> id).
+  const [mentionQ, setMentionQ] = useState<string | null>(null);
+  const picks = useRef(new Map<string, Map<string, number>>());
+  const mentionList = useMemo(() => {
+    if (mentionQ === null || !mentionMembers.length) return [];
+    const q = mentionQ.toLowerCase();
+    return mentionMembers.filter((m) => !q || `${m.name} ${m.sub}`.toLowerCase().includes(q)).slice(0, 8);
+  }, [mentionQ, mentionMembers]);
+  const offerAll = mentionQ !== null && canMentionAll && ('all'.startsWith(mentionQ.toLowerCase()) || 'everyone'.startsWith(mentionQ.toLowerCase()));
+  const mentionOpen = mentionQ !== null && (mentionList.length > 0 || offerAll);
+  const readMention = (el: HTMLTextAreaElement) => {
+    const before = el.value.slice(0, el.selectionStart ?? el.value.length);
+    const m = /(^|\s)@([^\s@]{0,30})$/.exec(before);
+    setMentionQ(m && mentionMembers.length ? m[2] : null);
+  };
+  const insertMention = (name: string, id?: number) => {
+    const el = captionRef.current;
+    if (!el || !active) return;
+    const caret = el.selectionStart ?? el.value.length;
+    const before = el.value.slice(0, caret).replace(/@([^\s@]{0,30})$/, `@${name} `);
+    const next = before + el.value.slice(caret);
+    if (id) {
+      const mp = picks.current.get(active.key) || new Map<string, number>();
+      mp.set(name, id);
+      picks.current.set(active.key, mp);
+    }
+    onChange(drafts.map((d) => (d.key === active.key ? { ...d, caption: next } : d)));
+    setMentionQ(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(before.length, before.length);
+    });
+  };
 
   useEffect(() => {
     if (!textAt) captionRef.current?.focus();
@@ -364,6 +452,7 @@ export const ChatAttachPreview: React.FC<{
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (mentionQ !== null) return setMentionQ(null);
       if (textAt) return setTextAt(null);
       if (cropRect || tool) {
         setCropRect(null);
@@ -374,7 +463,7 @@ export const ChatAttachPreview: React.FC<{
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel, tool, cropRect, textAt]);
+  }, [onCancel, tool, cropRect, textAt, mentionQ]);
 
   const add = (files: FileList | File[] | null | undefined) => {
     if (!files || !files.length) return;
@@ -402,6 +491,13 @@ export const ChatAttachPreview: React.FC<{
   const [sending, setSending] = useState(false);
   const send = async () => {
     if (tooBig.length || sending) return;
+    // Picked @names still in each caption, as member ids.
+    const withMentions = drafts.map((d) => {
+      const mp = picks.current.get(d.key);
+      const ids = mp ? [...mp.entries()].filter(([n]) => d.caption.includes(`@${n}`)).map(([, id]) => id) : [];
+      return ids.length ? { ...d, mentionIds: [...new Set(ids)] } : d;
+    });
+    drafts = withMentions;
     if (!drafts.some((d) => d.rotation || (d.ops && d.ops.length))) return onSend(drafts);
     setSending(true);
     try {
@@ -605,6 +701,8 @@ export const ChatAttachPreview: React.FC<{
                 ...((active.rotation || 0) % 180 && well.w ? { maxWidth: well.h, maxHeight: well.w } : {})
               }}
             />
+          ) : pdfOf(active.key) ? (
+            <img src={pdfOf(active.key)!.url} alt={active.file.name} data-testid="attach-pdf-page" className="max-w-full max-h-full object-contain bg-white shadow-[0_6px_24px_rgba(0,0,0,0.18)]" />
           ) : (
             <div className="flex flex-col items-center text-center px-6">
               <KindIcon file={active.file} className={`w-16 h-16 ${dark ? 'text-white/60' : 'text-slate-400'}`} />
@@ -616,7 +714,14 @@ export const ChatAttachPreview: React.FC<{
             </div>
           )}
         </div>
-        <p className={`shrink-0 mt-1 text-[11px] truncate text-center ${dark ? 'text-white/50' : 'text-slate-500'}`}>{url ? `${active.file.name} · ${sizeText(active.file.size)}` : ' '}</p>
+        <p className={`shrink-0 mt-1 text-[11px] truncate text-center ${dark ? 'text-white/50' : 'text-slate-500'}`}>
+          {drafts.length > 1 && <b className={dark ? 'text-white' : 'text-slate-800'}>{drafts.findIndex((d) => d.key === active.key) + 1} of {drafts.length} · </b>}
+          {url || pdfOf(active.key)
+            ? `${active.file.name} · ${sizeText(active.file.size)}${pdfOf(active.key) ? ` · PDF, ${pdfOf(active.key)!.pages} page${pdfOf(active.key)!.pages === 1 ? '' : 's'}` : ''}`
+            : drafts.length > 1
+              ? active.file.name
+              : ' '}
+        </p>
         {active.file.size > MAX_BYTES && <p className="shrink-0 text-xs text-red-500 text-center">This file is over 50 MB — remove it to send the rest.</p>}
       </div>
 
@@ -630,13 +735,41 @@ export const ChatAttachPreview: React.FC<{
             </span>
           </div>
         )}
+        <div className="relative">
+        {mentionOpen && (
+          <div data-testid="caption-mention-list" className="absolute bottom-full left-0 right-0 mb-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-56 overflow-y-auto z-10 text-slate-900">
+            {offerAll && (
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => insertMention('all')} className="w-full text-left px-3 py-2 text-sm hover:bg-amber-50 border-b border-slate-100">
+                <b>@all</b> <span className="text-slate-500">— notify everyone</span>
+              </button>
+            )}
+            {mentionList.map((m) => (
+              <button key={m.id} type="button" data-testid="caption-mention-option" onMouseDown={(e) => e.preventDefault()} onClick={() => insertMention(m.name, m.id)} className="w-full text-left px-3 py-2 hover:bg-slate-50">
+                <span className="block text-sm truncate">{m.name}</span>
+                {m.sub && <span className="block text-[11px] text-slate-500 truncate">{m.sub}</span>}
+              </button>
+            ))}
+          </div>
+        )}
         <textarea
           ref={captionRef}
           rows={1}
           value={active.caption}
           maxLength={4000}
-          onChange={(e) => setCaption(e.target.value)}
+          onChange={(e) => {
+            setCaption(e.target.value);
+            readMention(e.target);
+          }}
+          onKeyUp={(e) => readMention(e.currentTarget)}
+          onClick={(e) => readMention(e.currentTarget)}
           onKeyDown={(e) => {
+            // With the @ list open, Enter / Tab picks the first name.
+            if (mentionOpen && (e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (offerAll && !mentionList.length) insertMention('all');
+              else if (mentionList[0]) insertMention(mentionList[0].name, mentionList[0].id);
+              return;
+            }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void send();
@@ -645,6 +778,7 @@ export const ChatAttachPreview: React.FC<{
           placeholder={drafts.length > 1 ? 'Add a caption for this file…' : 'Add a caption…'}
           className={`w-full select-text resize-none rounded-2xl border px-4 py-2.5 text-sm outline-none focus:border-orange-400 max-h-28 ${dark ? 'bg-white/10 border-white/15 text-white placeholder:text-white/40' : 'bg-white border-slate-200'}`}
         />
+        </div>
       </div>
 
       {/* Every file in this batch, + to add more, Send */}
@@ -659,9 +793,20 @@ export const ChatAttachPreview: React.FC<{
                   type="button"
                   onClick={() => setActiveKey(d.key)}
                   title={d.caption ? `${d.file.name} — ${d.caption}` : d.file.name}
-                  className={`w-14 h-14 rounded-xl overflow-hidden flex items-center justify-center border-2 ${dark ? 'bg-white/10' : 'bg-white'} ${on ? 'border-orange-500' : dark ? 'border-white/15' : 'border-slate-200'} ${d.file.size > MAX_BYTES ? '!border-red-500' : ''}`}
+                  aria-current={on ? 'true' : undefined}
+                  // The file being shown: lifted, with a thick ring in the app's
+                  // colour; the others are dimmed.
+                  className={`w-14 h-14 rounded-xl overflow-hidden flex items-center justify-center border-2 transition-all ${dark ? 'bg-white/10' : 'bg-white'} ${
+                    on ? '-translate-y-1 scale-105 border-transparent ring-[3px] ring-[var(--g-accent,#f97316)] ring-offset-2 shadow-lg' : `opacity-60 hover:opacity-100 ${dark ? 'border-white/15 ring-offset-black' : 'border-slate-200'}`
+                  } ${on && dark ? 'ring-offset-black' : ''} ${d.file.size > MAX_BYTES ? '!border-red-500' : ''}`}
                 >
-                  {u ? <img src={u} alt="" className="w-full h-full object-cover" style={d.rotation ? { transform: `rotate(${d.rotation}deg)` } : undefined} /> : <KindIcon file={d.file} className="w-6 h-6 text-slate-500" />}
+                  {u ? (
+                    <img src={u} alt="" className="w-full h-full object-cover" style={d.rotation ? { transform: `rotate(${d.rotation}deg)` } : undefined} />
+                  ) : pdfOf(d.key) ? (
+                    <img src={pdfOf(d.key)!.url} alt="" className="w-full h-full object-cover object-top bg-white" />
+                  ) : (
+                    <KindIcon file={d.file} className="w-6 h-6 text-slate-500" />
+                  )}
                 </button>
                 {d.caption && <span className="absolute bottom-0.5 left-0.5 w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white" aria-label="Has a caption" />}
                 {d.ops && d.ops.length > 0 && <span className="absolute bottom-0.5 right-0.5 text-[9px] font-bold px-1 rounded bg-orange-500 text-white" aria-label="Edited">✎</span>}

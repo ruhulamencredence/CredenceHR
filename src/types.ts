@@ -2567,6 +2567,10 @@ export interface ChatMessage {
   attachment_filename: string | null;
   attachment_mimetype: string | null;
   has_attachment: boolean;
+  // A small copy exists (a photo's, or a PDF's first page); a PDF's page count and size.
+  has_thumb?: boolean | number;
+  file_pages?: number | null;
+  file_bytes?: number | null;
   // Disappearing messages: when this one goes.
   expires_at?: string | null;
   reply_to_id: number | null;

@@ -547,6 +547,12 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       ) DEFAULT CHARSET=utf8mb4
     `);
+    // A PDF's first page as its small copy (20 Dec 2026), with its page count and size for the bubble's card.
+    for (const col of ["pages INT NULL", "bytes INT NULL"]) {
+      await dbPool.query(`ALTER TABLE chat_attachment_thumbs ADD COLUMN ${col}`).catch((e: any) => {
+        if (e?.code !== "ER_DUP_FIELDNAME") throw e;
+      });
+    }
     await dbPool.query(`
       CREATE TABLE IF NOT EXISTS chat_message_hidden (
         message_id INT NOT NULL,
@@ -739,7 +745,8 @@ export async function insertChatMessage(
   // a few times an hour. The permission is decided HERE, once, and kept on the message (payload {"all":1}) —
   // a message without it is just text, whatever it says.
   let payload = params.payload ?? null;
-  if (!payload && params.messageType === "text" && !params.forwarded && params.content) {
+  // A text, or a file's caption (20 Dec 2026): the same @all / picked-@name rules.
+  if (!payload && ["text", "image", "video", "file", "audio"].includes(String(params.messageType)) && !params.forwarded && params.content) {
     const extra: { all?: number; mentions?: number[] } = {};
     if (ALL_TOKEN.test(params.content)) {
       try {
@@ -825,7 +832,7 @@ const MESSAGE_SELECT = `
               WHEN rt.message_type = 'video' THEN '🎥 Video'
               WHEN rt.message_type = 'file' THEN CONCAT('📎 ', COALESCE(rt.attachment_filename, 'File'))
               ELSE rt.content END AS reply_to_content,
-         rtu.name AS reply_to_sender_name
+         rtu.name AS reply_to_sender_name, cm.attachment_path AS _attachment_path
   FROM chat_messages cm
   JOIN users u ON u.id = cm.sender_id
   LEFT JOIN chat_messages rt ON rt.id = cm.reply_to_id
@@ -891,6 +898,20 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
     rows = (await queryDB(limited("hint"), params)) || [];
   }
   if (!rows.length) return rows;
+  // The small copy (a photo's, or a PDF's first page) and a PDF's page count / size — looked up by the file's path
+  // as a value, not joined (the two tables' text collation can differ). The path itself never leaves the server.
+  {
+    const paths = [...new Set(rows.map((r) => r._attachment_path).filter(Boolean))];
+    const th: any[] = paths.length ? (await queryDB(`SELECT attachment_path, pages, bytes FROM chat_attachment_thumbs WHERE attachment_path IN (${paths.map(() => "?").join(",")})`, paths).catch(() => [])) || [] : [];
+    const byPath = new Map<string, any>(th.map((t) => [String(t.attachment_path), t]));
+    for (const r of rows) {
+      const t = r._attachment_path ? byPath.get(String(r._attachment_path)) : undefined;
+      r.has_thumb = t ? 1 : 0;
+      r.file_pages = t?.pages ?? null;
+      r.file_bytes = t?.bytes ?? null;
+      delete r._attachment_path;
+    }
+  }
   const ids = rows.map((r) => Number(r.id));
   // Which of these the viewer starred (their own bookmarks only).
   const starred = new Set<number>();
@@ -1831,7 +1852,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         attachmentFilename: attachment_filename || null,
         replyToId: replyToId ? Number(replyToId) : null,
         clientId: raw ? q.clientId : req.body?.clientId,
-        mentionIds: raw ? undefined : req.body?.mentionIds
+        // A file's caption may name people picked from the @ list (?mentionIds=1,2).
+        mentionIds: raw ? (typeof q.mentionIds === "string" ? q.mentionIds.split(",").slice(0, 50) : undefined) : req.body?.mentionIds
       });
       // A retry of a message that already went: answer with it, announce nothing.
       if (!message.duplicate) {
@@ -1892,6 +1914,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
 
   // POST /api/chat/messages/:id/thumb — the sender's browser sends the small copy of a photo it just sent
   // (JPEG, at most 300 KB — 200 KB until 15 Dec 2026, when the copy grew to 720 px). Only the sender, only a photo kept as a file, once per file.
+  // A PDF (20 Dec 2026): its first page drawn on the sender's device, with ?pages= and ?bytes= for the bubble's card.
   app.post(
     "/api/chat/messages/:id/thumb",
     authenticateToken,
@@ -1902,14 +1925,21 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         const buf: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
         // A real JPEG (starts FF D8 FF), whatever the header says.
         if (!buf || buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) return res.status(400).json({ error: "Send a JPEG." });
-        const row: any = (((await queryDB("SELECT sender_id, message_type, attachment_path FROM chat_messages WHERE id = ? AND unsent_at IS NULL AND deleted_at IS NULL", [Number(req.params.id)])) as any[]) || [])[0];
+        const row: any = (((await queryDB("SELECT sender_id, message_type, attachment_path, attachment_filename, attachment_mimetype FROM chat_messages WHERE id = ? AND unsent_at IS NULL AND deleted_at IS NULL", [Number(req.params.id)])) as any[]) || [])[0];
         if (!row || Number(row.sender_id) !== Number(req.user.id)) return res.status(404).json({ error: "Message not found." });
-        if (row.message_type !== "image" || !row.attachment_path) return res.status(400).json({ error: "Not a photo." });
+        const pdf = row.message_type === "file" && (/\.pdf$/i.test(String(row.attachment_filename || "")) || row.attachment_mimetype === "application/pdf");
+        if ((row.message_type !== "image" && !pdf) || !row.attachment_path) return res.status(400).json({ error: "Not a photo or PDF." });
+        const int = (v: any, max: number) => {
+          const n = Math.floor(Number(v));
+          return Number.isFinite(n) && n > 0 && n <= max ? n : null;
+        };
+        const pages = pdf ? int(req.query?.pages, 100000) : null;
+        const bytes = pdf ? int(req.query?.bytes, 60 * 1024 * 1024) : null;
         const have: any[] = (await queryDB("SELECT 1 FROM chat_attachment_thumbs WHERE attachment_path = ?", [row.attachment_path])) || [];
         if (have.length) return res.json({ success: true, existed: true });
         const thumb = await saveChatFile(buf, "image/jpeg", "thumb.jpg", "image");
         try {
-          await queryDB("INSERT INTO chat_attachment_thumbs (attachment_path, thumb_path) VALUES (?, ?)", [row.attachment_path, thumb]);
+          await queryDB("INSERT INTO chat_attachment_thumbs (attachment_path, thumb_path, pages, bytes) VALUES (?, ?, ?, ?)", [row.attachment_path, thumb, pages, bytes]);
         } catch {
           // Two at once: the other one won; drop this copy.
           const f = resolveChatPath(thumb);
