@@ -673,6 +673,41 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
   }
 }
 
+// A person's card in Chat: name, About, office phone / email, designation…
+// (from the Employee record) and the groups they share with `viewerId`.
+// Shown in a one-to-one chat's Contact info and, from a group's member list,
+// to its members ("Chat: message a group member").
+async function personCard(queryDB: ChatRouteDeps["queryDB"], userId: number, viewerId: number): Promise<{ person: any; commonGroups: any[] }> {
+  const other = ((await queryDB("SELECT id, name, email, username, chat_about FROM users WHERE id = ?", [userId])) || [])[0];
+  if (!other) return { person: null, commonGroups: [] };
+  const emp = ((await queryDB(
+    "/*unscoped*/ SELECT designation, department, email, phone, branch, employee_id FROM all_employees WHERE user_id = ? ORDER BY is_active DESC LIMIT 1",
+    [other.id]
+  ).catch(() => [])) || [])[0];
+  const person = {
+    id: Number(other.id),
+    name: other.name,
+    username: other.username || "",
+    about: other.chat_about || "",
+    email: emp?.email || other.email || "",
+    // Office Contact No. only; the personal mobile stays in Employees.
+    phone: emp?.phone || "",
+    designation: emp?.designation || "",
+    department: emp?.department || "",
+    branch: emp?.branch || "",
+    employee_id: emp?.employee_id || ""
+  };
+  const commonGroups =
+    (await queryDB(
+      `SELECT r.id, r.type, r.title FROM chat_rooms r
+        JOIN chat_room_members a ON a.room_id = r.id AND a.user_id = ?
+        JOIN chat_room_members b ON b.room_id = r.id AND b.user_id = ?
+       WHERE r.type <> 'direct' ORDER BY r.title`,
+      [viewerId, other.id]
+    )) || [];
+  return { person, commonGroups };
+}
+
 async function isMember(queryDB: ChatRouteDeps["queryDB"], roomId: number, userId: number): Promise<{ role: "admin" | "member" } | null> {
   const rows = await queryDB("SELECT role FROM chat_room_members WHERE room_id = ? AND user_id = ?", [roomId, userId]);
   return rows.length > 0 ? { role: rows[0].role } : null;
@@ -3671,6 +3706,24 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // directory-safe work details Employee Directory shows everyone —
   // designation, department, work email / phone, branch), common groups.
   // Any room: its shared photos, files and voice messages (newest 60).
+  // A group member's card, from the group's member list (Group info -> tap a
+  // member): only to another member of the same group or community, and only
+  // with "Chat: message a group member" (a Superadmin always).
+  app.get("/api/chat/rooms/:id/members/:userId/profile", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const roomId = Number(req.params.id);
+      const userId = Number(req.params.userId);
+      const me: any = ((await queryDB("SELECT role, can_message_group_members AS ok FROM users WHERE id = ?", [req.user.id])) || [])[0];
+      if (!me || !(me.role === "superadmin" || Number(me.ok))) return res.status(403).json({ error: "You do not have access to this." });
+      const room: any = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+      if (!room || room.type === "direct") return res.status(404).json({ error: "Group not found." });
+      if (!(await isMember(queryDB, roomId, req.user.id)) || !(await isMember(queryDB, roomId, userId))) return res.status(403).json({ error: "Not a member of this group." });
+      res.json(await personCard(queryDB, userId, req.user.id));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get("/api/chat/rooms/:id/profile", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const roomId = Number(req.params.id);
@@ -3684,35 +3737,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       let commonGroups: any[] = [];
       if (room.type === "direct") {
         const other = ((await queryDB(
-          "SELECT u.id, u.name, u.email, u.username, u.chat_about FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id <> ? LIMIT 1",
+          "SELECT u.id FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id <> ? LIMIT 1",
           [roomId, req.user.id]
         )) || [])[0];
-        if (other) {
-          const emp = ((await queryDB(
-            "/*unscoped*/ SELECT designation, department, email, phone, branch, employee_id FROM all_employees WHERE user_id = ? ORDER BY is_active DESC LIMIT 1",
-            [other.id]
-          ).catch(() => [])) || [])[0];
-          person = {
-            id: Number(other.id),
-            name: other.name,
-            username: other.username || "",
-            about: other.chat_about || "",
-            email: emp?.email || other.email || "",
-            // Office Contact No. only; the personal mobile stays in Employees.
-            phone: emp?.phone || "",
-            designation: emp?.designation || "",
-            department: emp?.department || "",
-            branch: emp?.branch || "",
-            employee_id: emp?.employee_id || ""
-          };
-          commonGroups = (await queryDB(
-            `SELECT r.id, r.type, r.title FROM chat_rooms r
-              JOIN chat_room_members a ON a.room_id = r.id AND a.user_id = ?
-              JOIN chat_room_members b ON b.room_id = r.id AND b.user_id = ?
-             WHERE r.type <> 'direct' ORDER BY r.title`,
-            [req.user.id, other.id]
-          )) || [];
-        }
+        if (other) ({ person, commonGroups } = await personCard(queryDB, Number(other.id), req.user.id));
       }
       const media: any[] =
         (await queryDB(

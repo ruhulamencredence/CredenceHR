@@ -532,3 +532,6 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 
 **প্রশ্ন: "Reply privately" দিয়ে কি group-এর বাইরের কাউকে group-এর মেসেজ দেখানো যায়?**
 না। Group-এর মেসেজ one-to-one chat-এ quote হয় শুধু যখন সেই one-to-one chat-এর দুজনেই group-এর সদস্য; না হলে server quote বাদ দেয়। আর কেউ group-এর মেসেজ অন্যকে দেখাতে চাইলে সেটা Forward — যার নিজের নিয়ম আছে।
+
+**প্রশ্ন: Group info-তে কারও নামে চাপলে কী তথ্য দেখা যায়, কারা দেখতে পারে?**
+নাম, About, Employee ID, পদ, Department, Branch, অফিসের phone ও email, আর দুজনের common group — one-to-one chat-এর Contact info-তে যা থাকে তা-ই; ব্যক্তিগত mobile নয়। দেখতে পারেন শুধু একই group-এর সদস্য, আর যাঁর Module Access-এ "Chat: message a group member" টিক আছে। Server নিজে সদস্যপদ যাচাই করে।

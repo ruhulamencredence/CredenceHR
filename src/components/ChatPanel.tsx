@@ -18,6 +18,7 @@ import { ChatImageViewer, type ChatImageItem, type ChatViewerActions } from './c
 import { ChatDocViewer, type ChatDocItem } from './chat/ChatDocViewer';
 import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
+import { MemberSheet } from './chat/MemberSheet';
 import { MultiSelectFilter } from './MultiSelectFilter';
 import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -1079,6 +1080,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     setEditing(null);
     setReplyTo({ ...m, private_from: from });
     setTimeout(() => messageInputRef.current?.focus(), 50);
+  };
+  // Group info -> a member: their card (chat/MemberSheet.tsx), and the admin actions on them.
+  const [memberSheet, setMemberSheet] = useState<ChatRoomMember | null>(null);
+  const toggleMemberAdmin = async (m: ChatRoomMember) => {
+    if (!activeRoomId) return;
+    await fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/members/${m.user_id}`), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ role: m.role === 'admin' ? 'member' : 'admin' })
+    });
+    fetchMembers(activeRoomId);
+  };
+  const removeMember = async (m: ChatRoomMember): Promise<boolean> => {
+    if (!activeRoomId) return false;
+    const kind = rooms.find((r) => r.id === activeRoomId)?.type === 'community' ? 'community' : 'group';
+    if (!(await confirmDialog(`Remove ${m.name} from this ${kind}?`, { tone: 'danger' }))) return false;
+    await fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/members/${m.user_id}`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    fetchMembers(activeRoomId);
+    return true;
   };
   // A quote of another chat's message (a private reply): open that chat at it.
   const openQuotedElsewhere = async (roomId: number, messageId: number) => {
@@ -4091,7 +4111,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 )}
                 {memberSearch.trim() && shownMembers.length === 0 && <div className="px-4 py-3 text-sm text-slate-500" data-testid="member-none">No member matches “{memberSearch.trim()}”.</div>}
                 {shownMembers.slice(0, memberLimit).map((m) => (
-                  <div key={m.user_id} data-testid="member-row" className="px-4 py-2 flex items-center gap-3">
+                  <div
+                    key={m.user_id}
+                    data-testid="member-row"
+                    // Tap a member (not yourself): their card, with Message (Chat: message a group member).
+                    onClick={canMessageMember && m.user_id !== user.id ? () => setMemberSheet(m) : undefined}
+                    role={canMessageMember && m.user_id !== user.id ? 'button' : undefined}
+                    className={`px-4 py-2 flex items-center gap-3 ${canMessageMember && m.user_id !== user.id ? 'cursor-pointer hover:bg-slate-50' : ''}`}
+                  >
                     <UserAvatar userId={m.user_id} name={m.name} token={token} className="w-9 h-9 text-xs" />
                     <div className="flex-1 min-w-0">
                       <div className="text-sm text-slate-900 truncate">{m.name}{m.user_id === user.id ? ' (You)' : ''}</div>
@@ -4099,18 +4126,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       {m.role === 'admin' && <div className="text-[11px] text-emerald-600 font-medium">Admin</div>}
                     </div>
                     {isRoomAdmin && m.user_id !== user.id && (
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           title={m.role === 'admin' ? 'Demote to member' : 'Make admin'}
-                          onClick={async () => {
-                            await fetch(apiUrl(`/api/chat/rooms/${activeRoom.id}/members/${m.user_id}`), {
-                              method: 'PATCH',
-                              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                              body: JSON.stringify({ role: m.role === 'admin' ? 'member' : 'admin' })
-                            });
-                            fetchMembers(activeRoom.id);
-                          }}
+                          onClick={() => void toggleMemberAdmin(m)}
                           className="p-1 text-slate-400 hover:text-blue-600"
                         >
                           <Shield className="w-3.5 h-3.5" />
@@ -4118,14 +4138,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         <button
                           type="button"
                           title="Remove"
-                          onClick={async () => {
-                            if (!(await confirmDialog(`Remove ${m.name} from this ${activeRoom.type === 'community' ? 'community' : 'group'}?`, { tone: 'danger' }))) return;
-                            await fetch(apiUrl(`/api/chat/rooms/${activeRoom.id}/members/${m.user_id}`), {
-                              method: 'DELETE',
-                              headers: { Authorization: `Bearer ${token}` }
-                            });
-                            fetchMembers(activeRoom.id);
-                          }}
+                          onClick={() => void removeMember(m)}
                           className="p-1 text-slate-400 hover:text-rose-600"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -4278,6 +4291,34 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         />
       )}
 
+      {memberSheet && activeRoom && activeRoom.type !== 'direct' && (
+        <MemberSheet
+          token={token}
+          roomId={activeRoom.id}
+          member={memberSheet}
+          isRoomAdmin={isRoomAdmin}
+          onClose={() => setMemberSheet(null)}
+          onMessage={() => {
+            const id = memberSheet.user_id;
+            setMemberSheet(null);
+            setShowInfoPanel(false);
+            void openDirectWith(id);
+          }}
+          onOpenGroup={(id) => {
+            setMemberSheet(null);
+            setShowInfoPanel(false);
+            void openRoom(id);
+          }}
+          onToggleAdmin={() => {
+            const m = memberSheet;
+            setMemberSheet({ ...m, role: m.role === 'admin' ? 'member' : 'admin' });
+            void toggleMemberAdmin(m);
+          }}
+          onRemove={async () => {
+            if (await removeMember(memberSheet)) setMemberSheet(null);
+          }}
+        />
+      )}
       {/* Message menu: react, reply, copy, delete for me / for everyone. */}
       {menuMsg && activeRoom && (
         <MessageMenu
