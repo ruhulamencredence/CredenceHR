@@ -741,6 +741,15 @@ export async function insertChatMessage(
     const had = (await loadMessages(queryDB, "cm.sender_id = ? AND cm.client_id = ?", [params.senderId, clientId]))[0];
     if (had) return { ...had, duplicate: true };
   }
+  // A reply may only quote a message of the same chat. The quote's text and
+  // sender's name come back with the message (MESSAGE_SELECT), so an id from
+  // another chat would let anyone read that chat's messages one by one
+  // (found 20 Dec 2026). Anything else is sent as a plain message.
+  let replyToId: number | null = Number(params.replyToId) > 0 ? Number(params.replyToId) : null;
+  if (replyToId) {
+    const same: any[] = (await queryDB("SELECT id FROM chat_messages WHERE id = ? AND room_id = ?", [replyToId, params.roomId])) || [];
+    if (!same.length) replyToId = null;
+  }
   // "@all" / "@everyone" in a group: allowed to an account with the Module Access switch (a Superadmin always),
   // a few times an hour. The permission is decided HERE, once, and kept on the message (payload {"all":1}) —
   // a message without it is just text, whatever it says.
@@ -798,7 +807,7 @@ export async function insertChatMessage(
       params.attachmentFilename ?? null,
       params.attachmentMimetype ?? null,
       attachmentPath,
-      params.replyToId ?? null,
+      replyToId,
       params.forwarded ? 1 : 0,
       clientId,
       payload
@@ -835,7 +844,7 @@ const MESSAGE_SELECT = `
          rtu.name AS reply_to_sender_name, cm.attachment_path AS _attachment_path
   FROM chat_messages cm
   JOIN users u ON u.id = cm.sender_id
-  LEFT JOIN chat_messages rt ON rt.id = cm.reply_to_id
+  LEFT JOIN chat_messages rt ON rt.id = cm.reply_to_id AND rt.room_id = cm.room_id
   LEFT JOIN users rtu ON rtu.id = rt.sender_id`;
 // A poll's state for the viewer: its options with the number of votes, which
 // ones the viewer picked, and how many people voted in all.
