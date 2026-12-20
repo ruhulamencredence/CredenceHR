@@ -92,6 +92,8 @@ interface FilterOptions {
   branch_place?: Record<string, 'head_office' | 'project'>;
   disbursers: { id: number; name: string }[];
   categories: string[];
+  // Everyone who has a bill (the Employee picker) — needs only this page's access, not the Users module.
+  people?: { id: number; name: string; role?: string; employee_code?: string | null; designation?: string | null; department?: string | null; branch?: string | null }[];
 }
 const PLACE_LABEL: Record<string, string> = { head_office: 'Head Office', project: 'Project' };
 interface BillSummary {
@@ -370,7 +372,9 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
   const visibleBills = bills;
 
   // The Employee list follows the Department (and Designation / Branch) picked.
-  const pickableUsers = plainUsers.filter(
+  // The bills' own people list (filter-options); the Users list only as a fallback for an older server.
+  const userPool: any[] = options.people ? options.people : plainUsers;
+  const pickableUsers = userPool.filter(
     (u: any) => (!department || u.department === department) && (!designation || u.designation === designation) && (!branch || u.branch === branch)
   );
   useEffect(() => {
@@ -379,7 +383,7 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
   }, [department, designation, branch]);
 
   // What is switched on, as chips (each with its own ×).
-  const userName = plainUsers.find((u) => String(u.id) === userFilter)?.name;
+  const userName = userPool.find((u: any) => String(u.id) === userFilter)?.name;
   const chips: { label: string; clear: () => void }[] = [
     ...(search.trim() ? [{ label: `Search: ${search.trim()}`, clear: () => setSearch('') }] : []),
     ...(department ? [{ label: `Department: ${department}`, clear: () => setDepartment('') }] : []),

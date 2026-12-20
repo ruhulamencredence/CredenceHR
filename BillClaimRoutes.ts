@@ -465,6 +465,13 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
     try {
       const EMP = (col: string) => `(SELECT e.${col} FROM all_employees e WHERE e.user_id = b.user_id ORDER BY e.id LIMIT 1)`;
       const BRANCH = `(SELECT COALESCE(NULLIF(TRIM(e.branch), ''), (SELECT bb.branch_name FROM branches bb WHERE bb.id = e.branch_id)) FROM all_employees e WHERE e.user_id = b.user_id ORDER BY e.id LIMIT 1)`;
+      // The Employee picker's people: everyone who has a bill, with what they are known by. From here, not
+      // /api/users (that needs the Users module, so a Disbursement-only account got an empty list — 20 Dec 2026).
+      const people: any[] =
+        (await queryDB(
+          `SELECT u.id, u.name, u.role, ${EMP("employee_id")} AS employee_code, ${EMP("designation")} AS designation, ${EMP("department")} AS department, ${BRANCH} AS branch
+             FROM (SELECT DISTINCT user_id FROM conveyance_bills) b JOIN users u ON u.id = b.user_id ORDER BY u.name`
+        ).catch(() => [])) || [];
       const [emp, disb, cats, plain]: any[] = await Promise.all([
         queryDB(`SELECT DISTINCT ${EMP("department")} AS department, ${EMP("designation")} AS designation, ${BRANCH} AS branch FROM conveyance_bills b`),
         queryDB("SELECT DISTINCT u.id, u.name FROM conveyance_bills b JOIN users u ON u.id = b.disbursed_by ORDER BY u.name"),
@@ -488,6 +495,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
         branches: uniq(emp.map((r: any) => r.branch)),
         branch_place: branchPlace,
         disbursers: disb.map((r: any) => ({ id: Number(r.id), name: r.name })),
+        people: people.map((r: any) => ({ id: Number(r.id), name: r.name, role: r.role, employee_code: r.employee_code || null, designation: r.designation || null, department: r.department || null, branch: r.branch || null })),
         categories: uniq([...(Number(plain[0]?.n) > 0 ? ["Conveyance"] : []), ...cats.map((r: any) => r.category)])
       });
     } catch (err: any) {
