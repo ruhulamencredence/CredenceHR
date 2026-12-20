@@ -2577,6 +2577,11 @@ export interface ChatMessage {
   reply_to_id: number | null;
   reply_to_content: string | null;
   reply_to_sender_name: string | null;
+  // "Reply privately": a one-to-one message quoting a group's message — that group.
+  reply_room_id?: number | null;
+  reply_room_title?: string | null;
+  // Client only: a reply being written privately to a group message (the group it is from).
+  private_from?: { id: number; title: string } | null;
   created_at: string;
   // "Delete for everyone": set once unsent (content and attachment are gone).
   unsent_at?: string | null;

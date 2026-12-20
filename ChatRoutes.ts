@@ -428,7 +428,9 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       // A location / contact card keeps its details here as JSON (content holds the readable label).
       ["ALTER TABLE chat_messages ADD COLUMN payload MEDIUMTEXT NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_messages ADD COLUMN client_id VARCHAR(40) NULL", "ER_DUP_FIELDNAME"],
-      ["ALTER TABLE chat_messages ADD UNIQUE KEY uniq_chat_client (sender_id, client_id)", "ER_DUP_KEYNAME"]
+      ["ALTER TABLE chat_messages ADD UNIQUE KEY uniq_chat_client (sender_id, client_id)", "ER_DUP_KEYNAME"],
+      // "Reply privately": a one-to-one message quoting a group's message keeps that group's id here (insertChatMessage).
+      ["ALTER TABLE chat_messages ADD COLUMN reply_room_id INT NULL", "ER_DUP_FIELDNAME"]
     ] as [string, string][]) {
       await dbPool.query(sql).catch((err: any) => {
         if (err?.code !== ignore) console.warn("⚠️ Chat: " + err.message);
@@ -710,6 +712,36 @@ async function findOrCreateDirectRoom(queryDB: ChatRouteDeps["queryDB"], userAId
 // Shared by the REST POST /messages route and the socket 'send_message'
 // handler — see the module comment above for why text vs attachment
 // messages take different transports to get here.
+// "Reply privately": the group / community a one-to-one message may quote
+// replyToId from, or null. The quoted message must still be there (not
+// unsent, deleted or expired); the sender needs "Chat: message a group member"
+// (a Superadmin always); the target is a one-to-one chat; and both of its
+// members are members of the group the message is in.
+async function privateReplyRoom(queryDB: ChatRouteDeps["queryDB"], replyToId: number, roomId: number, senderId: number): Promise<number | null> {
+  try {
+    const q: any = ((await queryDB(
+      `SELECT m.room_id, r.type FROM chat_messages m JOIN chat_rooms r ON r.id = m.room_id
+        WHERE m.id = ? AND m.deleted_at IS NULL AND m.unsent_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > NOW())`,
+      [replyToId]
+    )) || [])[0];
+    if (!q || q.type === "direct") return null;
+    const target: any = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+    if (!target || target.type !== "direct") return null;
+    const me: any = ((await queryDB("SELECT role, can_message_group_members AS ok FROM users WHERE id = ?", [senderId])) || [])[0];
+    if (!me || !(me.role === "superadmin" || Number(me.ok))) return null;
+    const people: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ?", [roomId])) || [];
+    if (people.length !== 2 || !people.some((p) => Number(p.user_id) === senderId)) return null;
+    const inGroup: any[] =
+      (await queryDB(
+        `SELECT COUNT(*) AS n FROM chat_room_members WHERE room_id = ? AND user_id IN (${people.map(() => "?").join(",")})`,
+        [q.room_id, ...people.map((p) => Number(p.user_id))]
+      )) || [];
+    return Number(inGroup[0]?.n) === 2 ? Number(q.room_id) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function insertChatMessage(
   queryDB: ChatRouteDeps["queryDB"],
   params: {
@@ -746,9 +778,17 @@ export async function insertChatMessage(
   // another chat would let anyone read that chat's messages one by one
   // (found 20 Dec 2026). Anything else is sent as a plain message.
   let replyToId: number | null = Number(params.replyToId) > 0 ? Number(params.replyToId) : null;
+  let replyRoomId: number | null = null;
   if (replyToId) {
     const same: any[] = (await queryDB("SELECT id FROM chat_messages WHERE id = ? AND room_id = ?", [replyToId, params.roomId])) || [];
-    if (!same.length) replyToId = null;
+    if (!same.length) {
+      // "Reply privately" (20 Dec 2026): a one-to-one chat may quote a group /
+      // community message when the sender has "Chat: message a group member"
+      // and BOTH people in the one-to-one chat are members of that group — so
+      // the quote shows nothing either of them could not already read there.
+      replyRoomId = await privateReplyRoom(queryDB, replyToId, Number(params.roomId), Number(params.senderId));
+      if (!replyRoomId) replyToId = null;
+    }
   }
   // "@all" / "@everyone" in a group: allowed to an account with the Module Access switch (a Superadmin always),
   // a few times an hour. The permission is decided HERE, once, and kept on the message (payload {"all":1}) —
@@ -797,8 +837,8 @@ export async function insertChatMessage(
   try {
     result = await queryDB(
     `INSERT INTO chat_messages
-      (room_id, sender_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, reply_to_id, is_forwarded, client_id, payload, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${ttl > 0 ? `DATE_ADD(NOW(), INTERVAL ${Math.floor(ttl)} SECOND)` : "NULL"})`,
+      (room_id, sender_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, reply_to_id, reply_room_id, is_forwarded, client_id, payload, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${ttl > 0 ? `DATE_ADD(NOW(), INTERVAL ${Math.floor(ttl)} SECOND)` : "NULL"})`,
     [
       params.roomId,
       params.senderId,
@@ -808,6 +848,7 @@ export async function insertChatMessage(
       params.attachmentMimetype ?? null,
       attachmentPath,
       replyToId,
+      replyRoomId,
       params.forwarded ? 1 : 0,
       clientId,
       payload
@@ -841,10 +882,11 @@ const MESSAGE_SELECT = `
               WHEN rt.message_type = 'video' THEN '🎥 Video'
               WHEN rt.message_type = 'file' THEN CONCAT('📎 ', COALESCE(rt.attachment_filename, 'File'))
               ELSE rt.content END AS reply_to_content,
-         rtu.name AS reply_to_sender_name, cm.attachment_path AS _attachment_path
+         rtu.name AS reply_to_sender_name, cm.reply_room_id, rr.title AS reply_room_title, cm.attachment_path AS _attachment_path
   FROM chat_messages cm
   JOIN users u ON u.id = cm.sender_id
-  LEFT JOIN chat_messages rt ON rt.id = cm.reply_to_id AND rt.room_id = cm.room_id
+  LEFT JOIN chat_messages rt ON rt.id = cm.reply_to_id AND rt.room_id = COALESCE(cm.reply_room_id, cm.room_id)
+  LEFT JOIN chat_rooms rr ON rr.id = cm.reply_room_id
   LEFT JOIN users rtu ON rtu.id = rt.sender_id`;
 // A poll's state for the viewer: its options with the number of votes, which
 // ones the viewer picked, and how many people voted in all.
@@ -958,7 +1000,7 @@ async function replyCounts(queryDB: ChatRouteDeps["queryDB"], ids: number[], vie
   const rows: any[] =
     (await queryDB(
       `SELECT cm.reply_to_id AS id, COUNT(*) AS n FROM chat_messages cm
-        WHERE cm.reply_to_id IN (${ids.map(() => "?").join(",")}) AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL
+        WHERE cm.reply_to_id IN (${ids.map(() => "?").join(",")}) AND cm.reply_room_id IS NULL AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL
           AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
           AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)
         GROUP BY cm.reply_to_id`,

@@ -529,3 +529,6 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 
 **প্রশ্ন: Chat-এ reply দিয়ে কি অন্যের chat-এর মেসেজ পড়া যেত?**
 ২০ ডিসেম্বরের আগে API সরাসরি ব্যবহার করে যেত: অন্য chat-এর message id দিয়ে নিজের chat-এ reply পাঠালে উত্তরে সেই message-এর লেখা আর পাঠানোর জনের নাম আসত (ফাইল নয়)। App-এর বোতাম দিয়ে এটা হতো না। এখন server quote করা message একই chat-এর কি না দেখে — না হলে quote বাদ দেয়, আর দেখানোর সময়ও শুধু একই chat-এর quote জোড়ে।
+
+**প্রশ্ন: "Reply privately" দিয়ে কি group-এর বাইরের কাউকে group-এর মেসেজ দেখানো যায়?**
+না। Group-এর মেসেজ one-to-one chat-এ quote হয় শুধু যখন সেই one-to-one chat-এর দুজনেই group-এর সদস্য; না হলে server quote বাদ দেয়। আর কেউ group-এর মেসেজ অন্যকে দেখাতে চাইলে সেটা Forward — যার নিজের নিয়ম আছে।
