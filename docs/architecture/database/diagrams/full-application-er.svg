@@ -452,7 +452,7 @@
 <text xml:space="preserve" text-anchor="start" x="3490.78" y="-8160.58" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#111827">content</text>
 <text xml:space="preserve" text-anchor="start" x="3561.82" y="-8160.58" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#6b7280">text</text>
 <text xml:space="preserve" text-anchor="start" x="3596.73" y="-8160.58" font-family="Helvetica,sans-Serif" font-size="10.00" fill="#6b7280"> </text>
-<text xml:space="preserve" text-anchor="start" x="3490.78" y="-8143.58" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#9ca3af">… +13 কলাম</text>
+<text xml:space="preserve" text-anchor="start" x="3490.78" y="-8143.58" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#9ca3af">… +14 কলাম</text>
 </g>
 <!-- chat_messages&#45;&gt;chat_message_hidden -->
 <g id="edge70" class="edge">
