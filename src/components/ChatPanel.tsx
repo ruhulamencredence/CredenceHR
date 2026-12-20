@@ -22,10 +22,11 @@ import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, Share } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { ChatCamera } from './chat/ChatCamera';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
+import { ChatFileCard } from './chat/ChatFileCard';
 import { clearChatNotification } from '../lib/chatNotify';
 import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, ChatSoundRow, ChatBubbleRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
@@ -1513,7 +1514,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // same REST endpoint (see the module comment's text-over-socket /
   // attachment-over-REST split).
   const uploadAttachmentMessage = useCallback(
-    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number }) => {
+    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number; mentionIds?: number[] }) => {
       const roomId = params.roomId ?? activeRoomId;
       if (!roomId) return false;
       // A big photo is made smaller first (lib/imageCompress.ts); anything else goes as it is.
@@ -1526,7 +1527,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         return false;
       }
       // Into the outbox (lib/chatOutbox.ts): it shows at once with a clock and is never lost.
-      sendFile(roomId, { blob: params.blob, messageType: params.messageType, filename: params.filename, mimetype: params.mimetype || 'application/octet-stream', caption: params.caption, replyToId: params.replyToId });
+      sendFile(roomId, { blob: params.blob, messageType: params.messageType, filename: params.filename, mimetype: params.mimetype || 'application/octet-stream', caption: params.caption, replyToId: params.replyToId, mentionIds: params.mentionIds });
       return true;
     },
     [activeRoomId]
@@ -1563,8 +1564,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setAttachOpen(false);
       setReplyTo(null);
       for (let i = 0; i < drafts.length; i++) {
-        const { file, caption } = drafts[i];
+        const { file, caption, mentionIds } = drafts[i];
         const ok = await uploadAttachmentMessage({
+          mentionIds,
           blob: file,
           messageType: file.type.startsWith('image/') ? 'image' : isVideoFile(file) ? 'video' : 'file',
           filename: file.name,
@@ -2706,7 +2708,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       </div>
 
       {/* Main chat window */}
-      <div className={`flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
+      <div data-chat-pane className={`flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
         {!activeRoom ? (
           <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-2">
             <MessageSquare className="w-12 h-12" />
@@ -2888,7 +2890,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       </button>
                       <button type="button" disabled={none} className={btn} aria-label="Forward" title="Forward" data-testid="chat-select-forward"
                         onClick={() => setForwardMany(chosen)}>
-                        <Forward className="w-4 h-4" />
+                        <Share className="w-4 h-4" />
                       </button>
                       <button type="button" disabled={none} className={`${btn} !text-rose-600`} aria-label="Delete for me" title="Delete for me" data-testid="chat-select-delete"
                         onClick={async () => {
@@ -3147,7 +3149,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     {isMe && !unsent && !selecting && (
                       <span className="hidden md:flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
                         <button type="button" onClick={() => setForwardMsg(msg)} className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80" aria-label="Forward" title="Forward">
-                          <Forward className="w-4 h-4" />
+                          <Share className="w-4 h-4" />
                         </button>
                         <button type="button" onClick={startReply} disabled={cannotSend} className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80 disabled:hidden" aria-label="Reply" title="Reply">
                           <Reply className="w-4 h-4" />
@@ -3212,7 +3214,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           <>
                             {!!msg.is_forwarded && (
                               <div className="flex items-center gap-1 text-[11px] italic text-slate-400 mb-0.5">
-                                <Forward className="w-3 h-3" /> Forwarded
+                                <Share className="w-3 h-3" /> Forwarded
                               </div>
                             )}
                             {msg.reply_to_id && (
@@ -3263,16 +3265,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             {msg.message_type === 'video' && msg.has_attachment && <VideoAttachment token={token} messageId={msg.id} filename={msg.attachment_filename} />}
                             {msg.message_type === 'audio' && msg.has_attachment && <VoiceNote token={token} messageId={msg.id} mine={isMe} />}
                             {msg.message_type === 'file' && msg.has_attachment && (
-                              <a
-                                href="#"
-                                onClick={async (e) => {
-                                  e.preventDefault();
-                                  openChatAttachment(msg.id);
-                                }}
-                                className="flex items-center gap-2 text-blue-700 underline"
-                              >
-                                <Paperclip className="w-4 h-4" /> {msg.attachment_filename || 'Attachment'}
-                              </a>
+                              // WhatsApp-style card; a PDF shows its first page (chat/ChatFileCard.tsx).
+                              <ChatFileCard
+                                token={token}
+                                messageId={msg.id}
+                                filename={msg.attachment_filename}
+                                mimetype={msg.attachment_mimetype}
+                                hasThumb={msg.has_thumb}
+                                pages={msg.file_pages}
+                                bytes={msg.file_bytes}
+                                mine={isMe}
+                                onOpen={() => openChatAttachment(msg.id)}
+                              />
                             )}
                             {msg._pending && msg.attachment_filename && (
                               <div className="min-w-[10rem]">
@@ -3378,7 +3382,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           <Reply className="w-4 h-4" />
                         </button>
                         <button type="button" onClick={() => setForwardMsg(msg)} className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80" aria-label="Forward" title="Forward">
-                          <Forward className="w-4 h-4" />
+                          <Share className="w-4 h-4" />
                         </button>
                       </span>
                     )}
@@ -4322,6 +4326,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           // Closing keeps the files as this chat's draft; removing the last one ends it.
           onCancel={() => setAttachOpen(false)}
           onSend={(d) => void sendDrafts(d)}
+          canEdit={user.role === 'superadmin' || !!user.can_edit_chat_photos}
+          // @ in a caption: the group's members (the same list as the message box's), and @all for whoever may.
+          mentionMembers={activeRoom.type !== 'direct' ? members.filter((m) => m.user_id !== user.id).map((m) => ({ id: m.user_id, name: m.name, sub: memberSub(m) || '' })) : []}
+          canMentionAll={activeRoom.type !== 'direct' && canMentionAll && members.length >= 3}
+          replyTo={
+            replyTo
+              ? {
+                  name: replyTo.sender_id === user.id ? 'yourself' : replyTo.sender_name || '',
+                  text: replyTo.content || (replyTo.message_type === 'image' ? '📷 Photo' : replyTo.message_type === 'video' ? '🎥 Video' : replyTo.message_type === 'audio' ? '🎤 Voice message' : `📎 ${replyTo.attachment_filename || 'File'}`)
+                }
+              : null
+          }
         />
       )}
       {reportMsg && (

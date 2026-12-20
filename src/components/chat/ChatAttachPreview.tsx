@@ -9,8 +9,17 @@
 // ⟳ Rotate (14 Dec 2026): a photo can be turned 90° at a time before it goes;
 // only the preview turns until Send, then the photo itself is turned on the
 // device (rotateImageFile) and the turned copy is what is sent.
-import React, { useEffect, useRef, useState } from 'react';
-import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw } from 'lucide-react';
+// WhatsApp-style editor (20 Dec 2026): it opens over the whole conversation
+// side of Chat (full screen on a phone) instead of a small popup, shows the
+// message being replied to above the caption, and — for an account with
+// users.can_edit_chat_photos — draws on the photo before it goes: pen, text,
+// box, arrow, blur (pixelate), emoji, crop and rotate, with undo / redo, copy
+// and download (lib/chatPhotoEdit.ts). All on the device; the edited photo is
+// what is sent. Without the switch only Rotate is there, as before.
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply } from 'lucide-react';
+import { EditOp, EDIT_COLORS, EDIT_WIDTHS, applyOp, editedFile, loadBitmap, renderEdits } from '../../lib/chatPhotoEdit';
+import { loadPdfjs } from '../../lib/pdfjs';
 
 export interface AttachDraft {
   key: string;
@@ -18,6 +27,10 @@ export interface AttachDraft {
   caption: string;
   /** Degrees clockwise (0 / 90 / 180 / 270), applied when it is sent. */
   rotation?: number;
+  /** Edits on a photo (can_edit_chat_photos), drawn onto it when it is sent. */
+  ops?: EditOp[];
+  /** Members picked from the @ list in the caption (worked out at Send). */
+  mentionIds?: number[];
 }
 
 /** A photo that can be turned here (not a GIF — it would lose its animation — or an SVG). */
@@ -99,6 +112,78 @@ function useImageUrls(drafts: AttachDraft[]) {
   return urls;
 }
 
+type Tool = 'pen' | 'text' | 'box' | 'arrow' | 'blur' | 'crop' | 'emoji' | null;
+const EMOJIS = ['😀', '😂', '😍', '👍', '👏', '🙏', '🔥', '❤️', '✅', '❌', '⚠️', '⭐', '📌', '👉', '❓', '💯'];
+const rotOps = (deg?: number): EditOp[] => Array.from({ length: (((deg || 0) % 360) + 360) % 360 / 90 }, () => ({ t: 'rotate' as const }));
+
+/** The part of the page the editor covers: Chat's conversation side on a computer, the whole screen on a phone. */
+function usePaneRect() {
+  const [rect, setRect] = useState<DOMRect | null>(null);
+  useEffect(() => {
+    const read = () => {
+      const el = document.querySelector('[data-chat-pane]') as HTMLElement | null;
+      setRect(el && window.innerWidth >= 768 && el.offsetWidth > 360 ? el.getBoundingClientRect() : null);
+    };
+    read();
+    window.addEventListener('resize', read);
+    const el = document.querySelector('[data-chat-pane]') as HTMLElement | null;
+    const ro = el ? new ResizeObserver(read) : null;
+    if (el && ro) ro.observe(el);
+    return () => {
+      window.removeEventListener('resize', read);
+      ro?.disconnect();
+    };
+  }, []);
+  return rect;
+}
+
+const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+/** The first page of each PDF as a picture, with its page count (made on the device, like WhatsApp's preview). */
+function usePdfPreviews(drafts: AttachDraft[]) {
+  const made = useRef(new Map<string, { url: string; pages: number } | null>());
+  const [, bump] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    for (const d of drafts) {
+      if (!isPdf(d.file) || made.current.has(d.key)) continue;
+      made.current.set(d.key, null);
+      (async () => {
+        try {
+          const pdfjs = await loadPdfjs();
+          const doc = await pdfjs.getDocument({ data: new Uint8Array(await d.file.arrayBuffer()) }).promise;
+          const page = await doc.getPage(1);
+          const v1 = page.getViewport({ scale: 1 });
+          const viewport = page.getViewport({ scale: Math.min(2, 1100 / v1.width) });
+          const c = document.createElement('canvas');
+          c.width = Math.round(viewport.width);
+          c.height = Math.round(viewport.height);
+          const g = c.getContext('2d')!;
+          g.fillStyle = '#fff';
+          g.fillRect(0, 0, c.width, c.height);
+          await page.render({ canvasContext: g, viewport, canvas: c } as any).promise;
+          const blob: Blob | null = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+          const pages = doc.numPages;
+          void (doc as any).cleanup?.();
+          if (blob) made.current.set(d.key, { url: URL.createObjectURL(blob), pages });
+        } catch {
+          // a locked or broken PDF keeps its icon
+        }
+        if (alive) bump((n) => n + 1);
+      })();
+    }
+    return () => {
+      alive = false;
+    };
+  }, [drafts]);
+  useEffect(
+    () => () => {
+      made.current.forEach((v) => v && URL.revokeObjectURL(v.url));
+    },
+    []
+  );
+  return (key: string) => made.current.get(key) || null;
+}
+
 export const ChatAttachPreview: React.FC<{
   drafts: AttachDraft[];
   roomName: string;
@@ -106,27 +191,279 @@ export const ChatAttachPreview: React.FC<{
   onChange: (drafts: AttachDraft[]) => void;
   onCancel: () => void;
   onSend: (drafts: AttachDraft[]) => void;
-}> = ({ drafts, roomName, accept, onChange, onCancel, onSend }) => {
+  /** users.can_edit_chat_photos — the drawing tools (Rotate is always there). */
+  canEdit?: boolean;
+  /** The message being replied to (the first file goes as the reply). */
+  replyTo?: { name: string; text: string } | null;
+  /** A group's other members, for @ in a caption (empty in a one-to-one chat). */
+  mentionMembers?: { id: number; name: string; sub: string }[];
+  /** "@all" may be offered (Chat: @all in groups). */
+  canMentionAll?: boolean;
+}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, mentionMembers = [], canMentionAll = false }) => {
   const [activeKey, setActiveKey] = useState(drafts[0]?.key);
   const active = drafts.find((d) => d.key === activeKey) || drafts[0];
   const urls = useImageUrls(drafts);
+  const pdfOf = usePdfPreviews(drafts);
   const addRef = useRef<HTMLInputElement>(null);
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const tooBig = drafts.filter((d) => d.file.size > MAX_BYTES);
+  const pane = usePaneRect();
+  const dark = !pane;
+
+  // ---- editor state ----
+  const [tool, setTool] = useState<Tool>(null);
+  const [color, setColor] = useState(EDIT_COLORS[0]);
+  const [width, setWidth] = useState(EDIT_WIDTHS[1]);
+  const [emoji, setEmoji] = useState(EMOJIS[3]);
+  const [redo, setRedo] = useState<Record<string, EditOp[]>>({});
+  const [busy, setBusy] = useState(false);
+  const editable = !!active && canEdit && canRotate(active.file);
+  const ops = useMemo(() => (active ? [...rotOps(active.rotation), ...(active.ops || [])] : []), [active]);
+  const bitmaps = useRef(new Map<string, ImageBitmap>());
+  const baseRef = useRef<HTMLCanvasElement | null>(null);
+  const viewRef = useRef<HTMLCanvasElement>(null);
+  const [baseVer, setBaseVer] = useState(0);
+  const [baseSize, setBaseSize] = useState({ w: 0, h: 0 });
+  const drag = useRef<{ x: number; y: number; pts: number[] } | null>(null);
+  const [cropRect, setCropRect] = useState<[number, number, number, number] | null>(null);
+  const [textAt, setTextAt] = useState<{ x: number; y: number; left: number; top: number } | null>(null);
+  const [textVal, setTextVal] = useState('');
+  // @ in the caption: what is typed after "@", and who was picked (draft -> name -> id).
+  const [mentionQ, setMentionQ] = useState<string | null>(null);
+  const picks = useRef(new Map<string, Map<string, number>>());
+  const mentionList = useMemo(() => {
+    if (mentionQ === null || !mentionMembers.length) return [];
+    const q = mentionQ.toLowerCase();
+    return mentionMembers.filter((m) => !q || `${m.name} ${m.sub}`.toLowerCase().includes(q)).slice(0, 8);
+  }, [mentionQ, mentionMembers]);
+  const offerAll = mentionQ !== null && canMentionAll && ('all'.startsWith(mentionQ.toLowerCase()) || 'everyone'.startsWith(mentionQ.toLowerCase()));
+  const mentionOpen = mentionQ !== null && (mentionList.length > 0 || offerAll);
+  const readMention = (el: HTMLTextAreaElement) => {
+    const before = el.value.slice(0, el.selectionStart ?? el.value.length);
+    const m = /(^|\s)@([^\s@]{0,30})$/.exec(before);
+    setMentionQ(m && mentionMembers.length ? m[2] : null);
+  };
+  const insertMention = (name: string, id?: number) => {
+    const el = captionRef.current;
+    if (!el || !active) return;
+    const caret = el.selectionStart ?? el.value.length;
+    const before = el.value.slice(0, caret).replace(/@([^\s@]{0,30})$/, `@${name} `);
+    const next = before + el.value.slice(caret);
+    if (id) {
+      const mp = picks.current.get(active.key) || new Map<string, number>();
+      mp.set(name, id);
+      picks.current.set(active.key, mp);
+    }
+    onChange(drafts.map((d) => (d.key === active.key ? { ...d, caption: next } : d)));
+    setMentionQ(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(before.length, before.length);
+    });
+  };
 
   useEffect(() => {
-    captionRef.current?.focus();
+    if (!textAt) captionRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.key]);
+  useEffect(() => {
+    setTool(null);
+    setCropRect(null);
+    setTextAt(null);
   }, [active?.key]);
 
-  // Esc closes. (Ctrl+V or a drop on this popup adds to the same batch — the
-  // wrapper's onPaste / onDrop below.)
+  // The photo with its edits so far (the canvas everything else draws over).
+  useEffect(() => {
+    if (!editable || !active) return;
+    let alive = true;
+    (async () => {
+      let bmp = bitmaps.current.get(active.key);
+      if (!bmp) {
+        bmp = await loadBitmap(active.file).catch(() => undefined);
+        if (!bmp) return;
+        bitmaps.current.set(active.key, bmp);
+      }
+      if (!alive) return;
+      baseRef.current = renderEdits(bmp, ops);
+      setBaseSize({ w: baseRef.current.width, h: baseRef.current.height });
+      setBaseVer((v) => v + 1);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [editable, active, ops]);
+  useEffect(
+    () => () => {
+      bitmaps.current.forEach((b) => b.close?.());
+      bitmaps.current.clear();
+    },
+    []
+  );
+  // Draws the base, plus the step being drawn right now.
+  const paint = (temp?: EditOp | null, crop?: [number, number, number, number] | null) => {
+    const v = viewRef.current;
+    const b = baseRef.current;
+    if (!v || !b) return;
+    if (v.width !== b.width || v.height !== b.height) {
+      v.width = b.width;
+      v.height = b.height;
+    }
+    const g = v.getContext('2d')!;
+    g.clearRect(0, 0, v.width, v.height);
+    g.drawImage(b, 0, 0);
+    if (temp) applyOp(v, temp);
+    if (crop) {
+      const [x, y, w, h] = crop;
+      const rx = Math.min(x, x + w) * v.width;
+      const ry = Math.min(y, y + h) * v.height;
+      const rw = Math.abs(w) * v.width;
+      const rh = Math.abs(h) * v.height;
+      g.save();
+      g.fillStyle = 'rgba(0,0,0,0.55)';
+      g.fillRect(0, 0, v.width, ry);
+      g.fillRect(0, ry + rh, v.width, v.height - ry - rh);
+      g.fillRect(0, ry, rx, rh);
+      g.fillRect(rx + rw, ry, v.width - rx - rw, rh);
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = Math.max(2, v.width / 400);
+      g.setLineDash([v.width / 80, v.width / 120]);
+      g.strokeRect(rx, ry, rw, rh);
+      g.restore();
+    }
+  };
+  useEffect(() => {
+    paint(null, cropRect);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseVer, cropRect]);
+
+  const setOps = (key: string, next: EditOp[], clearRedo = true) => {
+    onChange(drafts.map((d) => (d.key === key ? { ...d, ops: next } : d)));
+    if (clearRedo) setRedo((r) => ({ ...r, [key]: [] }));
+  };
+  const push = (op: EditOp) => active && setOps(active.key, [...(active.ops || []), op]);
+  const undo = () => {
+    if (!active) return;
+    const list = active.ops || [];
+    if (!list.length) {
+      // The last step is a Rotate kept from before the editor (rotation field).
+      if (active.rotation) onChange(drafts.map((d) => (d.key === active.key ? { ...d, rotation: ((d.rotation || 0) + 270) % 360 } : d)));
+      return;
+    }
+    setRedo((r) => ({ ...r, [active.key]: [...(r[active.key] || []), list[list.length - 1]] }));
+    setOps(active.key, list.slice(0, -1), false);
+  };
+  const redoOne = () => {
+    if (!active) return;
+    const stack = redo[active.key] || [];
+    if (!stack.length) return;
+    setRedo((r) => ({ ...r, [active.key]: stack.slice(0, -1) }));
+    setOps(active.key, [...(active.ops || []), stack[stack.length - 1]], false);
+  };
+  const canUndo = !!active && ((active.ops || []).length > 0 || !!active.rotation);
+  const canRedo = !!active && (redo[active.key] || []).length > 0;
+
+  const at = (e: React.PointerEvent) => {
+    const r = viewRef.current!.getBoundingClientRect();
+    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  };
+  const tempOp = (p: { x: number; y: number }): EditOp | null => {
+    const d = drag.current;
+    if (!d) return null;
+    if (tool === 'pen') return { t: 'pen', c: color, w: width, pts: d.pts };
+    if (tool === 'box') return { t: 'box', c: color, w: width, r: [d.x, d.y, p.x - d.x, p.y - d.y] };
+    if (tool === 'arrow') return { t: 'arrow', c: color, w: width, a: [d.x, d.y, p.x, p.y] };
+    if (tool === 'blur') return { t: 'blur', r: [d.x, d.y, p.x - d.x, p.y - d.y] };
+    return null;
+  };
+  const onDown = (e: React.PointerEvent) => {
+    if (!editable || !tool) return;
+    // Keeps the focus where it is (the text box just placed would lose it).
+    e.preventDefault();
+    const p = at(e);
+    if (tool === 'text') {
+      const sr = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+      setTextAt({ x: p.x, y: p.y, left: e.clientX - sr.left, top: e.clientY - sr.top });
+      setTextVal('');
+      return;
+    }
+    if (tool === 'emoji') {
+      push({ t: 'text', c: '#000', s: 0.09, x: p.x, y: p.y, text: emoji, emoji: true });
+      return;
+    }
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drag.current = { x: p.x, y: p.y, pts: [p.x, p.y] };
+    if (tool === 'crop') setCropRect([p.x, p.y, 0, 0]);
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const p = at(e);
+    if (tool === 'crop') return setCropRect([d.x, d.y, p.x - d.x, p.y - d.y]);
+    if (tool === 'pen') d.pts.push(p.x, p.y);
+    paint(tempOp(p));
+  };
+  const onUp = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const p = at(e);
+    const op = tool === 'crop' ? null : tempOp(p);
+    drag.current = null;
+    if (op && (op.t === 'pen' || Math.abs(p.x - d.x) + Math.abs(p.y - d.y) > 0.01)) push(op);
+    else paint(null, cropRect);
+  };
+  const applyCrop = () => {
+    if (cropRect && Math.abs(cropRect[2]) > 0.02 && Math.abs(cropRect[3]) > 0.02) push({ t: 'crop', r: cropRect });
+    setCropRect(null);
+    setTool(null);
+  };
+  const commitText = () => {
+    if (textAt && textVal.trim()) push({ t: 'text', c: color, s: 0.05, x: textAt.x, y: textAt.y, text: textVal.trim() });
+    setTextAt(null);
+    setTextVal('');
+  };
+
+  const editedBlob = async (): Promise<Blob | null> => {
+    if (!active) return null;
+    const f = ops.length ? await editedFile(active.file, ops) : active.file;
+    return f;
+  };
+  const copy = async () => {
+    try {
+      const c = baseRef.current;
+      if (!c) return;
+      const blob: Blob | null = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+      if (blob && (window as any).ClipboardItem) await navigator.clipboard.write([new (window as any).ClipboardItem({ 'image/png': blob })]);
+    } catch {
+      // the browser refused the clipboard — nothing to do
+    }
+  };
+  const download = async () => {
+    const b = await editedBlob();
+    if (!b || !active) return;
+    const u = URL.createObjectURL(b);
+    const a = document.createElement('a');
+    a.href = u;
+    a.download = (b as File).name || active.file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(u), 4000);
+  };
+
+  // Esc: leaves a tool / crop first, then closes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
+      if (e.key !== 'Escape') return;
+      if (mentionQ !== null) return setMentionQ(null);
+      if (textAt) return setTextAt(null);
+      if (cropRect || tool) {
+        setCropRect(null);
+        setTool(null);
+        return;
+      }
+      onCancel();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  }, [onCancel, tool, cropRect, textAt, mentionQ]);
 
   const add = (files: FileList | File[] | null | undefined) => {
     if (!files || !files.length) return;
@@ -138,7 +475,6 @@ export const ChatAttachPreview: React.FC<{
   const remove = (key: string) => {
     const i = drafts.findIndex((d) => d.key === key);
     const next = drafts.filter((d) => d.key !== key);
-    // The last one removed: nothing waits any more (not just closed).
     if (!next.length) {
       onChange([]);
       return onCancel();
@@ -147,23 +483,37 @@ export const ChatAttachPreview: React.FC<{
     if (key === active?.key) setActiveKey(next[Math.min(i, next.length - 1)].key);
   };
   const setCaption = (caption: string) => onChange(drafts.map((d) => (d.key === active?.key ? { ...d, caption } : d)));
-  const rotate = () => onChange(drafts.map((d) => (d.key === active?.key ? { ...d, rotation: ((d.rotation || 0) + 90) % 360 } : d)));
+  const rotate = () => {
+    if (!active) return;
+    if (editable) push({ t: 'rotate' });
+    else onChange(drafts.map((d) => (d.key === active.key ? { ...d, rotation: ((d.rotation || 0) + 90) % 360 } : d)));
+  };
   const [sending, setSending] = useState(false);
   const send = async () => {
     if (tooBig.length || sending) return;
-    // Turned photos are turned for real now, then sent like any other file.
-    if (!drafts.some((d) => d.rotation)) return onSend(drafts);
+    // Picked @names still in each caption, as member ids.
+    const withMentions = drafts.map((d) => {
+      const mp = picks.current.get(d.key);
+      const ids = mp ? [...mp.entries()].filter(([n]) => d.caption.includes(`@${n}`)).map(([, id]) => id) : [];
+      return ids.length ? { ...d, mentionIds: [...new Set(ids)] } : d;
+    });
+    drafts = withMentions;
+    if (!drafts.some((d) => d.rotation || (d.ops && d.ops.length))) return onSend(drafts);
     setSending(true);
     try {
       const out = await Promise.all(
-        drafts.map(async (d) => (d.rotation && canRotate(d.file) ? { ...d, file: await rotateImageFile(d.file, d.rotation).catch(() => d.file), rotation: 0 } : d))
+        drafts.map(async (d) => {
+          if (!canRotate(d.file)) return d;
+          if (d.ops && d.ops.length) return { ...d, file: await editedFile(d.file, [...rotOps(d.rotation), ...d.ops]).catch(() => d.file), rotation: 0, ops: [] };
+          if (d.rotation) return { ...d, file: await rotateImageFile(d.file, d.rotation).catch(() => d.file), rotation: 0 };
+          return d;
+        })
       );
       onSend(out);
     } finally {
       setSending(false);
     }
   };
-  // The well's size, so a photo turned sideways still fits inside it.
   const wellRef = useRef<HTMLDivElement>(null);
   const [well, setWell] = useState({ w: 0, h: 0 });
   useEffect(() => {
@@ -176,13 +526,21 @@ export const ChatAttachPreview: React.FC<{
 
   if (!active) return null;
   const url = urls.get(active.key);
+  const btn = (on = false) =>
+    `w-9 h-9 rounded-xl flex items-center justify-center transition-colors disabled:opacity-30 ${on ? (dark ? 'bg-white/20 text-white' : 'bg-orange-100 text-orange-700') : dark ? 'text-white/85 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-100'}`;
+  const pick = (t: Tool) => {
+    setCropRect(null);
+    setTextAt(null);
+    setTool((cur) => (cur === t ? null : t));
+  };
+  const showStyle = tool === 'pen' || tool === 'box' || tool === 'arrow' || tool === 'text';
 
   return (
     <div
-      className="fixed inset-0 z-[80] liquid-glass-backdrop flex items-end sm:items-center justify-center p-2 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
-      }}
+      role="dialog"
+      aria-label={`Send files to ${roomName}`}
+      className={`fixed z-[80] flex flex-col select-none ${dark ? 'bg-black text-white' : 'bg-[#F4F5F8] text-slate-900 border-l border-slate-200'}`}
+      style={pane ? { top: pane.top, left: pane.left, width: pane.width, height: pane.height } : { inset: 0 }}
       onPaste={(e) => {
         if (e.clipboardData?.files?.length) {
           e.preventDefault();
@@ -195,146 +553,311 @@ export const ChatAttachPreview: React.FC<{
         add(e.dataTransfer?.files);
       }}
     >
-      <div role="dialog" aria-label="Send files" className="liquid-glass liquid-glass-in rounded-[32px] w-full max-w-2xl max-h-full flex flex-col overflow-hidden">
-        <div className="shrink-0 flex items-center gap-3 px-5 pt-4 pb-2">
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] text-slate-500">Send to</p>
-            <p className="font-semibold text-slate-900 truncate">{roomName}</p>
-          </div>
-          <button type="button" onClick={onCancel} className="liquid-glass-chip p-1.5 text-slate-600 hover:text-slate-900 rounded-full" aria-label="Close — the files stay as a draft" title="Close — the files stay as a draft">
-            <X className="w-4 h-4" />
-          </button>
+      {/* Top: close, undo / redo, the tools, copy / download */}
+      <div className={`shrink-0 flex items-center gap-1 px-3 py-2 ${dark ? '' : 'bg-white/80 border-b border-slate-200'}`}>
+        <button type="button" onClick={onCancel} className={btn()} aria-label="Close — the files stay as a draft" title="Close — the files stay as a draft">
+          <X className="w-5 h-5" />
+        </button>
+        {editable && (
+          <>
+            <button type="button" onClick={undo} disabled={!canUndo} className={btn()} aria-label="Undo" title="Undo">
+              <Undo2 className="w-[18px] h-[18px]" />
+            </button>
+            <button type="button" onClick={redoOne} disabled={!canRedo} className={btn()} aria-label="Redo" title="Redo">
+              <Redo2 className="w-[18px] h-[18px]" />
+            </button>
+          </>
+        )}
+        {/* On a phone with the tools there, the tools get the room. */}
+        <div className={`min-w-0 flex-1 px-2 ${editable && url ? 'max-sm:hidden' : ''}`}>
+          <p className={`text-[11px] ${dark ? 'text-white/60' : 'text-slate-500'}`}>Send to</p>
+          <p className="text-sm font-semibold truncate">{roomName}</p>
         </div>
+        {url && canRotate(active.file) && (
+          <div className="flex items-center gap-0.5 overflow-x-auto max-sm:flex-1 max-sm:justify-end">
+            <button type="button" onClick={rotate} className={btn()} aria-label="Rotate photo" title="Rotate photo (90°)">
+              <RotateCw className="w-[18px] h-[18px]" />
+            </button>
+            {editable && (
+              <>
+                <button type="button" onClick={() => pick('crop')} className={btn(tool === 'crop')} aria-label="Crop" title="Crop">
+                  <Crop className="w-[18px] h-[18px]" />
+                </button>
+                <button type="button" onClick={() => pick('pen')} className={btn(tool === 'pen')} aria-label="Draw" title="Draw">
+                  <Pencil className="w-[18px] h-[18px]" />
+                </button>
+                <button type="button" onClick={() => pick('text')} className={btn(tool === 'text')} aria-label="Text" title="Text">
+                  <Type className="w-[18px] h-[18px]" />
+                </button>
+                <button type="button" onClick={() => pick('box')} className={btn(tool === 'box')} aria-label="Box" title="Box">
+                  <Square className="w-[18px] h-[18px]" />
+                </button>
+                <button type="button" onClick={() => pick('arrow')} className={btn(tool === 'arrow')} aria-label="Arrow" title="Arrow">
+                  <MoveUpRight className="w-[18px] h-[18px]" />
+                </button>
+                <button type="button" onClick={() => pick('blur')} className={btn(tool === 'blur')} aria-label="Blur" title="Blur a part (a phone number, an amount…)">
+                  <Grid3x3 className="w-[18px] h-[18px]" />
+                </button>
+                <button type="button" onClick={() => pick('emoji')} className={btn(tool === 'emoji')} aria-label="Emoji" title="Emoji">
+                  <Smile className="w-[18px] h-[18px]" />
+                </button>
+                <span className={`mx-1 w-px h-6 ${dark ? 'bg-white/20' : 'bg-slate-200'}`} />
+                <button type="button" onClick={() => void copy()} className={btn()} aria-label="Copy" title="Copy the photo">
+                  <Copy className="w-[18px] h-[18px]" />
+                </button>
+                <button type="button" onClick={() => void download()} className={btn()} aria-label="Download" title="Download the photo">
+                  <Download className="w-[18px] h-[18px]" />
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
 
-        {/* The file being captioned. It gives up height first when the space is
-            short (keyboard open, or the small chat window on the dashboard), so
-            the caption, the files and Send always stay in view. */}
-        <div className="px-4 min-h-0 flex flex-col">
-          <div ref={wellRef} className="relative liquid-glass-inset rounded-[24px] h-[38vh] sm:h-[46vh] min-h-[72px] flex items-center justify-center overflow-hidden">
-            {url ? (
-              <img
-                src={url}
-                alt={active.file.name}
-                data-testid="attach-preview-photo"
-                className={`object-contain transition-transform duration-200 ${(active.rotation || 0) % 180 ? '' : 'max-w-full max-h-full'}`}
-                style={{
-                  transform: active.rotation ? `rotate(${active.rotation}deg)` : undefined,
-                  ...((active.rotation || 0) % 180 && well.w ? { maxWidth: well.h, maxHeight: well.w } : {})
-                }}
+      {/* The tool's options: colours and widths, emoji, crop */}
+      {/* Always the same height, so picking a tool never moves the photo. */}
+      {editable && (
+        <div className={`shrink-0 h-11 flex items-center justify-center gap-2 px-3 overflow-x-auto ${dark ? '' : 'bg-white/60'}`}>
+          {!tool && <span className={`text-xs ${dark ? 'text-white/60' : 'text-slate-400'}`}>Pick a tool above to draw, write, box, blur or crop</span>}
+          {showStyle &&
+            EDIT_COLORS.map((c) => (
+              <button key={c} type="button" onClick={() => setColor(c)} aria-label={`Colour ${c}`} className={`w-6 h-6 rounded-full border ${color === c ? 'ring-2 ring-offset-1 ring-orange-500' : ''} ${c === '#ffffff' ? 'border-slate-300' : 'border-transparent'}`} style={{ background: c }} />
+            ))}
+          {showStyle && tool !== 'text' && (
+            <span className="flex items-center gap-1 ml-2">
+              {EDIT_WIDTHS.map((w, i) => (
+                <button key={w} type="button" onClick={() => setWidth(w)} aria-label={['Thin', 'Medium', 'Thick'][i]} className={btn(width === w)}>
+                  <span className="rounded-full bg-current" style={{ width: 4 + i * 4, height: 4 + i * 4 }} />
+                </button>
+              ))}
+            </span>
+          )}
+          {tool === 'emoji' &&
+            EMOJIS.map((em) => (
+              <button key={em} type="button" onClick={() => setEmoji(em)} className={`shrink-0 text-xl w-9 h-9 rounded-xl ${emoji === em ? (dark ? 'bg-white/20' : 'bg-orange-100') : ''}`}>
+                {em}
+              </button>
+            ))}
+          {tool === 'crop' && (
+            <>
+              <span className={`text-xs ${dark ? 'text-white/70' : 'text-slate-500'}`}>Drag over the part to keep</span>
+              <button type="button" onClick={applyCrop} disabled={!cropRect} className="flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-orange-500 text-white disabled:opacity-40">
+                <Check className="w-3.5 h-3.5" /> Crop
+              </button>
+              <button type="button" onClick={() => pick(null)} className={`text-xs font-semibold px-3 py-1.5 rounded-lg ${dark ? 'bg-white/10' : 'bg-slate-100'}`}>
+                Cancel
+              </button>
+            </>
+          )}
+          {(tool === 'text' || tool === 'emoji') && <span className={`text-xs ${dark ? 'text-white/70' : 'text-slate-500'}`}>Tap the photo where it goes</span>}
+        </div>
+      )}
+
+      {/* The file */}
+      <div className="flex-1 min-h-0 flex flex-col px-3 sm:px-6 pt-2">
+        <div ref={wellRef} className="relative flex-1 min-h-[80px] flex items-center justify-center overflow-hidden">
+          {url && editable ? (
+            <div
+              className="relative flex"
+              style={(() => {
+                // The photo fitted inside the space, whatever its shape.
+                const k = baseSize.w && well.w ? Math.min(well.w / baseSize.w, well.h / baseSize.h, 1.5) : 0;
+                return k ? { width: Math.floor(baseSize.w * k), height: Math.floor(baseSize.h * k) } : { width: 1, height: 1 };
+              })()}
+            >
+              <canvas
+                ref={viewRef}
+                data-testid="attach-edit-canvas"
+                className={`w-full h-full select-none shadow-[0_6px_24px_rgba(0,0,0,0.18)] ${tool ? (tool === 'text' ? 'cursor-text' : 'cursor-crosshair') : ''}`}
+                style={{ touchAction: tool ? 'none' : undefined }}
+                onPointerDown={onDown}
+                onPointerMove={onMove}
+                onPointerUp={onUp}
+                onPointerCancel={onUp}
               />
-            ) : (
-              <div className="flex flex-col items-center text-center px-6">
-                <KindIcon file={active.file} className="w-16 h-16 text-slate-400" />
-                <p className="mt-3 font-medium text-slate-800 break-all line-clamp-2">{active.file.name}</p>
-                <p className="mt-1 text-xs text-slate-500">
-                  {sizeText(active.file.size)}
-                  {active.file.name.includes('.') ? ` · ${active.file.name.split('.').pop()!.toUpperCase()}` : ''}
-                </p>
-              </div>
-            )}
-            {url && canRotate(active.file) && (
-              <button
-                type="button"
-                onClick={rotate}
-                className="liquid-glass-chip absolute top-3 right-3 w-10 h-10 rounded-full flex items-center justify-center text-slate-700 hover:text-slate-900"
-                aria-label="Rotate photo"
-                title="Rotate photo (90°)"
-              >
-                <RotateCw className="w-5 h-5" />
-              </button>
-            )}
-          </div>
-          <p className="shrink-0 mt-1.5 text-[11px] text-slate-500 truncate text-center">
-            {url ? `${active.file.name} · ${sizeText(active.file.size)}` : ' '}
-          </p>
-          {active.file.size > MAX_BYTES && <p className="shrink-0 text-xs text-red-600 text-center">This file is over 50 MB — remove it to send the rest.</p>}
-        </div>
-
-        {/* Caption for this file */}
-        <div className="shrink-0 px-4 pt-2">
-          <textarea
-            ref={captionRef}
-            rows={1}
-            value={active.caption}
-            maxLength={4000}
-            onChange={(e) => setCaption(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void send();
-              }
-            }}
-            placeholder={drafts.length > 1 ? 'Add a caption for this file…' : 'Add a caption…'}
-            className="w-full resize-none rounded-2xl border border-slate-200 bg-white/80 px-4 py-2.5 text-sm outline-none focus:border-orange-400 max-h-28"
-          />
-        </div>
-
-        {/* Every file in this batch, + to add more, Send */}
-        <div className="shrink-0 flex items-center gap-3 px-4 pt-2 pb-4">
-          <div className="flex-1 min-w-0 flex gap-2 overflow-x-auto py-1">
-            {drafts.map((d) => {
-              const u = urls.get(d.key);
-              const on = d.key === active.key;
-              return (
-                <div key={d.key} className="relative group shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setActiveKey(d.key)}
-                    title={d.caption ? `${d.file.name} — ${d.caption}` : d.file.name}
-                    className={`liquid-glass-inset w-14 h-14 rounded-xl overflow-hidden flex items-center justify-center ${on ? 'ring-2 ring-orange-500' : ''} ${d.file.size > MAX_BYTES ? 'ring-2 ring-red-500' : ''}`}
-                  >
-                    {u ? <img src={u} alt="" className="w-full h-full object-cover" style={d.rotation ? { transform: `rotate(${d.rotation}deg)` } : undefined} /> : <KindIcon file={d.file} className="w-6 h-6 text-slate-500" />}
-                  </button>
-                  {d.caption && <span className="absolute bottom-0.5 left-0.5 w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white" aria-label="Has a caption" />}
-                  <button
-                    type="button"
-                    onClick={() => remove(d.key)}
-                    aria-label={`Remove ${d.file.name}`}
-                    className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-slate-800 text-white flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              );
-            })}
-            {drafts.length < MAX_ATTACH_FILES && (
-              <button
-                type="button"
-                onClick={() => addRef.current?.click()}
-                className="liquid-glass-inset shrink-0 w-14 h-14 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-800"
-                aria-label="Add more files"
-                title="Add more files"
-              >
-                <Plus className="w-6 h-6" />
-              </button>
-            )}
-            <input
-              ref={addRef}
-              type="file"
-              multiple
-              accept={accept}
-              className="hidden"
-              onChange={(e) => {
-                add(e.target.files);
-                e.target.value = '';
+              {textAt && (
+                <input
+                  autoFocus
+                  value={textVal}
+                  onChange={(e) => setTextVal(e.target.value)}
+                  onBlur={commitText}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitText();
+                  }}
+                  placeholder="Type…"
+                  className="absolute select-text -translate-x-1/2 -translate-y-1/2 min-w-[120px] px-2 py-1 rounded-lg border-2 bg-white/90 text-slate-900 text-sm font-bold outline-none"
+                  style={{ left: textAt.left, top: textAt.top, borderColor: color }}
+                />
+              )}
+            </div>
+          ) : url ? (
+            <img
+              src={url}
+              alt={active.file.name}
+              data-testid="attach-preview-photo"
+              className={`object-contain transition-transform duration-200 shadow-[0_6px_24px_rgba(0,0,0,0.18)] ${(active.rotation || 0) % 180 ? '' : 'max-w-full max-h-full'}`}
+              style={{
+                transform: active.rotation ? `rotate(${active.rotation}deg)` : undefined,
+                ...((active.rotation || 0) % 180 && well.w ? { maxWidth: well.h, maxHeight: well.w } : {})
               }}
             />
+          ) : pdfOf(active.key) ? (
+            <img src={pdfOf(active.key)!.url} alt={active.file.name} data-testid="attach-pdf-page" className="max-w-full max-h-full object-contain bg-white shadow-[0_6px_24px_rgba(0,0,0,0.18)]" />
+          ) : (
+            <div className="flex flex-col items-center text-center px-6">
+              <KindIcon file={active.file} className={`w-16 h-16 ${dark ? 'text-white/60' : 'text-slate-400'}`} />
+              <p className="mt-3 font-medium break-all line-clamp-2">{active.file.name}</p>
+              <p className={`mt-1 text-xs ${dark ? 'text-white/60' : 'text-slate-500'}`}>
+                {sizeText(active.file.size)}
+                {active.file.name.includes('.') ? ` · ${active.file.name.split('.').pop()!.toUpperCase()}` : ''}
+              </p>
+            </div>
+          )}
+        </div>
+        <p className={`shrink-0 mt-1 text-[11px] truncate text-center ${dark ? 'text-white/50' : 'text-slate-500'}`}>
+          {drafts.length > 1 && <b className={dark ? 'text-white' : 'text-slate-800'}>{drafts.findIndex((d) => d.key === active.key) + 1} of {drafts.length} · </b>}
+          {url || pdfOf(active.key)
+            ? `${active.file.name} · ${sizeText(active.file.size)}${pdfOf(active.key) ? ` · PDF, ${pdfOf(active.key)!.pages} page${pdfOf(active.key)!.pages === 1 ? '' : 's'}` : ''}`
+            : drafts.length > 1
+              ? active.file.name
+              : ' '}
+        </p>
+        {active.file.size > MAX_BYTES && <p className="shrink-0 text-xs text-red-500 text-center">This file is over 50 MB — remove it to send the rest.</p>}
+      </div>
+
+      {/* The message being replied to, then the caption */}
+      <div className="shrink-0 w-full max-w-2xl mx-auto px-3 pt-2 space-y-1.5">
+        {replyTo && (
+          <div className={`flex items-start gap-2 rounded-xl border-l-4 border-orange-500 px-3 py-1.5 text-xs ${dark ? 'bg-white/10 text-white/80' : 'bg-white text-slate-600'}`}>
+            <Reply className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+            <span className="min-w-0 truncate">
+              Replying to <b>{replyTo.name}</b>: {replyTo.text}
+            </span>
           </div>
-          <div className="relative shrink-0">
+        )}
+        <div className="relative">
+        {mentionOpen && (
+          <div data-testid="caption-mention-list" className="absolute bottom-full left-0 right-0 mb-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-56 overflow-y-auto z-10 text-slate-900">
+            {offerAll && (
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => insertMention('all')} className="w-full text-left px-3 py-2 text-sm hover:bg-amber-50 border-b border-slate-100">
+                <b>@all</b> <span className="text-slate-500">— notify everyone</span>
+              </button>
+            )}
+            {mentionList.map((m) => (
+              <button key={m.id} type="button" data-testid="caption-mention-option" onMouseDown={(e) => e.preventDefault()} onClick={() => insertMention(m.name, m.id)} className="w-full text-left px-3 py-2 hover:bg-slate-50">
+                <span className="block text-sm truncate">{m.name}</span>
+                {m.sub && <span className="block text-[11px] text-slate-500 truncate">{m.sub}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={captionRef}
+          rows={1}
+          value={active.caption}
+          maxLength={4000}
+          onChange={(e) => {
+            setCaption(e.target.value);
+            readMention(e.target);
+          }}
+          onKeyUp={(e) => readMention(e.currentTarget)}
+          onClick={(e) => readMention(e.currentTarget)}
+          onKeyDown={(e) => {
+            // With the @ list open, Enter / Tab picks the first name.
+            if (mentionOpen && (e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (offerAll && !mentionList.length) insertMention('all');
+              else if (mentionList[0]) insertMention(mentionList[0].name, mentionList[0].id);
+              return;
+            }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          placeholder={drafts.length > 1 ? 'Add a caption for this file…' : 'Add a caption…'}
+          className={`w-full select-text resize-none rounded-2xl border px-4 py-2.5 text-sm outline-none focus:border-orange-400 max-h-28 ${dark ? 'bg-white/10 border-white/15 text-white placeholder:text-white/40' : 'bg-white border-slate-200'}`}
+        />
+        </div>
+      </div>
+
+      {/* Every file in this batch, + to add more, Send */}
+      <div className="shrink-0 flex items-center gap-3 px-3 sm:px-6 pt-2 pb-4">
+        <div className="flex-1 min-w-0 flex gap-2 overflow-x-auto py-1 sm:justify-center">
+          {drafts.map((d) => {
+            const u = urls.get(d.key);
+            const on = d.key === active.key;
+            return (
+              <div key={d.key} className="relative group shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveKey(d.key)}
+                  title={d.caption ? `${d.file.name} — ${d.caption}` : d.file.name}
+                  aria-current={on ? 'true' : undefined}
+                  // The file being shown: lifted, with a thick ring in the app's
+                  // colour; the others are dimmed.
+                  className={`w-14 h-14 rounded-xl overflow-hidden flex items-center justify-center border-2 transition-all ${dark ? 'bg-white/10' : 'bg-white'} ${
+                    on ? '-translate-y-1 scale-105 border-transparent ring-[3px] ring-[var(--g-accent,#f97316)] ring-offset-2 shadow-lg' : `opacity-60 hover:opacity-100 ${dark ? 'border-white/15 ring-offset-black' : 'border-slate-200'}`
+                  } ${on && dark ? 'ring-offset-black' : ''} ${d.file.size > MAX_BYTES ? '!border-red-500' : ''}`}
+                >
+                  {u ? (
+                    <img src={u} alt="" className="w-full h-full object-cover" style={d.rotation ? { transform: `rotate(${d.rotation}deg)` } : undefined} />
+                  ) : pdfOf(d.key) ? (
+                    <img src={pdfOf(d.key)!.url} alt="" className="w-full h-full object-cover object-top bg-white" />
+                  ) : (
+                    <KindIcon file={d.file} className="w-6 h-6 text-slate-500" />
+                  )}
+                </button>
+                {d.caption && <span className="absolute bottom-0.5 left-0.5 w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white" aria-label="Has a caption" />}
+                {d.ops && d.ops.length > 0 && <span className="absolute bottom-0.5 right-0.5 text-[9px] font-bold px-1 rounded bg-orange-500 text-white" aria-label="Edited">✎</span>}
+                <button
+                  type="button"
+                  onClick={() => remove(d.key)}
+                  aria-label={`Remove ${d.file.name}`}
+                  className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-slate-800 text-white flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })}
+          {drafts.length < MAX_ATTACH_FILES && (
             <button
               type="button"
-              onClick={() => void send()}
-              disabled={tooBig.length > 0 || sending}
-              className="liquid-glass-button w-14 h-14 rounded-full flex items-center justify-center disabled:opacity-50"
-              aria-label={`Send ${drafts.length} ${drafts.length === 1 ? 'file' : 'files'}`}
-              title="Send"
+              onClick={() => addRef.current?.click()}
+              className={`shrink-0 w-14 h-14 rounded-xl flex items-center justify-center border-2 ${dark ? 'border-white/15 text-white/70' : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'}`}
+              aria-label="Add more files"
+              title="Add more files"
             >
-              <Send className="w-5 h-5" />
+              <Plus className="w-6 h-6" />
             </button>
-            {drafts.length > 1 && (
-              <span className="pointer-events-none absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-slate-900 text-white text-[11px] font-semibold flex items-center justify-center ring-2 ring-white">{drafts.length}</span>
-            )}
-          </div>
+          )}
+          <input
+            ref={addRef}
+            type="file"
+            multiple
+            accept={accept}
+            className="hidden"
+            onChange={(e) => {
+              add(e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </div>
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => void send()}
+            disabled={tooBig.length > 0 || sending || busy}
+            className="liquid-glass-button w-14 h-14 rounded-full flex items-center justify-center disabled:opacity-50"
+            aria-label={`Send ${drafts.length} ${drafts.length === 1 ? 'file' : 'files'}`}
+            title="Send"
+          >
+            <Send className="w-5 h-5" />
+          </button>
+          {drafts.length > 1 && (
+            <span className="pointer-events-none absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-slate-900 text-white text-[11px] font-semibold flex items-center justify-center ring-2 ring-white">{drafts.length}</span>
+          )}
         </div>
       </div>
     </div>

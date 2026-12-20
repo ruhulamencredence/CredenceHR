@@ -249,6 +249,24 @@ function uploadFile(it: OutboxItem, url: string): Promise<ChatMessage> {
   });
 }
 
+async function sendPdfThumb(messageId: number, pdf: Blob) {
+  try {
+    const { makePdfThumb } = await import('./pdfThumb');
+    const t = await makePdfThumb(pdf);
+    if (!t) return;
+    const r = await fetch(apiUrl(`/api/chat/messages/${messageId}/thumb?pages=${t.pages}&bytes=${pdf.size}`), { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` }, body: t.jpeg });
+    if (r.ok) pdfThumbWatchers.forEach((w) => w(messageId, t.pages, pdf.size));
+  } catch {
+    // no first page — the bubble shows the file card without it
+  }
+}
+// Told when a PDF's first page has been stored, so the sender's own bubble can show it at once.
+const pdfThumbWatchers = new Set<(messageId: number, pages: number, bytes: number) => void>();
+export function onPdfThumb(w: (messageId: number, pages: number, bytes: number) => void): () => void {
+  pdfThumbWatchers.add(w);
+  return () => pdfThumbWatchers.delete(w);
+}
+
 async function sendThumb(messageId: number, photo: Blob) {
   try {
     const { makeChatThumb } = await import('./imageCompress');
@@ -268,6 +286,7 @@ async function viaRest(it: OutboxItem): Promise<ChatMessage> {
     const qs = new URLSearchParams({ messageType: it.messageType || 'file', filename: it.filename || 'file', mimetype: it.mimetype || 'application/octet-stream', clientId: it.clientId });
     if (it.content) qs.set('caption', it.content);
     if (it.replyToId) qs.set('replyToId', String(it.replyToId));
+    if (it.content && it.mentionIds?.length) qs.set('mentionIds', it.mentionIds.join(','));
     return await uploadFile(it, apiUrl(`/api/chat/rooms/${it.roomId}/messages?${qs}`));
   }
   try {
@@ -327,6 +346,8 @@ async function transmit(it: OutboxItem) {
     sentWatchers.forEach((w) => w(message));
     // A photo: send its small copy for the bubbles (best effort — without it the full photo is shown).
     if (it.kind === 'file' && it.messageType === 'image' && it.blob && message?.id) void sendThumb(message.id, it.blob);
+    // A PDF: its first page and page count, for the bubble's card (best effort).
+    if (it.kind === 'file' && it.messageType === 'file' && it.blob && message?.id && (it.mimetype === 'application/pdf' || /\.pdf$/i.test(it.filename || ''))) void sendPdfThumb(message.id, it.blob);
   } catch (e: any) {
     if (e instanceof Cancelled) return; // the person stopped it; it is already gone
     it.state = 'failed';
@@ -360,10 +381,11 @@ export function sendRich(roomId: number, rich: NonNullable<OutboxItem['rich']>, 
   void transmit(it);
 }
 
-export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null }) {
-  const { caption, ...rest } = f;
+export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; mentionIds?: number[] }) {
+  const { caption, mentionIds, ...rest } = f;
   const it: OutboxItem = {
     clientId: newId(), localId: -(++counter), roomId, kind: 'file', ...rest, content: caption?.trim() || undefined,
+    ...(caption?.trim() && mentionIds?.length ? { mentionIds } : {}),
     state: 'sending', retryable: true, createdAt: new Date().toISOString()
   };
   items = [...items, it];

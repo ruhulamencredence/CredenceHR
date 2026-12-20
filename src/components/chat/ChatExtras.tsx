@@ -16,7 +16,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark } from 'lucide-react';
+import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, Share } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
@@ -299,7 +299,7 @@ export const MessageMenu: React.FC<{
         onClose();
       }),
     !unsent &&
-      item('forward', <Forward className="w-4 h-4" />, 'Forward', () => {
+      item('forward', <Share className="w-4 h-4" />, 'Forward', () => {
         onForward();
         onClose();
       }),
@@ -876,14 +876,14 @@ export const ForwardPopup: React.FC<{
   return (
     <Popup
       title={msgs && msgs.length > 1 ? `Forward ${msgs.length} messages` : 'Forward message'}
-      icon={<Forward className="w-4 h-4" />}
+      icon={<Share className="w-4 h-4" />}
       size="md"
       onClose={busy ? () => {} : onClose}
       footer={
         <>
           <button type="button" className={ghostBtn} onClick={onClose} disabled={busy}>Cancel</button>
           <button type="button" className={primaryBtn} onClick={() => void send()} disabled={busy || !picked.length}>
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Forward className="w-4 h-4" />} Forward{picked.length ? ` (${picked.length})` : ''}
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share className="w-4 h-4" />} Forward{picked.length ? ` (${picked.length})` : ''}
           </button>
         </>
       }

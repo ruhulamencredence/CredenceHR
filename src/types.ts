@@ -1029,6 +1029,8 @@ export interface User {
   can_use_chat_privacy?: boolean;
   // Chat -> message yourself ("My notes", ChatRoutes.ts /api/chat/self).
   can_use_chat_notes?: boolean;
+  // Chat -> edit photos before sending (draw, text, box, blur, crop).
+  can_edit_chat_photos?: boolean;
   // Chat: scheduled messages (Module Access -> Chat; off until given).
   can_schedule_chat_message?: boolean;
   // Chat: the Approvals button (Module Access -> Chat; off until given).
@@ -2557,6 +2559,10 @@ export interface ChatMessage {
   attachment_filename: string | null;
   attachment_mimetype: string | null;
   has_attachment: boolean;
+  // A small copy exists (a photo's, or a PDF's first page); a PDF's page count and size.
+  has_thumb?: boolean | number;
+  file_pages?: number | null;
+  file_bytes?: number | null;
   // Disappearing messages: when this one goes.
   expires_at?: string | null;
   reply_to_id: number | null;
