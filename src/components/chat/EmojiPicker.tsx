@@ -14,7 +14,7 @@ import { EMOJI_ENTRIES, EMOJI_GROUPS } from '../../lib/emojiData';
 const RECENT_KEY = 'chr_chat_emoji_recent';
 const MAX_RECENT = 24;
 
-function readRecent(): string[] {
+export function readRecent(): string[] {
   try {
     const v = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
     return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, MAX_RECENT) : [];
@@ -101,7 +101,8 @@ export const EmojiPicker: React.FC<{ onPick: (emoji: string) => void; className?
             {recent.length > 0 && (
               <div className="mb-1">
                 <div className="text-[11px] font-semibold uppercase text-slate-500 px-1 py-0.5">Recent</div>
-                <div className="flex flex-wrap">{recent.map(cell)}</div>
+                {/* One row, the most recent first (what doesn't fit is cut, not wrapped). */}
+                <div className="flex flex-nowrap overflow-hidden" data-testid="emoji-recent-row">{recent.map(cell)}</div>
               </div>
             )}
             {EMOJI_GROUPS.map((g) => (
