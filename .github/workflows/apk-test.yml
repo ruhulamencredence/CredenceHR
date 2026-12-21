@@ -41,6 +41,7 @@ jobs:
           curl -s -X POST http://localhost:3000/api/auth/login -H 'content-type: application/json' \
             -d '{"email":"admin@credence.test","password":"TestPass123"}' > login.json
           node -e "const j=require('./login.json');if(!j.token){console.log(j);process.exit(1)}"
+          curl -s -X POST http://localhost:3000/api/welcome-slides/seen -H "authorization: Bearer $(node -p "require('./login.json').token")"
       - name: Build three APKs
         run: |
           mkdir -p apks
