@@ -540,3 +540,7 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 
 **প্রশ্ন: Android-এর নতুন launcher "দরজা" (`MainActivity`) দিয়ে কি অন্য app আমাদের app-কে কিছু করাতে পারে?**
 না, আগের চেয়ে বেশি কিছু নয়। দরজাটা আগের মতোই exported (home-screen icon-এর জন্য লাগে), নিজে কিছু দেখায় না, শুধু আসা intent হুবহু `AppActivity`-কে দিয়ে বন্ধ হয়। "কোন icon" (`EXTRA_LAUNCH`) সে বসায় শুধু launcher থেকে এলে; অন্য কোথাও থেকে আসা intent-এ ঐ মান থাকলে মুছে দেয়। কেউ সরাসরি `AppActivity`-কে "chat" পাঠালেও সর্বোচ্চ Chat পর্দা খোলে — তাও শুধু যাঁর login আর Chat চালু; সব তথ্য আগের মতো server-এর permission দিয়েই আসে।
+
+**প্রশ্ন: Employees-এর HR কি কারও team বদলে আবেদন অন্য Supervisor-এর কাছে পাঠাতে পারেন?**
+উত্তর: শুধু Employees module দিয়ে পারেন না। Edit → Supervisor-এ team শুধু দেখা যায় (🔒)। বদলাতে Departments module আর তার "Edit / Add" layer লাগে, যা Departments page-এ team বানাতেও লাগে। API (`PUT /api/employees/:id/team`) একই অনুমতি দেখে, না থাকলে 403 দেয়। login নেই বা চালু নয় এমন কর্মীর team বদলায় না। বন্ধ team-ও বাছা যায় না (`DepartmentTeams.ts`)।
+

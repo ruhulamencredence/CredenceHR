@@ -293,12 +293,27 @@ export async function teamSupervisorByEmployee(queryDB: QueryDB): Promise<Map<nu
 // so Service Book, Employee 360, Employees and the Directory agree with it.
 export async function reportingLineByEmployee(queryDB: QueryDB): Promise<Map<number, number>> {
   const out = new Map<number, number>();
+  for (const [id, r] of await reportingDetailByEmployee(queryDB)) out.set(id, r.user_id);
+  return out;
+}
+
+// The same line with where it comes from — "team" (the team's Supervisor;
+// team_name is the team) or "head" (the Department's Head) — for the
+// Employees list's Supervisor column.
+export interface ReportingDetail {
+  user_id: number;
+  source: "team" | "head";
+  team_name: string | null;
+  department_name: string | null;
+}
+export async function reportingDetailByEmployee(queryDB: QueryDB): Promise<Map<number, ReportingDetail>> {
+  const out = new Map<number, ReportingDetail>();
   try {
     const [emps, teams, members, depts]: any[] = await Promise.all([
       queryDB("SELECT id, department_id, user_id FROM all_employees"),
-      queryDB("SELECT id, department_id, supervisor_user_id, everyone_else, skip_head, supervisor_skip_head FROM department_teams WHERE is_active = 1"),
+      queryDB("SELECT id, name, department_id, supervisor_user_id, everyone_else, skip_head, supervisor_skip_head FROM department_teams WHERE is_active = 1"),
       queryDB("SELECT team_id, employee_id FROM department_team_members"),
-      queryDB("SELECT id, head_user_id FROM departments WHERE is_active = 1")
+      queryDB("SELECT id, name, head_user_id FROM departments WHERE is_active = 1")
     ]);
     const teamById = new Map<number, any>((teams || []).map((t: any) => [Number(t.id), t]));
     const catchAll = new Map<number, any>();
@@ -309,7 +324,11 @@ export async function reportingLineByEmployee(queryDB: QueryDB): Promise<Map<num
       if (t) memberOf.set(Number(m.employee_id), t);
     }
     const headOf = new Map<number, number>();
-    for (const d of depts || []) if (d.head_user_id) headOf.set(Number(d.id), Number(d.head_user_id));
+    const deptName = new Map<number, string>();
+    for (const d of depts || []) {
+      deptName.set(Number(d.id), String(d.name || ""));
+      if (d.head_user_id) headOf.set(Number(d.id), Number(d.head_user_id));
+    }
     // Supervisors whose own requests skip the Head (supervisor_skip_head).
     const supSkips = new Set<number>();
     for (const t of teams || []) if (Number(t.supervisor_skip_head) === 1 && t.supervisor_user_id) supSkips.add(Number(t.supervisor_user_id));
@@ -318,12 +337,12 @@ export async function reportingLineByEmployee(queryDB: QueryDB): Promise<Map<num
       const t = memberOf.get(Number(e.id)) || (e.department_id != null ? catchAll.get(Number(e.department_id)) : undefined);
       const sup = Number(t?.supervisor_user_id) || 0;
       if (sup && sup !== self) {
-        out.set(Number(e.id), sup);
+        out.set(Number(e.id), { user_id: sup, source: "team", team_name: t?.name ? String(t.name) : null, department_name: deptName.get(Number(t?.department_id)) || null });
         continue;
       }
       if (Number(t?.skip_head) === 1 || (self && supSkips.has(self))) continue;
       const head = e.department_id != null ? headOf.get(Number(e.department_id)) || 0 : 0;
-      if (head && head !== self) out.set(Number(e.id), head);
+      if (head && head !== self) out.set(Number(e.id), { user_id: head, source: "head", team_name: null, department_name: deptName.get(Number(e.department_id)) || null });
     }
   } catch {
     // no teams yet
@@ -336,12 +355,13 @@ export interface RegisterDepartmentTeamsDeps {
   requireAdmin: any;
   requireModule: any;
   requireModuleLayer: any;
+  hasModuleLayer: (user: any, moduleKey: any, layer: string) => Promise<boolean>;
   queryDB: QueryDB;
   onChange: () => void; // approvals move to the new Supervisor / Head
 }
 
 export function registerDepartmentTeamsRoutes(app: Express, deps: RegisterDepartmentTeamsDeps) {
-  const { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB, onChange } = deps;
+  const { authenticateToken, requireAdmin, requireModule, requireModuleLayer, hasModuleLayer, queryDB, onChange } = deps;
   const canRead = [authenticateToken, requireAdmin, requireModule("departments")];
   const canEdit = [authenticateToken, requireAdmin, requireModule("departments"), requireModuleLayer("departments", "edit_add")];
   const bad = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode });
@@ -499,6 +519,77 @@ export function registerDepartmentTeamsRoutes(app: Express, deps: RegisterDepart
       }
       onChange();
       res.json({ success: true, company: activeCompanyId() });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  // Employees -> Edit -> Supervisor: one person's team. Reading needs the
+  // Employees module; changing it is the same power as the Departments page
+  // (Departments + its "Edit / Add" layer), since it moves whose approvals
+  // the person's requests wait on.
+  const canMoveTeam = async (user: any) =>
+    !!user && (user.role === "superadmin" || ((await hasModuleLayer(user, "departments", "read").catch(() => false)) && (await hasModuleLayer(user, "departments", "edit_add").catch(() => false))));
+  const teamChoices = async () =>
+    ((await queryDB(
+      `SELECT t.id, t.name, t.everyone_else, t.department_id, d.name AS department_name, COALESCE(se.name, u.name) AS supervisor_name
+         FROM department_teams t JOIN departments d ON d.id = t.department_id AND d.is_active = 1
+         LEFT JOIN users u ON u.id = t.supervisor_user_id LEFT JOIN all_employees se ON se.user_id = t.supervisor_user_id
+        WHERE t.is_active = 1 ORDER BY d.name, t.name`
+    )) || []) as any[];
+  const employeeRow = async (id: number) => {
+    const e = ((await queryDB("SELECT id, name, user_id, department_id, is_active FROM all_employees WHERE id = ?", [id])) || [])[0];
+    if (!e) throw bad("Employee not found.", 404);
+    return e;
+  };
+  app.get("/api/employees/:id/team", authenticateToken, requireAdmin, requireModule("employees"), async (req: any, res) => {
+    try {
+      const e = await employeeRow(Number(req.params.id));
+      await applyAutoTeams(queryDB);
+      const [mine, choices, line, editable]: any[] = await Promise.all([
+        queryDB("SELECT m.team_id FROM department_team_members m JOIN department_teams t ON t.id = m.team_id WHERE m.employee_id = ? AND t.is_active = 1 LIMIT 1", [e.id]),
+        teamChoices(),
+        reportingDetailByEmployee(queryDB),
+        canMoveTeam(req.user)
+      ]);
+      const r = line.get(Number(e.id));
+      let from: any = null;
+      if (r) {
+        const n = ((await queryDB("SELECT COALESCE(e.name, u.name) AS name FROM users u LEFT JOIN all_employees e ON e.user_id = u.id WHERE u.id = ? LIMIT 1", [r.user_id])) || [])[0];
+        if (n?.name) from = { name: String(n.name), source: r.source, why: r.source === "team" ? r.team_name : r.department_name ? `${r.department_name} Head` : null };
+      }
+      const teamId = mine?.[0]?.team_id ? Number(mine[0].team_id) : null;
+      // Not in a team of their own: the Department's "everyone else" team
+      // may still hold them (shown, not saved as a membership).
+      const catchAll = !teamId ? choices.find((t: any) => Number(t.everyone_else) === 1 && Number(t.department_id) === Number(e.department_id)) : null;
+      res.json({
+        team_id: teamId,
+        everyone_else_team: catchAll ? { id: Number(catchAll.id), name: catchAll.name } : null,
+        from,
+        has_login: !!e.user_id,
+        can_edit: !!editable,
+        teams: choices.map((t: any) => ({ id: Number(t.id), name: t.name, department: t.department_name || null, supervisor_name: t.supervisor_name || null, everyone_else: Number(t.everyone_else) === 1 }))
+      });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+  // Body: { team_id | null }. Moves the person out of any other team.
+  app.put("/api/employees/:id/team", authenticateToken, requireAdmin, requireModule("employees"), requireModule("departments"), requireModuleLayer("departments", "edit_add"), async (req: any, res) => {
+    try {
+      const e = await employeeRow(Number(req.params.id));
+      if (!e.user_id) throw bad("Open a login account for this person first.");
+      if (Number(e.is_active ?? 1) !== 1) throw bad("This person is not active.");
+      const raw = req.body?.team_id;
+      const teamId = raw === null || raw === undefined || raw === "" ? null : Number(raw);
+      if (teamId !== null) {
+        if (!Number.isFinite(teamId)) throw bad("Pick a team.");
+        if (!(await teamChoices()).some((t: any) => Number(t.id) === teamId)) throw bad("That team was not found.");
+      }
+      await queryDB("DELETE FROM department_team_members WHERE employee_id = ?", [e.id]);
+      if (teamId !== null) await queryDB("INSERT INTO department_team_members (team_id, employee_id) VALUES (?, ?)", [teamId, e.id]);
+      onChange();
+      res.json({ success: true });
     } catch (err) {
       fail(res, err);
     }

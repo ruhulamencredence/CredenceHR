@@ -2080,3 +2080,10 @@ App বন্ধ আর ফোন lock থাকলে call এলে আগে 
 ## App update — Profile → Version Info থেকে (১৯ ডিসেম্বর)
 
 Android app-এ Profile → Settings → **Version Info** এখন app-এর version দেখায় ("app 1.x")। Server-এ নতুন APK থাকলে (`GET /api/app/android-latest`, phone-এর versionCode-এর চেয়ে বড়) পাশে **Update available** লেখা থাকে। চাপলে সেই একই update popup খোলে (`AppUpdatePrompt`, `OPEN_APP_UPDATE_EVENT`), যেখানে app-এর ভেতরেই download আর install হয়। আগে "Later" চাপা থাকলেও এখান থেকে খোলে। নতুন না থাকলে চাপলে আবার যাচাই করে "Up to date" দেখায়। Website-এ আগের মতো শুধু web build দেখায়। কোনো নতুন অনুমতি নেই: popup আর download আগের মতোই সবার জন্য খোলা (APK download public)।
+
+### Employees-এ Supervisor column আর Team বদল (২১ ডিসেম্বর)
+
+Admin Panel → Employees তালিকায় নতুন **Supervisor** column: কর্মীর আবেদন প্রথমে যাঁর কাছে যায় তাঁর নাম, সাথে কোথা থেকে এসেছে সেই tag। **Direct** মানে Employees → Supervisor-এর Direct Supervisor, **Team** মানে নিজের team-এর (বা "everyone else" team-এর) Supervisor, নিচে team-এর নাম থাকে। **Head** মানে Department-এর Head, নিচে "<Department> Head" লেখা থাকে। কেউ না থাকলে লাল "Not set" দেখায়। নিয়ম আবেদনের মতোই (`reportingDetailByEmployee`, `DepartmentTeams.ts`; `GET /api/employees` `reports_to_source` / `reports_to_why`)। Filter-এর নিচে "Supervisor: Not set (n)" chip (`?supervisor=none`) শুধু তাঁদের দেখায় যাঁদের কেউ নেই; সংখ্যা চালু কর্মীদের মধ্যে গোনা (`counts.no_supervisor`)।
+
+Edit → Supervisor ট্যাবের ওপরে "From the Department" অংশে team-এর Supervisor বা Head-এর নাম দেখায়। সাথে লেখা থাকে যে Direct Supervisor থাকলে তিনিই আগে আসেন। তার নিচে **Team** picker (`EmployeeTeamCard.tsx`, `GET/PUT /api/employees/:id/team`): খুঁজে বাছা যায়, প্রতিটা option-এ লেখা থাকে "team · Department · Supervisor"। "— No team —" বাছলে Supervisor-এর ধাপ থাকে না। Save করলে কর্মী আগের যেকোনো team থেকে সরে যান (একজন এক team-এ), আর অপেক্ষায় থাকা আবেদন নতুন Supervisor-এর কাছে মিলিয়ে নেওয়া হয় (`requestApprovalReconcile`)। Team বদলাতে Departments page-এর মতোই Departments module + "Edit / Add" layer লাগে। তা না থাকলে team শুধু 🔒 দিয়ে দেখায়। login account নেই এমন কর্মীর team বদলানো যায় না ("Open a login account first")।
+
