@@ -16,7 +16,7 @@ sleep 10
 PID=$(adb shell pidof $PKG | tr -d '\r')
 adb forward tcp:9222 localabstract:webview_devtools_remote_$PID
 node apk-test/login.mjs 9222 "$TOKEN" "$USERJSON" || echo "login failed"
-sleep 3; shot 00-signed-in
+sleep 3; python3 apk-test/icon.py "Not now" here || echo "no Not now" >> $O/log.txt; sleep 2; shot 00-signed-in
 
 adb shell screenrecord --bit-rate 4000000 --time-limit 170 /sdcard/run.mp4 &
 REC=$!
@@ -33,12 +33,12 @@ step 05-hr-icon CredenceHR
 # Recent apps
 adb shell input keyevent KEYCODE_APP_SWITCH; sleep 2.5; shot 06-recents; recents 06
 # Swipe the app away there, then open it cold from the icon.
-adb shell input swipe 540 1300 540 200 250; sleep 2; shot 07-after-swipe
+python3 apk-test/icon.py "Clear all" here || echo "no Clear all" >> $O/log.txt; sleep 2; shot 07-after-clear
 adb shell input keyevent KEYCODE_HOME; sleep 1
-echo "pid after swipe: $(adb shell pidof $PKG)" >> $O/log.txt
+echo "pid after clear: $(adb shell pidof $PKG)" >> $O/log.txt
 sleep 1
 python3 apk-test/icon.py CredenceHR || echo "icon CredenceHR not found (cold)" >> $O/log.txt
 sleep 1.5; shot 08-cold-a; sleep 1.5; shot 08-cold-b; sleep 6; shot 08-cold-z; recents 08
-kill -INT $REC; sleep 3
+adb shell pkill -INT screenrecord; sleep 4; wait $REC 2>/dev/null
 adb pull /sdcard/run.mp4 $O/run.mp4 >/dev/null
 adb shell dumpsys activity activities | grep -E "Task|Hist" | head -40 > $O/activities.txt

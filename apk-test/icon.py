@@ -2,6 +2,7 @@
 # (a real launcher tap, the same as a finger). Exit 1 if not found.
 import re, subprocess, sys, time
 label = sys.argv[1]
+only_tap = len(sys.argv) > 2 and sys.argv[2] == 'here'
 def sh(*a): return subprocess.run(['adb', 'shell', *a], capture_output=True, text=True).stdout
 def find():
     sh('uiautomator', 'dump', '/sdcard/ui.xml')
@@ -14,11 +15,14 @@ def find():
             if b:
                 x1, y1, x2, y2 = map(int, b.groups()); return (x1 + x2) // 2, (y1 + y2) // 2
     return None
-sh('input', 'keyevent', 'KEYCODE_HOME'); time.sleep(1.2)
-p = find()
-if not p:
-    sh('input', 'swipe', '540', '1900', '540', '500', '300'); time.sleep(1.5)
+if only_tap:
     p = find()
+else:
+    sh('input', 'keyevent', 'KEYCODE_HOME'); time.sleep(1.2)
+    p = find()
+    if not p:
+        sh('input', 'swipe', '540', '1700', '540', '300', '500'); time.sleep(2)
+        p = find()
 if not p:
     subprocess.run(['adb','pull','/sdcard/ui.xml','out/ui-miss-%s.xml' % label.replace(' ','_')], capture_output=True)
     sys.exit(1)
