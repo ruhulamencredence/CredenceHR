@@ -52,8 +52,6 @@ jobs:
             (cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon -q)
             cp android/app/build/outputs/apk/debug/app-debug.apk apks/$1.apk
           }
-          build A-before-door ca00d9c7
-          build B-door-v1 b9dd081a
           build C-door-v2 HEAD
           git checkout HEAD -- android
       - name: Enable KVM
@@ -70,7 +68,7 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            export TOKEN=$(node -p "require('./login.json').token") USERJSON=$(node -p "JSON.stringify(require('./login.json').user)") ; for v in A-before-door B-door-v1 C-door-v2; do bash apk-test/run.sh $v apks/$v.apk; done
+            export TOKEN=$(node -p "require('./login.json').token") USERJSON=$(node -p "JSON.stringify(require('./login.json').user)") ; for v in C-door-v2; do bash apk-test/run.sh $v apks/$v.apk; done
       - name: Hand the results back on this branch (no new run)
         if: always()
         run: |
