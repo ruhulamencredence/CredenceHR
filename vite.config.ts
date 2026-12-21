@@ -40,7 +40,12 @@ export default defineConfig(() => {
           // can't fold one into a chunk the Home page needs anyway).
           manualChunks(id: string) {
             const m = /[\\/]src[\\/]assets[\\/]([\w-]+)\.json$/.exec(id);
-            return m ? `anim-${m[1]}` : undefined;
+            if (m) return `anim-${m[1]}`;
+            // Small pieces Home needs, kept apart so the merging above can't
+            // fold them into a bigger chunk Home doesn't (the bill rules /
+            // asset editor came along with ClaimBillLines that way).
+            if (/[\\/]src[\\/]components[\\/]ClaimBillLines\.tsx$/.test(id)) return 'claim-bill-lines';
+            return undefined;
           },
         },
       },

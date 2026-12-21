@@ -4,7 +4,9 @@
  */
 
 import { useLiveTick, RECORDS_CHANGED_EVENT } from '../lib/liveRefresh';
-import { NewAssetRequisitionModal } from './NewAssetRequisitionModal';
+import { retryImport } from '../lib/chunkReload';
+// The requisition form is fetched when New requisition is tapped, not with Home.
+const NewAssetRequisitionModal = React.lazy(retryImport(() => import('./NewAssetRequisitionModal').then((m) => ({ default: m.NewAssetRequisitionModal }))));
 import { useCachedState } from '../lib/screenCache';
 import React, { useEffect, useState } from 'react';
 import { Package, Plus, ChevronRight } from 'lucide-react';
@@ -147,6 +149,7 @@ export const MyAssetCard: React.FC<MyAssetCardProps> = ({ token, onOpen, classNa
         </button>
       </div>
       {showNew && (
+        <React.Suspense fallback={null}>
         <NewAssetRequisitionModal
           onClose={() => setShowNew(false)}
           onSubmitted={() => {
@@ -155,6 +158,7 @@ export const MyAssetCard: React.FC<MyAssetCardProps> = ({ token, onOpen, classNa
             window.dispatchEvent(new CustomEvent(RECORDS_CHANGED_EVENT, { detail: { type: 'asset_requisition', related_type: 'asset_requisition', related_id: null } }));
           }}
         />
+        </React.Suspense>
       )}
     </div>
   );

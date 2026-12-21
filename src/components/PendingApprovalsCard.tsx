@@ -6,12 +6,13 @@ import { ShieldCheck, CheckCircle2, XCircle, AlertCircle, MapPin, ChevronRight, 
 import { apiUrl, dedupedFetchJson } from '../lib/api';
 import { Spinner } from './Spinner';
 import { confirmDialog } from '../lib/confirmDialog';
-import { AssetFulfillModal } from './AssetFulfillModal';
-import { AssetRequisitionEditItemsModal } from './AssetRequisitionEditItemsModal';
 import { BillClaimReference, BillClaimItem, ClaimRecord } from '../types';
 import { retryImport } from '../lib/chunkReload';
 // The map (Leaflet) is fetched when a location is opened, not with Home.
 const ClaimLocationMap = React.lazy(retryImport(() => import('./ClaimLocationMap')));
+// The asset popups too: fetched when one is opened.
+const AssetFulfillModal = React.lazy(retryImport(() => import('./AssetFulfillModal').then((m) => ({ default: m.AssetFulfillModal }))));
+const AssetRequisitionEditItemsModal = React.lazy(retryImport(() => import('./AssetRequisitionEditItemsModal').then((m) => ({ default: m.AssetRequisitionEditItemsModal }))));
 import { ClaimBillLines } from './ClaimBillLines';
 import { formatDate } from '../lib/formatDate';
 import { ClaimChangesNotice, ClaimReviewFields, ReclaimTick, ReturnButton } from './ClaimReviewBits';
@@ -706,6 +707,7 @@ useLiveRefresh(() => load());
       )}
 
       {editingItems && (
+        <React.Suspense fallback={null}>
         <AssetRequisitionEditItemsModal
           token={token}
           requisitionId={Number(editingItems.source_id)}
@@ -718,9 +720,11 @@ useLiveRefresh(() => load());
             load();
           }}
         />
+        </React.Suspense>
       )}
 
       {fulfilling && (
+        <React.Suspense fallback={null}>
         <AssetFulfillModal
           token={token}
           requisitionId={Number(fulfilling.source_id)}
@@ -734,6 +738,7 @@ useLiveRefresh(() => load());
             setItems((prev) => prev.filter((i) => !(i.id === f.id && i.source_type === f.source_type)));
           }}
         />
+        </React.Suspense>
       )}
 
       {viewingRef && (

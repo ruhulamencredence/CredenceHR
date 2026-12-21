@@ -17,6 +17,7 @@ import { SearchSelect } from '../Combobox';
 import { formatDate } from '../../lib/formatDate';
 import { chatBubbleInfo, chatHeadsInfo, openChatHeadsSettings, chatSoundInfo, hasNativeChatNotify, openChatBubbleSettings, openChatSoundSettings, resetChatSound } from '../../lib/chatNotify';
 import type { ChatMessage, ChatRoom } from '../../types';
+import { isMuted } from '../../lib/chatMute';
 
 // ---- Group photo ------------------------------------------------------------
 // One object URL per (room, photo version), shared by every place that shows it.
@@ -332,7 +333,7 @@ export const GroupSettings: React.FC<{ token: string; roomId: number; infoAdmins
 };
 
 // ---- Mute notifications --------------------------------------------------------
-export const isMuted = (r?: Pick<ChatRoom, 'muted_until'> | null) => !!r?.muted_until && new Date(String(r.muted_until).replace(' ', 'T')).getTime() > Date.now();
+export { isMuted };
 const mutedLabel = (until: string) => {
   const d = new Date(String(until).replace(' ', 'T'));
   if (d.getFullYear() >= 9000) return 'Muted always';
