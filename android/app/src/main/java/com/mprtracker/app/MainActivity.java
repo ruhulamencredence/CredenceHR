@@ -26,16 +26,23 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Intent src = getIntent();
-        Intent open = new Intent(src);
-        open.setClass(this, AppActivity.class);
         boolean fromIcon = src != null && Intent.ACTION_MAIN.equals(src.getAction()) && src.hasCategory(Intent.CATEGORY_LAUNCHER);
+        Intent open;
         if (fromIcon) {
+            // A fresh launcher intent for the app, not a copy of this door's
+            // (that one carries the door's own "not in Recent apps" state).
             String cls = src.getComponent() != null ? src.getComponent().getClassName() : "";
+            open = new Intent(Intent.ACTION_MAIN);
+            open.addCategory(Intent.CATEGORY_LAUNCHER);
+            open.setClass(this, AppActivity.class);
             open.putExtra(EXTRA_LAUNCH, cls.endsWith(".ChatLauncher") ? "chat" : "hr");
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         } else {
+            open = src != null ? new Intent(src) : new Intent();
+            open.setClass(this, AppActivity.class);
             open.removeExtra(EXTRA_LAUNCH);
+            open.setFlags((open.getFlags() & ~(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS | Intent.FLAG_ACTIVITY_NO_HISTORY)) | Intent.FLAG_ACTIVITY_NEW_TASK);
         }
-        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             startActivity(open);
         } catch (Exception ignored) {
