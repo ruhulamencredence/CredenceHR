@@ -97,6 +97,14 @@ interface FilterOptions {
   people?: { id: number; name: string; role?: string; employee_code?: string | null; designation?: string | null; department?: string | null; branch?: string | null }[];
 }
 const PLACE_LABEL: Record<string, string> = { head_office: 'Head Office', project: 'Project' };
+// GET /api/conveyance-bills?facets=1: people and bills per Head Office /
+// Project type and per Branch, under every other filter.
+type FacetCount = { people: number; bills: number };
+interface BillFacets {
+  place: Record<'all' | 'head_office' | 'project', FacetCount>;
+  branch: Record<string, FacetCount>;
+}
+const countText = (c?: FacetCount) => (c && c.bills > 0 ? `  —  ${c.people} ${c.people === 1 ? 'person' : 'people'} · ${c.bills} ${c.bills === 1 ? 'bill' : 'bills'}` : '  —  0');
 interface BillSummary {
   bills: number;
   total: number;
@@ -282,6 +290,7 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
   const [maxAmt, setMaxAmt] = useState('');
   const [options, setOptions] = useState<FilterOptions>({ departments: [], designations: [], branches: [], disbursers: [], categories: [] });
   const [summary, setSummary] = useState<BillSummary | null>(null);
+  const [facets, setFacets] = useState<BillFacets | null>(null);
   useEffect(() => {
     const t = setTimeout(() => setQ(search.trim()), 300);
     return () => clearTimeout(t);
@@ -333,6 +342,7 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
       const params = new URLSearchParams(filterParams);
       params.set('page', String(page));
       params.set('limit', String(pageSize));
+      params.set('facets', '1');
       const res = await fetch(apiUrl(`/api/conveyance-bills?${params.toString()}`), { headers: authHeaders });
       if (req !== listReq.current) return; // a newer request is on its way
       if (res.ok) {
@@ -340,6 +350,7 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
         setBills(Array.isArray(data) ? data : data.rows || []);
         setTotal(Array.isArray(data) ? data.length : Number(data.total) || 0);
         setSummary(Array.isArray(data) ? null : data.summary || null);
+        setFacets(Array.isArray(data) ? null : data.facets || null);
       } else {
         setLoadError('Failed to load conveyance bills.');
       }
@@ -849,22 +860,28 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
                     aria-label="Head Office / Project"
                     className={INPUT}
                   >
-                    <option value="">Both</option>
-                    <option value="head_office">Head Office</option>
-                    <option value="project">Project</option>
+                    <option value="">Both{facets ? countText(facets.place.all) : ''}</option>
+                    <option value="head_office">Head Office{facets ? countText(facets.place.head_office) : ''}</option>
+                    <option value="project">Project{facets ? countText(facets.place.project) : ''}</option>
                   </select>
                 </div>
                 <div className="min-w-0">
                   <span className={LBL}>Branch</span>
                   <SearchSelect value={branch} onChange={(e) => setBranch(e.target.value)} aria-label="Branch" className={INPUT}>
-                    <option value="">{place ? `All ${PLACE_LABEL[place]} branches` : 'All branches'}</option>
+                    <option value="">
+                      {place ? `All ${PLACE_LABEL[place]} branches` : 'All branches'}
+                      {facets ? countText(facets.place[place || 'all']) : ''}
+                    </option>
+                    {/* With counts: the most bills first, an empty Branch last. */}
                     {options.branches
                       .filter((d) => !place || !options.branch_place?.[d] || options.branch_place[d] === place)
-                      .map((d) => <option key={d} value={d}>{d}</option>)}
+                      .map((d) => ({ d, c: facets?.branch[d] }))
+                      .sort((a, b) => (facets ? (b.c?.bills || 0) - (a.c?.bills || 0) : 0) || a.d.localeCompare(b.d))
+                      .map(({ d, c }) => <option key={d} value={d}>{d}{facets ? countText(c) : ''}</option>)}
                   </SearchSelect>
                 </div>
                 <PeriodField id="disb-bill" label="Bill date" value={billPeriod} onChange={setBillPeriod} range={billRange} onRange={setBillRange} />
-                <PeriodField id="disb-appr" label="Approved date" value={apprPeriod} onChange={setApprPeriod} range={apprRange} onRange={setApprRange} />
+                <PeriodField id="disb-appr" label="Approved date" value={apprPeriod} onChange={setApprPeriod} range={apprRange} onRange={setApprRange} tillYesterday />
                 <PeriodField id="disb-paid" label="Disbursed date" value={paidPeriod} onChange={setPaidPeriod} range={paidRange} onRange={setPaidRange} />
                 <div className="min-w-0">
                   <span className={LBL}>Disbursed by</span>
