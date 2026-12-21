@@ -5,6 +5,8 @@ name: APK icon test
 on:
   push:
     branches: [claude/apk-test]
+permissions:
+  contents: write
 jobs:
   icons:
     runs-on: ubuntu-latest
@@ -68,6 +70,12 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             export TOKEN=$(node -p "require('./login.json').token") USERJSON=$(node -p "JSON.stringify(require('./login.json').user)") ; for v in A-before-door B-door-v1 C-door-v2; do bash apk-test/run.sh $v apks/$v.apk; done
+      - name: Hand the results back on this branch (no new run)
+        if: always()
+        run: |
+          mkdir -p results && cp -r out results/ ; cp server.log results/ 2>/dev/null || true
+          git config user.name "apk-test" && git config user.email "apk-test@users.noreply.github.com"
+          git add -f results && git commit -q -m "apk-test results [skip ci]" && git push -q origin HEAD:claude/apk-test
       - if: always()
         uses: actions/upload-artifact@v4
         with:

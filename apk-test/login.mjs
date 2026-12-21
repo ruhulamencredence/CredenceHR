@@ -1,12 +1,25 @@
-// Signs the app's WebView in with a token from the test server (CDP).
-import { chromium } from 'playwright-core';
-const [, , wsPort, token, userJson] = process.argv;
-const b = await chromium.connectOverCDP(`http://127.0.0.1:${wsPort}`);
-const ctx = b.contexts()[0];
-let page = ctx.pages()[0];
-for (let i = 0; !page && i < 20; i++) { await new Promise((r) => setTimeout(r, 500)); page = ctx.pages()[0]; }
-await page.evaluate(([t, u]) => { localStorage.setItem('mpr_token', t); localStorage.setItem('mpr_user', u); }, [token, userJson]);
-await page.reload();
-await new Promise((r) => setTimeout(r, 12000));
-console.log('url', page.url());
-await b.close().catch(() => {});
+// Signs the app's WebView in with a token from the test server (raw CDP).
+const [, , port, token, userJson] = process.argv;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let target;
+for (let i = 0; i < 30 && !target; i++) {
+  try {
+    const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+    target = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+  } catch {}
+  if (!target) await sleep(1000);
+}
+if (!target) { console.log('no page target'); process.exit(1); }
+console.log('page', target.url);
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+let id = 0;
+const call = (method, params) => new Promise((r) => {
+  const my = ++id;
+  ws.addEventListener('message', function h(ev) { const m = JSON.parse(ev.data); if (m.id === my) { ws.removeEventListener('message', h); r(m); } });
+  ws.send(JSON.stringify({ id: my, method, params }));
+});
+const expr = `localStorage.setItem('mpr_token', ${JSON.stringify(token)}); localStorage.setItem('mpr_user', ${JSON.stringify(userJson)}); setTimeout(() => location.reload(), 100); 'ok'`;
+console.log(JSON.stringify(await call('Runtime.evaluate', { expression: expr })).slice(0, 200));
+ws.close();
+await sleep(15000);

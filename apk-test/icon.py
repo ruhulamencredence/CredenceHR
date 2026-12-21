@@ -19,5 +19,7 @@ p = find()
 if not p:
     sh('input', 'swipe', '540', '1900', '540', '500', '300'); time.sleep(1.5)
     p = find()
-if not p: sys.exit(1)
+if not p:
+    subprocess.run(['adb','pull','/sdcard/ui.xml','out/ui-miss-%s.xml' % label.replace(' ','_')], capture_output=True)
+    sys.exit(1)
 sh('input', 'tap', str(p[0]), str(p[1]))

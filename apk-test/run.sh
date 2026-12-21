@@ -11,7 +11,7 @@ burst() { for i in $(seq -w 1 $2); do shot "$1-$i"; sleep 0.25; done; }
 recents() { adb shell dumpsys activity recents | grep -E "Recent #|realActivity|isExcluded|affinity=" > "$O/$1-recents.txt"; }
 
 # First open from the CredenceHR icon, then sign in.
-python3 apk-test/icon.py CredenceHR || adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $PKG/.MainActivity
+python3 apk-test/icon.py CredenceHR || echo "first icon not found" >> $O/log.txt; sleep 4; adb shell pidof $PKG >/dev/null || adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $PKG/.MainActivity
 sleep 10
 PID=$(adb shell pidof $PKG | tr -d '\r')
 adb forward tcp:9222 localabstract:webview_devtools_remote_$PID
@@ -23,7 +23,7 @@ REC=$!
 sleep 1
 step() { # name label
   python3 apk-test/icon.py "$2" || echo "icon $2 not found" >> $O/log.txt
-  burst "$1" 10; sleep 2; shot "$1-z"; recents "$1"
+  sleep 4; shot "$1-z"; recents "$1"
 }
 step 01-hr-icon CredenceHR
 step 02-chat-icon "Credence Chat"
@@ -38,7 +38,7 @@ adb shell input keyevent KEYCODE_HOME; sleep 1
 echo "pid after swipe: $(adb shell pidof $PKG)" >> $O/log.txt
 sleep 1
 python3 apk-test/icon.py CredenceHR || echo "icon CredenceHR not found (cold)" >> $O/log.txt
-burst 08-cold 24; sleep 4; shot 08-cold-z; recents 08
+sleep 1.5; shot 08-cold-a; sleep 1.5; shot 08-cold-b; sleep 6; shot 08-cold-z; recents 08
 kill -INT $REC; sleep 3
 adb pull /sdcard/run.mp4 $O/run.mp4 >/dev/null
 adb shell dumpsys activity activities | grep -E "Task|Hist" | head -40 > $O/activities.txt
