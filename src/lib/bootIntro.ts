@@ -22,3 +22,19 @@ export function markBootIntroDone() {
   document.documentElement.removeAttribute(BOOT_INTRO_ATTR);
   window.dispatchEvent(new Event(BOOT_INTRO_DONE_EVENT));
 }
+
+// Opened straight into Chat (the "Credence Chat" icon, the iPhone "Chat"
+// shortcut, a tapped chat notification): no animation, only the logo — the
+// splash frame fades as soon as the app knows, like WhatsApp opening.
+export const BOOT_INTRO_SKIP_EVENT = 'chr-boot-intro-skip';
+let skipRequested = false;
+
+export function bootIntroSkipRequested(): boolean {
+  return skipRequested;
+}
+
+export function skipBootIntro() {
+  if (!bootIntroPlaying()) return;
+  skipRequested = true;
+  window.dispatchEvent(new Event(BOOT_INTRO_SKIP_EVENT));
+}
