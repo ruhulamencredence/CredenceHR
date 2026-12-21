@@ -203,7 +203,7 @@ const newAppId = (name: string) => {
 // that the route's permission name is ticked for the app. Messages follow
 // the partner API guide (docs/CredenceHR-SSO-API.md). Every refusal — and
 // every success, by the caller — is written to api_access_logs.
-export const SERVICE_ROUTES = ["sso.initiate", "service.users.list", "service.departments.list", "service.designations.list", "service.branches.list"] as const;
+export const SERVICE_ROUTES = ["sso.initiate", "service.users.list", "service.departments.list", "service.designations.list", "service.branches.list", "service.projects.list"] as const;
 export type ServiceRoute = (typeof SERVICE_ROUTES)[number];
 export interface ServiceClient {
   id: number;

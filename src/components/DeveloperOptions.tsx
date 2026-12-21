@@ -40,14 +40,16 @@ const ROUTE_LABELS: Record<string, string> = {
   'service.users.list': 'Service Users List',
   'service.departments.list': 'Service Departments List',
   'service.designations.list': 'Service Designations List',
-  'service.branches.list': 'Service Branches List'
+  'service.branches.list': 'Service Branches List',
+  'service.projects.list': 'Service Projects List'
 };
 const ROUTE_PATHS: Record<string, string> = {
   'sso.initiate': 'POST /v1/service/sso/initiate',
   'service.users.list': 'GET /v1/service/users',
   'service.departments.list': 'GET /v1/service/departments',
   'service.designations.list': 'GET /v1/service/designations',
-  'service.branches.list': 'GET /v1/service/branches'
+  'service.branches.list': 'GET /v1/service/branches',
+  'service.projects.list': 'GET /v1/service/projects'
 };
 
 const when = (s: string | null | undefined) =>
