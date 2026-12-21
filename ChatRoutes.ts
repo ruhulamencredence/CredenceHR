@@ -2011,7 +2011,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         const buf: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
         // A real JPEG (starts FF D8 FF), whatever the header says.
         if (!buf || buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) return res.status(400).json({ error: "Send a JPEG." });
-        const row: any = (((await queryDB("SELECT sender_id, message_type, attachment_path, attachment_filename, attachment_mimetype FROM chat_messages WHERE id = ? AND unsent_at IS NULL AND deleted_at IS NULL", [Number(req.params.id)])) as any[]) || [])[0];
+        const row: any = (((await queryDB("SELECT room_id, sender_id, message_type, attachment_path, attachment_filename, attachment_mimetype FROM chat_messages WHERE id = ? AND unsent_at IS NULL AND deleted_at IS NULL", [Number(req.params.id)])) as any[]) || [])[0];
         if (!row || Number(row.sender_id) !== Number(req.user.id)) return res.status(404).json({ error: "Message not found." });
         const pdf = row.message_type === "file" && (/\.pdf$/i.test(String(row.attachment_filename || "")) || row.attachment_mimetype === "application/pdf");
         if ((row.message_type !== "image" && !pdf) || !row.attachment_path) return res.status(400).json({ error: "Not a photo or PDF." });
@@ -2031,6 +2031,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           const f = resolveChatPath(thumb);
           if (f) await fs.promises.unlink(f).catch(() => {});
         }
+        // The others already have the message (it went out before its small copy
+        // was drawn): tell the room, so their bubble shows the first page / photo now.
+        io.to(`room:${row.room_id}`).emit("message_thumb", { roomId: Number(row.room_id), messageId: Number(req.params.id), pages, bytes });
         res.json({ success: true });
       } catch (err: any) {
         res.status(500).json({ error: err.message });
@@ -2146,7 +2149,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
   // POST /api/chat/messages/:id/edit — { content }: the sender changes a text
-  // message within 15 minutes of sending (like WhatsApp); it shows "Edited".
+  // message, or the words with a photo / file, within 15 minutes of sending
+  // (like WhatsApp); it shows "Edited".
   app.post("/api/chat/messages/:id/edit", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const msg = await messageRow(Number(req.params.id));
@@ -2155,7 +2159,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (Number(msg.sender_id) !== Number(req.user.id)) return res.status(403).json({ error: "You can only edit your own messages." });
       if (msg.unsent_at) return res.status(400).json({ error: "This message was deleted." });
       if (await roomOnHold(queryDB, msg.room_id)) return res.status(409).json({ error: HOLD_MESSAGE, code: "LEGAL_HOLD" });
-      if (msg.message_type !== "text") return res.status(400).json({ error: "Only text messages can be edited." });
+      // A text, or the words with a photo / file (its caption) — not a voice message.
+      if (!["text", "image", "file"].includes(String(msg.message_type))) return res.status(400).json({ error: "Only a text or the words with a photo or file can be edited." });
       if (Date.now() - new Date(msg.created_at).getTime() > EDIT_WINDOW_MS) return res.status(400).json({ error: "Too late to edit — a message can be edited within 15 minutes of sending." });
       const content = String(req.body?.content ?? "").trim();
       if (!content) return res.status(400).json({ error: "The message can't be empty." });

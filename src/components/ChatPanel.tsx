@@ -1008,6 +1008,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { content, edited_at });
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: content } : r)));
     };
+    // A photo's small copy / a PDF's first page, drawn by the sender after the message went out.
+    const onThumb = ({ roomId, messageId, pages, bytes }: { roomId: number; messageId: number; pages: number | null; bytes: number | null }) => {
+      if (roomId === activeRoomIdRef.current) patchMessage(messageId, { has_thumb: 1, ...(pages ? { file_pages: pages } : {}), ...(bytes ? { file_bytes: bytes } : {}) });
+    };
     const onPins = ({ roomId }: { roomId: number }) => {
       if (roomId === activeRoomIdRef.current) void fetchPins(roomId);
     };
@@ -1015,6 +1019,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     socket.on('message_reactions', onReactions);
     socket.on('poll_updated', onPollUpdated);
     socket.on('message_edited', onEdited);
+    socket.on('message_thumb', onThumb);
     socket.on('message_unsent', onUnsent);
     socket.on('user_typing', onTyping);
     socket.on('message_read', onRead);
@@ -1069,6 +1074,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       socket.off('message_reactions', onReactions);
       socket.off('poll_updated', onPollUpdated);
       socket.off('message_edited', onEdited);
+      socket.off('message_thumb', onThumb);
       socket.off('message_unsent', onUnsent);
       socket.off('user_typing', onTyping);
       socket.off('message_read', onRead);
@@ -2437,7 +2443,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               ) : (
                                 <p className="whitespace-pre-wrap break-words">
                                   {renderMessageContent(stat.content, members, messageMentionsAll(stat))}
-                                  {inlineMeta && <span aria-hidden className={`inline-block ${isMe ? 'w-[66px]' : 'w-[46px]'} ${stat.edited_at ? 'pl-[40px]' : ''} ${msg.starred || msg.expires_at ? 'pl-[16px]' : ''}`} />}
+                                  {inlineMeta && <span aria-hidden className="inline-block" style={{ width: (isMe ? 66 : 46) + (stat.edited_at ? 40 : 0) + (msg.starred ? 16 : 0) + (msg.expires_at ? 16 : 0) }} />}
                                 </p>
                               )
                             )}
