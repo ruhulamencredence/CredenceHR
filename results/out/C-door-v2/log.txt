@@ -1,4 +1,1 @@
 no Not now
-no Clear all (swipe)
-pid after clear: 3551
-0
