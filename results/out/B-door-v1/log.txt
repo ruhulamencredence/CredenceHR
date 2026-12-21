@@ -1,2 +1,3 @@
-icon Credence Chat not found
-pid after swipe: 7039
+no Not now
+no Clear all
+pid after clear: 7488
