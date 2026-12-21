@@ -87,7 +87,7 @@ const config = {
     ]
   },
   plugins: {
-    // Android: the app draws edge-to-edge itself (MainActivity.java) and
+    // Android: the app draws edge-to-edge itself (AppActivity.java) and
     // hands the page the real status / navigation bar heights
     // (--native-safe-area-inset-*), which the header, bottom nav and every
     // full-screen page already leave room for. Capacitor 8's own SystemBars

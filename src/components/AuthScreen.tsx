@@ -587,7 +587,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                       // On the app, Android's Autofill (saved passwords) jumped in on
                       // every letter and closed the keyboard — so the app's fields
                       // don't ask for it (the native WebView has autofill off too,
-                      // MainActivity.java). The website keeps the browser's own.
+                      // AppActivity.java). The website keeps the browser's own.
                       name={isNativeApp ? 'chr-login-id' : 'username'}
                       autoComplete={isNativeApp ? 'off' : 'username'}
                       autoCapitalize="none"

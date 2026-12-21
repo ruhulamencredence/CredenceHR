@@ -537,3 +537,6 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 
 **প্রশ্ন: Group info-তে কারও নামে চাপলে কী তথ্য দেখা যায়, কারা দেখতে পারে?**
 নাম, About, Employee ID, পদ, Department, Branch, অফিসের phone ও email, আর দুজনের common group — one-to-one chat-এর Contact info-তে যা থাকে তা-ই; ব্যক্তিগত mobile নয়। দেখতে পারেন শুধু একই group-এর সদস্য, আর যাঁর Module Access-এ "Chat: message a group member" টিক আছে। Server নিজে সদস্যপদ যাচাই করে।
+
+**প্রশ্ন: Android-এর নতুন launcher "দরজা" (`MainActivity`) দিয়ে কি অন্য app আমাদের app-কে কিছু করাতে পারে?**
+না, আগের চেয়ে বেশি কিছু নয়। দরজাটা আগের মতোই exported (home-screen icon-এর জন্য লাগে), নিজে কিছু দেখায় না, শুধু আসা intent হুবহু `AppActivity`-কে দিয়ে বন্ধ হয়। "কোন icon" (`EXTRA_LAUNCH`) সে বসায় শুধু launcher থেকে এলে; অন্য কোথাও থেকে আসা intent-এ ঐ মান থাকলে মুছে দেয়। কেউ সরাসরি `AppActivity`-কে "chat" পাঠালেও সর্বোচ্চ Chat পর্দা খোলে — তাও শুধু যাঁর login আর Chat চালু; সব তথ্য আগের মতো server-এর permission দিয়েই আসে।
