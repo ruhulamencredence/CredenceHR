@@ -72,7 +72,7 @@ export async function setCallSpeaker(on: boolean): Promise<boolean> {
 export async function stopCallAudio(): Promise<void> {
   if (!callAudioAvailable()) return;
   await CallAudio.stop().catch(() => undefined);
-  // Answered over the lock screen: the lock screen comes back (MainActivity.callOver).
+  // Answered over the lock screen: the lock screen comes back (AppActivity.callOver).
   await CallAudio.callOver().catch(() => undefined);
 }
 
@@ -255,7 +255,7 @@ export function onCallHangup(cb: () => void): () => void {
 }
 
 /** The app went into / came out of the phone's picture-in-picture window
- *  (MainActivity: leaving the app during a video call). */
+ *  (AppActivity: leaving the app during a video call). */
 export function onPictureInPicture(cb: (on: boolean) => void): () => void {
   if (!callAudioAvailable()) return () => undefined;
   let handle: { remove: () => void } | null = null;

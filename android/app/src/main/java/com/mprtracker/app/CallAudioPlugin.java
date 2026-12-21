@@ -31,7 +31,7 @@ import java.util.List;
 public class CallAudioPlugin extends Plugin {
 
     // A call answered / opened from the incoming-call notification
-    // (IncomingCall.java -> MainActivity), waiting for the page to take it.
+    // (IncomingCall.java -> AppActivity), waiting for the page to take it.
     private static String pendingCallId;
     private static String pendingAction;
     private static JSObject pendingGroup;
@@ -153,7 +153,7 @@ public class CallAudioPlugin extends Plugin {
     }
 
     // A video call is on (start with video .. stop): leaving the app then
-    // goes to picture-in-picture (MainActivity.onUserLeaveHint).
+    // goes to picture-in-picture (AppActivity.onUserLeaveHint).
     private static volatile boolean videoOn = false;
 
     static boolean videoCallOn() {
@@ -187,7 +187,7 @@ public class CallAudioPlugin extends Plugin {
     @PluginMethod
     public void cancelIncoming(PluginCall call) {
         boolean ringingHere = Boolean.TRUE.equals(call.getBoolean("ringingHere", false));
-        if (!ringingHere || MainActivity.isOnScreen()) IncomingCall.cancel(getContext(), call.getString("callId"));
+        if (!ringingHere || AppActivity.isOnScreen()) IncomingCall.cancel(getContext(), call.getString("callId"));
         call.resolve();
     }
 
@@ -261,7 +261,7 @@ public class CallAudioPlugin extends Plugin {
     @PluginMethod
     public void lockState(PluginCall call) {
         JSObject r = new JSObject();
-        r.put("locked", MainActivity.lockedForCall());
+        r.put("locked", AppActivity.lockedForCall());
         call.resolve(r);
     }
 
@@ -269,7 +269,7 @@ public class CallAudioPlugin extends Plugin {
     // shown over the lock screen for it, the lock screen comes back.
     @PluginMethod
     public void callOver(PluginCall call) {
-        MainActivity.callOver();
+        AppActivity.callOver();
         call.resolve();
     }
 

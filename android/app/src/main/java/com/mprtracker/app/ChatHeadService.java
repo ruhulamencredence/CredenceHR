@@ -163,7 +163,7 @@ public class ChatHeadService extends Service {
         running = this;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         dp = getResources().getDisplayMetrics().density;
-        appOnScreen = MainActivity.isOnScreen();
+        appOnScreen = AppActivity.isOnScreen();
         // Home, Recents or the screen going off fold the open chat away, as
         // Messenger does (before: the panel stayed over the home screen).
         android.content.IntentFilter f = new android.content.IntentFilter();

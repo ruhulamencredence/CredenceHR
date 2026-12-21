@@ -36,7 +36,7 @@
         <!-- The opening screen: orange with the app's own logo, at once (the
              logo drawable is the same tile, size and place as the web page's
              first frame, so logo -> page -> open animation is one picture and
-             nothing white shows in between). MainActivity keeps this up until
+             nothing white shows in between). AppActivity keeps this up until
              the page has drawn its first frame. -->
         <item name="windowSplashScreenBackground">#F47920</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
