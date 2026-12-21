@@ -306,7 +306,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         // clock/signal/battery row. This padding pushes the logo/menu row
         // below the notch/clock so nothing sits under it, while the
         // gradient painted on this same element keeps covering that area.
-        // var(--native-safe-area-inset-top) — set by AppActivity.java from
+        // var(--native-safe-area-inset-top) — set by MainActivity.java from
         // the real Android WindowInsetsCompat on the APK build, since plain
         // env(safe-area-inset-top) alone reads 0/short of the real cutout
         // height on some tall/high-density punch-hole displays, which is

@@ -20,7 +20,6 @@ export type ChatAppLaunch = 'chat' | 'hr';
 interface ChatAppNative {
   setIcon(o: { enabled: boolean }): Promise<{ changed: boolean }>;
   takeLaunch(): Promise<{ mode?: ChatAppLaunch }>;
-  setTaskLook?(o: { chat: boolean }): Promise<void>;
   addListener(event: 'launch', fn: (d: { mode: ChatAppLaunch }) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -33,17 +32,6 @@ const hasAndroidIcon = (): boolean =>
 export function setChatAppIcon(enabled: boolean): void {
   if (!hasAndroidIcon()) return;
   void ChatApp.setIcon({ enabled }).catch(() => {});
-}
-
-/** The name / icon Android's Recent apps shows: "Credence Chat" while only
- * Chat is open, "CredenceHR" otherwise. No-op on web and on older APKs. */
-export function setChatTaskLook(chat: boolean): void {
-  if (!hasAndroidIcon()) return;
-  try {
-    void Promise.resolve(ChatApp.setTaskLook?.({ chat })).catch(() => {});
-  } catch {
-    /* older APK without setTaskLook */
-  }
 }
 
 // credencehr://chat/open?t=<time> (iPhone "Chat" shortcut). Each press only

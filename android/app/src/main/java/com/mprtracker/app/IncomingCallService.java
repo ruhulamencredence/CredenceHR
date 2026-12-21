@@ -116,7 +116,7 @@ public class IncomingCallService extends Service {
         // Phone in use and "Display over other apps" allowed: open the call
         // screen straight away (otherwise Android shows the call notification
         // at the top, and the call screen when the phone is locked / asleep).
-        if (canDrawOverlays(this) && !AppActivity.isOnScreen()) {
+        if (canDrawOverlays(this) && !MainActivity.isOnScreen()) {
             try {
                 startActivity(IncomingCallActivity.intent(this));
             } catch (Exception ignored) {

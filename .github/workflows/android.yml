@@ -1,7 +1,7 @@
 # Android app build on GitHub's cloud machine (Android SDK preinstalled).
 #
 # Builds a debug APK of the Capacitor Android project so every native change
-# (Capacitor / plugin upgrades, permissions, the app activities) is proven to
+# (Capacitor / plugin upgrades, permissions, MainActivity) is proven to
 # compile. Download "CredenceHR-android-debug" from the run's Artifacts to
 # install it on a phone for testing.
 #

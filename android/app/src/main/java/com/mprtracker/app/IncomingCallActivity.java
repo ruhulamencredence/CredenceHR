@@ -23,7 +23,7 @@ import java.lang.ref.WeakReference;
 // The full-screen incoming-call screen (IncomingCallService): over the lock
 // screen, waking the screen, like the phone's own call screen — the caller's
 // initials, name, "Audio call · CredenceHR", and Decline / Accept.
-//   Accept  -> the app opens and answers (AppActivity -> CallAudioPlugin
+//   Accept  -> the app opens and answers (MainActivity -> CallAudioPlugin
 //              pending call -> CallLayer / GroupCallLayer).
 //   Decline -> IncomingCall.DeclineReceiver (one-to-one: tells the server).
 //   Volume key -> quiet (keeps showing); Back -> quiet and leaves the screen
@@ -193,7 +193,7 @@ public class IncomingCallActivity extends Activity {
         Intent open = IncomingCall.openIntent(this, d, "accept");
         IncomingCallService.stopFor(this, d.getString("callId"));
         // Locked phone: answered without unlocking, like WhatsApp — the app
-        // shows only the call over the lock screen (AppActivity.overLock),
+        // shows only the call over the lock screen (MainActivity.overLock),
         // and the lock screen comes back when the call ends.
         startActivity(open);
         finish();

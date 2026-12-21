@@ -676,7 +676,7 @@ public class DutyTrackingService extends Service {
             ch.setDescription("Shown while your location is reported for Employee Tracking.");
             nm.createNotificationChannel(ch);
         }
-        Intent open = new Intent(this, AppActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent open = new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Tracking is active")

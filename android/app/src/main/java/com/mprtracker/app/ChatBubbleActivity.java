@@ -43,7 +43,7 @@ public class ChatBubbleActivity extends Activity {
         long roomId = getIntent().getLongExtra(EXTRA_ROOM, -1);
         if (base == null || base.isEmpty()) {
             // Signed out since the bubble was made: open the app instead.
-            startActivity(new Intent(this, AppActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             finish();
             return;
         }

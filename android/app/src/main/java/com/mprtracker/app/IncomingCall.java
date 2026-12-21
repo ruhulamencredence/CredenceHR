@@ -35,7 +35,7 @@ import org.json.JSONObject;
 //   Accept  -> one-to-one: answered by the phone's own call engine without
 //              opening the app (NativeCallActivity / NativeCallEngine); when it
 //              can't (no saved sign-in, microphone not allowed), or for a group call:
-//              opens the app (AppActivity) with the call; the page connects,
+//              opens the app (MainActivity) with the call; the page connects,
 //              the server announces the ringing call again and CallLayer.tsx
 //              answers it at once (CallAudioPlugin.takePendingCall); a group
 //              call is joined (GroupCallLayer.tsx).
@@ -63,7 +63,7 @@ public final class IncomingCall {
         String callId = data.get("callId");
         if (callId == null || callId.isEmpty()) return;
         // The page is on screen: it rings by itself (CallLayer.tsx).
-        if (AppActivity.isOnScreen()) return;
+        if (MainActivity.isOnScreen()) return;
         if (IncomingCallService.start(context, data)) return;
         showLegacy(context, data);
     }
@@ -131,12 +131,12 @@ public final class IncomingCall {
         if (nm != null) nm.cancel(notificationId(callId));
     }
 
-    // Opens the app on the call (AppActivity.handleCallIntent). A group
+    // Opens the app on the call (MainActivity.handleCallIntent). A group
     // call carries what the page needs to join it.
     static Intent openIntent(Context context, Bundle d, String action) {
         String callId = d.getString("callId");
         // Through CallAnswerActivity, which may open over the lock screen (a
-        // notification button straight to AppActivity made Android ask to unlock).
+        // notification button straight to MainActivity made Android ask to unlock).
         Intent i = new Intent(context, CallAnswerActivity.class)
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .setAction("credence.call." + action + "." + callId)
