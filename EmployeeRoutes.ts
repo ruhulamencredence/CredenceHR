@@ -24,7 +24,7 @@ import { employeeFieldProblem } from "./EmployeeValidation";
 import { autoLinkByEmployeeId, employeeIdConflict, orphanLoginForEmployeeId, syncEmployeeLoginId } from "./EmployeeLoginId";
 import { requestApprovalReconcile } from "./approvalReconcile";
 import { divisionOfBranchType } from "./BranchDivision";
-import { reportingLineByEmployee } from "./DepartmentTeams";
+import { reportingDetailByEmployee } from "./DepartmentTeams";
 
 export interface RegisterEmployeeRoutesDeps {
   ADMIN_MODULE_KEYS: any;
@@ -75,6 +75,26 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
           }))
         );
       }
+      // Who each one reports to — the person their requests go to first: the
+      // Direct Supervisor (Employees -> Supervisor), else their team's
+      // Supervisor, else the Head (not when the team skips the Head) — with
+      // where it comes from, for the Supervisor column and its filter.
+      const [line, directRows, nameRows]: any[] = await Promise.all([
+        reportingDetailByEmployee(queryDB),
+        queryDB("SELECT es.employee_id, sup.name FROM employee_supervisors es JOIN all_employees sup ON sup.id = es.supervisor_id WHERE es.is_direct = 1 ORDER BY es.id").catch(() => []),
+        queryDB("SELECT u.id, COALESCE(e.name, u.name) AS name FROM users u LEFT JOIN all_employees e ON e.user_id = u.id").catch(() => [])
+      ]);
+      const directOf = new Map<number, string>();
+      for (const r of directRows || []) if (!directOf.has(Number(r.employee_id))) directOf.set(Number(r.employee_id), String(r.name || ""));
+      const nameOfUser = new Map<number, string>((nameRows || []).map((r: any) => [Number(r.id), String(r.name || "")]));
+      const reportsTo = (id: number): { name: string; source: "direct" | "team" | "head"; why: string | null } | null => {
+        const direct = directOf.get(id);
+        if (direct) return { name: direct, source: "direct", why: null };
+        const r = line.get(id);
+        const name = r ? nameOfUser.get(r.user_id) : null;
+        if (!r || !name) return null;
+        return { name, source: r.source, why: r.source === "team" ? r.team_name : r.department_name ? `${r.department_name} Head` : null };
+      };
       // ?page=&limit=&q=&status=all|active|inactive : one page of the directory,
       // searched on the server — { rows, total, counts: { all, active, inactive } }.
       const paged = req.query.limit !== undefined;
@@ -84,6 +104,9 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       const q = String(req.query.q || "").trim().toLowerCase();
       // ?department=<name> narrows to one department; "__none__" = no department set.
       const departmentFilter = String(req.query.department || "").trim().toLowerCase();
+      // ?supervisor=none : only the ones nobody's requests go to first.
+      const noSupervisorOnly = String(req.query.supervisor || "") === "none";
+      const noSupervisorCount = allSorted.filter((e: any) => !!Number(e.is_active) && !reportsTo(Number(e.id))).length;
       const activeCount = allSorted.filter((e: any) => !!Number(e.is_active)).length;
       // The Directory's Filters (EmployeeFilters.ts) — over the same rows.
       const empFilter = readEmployeeFilter(req.query);
@@ -91,6 +114,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       const matched = paged
         ? allSorted.filter((e: any) => {
             if (!employeeMatches(e, empFilter, branchIdx!)) return false;
+            if (noSupervisorOnly && reportsTo(Number(e.id))) return false;
             const active = !!Number(e.is_active);
             if (status === "active" && !active) return false;
             if (status === "inactive" && active) return false;
@@ -124,17 +148,6 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
           })()
         : null;
       const sorted = paged ? matched.slice((pageNo - 1) * pageLimit, pageNo * pageLimit) : allSorted;
-      // Who each one reports to — the person their requests go to first: the
-      // Direct Supervisor (Employees -> Supervisor), else their team's
-      // Supervisor, else the Head (not when the team skips the Head).
-      const [line, directRows, nameRows]: any[] = await Promise.all([
-        reportingLineByEmployee(queryDB),
-        queryDB("SELECT es.employee_id, sup.name FROM employee_supervisors es JOIN all_employees sup ON sup.id = es.supervisor_id WHERE es.is_direct = 1 ORDER BY es.id").catch(() => []),
-        queryDB("SELECT u.id, COALESCE(e.name, u.name) AS name FROM users u LEFT JOIN all_employees e ON e.user_id = u.id").catch(() => [])
-      ]);
-      const directOf = new Map<number, string>((directRows || []).map((r: any) => [Number(r.employee_id), String(r.name || "")]));
-      const nameOfUser = new Map<number, string>((nameRows || []).map((r: any) => [Number(r.id), String(r.name || "")]));
-      const reportsTo = (id: number) => directOf.get(id) || (line.get(id) ? nameOfUser.get(line.get(id)) || null : null);
       const shaped =
         sorted.map((e: any) => {
           const out: Record<string, any> = {
@@ -163,7 +176,9 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
             zk_device_pin: e.zk_device_pin ?? null,
             // Whose employee (the list mixes companies in All companies mode).
             company_id: Number(e.company_id ?? 1),
-            reports_to_name: reportsTo(Number(e.id))
+            reports_to_name: reportsTo(Number(e.id))?.name || null,
+            reports_to_source: reportsTo(Number(e.id))?.source || null,
+            reports_to_why: reportsTo(Number(e.id))?.why || null
           };
           for (const field of EMPLOYEE_EXT_FIELDS) {
             out[field] = (EMPLOYEE_BOOL_FIELDS as readonly string[]).includes(field)
@@ -179,7 +194,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
               total: matched.length,
               page: pageNo,
               limit: pageLimit,
-              counts: { all: allSorted.length, active: activeCount, inactive: allSorted.length - activeCount },
+              counts: { all: allSorted.length, active: activeCount, inactive: allSorted.length - activeCount, no_supervisor: noSupervisorCount },
               ...(groups ? { groups } : {}),
               // ?options=1 : the choices for each filter, from these rows.
               ...(String(req.query.options || "") === "1" ? { options: employeeFilterOptions(allSorted, branchIdx!) } : {})

@@ -21,6 +21,7 @@ import { useMyCompanies } from '../lib/company';
 import { DateInput } from './DateInput';
 import { TransferForm } from './TransferForm';
 import { SearchSelect, Combobox } from './Combobox';
+import { EmployeeTeamCard, SupervisorSourceTag } from './EmployeeTeamCard';
 import { UnlinkedLoginsPopup } from './UnlinkedLoginsPopup';
 import { EmployeeHeadcountSheet, employeeLayer, exportEmployees } from './EmployeeHeadcountSheet';
 import { DeptHeaderRow, GroupByBar, statsText, useDeptGrouping } from './DeptGroupRows';
@@ -261,7 +262,7 @@ const MFS_PROVIDERS = ['bKash', 'Nagad', 'Rocket', 'Upay', 'SureCash'];
 
 // Loading placeholder for the directory: the same white card, header row
 // and columns as the real table, so nothing jumps when the list arrives.
-const SKELETON_COLS = ['Employee', 'Designation', 'Department', 'Duty Location / Branch', 'Contact', 'Status', 'Login', 'Actions'];
+const SKELETON_COLS = ['Employee', 'Designation', 'Department', 'Supervisor', 'Duty Location / Branch', 'Contact', 'Status', 'Login', 'Actions'];
 const EmployeesTableSkeleton: React.FC = () => {
   const bar = (w: string, tone = 'bg-slate-200/80') => <div className={`h-3 rounded ${tone} ${w}`} />;
   return (
@@ -288,6 +289,7 @@ const EmployeesTableSkeleton: React.FC = () => {
                 </td>
                 <td className="px-4 py-3.5">{bar(i % 2 ? 'w-24' : 'w-32')}</td>
                 <td className="px-4 py-3.5">{bar(i % 2 ? 'w-28' : 'w-20')}</td>
+                <td className="px-4 py-3.5">{bar(i % 2 ? 'w-20' : 'w-24')}</td>
                 <td className="px-4 py-3.5">
                   <div className="space-y-1.5">
                     {bar('w-36', 'bg-slate-100')}
@@ -364,11 +366,13 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const [pageSize, setPageSize] = useState(rv?.pageSize ?? 50);
   // The server pages and searches the directory; `employees` is just the page on screen.
   const [total, setTotal] = useState(0);
-  const [counts, setCounts] = useState({ all: 0, active: 0, inactive: 0 });
+  const [counts, setCounts] = useState({ all: 0, active: 0, inactive: 0, no_supervisor: 0 });
+  // Only the ones whose requests go to nobody first (Supervisor: Not set).
+  const [noSupervisor, setNoSupervisor] = useState(false);
   // Who's who for the Supervisor / Transfer pickers (light: id, code, name…).
   const [pickerEmployees, setPickerEmployees] = useState<Employee[]>([]);
   const empReq = useRef(0);
-  const listQuery = useRef<{ page: number; pageSize: number; q: string; status: string; department: string; filters: Record<string, string>; group: boolean }>({ page: 1, pageSize: 50, q: '', status: 'all', department: '', filters: {}, group: true });
+  const listQuery = useRef<{ page: number; pageSize: number; q: string; status: string; department: string; filters: Record<string, string>; group: boolean; noSupervisor?: boolean }>({ page: 1, pageSize: 50, q: '', status: 'all', department: '', filters: {}, group: true });
   // Department by Department (DeptGroupRows.tsx): header rows with each
   // Department's totals over the whole filtered list (from the API).
   const grouping = useDeptGrouping('employees');
@@ -537,19 +541,20 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   // One page of the directory, as the search / status / page currently say.
   const fetchEmployees = useCallback(async () => {
     const req = ++empReq.current;
-    const { page: p, pageSize: size, q, status, department, filters: fl, group } = listQuery.current;
+    const { page: p, pageSize: size, q, status, department, filters: fl, group, noSupervisor: noSup } = listQuery.current;
     setLoading(true);
     try {
       const params = new URLSearchParams({ page: String(p), limit: String(size), q, status, options: '1', ...fl });
       if (department) params.set('department', department);
       if (group) params.set('group', 'department');
+      if (noSup) params.set('supervisor', 'none');
       const res = await fetch(apiUrl(`/api/employees?${params.toString()}`), { headers: authHeaders });
       if (req !== empReq.current) return; // a newer request is on its way
       if (res.ok) {
         const data = await res.json();
         setEmployees(Array.isArray(data) ? data : data.rows || []);
         setTotal(Array.isArray(data) ? data.length : Number(data.total) || 0);
-        if (data.counts) setCounts(data.counts);
+        if (data.counts) setCounts({ no_supervisor: 0, ...data.counts });
         setDeptGroups(Array.isArray(data.groups) ? data.groups : []);
         if (data.options) setFilterOptions(data.options);
       }
@@ -1246,7 +1251,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
       return;
     }
     setPage(1);
-  }, [appliedSearch, statusFilter, deptFilter, filters, pageSize, grouping.grouped]);
+  }, [appliedSearch, statusFilter, deptFilter, filters, pageSize, grouping.grouped, noSupervisor]);
   // Back at the same place in the list once it has loaded.
   const restoreScroll = useRef(rv?.scrollY ?? 0);
   useEffect(() => {
@@ -1256,9 +1261,9 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     requestAnimationFrame(() => window.scrollTo({ top: y }));
   }, [loading]);
   useEffect(() => {
-    listQuery.current = { page, pageSize, q: appliedSearch, status: statusFilter, department: deptFilter, filters, group: grouping.grouped };
+    listQuery.current = { page, pageSize, q: appliedSearch, status: statusFilter, department: deptFilter, filters, group: grouping.grouped, noSupervisor };
     fetchEmployees();
-  }, [page, pageSize, appliedSearch, statusFilter, deptFilter, filters, grouping.grouped, fetchEmployees]);
+  }, [page, pageSize, appliedSearch, statusFilter, deptFilter, filters, grouping.grouped, noSupervisor, fetchEmployees]);
   const filtered = employees;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -1378,8 +1383,27 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
             setSearch('');
             setDeptFilter('');
             setFilters({});
+            setNoSupervisor(false);
           }}
         />
+        <div className="flex flex-wrap items-center gap-2 mt-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] text-slate-500">
+          <button
+            type="button"
+            data-testid="filter-no-supervisor"
+            aria-pressed={noSupervisor}
+            onClick={() => setNoSupervisor((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border font-semibold transition-colors ${
+              noSupervisor ? 'bg-rose-600 border-rose-600 text-white' : 'bg-white border-rose-200 text-rose-700 hover:bg-rose-50'
+            }`}
+            title="Active employees whose requests go to nobody first — no Direct Supervisor, team Supervisor or Head"
+          >
+            Supervisor: Not set ({(counts.no_supervisor || 0).toLocaleString()}){noSupervisor ? ' ✕' : ''}
+          </button>
+          <span className="hidden sm:inline-flex items-center gap-1.5">
+            Supervisor from: <SupervisorSourceTag source="direct" /> <SupervisorSourceTag source="team" /> <SupervisorSourceTag source="head" />
+            <span className="text-slate-400">— the first one set is used</span>
+          </span>
+        </div>
         </div>
       )}
 
@@ -1420,6 +1444,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Employee</th>
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Designation</th>
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Department</th>
+                  <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Supervisor</th>
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Duty Location<br />/ Branch</th>
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Contact</th>
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Status</th>
@@ -1437,7 +1462,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   <React.Fragment key={emp.id}>
                   {head && (
                     <DeptHeaderRow
-                      colSpan={8}
+                      colSpan={9}
                       department={dept}
                       continued={i === 0 && currentPage > 1 && (g?.count || 0) > 0 && !!pageRows.length && (() => { const prev = (currentPage - 1) * pageSize; let before = 0; for (const x of deptGroups) { if (x.department === dept) break; before += x.count; } return prev > before; })()}
                       stats={g ? statsText(`${g.count.toLocaleString()} ${g.count === 1 ? 'person' : 'people'}`, [['Active', g.active], ['Inactive', g.inactive], ['Has login', g.has_login]]) : ''}
@@ -1486,6 +1511,19 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                           <Building2 className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />{emp.department}
                         </span>
                       ) : '—'}
+                    </td>
+                    <td className="px-2.5 py-3 text-xs text-slate-700 min-w-[110px] max-w-[170px]" data-testid="emp-supervisor">
+                      {emp.reports_to_name ? (
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-medium text-slate-800">{emp.reports_to_name}</span>
+                            <SupervisorSourceTag source={emp.reports_to_source || 'direct'} />
+                          </div>
+                          {emp.reports_to_why && <div className="text-[10.5px] text-slate-400 truncate" title={emp.reports_to_why}>{emp.reports_to_why}</div>}
+                        </div>
+                      ) : (
+                        <span className="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-100">Not set</span>
+                      )}
                     </td>
                     <td className="px-2.5 py-3 text-xs text-slate-700 min-w-[105px] max-w-[170px]">
                       {(() => {
@@ -2212,6 +2250,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
               {formTab === 'supervisor' && editingId && (
                 <div className="space-y-4">
+                  <EmployeeTeamCard token={token} employeeId={editingId} hasDirect={supervisors.some((s) => !!s.is_direct)} onSaved={() => void fetchEmployees()} />
                   <div className="rounded-xl border border-slate-200 p-3.5 space-y-3">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                       <Users2 className="w-3.5 h-3.5 text-slate-400" /> {editingSupervisorRowId ? 'Edit Supervisor' : 'Add Supervisor'}
