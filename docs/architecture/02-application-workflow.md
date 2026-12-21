@@ -1433,6 +1433,8 @@ App (Android, iPhone-এর Home Screen app, website) খোলার সময�
 
 নতুন APK লাগে না; নতুন কোনো অনুমতি বা API নেই।
 
+**Home খোলার সময় কম নামানো (Speed plan Phase 1, ২১ ডিসেম্বর):** Home-এ যা দেখা যায় না তার code এখন সেটা খুললে তবেই নামে: Book a Ride-এর ধাপ ও map (Leaflet, `BookRideCard.tsx`), New requisition ফর্ম (`MyAssetCard.tsx`), Pending approvals-এর asset popup দুটো (`PendingApprovalsCard.tsx`), আর Group info (Home-এর chat head শুধু `isMuted` চাইত, সেটা এখন `src/lib/chatMute.ts`-এ)। `vite.config.ts`-এ `ClaimBillLines` আলাদা chunk, যাতে ছোট টুকরো জোড়া লাগানোর নিয়মে Bill rules / asset editor Home-এর সাথে না আসে। দুটো sidebar (phone drawer ও desktop column) এখন `/api/sidebar/counts` আর নিজের profile photo একবারই আনে (কয়েক সেকেন্ড উত্তর ভাগ করে), আর শুরুতেই আরেকবার "fresh" count আর আনে না। মাপা (ধীর 4G, ৪ গুণ ধীর CPU, production build): Home ২.৫ → ১.৯৫ সেকেন্ড, JS ফাইল ৪৬ → ২৩, ৫৪৭ → ৪৪০ KB (gzip), API call ২৮ → ২৪, প্রথম API ২.৭ → ২.০ সেকেন্ডে। কোনো পাতা, অনুমতি বা API বদলায়নি।
+
 ## Login পেজের animation ডিভাইসে রাখা
 
 Login পেজের illustration animation (`office-illustration.json`, ~৮৬৫ KB, gzip-এ অনেক ছোট) একটা আলাদা JSON ফাইল, যার নামে তার content-এর hash থাকে। প্রথমবার নামার পর browser-এর **Cache Storage**-এ (`credence-static-v1`) রাখা হয় (`src/lib/assetCache.ts`, `src/lib/authHeroAsset.ts`)। website, ফোনের browser, "Add to Home screen" আর Android অ্যাপ সব জায়গায় পরের বার network ছাড়াই দেখায়। সাধারণ HTTP cache-এর মতো এটা browser-এর জায়গা দরকার হলে মুছে যায় না। login অবস্থায় অ্যাপ খোলার ৮ সেকেন্ড পর একবার পেছনে নামিয়ে রাখে, তাই sign-out-এর পর login পেজে সাথে সাথে আসে। animation বদলালে নতুন hash হয়, নতুনটা নামে, পুরনোটা মুছে যায়। শুধু অ্যাপের স্থির ফাইল রাখা হয়, `/api`-এর কোনো data কখনো না।

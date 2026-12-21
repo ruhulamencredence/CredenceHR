@@ -19,6 +19,22 @@ import { apiUrl } from './api';
 //
 // Returns null (caller falls back to showing initials) when there's no photo
 // yet, the account is logged out, offline, or the request fails.
+// The header and both sidebars all use this hook as the app starts; one
+// request serves them all. The photo (a Blob, or null for "none") is shared
+// for a few seconds; each caller still makes and frees its own object URL.
+let photoShared: { key: string; at: number; p: Promise<Blob | null | undefined> } | null = null;
+function fetchOwnPhoto(token: string, version: number): Promise<Blob | null | undefined> {
+  const key = `${token}|${version}`;
+  if (photoShared && photoShared.key === key && Date.now() - photoShared.at < 5000) return photoShared.p;
+  // Same URL for every account — never take it from the browser cache.
+  // null = no photo; undefined = failed (the caller keeps what it shows).
+  const p = fetch(apiUrl('/api/profile/photo'), { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
+    .then((res) => (res.status === 204 || res.status === 404 ? null : res.ok ? res.blob() : undefined))
+    .catch(() => undefined);
+  photoShared = { key, at: Date.now(), p };
+  return p;
+}
+
 export function useProfilePhoto(token: string, version: number = 0): string | null {
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const objectUrlRef = useRef<string | null>(null);
@@ -41,20 +57,15 @@ export function useProfilePhoto(token: string, version: number = 0): string | nu
     }
     (async () => {
       try {
-        // Same URL for every account — never take it from the browser cache.
-        const res = await fetch(apiUrl('/api/profile/photo'), {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store'
-        });
+        const blob = await fetchOwnPhoto(token, version);
         if (cancelled) return;
-        if (res.status === 204 || res.status === 404) {
+        if (blob === null) {
           if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
           objectUrlRef.current = null;
           setPhotoUrl(null);
           return;
         }
-        if (!res.ok) return;
-        const blob = await res.blob();
+        if (!blob) return;
         const url = URL.createObjectURL(blob);
         if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
         objectUrlRef.current = url;

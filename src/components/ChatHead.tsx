@@ -28,7 +28,7 @@ import { useKeyboardInset, KeyboardAvoided } from '../lib/useKeyboardInset';
 import { useChatUnread } from '../lib/useChatUnread';
 import { apiUrl, dedupedFetchJson } from '../lib/api';
 import { getChatSocket } from '../lib/chatSocket';
-import { isMuted } from './chat/GroupInfo';
+import { isMuted } from '../lib/chatMute';
 import type { ChatMessage, ChatRoom } from '../types';
 import { retryImport } from '../lib/chunkReload';
 import { ChatBubbleLogo } from './FloatingChatButton';

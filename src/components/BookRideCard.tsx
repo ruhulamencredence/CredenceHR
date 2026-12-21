@@ -8,7 +8,9 @@ import { useCachedState } from '../lib/screenCache';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Car, MapPin, ChevronRight, X } from 'lucide-react';
-import { RideBookingFlow } from './RideBookingFlow';
+import { retryImport } from '../lib/chunkReload';
+// The booking steps (and their Leaflet map) are fetched when Book a Ride opens, not with Home.
+const RideBookingFlow = React.lazy(retryImport(() => import('./RideBookingFlow').then((m) => ({ default: m.RideBookingFlow }))));
 import { useWideWeb } from '../lib/useWideWeb';
 import { apiUrl } from '../lib/api';
 import { BookRideTarget } from '../lib/quickAccess';
@@ -204,6 +206,7 @@ export const BookRideCard: React.FC<BookRideCardProps> = ({ token, userId, onOpe
                   </button>
                 </div>
                 <div className="px-4 pb-4 sm:px-6 sm:pb-6 overflow-y-auto">
+                  <React.Suspense fallback={null}>
                   <RideBookingFlow
                     wide={wide}
                     showSteps
@@ -216,6 +219,7 @@ export const BookRideCard: React.FC<BookRideCardProps> = ({ token, userId, onOpe
                       );
                     }}
                   />
+                  </React.Suspense>
                 </div>
               </div>
             </div>
