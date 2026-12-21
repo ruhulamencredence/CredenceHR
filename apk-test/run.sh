@@ -29,6 +29,7 @@ step 01-hr-icon CredenceHR
 step 02-chat-icon "Credence Chat"
 step 03-hr-icon CredenceHR
 step 04-chat-icon "Credence Chat"
+adb shell input keyevent KEYCODE_APP_SWITCH; sleep 2.5; shot 04r-recents-in-chat; adb shell input keyevent KEYCODE_HOME; sleep 1
 step 05-hr-icon CredenceHR
 # Recent apps
 adb shell input keyevent KEYCODE_APP_SWITCH; sleep 2.5; shot 06-recents; recents 06

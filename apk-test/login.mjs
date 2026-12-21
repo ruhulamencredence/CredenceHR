@@ -19,7 +19,7 @@ const call = (method, params) => new Promise((r) => {
   ws.addEventListener('message', function h(ev) { const m = JSON.parse(ev.data); if (m.id === my) { ws.removeEventListener('message', h); r(m); } });
   ws.send(JSON.stringify({ id: my, method, params }));
 });
-const expr = `localStorage.setItem('mpr_token', ${JSON.stringify(token)}); localStorage.setItem('mpr_user', ${JSON.stringify(userJson)}); setTimeout(() => location.reload(), 100); 'ok'`;
+const expr = `localStorage.setItem('mpr_token', ${JSON.stringify(token)}); localStorage.setItem('mpr_user', ${JSON.stringify(userJson)}); localStorage.setItem('credence_bg_location_consent','declined'); localStorage.setItem('credence_battery_exemption_asked','1'); setTimeout(() => location.reload(), 100); 'ok'`;
 console.log(JSON.stringify(await call('Runtime.evaluate', { expression: expr })).slice(0, 200));
 ws.close();
 await sleep(15000);
