@@ -31,7 +31,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { markBootIntroDone as showApp, markBootIntroPlaying } from '../lib/bootIntro';
+import { markBootIntroDone as showApp, markBootIntroPlaying, bootIntroSkipRequested, BOOT_INTRO_SKIP_EVENT } from '../lib/bootIntro';
 // Inlined (data URL), so the first frame is there at once, like index.html's.
 import tileImg from '../assets/boot/app-icon-336.webp?inline';
 import hrImg from '../assets/boot/hr.png';
@@ -146,6 +146,13 @@ export function BootIntroAnimation({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     if (leaving) showApp();
   }, [leaving]);
+  // Opened into Chat: skip the animation (only the logo was shown) and fade out.
+  useEffect(() => {
+    if (bootIntroSkipRequested()) setLeaving(true);
+    const skip = () => setLeaving(true);
+    window.addEventListener(BOOT_INTRO_SKIP_EVENT, skip);
+    return () => window.removeEventListener(BOOT_INTRO_SKIP_EVENT, skip);
+  }, []);
 
   useEffect(() => {
     if (!leaving) return;

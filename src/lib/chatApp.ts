@@ -49,6 +49,45 @@ function chatLink(url?: string | null): boolean {
   return true;
 }
 
+// The Android icon that opened the app, asked once as early as possible
+// (main.tsx, before the app's code has loaded) so the open animation can be
+// skipped for Chat; listenChatAppLaunch below reuses the same answer —
+// takeLaunch hands it out only once.
+let launchAsked: Promise<{ mode?: ChatAppLaunch }> | null = null;
+const takeLaunchOnce = () => (launchAsked ??= ChatApp.takeLaunch().catch((): { mode?: ChatAppLaunch } => ({})));
+// The first listener gets that early answer; any later one asks afresh (an
+// answer already taken comes back empty), so a Chat open is never replayed.
+let launchHandedOver = false;
+const takeLaunchForListener = () => {
+  if (!launchHandedOver) {
+    launchHandedOver = true;
+    return takeLaunchOnce();
+  }
+  return ChatApp.takeLaunch();
+};
+
+/** True when this start is a Chat open (Credence Chat icon / iPhone "Chat"). Never consumes the launch. */
+export async function launchedIntoChat(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  if (hasAndroidIcon()) return (await takeLaunchOnce())?.mode === 'chat';
+  if (Capacitor.getPlatform() === 'ios') {
+    try {
+      const { App } = await import('@capacitor/app');
+      const url = String((await App.getLaunchUrl())?.url || '');
+      const m = /^credencehr:\/\/chat\/open(?:\?t=(\d+))?/i.exec(url);
+      if (!m) return false;
+      try {
+        return !(m[1] && sessionStorage.getItem('chr_chat_link_done') === m[1]);
+      } catch {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 /**
  * Which icon opened the app: "chat" (Chat only) or "hr" (the full app).
  * Returns a function that stops listening.
@@ -61,7 +100,7 @@ export function listenChatAppLaunch(onLaunch: (mode: ChatAppLaunch) => void): ()
     void ChatApp.addListener('launch', (d) => {
       if (!stopped && (d?.mode === 'chat' || d?.mode === 'hr')) onLaunch(d.mode);
     }).then((h) => (stopped ? void h.remove() : undo.push(() => void h.remove())));
-    void ChatApp.takeLaunch()
+    void takeLaunchForListener()
       .then((r) => {
         if (!stopped && (r?.mode === 'chat' || r?.mode === 'hr')) onLaunch(r.mode);
       })

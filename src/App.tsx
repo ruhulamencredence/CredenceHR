@@ -144,6 +144,7 @@ import { connectChatSocket, disconnectChatSocket } from './lib/chatSocket';
 import { initPushNotifications, clearPushToken } from './lib/pushNotifications';
 import { syncWebPush, disableWebPush, listenWebPushOpens } from './lib/webPush';
 import { listenChatAppLaunch, setChatAppIcon } from './lib/chatApp';
+import { skipBootIntro } from './lib/bootIntro';
 import { WebPushPrompt } from './components/WebPushPrompt';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
 import { setActiveCompanyId } from './lib/company';
@@ -853,6 +854,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     return listenChatAppLaunch((mode) => {
       if (mode === 'chat') {
         if (!chatOnRef.current) return;
+        skipBootIntro();
         setSelfServiceView(null);
         setShowProfilePage(false);
         setShowAlertsPage(false);
@@ -909,6 +911,8 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     if (token) {
       initPushNotifications(token, {
         onChatTap: (roomId) => {
+          // Opened by a chat notification: only the logo, no open animation.
+          skipBootIntro();
           setSelfServiceView(null);
           setShowProfilePage(false);
           setShowAlertsPage(false);

@@ -17,7 +17,8 @@ import { watchChatInstall } from './lib/chatInstall.ts';
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
 import { BootLoaderDone } from './lib/bootLoader.tsx';
 import { BootIntroAnimation, shouldShowBootIntro } from './components/BootIntroAnimation.tsx';
-import { markBootIntroPlaying } from './lib/bootIntro';
+import { markBootIntroPlaying, skipBootIntro } from './lib/bootIntro';
+import { launchedIntoChat } from './lib/chatApp';
 
 // The whole app (App.tsx: sidebar, chat, calls…) is its own download. A
 // visitor who isn't signed in on the website gets only the sign-in screen
@@ -186,7 +187,12 @@ const bootIntroDue = () => {
     }
   }
   // Hide the app under it from the very first render (lib/bootIntro.ts).
-  if (bootIntroDecided) markBootIntroPlaying();
+  if (bootIntroDecided) {
+    markBootIntroPlaying();
+    // Opened with the Credence Chat icon / iPhone "Chat": only the logo, no
+    // animation — it fades as soon as the answer comes (BootIntroAnimation).
+    void launchedIntoChat().then((chat) => chat && skipBootIntro());
+  }
   return bootIntroDecided;
 };
 function Root() {
