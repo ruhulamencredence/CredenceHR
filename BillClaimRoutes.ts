@@ -317,13 +317,21 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
           where.push("b.disbursed_by = ?");
           params.push(Number(req.query.disbursed_by));
         }
+        // Head Office / Project and Branch are kept apart (pbWhere): the
+        // counts beside their choices (?facets=1) use every OTHER filter.
+        const pbWhere: string[] = [];
+        const pbParams: any[] = [];
         if (!qs("branch") && (qs("place") === "head_office" || qs("place") === "project")) {
-          where.push(`${PLACE} = ?`);
-          params.push(qs("place"));
+          pbWhere.push(`${PLACE} = ?`);
+          pbParams.push(qs("place"));
         }
-        for (const col of ["department", "designation", "branch"]) {
+        if (qs("branch")) {
+          pbWhere.push(`${BRANCH} = ?`);
+          pbParams.push(qs("branch"));
+        }
+        for (const col of ["department", "designation"]) {
           if (qs(col)) {
-            where.push(`${col === "branch" ? BRANCH : EMP(col)} = ?`);
+            where.push(`${EMP(col)} = ?`);
             params.push(qs(col));
           }
         }
@@ -362,9 +370,26 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
           where.push(`${TOTAL} <= ?`);
           params.push(Number(qs("max")));
         }
+        const baseW = where.length ? `WHERE ${where.join(" AND ")}` : "";
+        const baseParams = [...params];
+        where.push(...pbWhere);
+        params.push(...pbParams);
         const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
         const FROM = "FROM conveyance_bills b LEFT JOIN users u ON u.id = b.user_id";
-        const [sumRows, pageRows]: any[] = await Promise.all([
+        // ?facets=1 (Bill Disbursement): how many people and bills each Head
+        // Office / Project type and each Branch has under the other filters.
+        // A person's place and Branch come from the same Employee record, so
+        // the people of a type add up across its Branches.
+        const facetsP: Promise<any[]> =
+          req.query.facets === "1"
+            ? queryDB(
+                `SELECT t.place, t.branch, COUNT(*) AS bills, COUNT(DISTINCT t.user_id) AS people
+                 FROM (SELECT b.user_id, ${PLACE} AS place, ${BRANCH} AS branch ${FROM} ${baseW}) t
+                 GROUP BY t.place, t.branch`,
+                baseParams
+              ).then((r: any) => r || [])
+            : Promise.resolve([]);
+        const [sumRows, pageRows, facetRows]: any[] = await Promise.all([
           queryDB(
             `SELECT COUNT(*) AS n, COALESCE(SUM(t.total), 0) AS total,
                 COALESCE(SUM(CASE WHEN t.d = 1 THEN 0 ELSE 1 END), 0) AS pending_n,
@@ -386,9 +411,29 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
              ${w}
              ORDER BY b.id DESC LIMIT ? OFFSET ?`,
             [...params, limit, (page - 1) * limit]
-          )
+          ),
+          facetsP
         ]);
         const sm = sumRows[0] || {};
+        let facets: any = undefined;
+        if (req.query.facets === "1") {
+          const place: Record<string, { people: number; bills: number }> = { all: { people: 0, bills: 0 }, head_office: { people: 0, bills: 0 }, project: { people: 0, bills: 0 } };
+          const branch: Record<string, { people: number; bills: number }> = {};
+          for (const r of facetRows) {
+            const n = { people: Number(r.people || 0), bills: Number(r.bills || 0) };
+            place.all.people += n.people;
+            place.all.bills += n.bills;
+            if (place[r.place] && r.place !== "all") {
+              place[r.place].people += n.people;
+              place[r.place].bills += n.bills;
+            }
+            if (r.branch) {
+              const k = String(r.branch).trim();
+              branch[k] = { people: (branch[k]?.people || 0) + n.people, bills: (branch[k]?.bills || 0) + n.bills };
+            }
+          }
+          facets = { place, branch };
+        }
         const n = Number(sm.n || 0);
         return res.json({
           total: n,
@@ -402,6 +447,7 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
             disbursed: n - Number(sm.pending_n || 0),
             disbursed_total: Number(sm.disbursed_total || 0)
           },
+          ...(facets ? { facets } : {}),
           rows: pageRows.map((r: any) => ({
             ...r,
             is_disbursed: !!Number(r.is_disbursed),
