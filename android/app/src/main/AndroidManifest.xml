@@ -15,19 +15,18 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
+        <!-- The app itself: one WebView, one task, one entry in Recent apps.
+             Never opened by a launcher icon directly — those go through
+             .MainActivity below, which says which icon was tapped. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
-            android:name=".MainActivity"
+            android:name=".AppActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
             android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- Sign-in from 360 ERP (SsoConsume.tsx): a phone browser's "Open in
                  the CredenceHR app" opens credencehr://sso/consume/<token> here;
                  main.tsx takes it (@capacitor/app appUrlOpen / getLaunchUrl). -->
@@ -39,8 +38,27 @@
             </intent-filter>
         </activity>
 
+        <!-- The launcher door (MainActivity.java): the "CredenceHR" icon (same
+             name as before, so icons already on home screens stay) and, through
+             the alias below, the "Credence Chat" icon. In no task of its own
+             and never in Recent apps, so it runs on every tap and tells the app
+             which icon it was — then closes. -->
+        <activity
+            android:name=".MainActivity"
+            android:label="@string/title_activity_main"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity=""
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- "Credence Chat": a second home-screen icon of the same app that
-             opens straight into Chat only (MainActivity.handleLaunch ->
+             opens straight into Chat only (MainActivity -> AppActivity.handleLaunch ->
              ChatAppPlugin -> src/lib/chatApp.ts). Off until the page turns it
              on for an account that may use Chat (ChatAppPlugin.setIcon), so
              nobody without Chat sees it. -->
@@ -149,7 +167,7 @@
             android:turnScreenOn="true"
             android:theme="@android:style/Theme.Material.NoActionBar" />
         <!-- Incoming chat call: Accept over the lock screen without unlocking
-             first (CallAnswerActivity.java hands the call to MainActivity). -->
+             first (CallAnswerActivity.java hands the call to AppActivity). -->
         <activity
             android:name=".CallAnswerActivity"
             android:exported="false"

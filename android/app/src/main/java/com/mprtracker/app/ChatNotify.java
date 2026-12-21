@@ -183,7 +183,7 @@ final class ChatNotify {
             return;
         }
         // On screen: the page shows the message itself (Socket.IO), as before.
-        if (MainActivity.isOnScreen()) return;
+        if (AppActivity.isOnScreen()) return;
         String messageId = nz(data.get("messageId"));
         boolean group = "1".equals(data.get("isGroup"));
         String roomTitle = nz(data.get("roomTitle"));
@@ -251,7 +251,7 @@ final class ChatNotify {
         // RemoteInput fills the reply into the intent, so this one must be mutable (Android 12+).
         int mutable = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
 
-        Intent open = new Intent(c, MainActivity.class)
+        Intent open = new Intent(c, AppActivity.class)
             .setAction("com.mprtracker.app.CHAT_OPEN_" + roomId)
             .putExtra(EXTRA_ROOM_ID, roomId)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -330,7 +330,7 @@ final class ChatNotify {
     private static boolean prepareBubble(Context c, long roomId, String name, boolean group) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
         try {
-            Intent open = new Intent(c, MainActivity.class)
+            Intent open = new Intent(c, AppActivity.class)
                 .setAction(Intent.ACTION_VIEW)
                 .putExtra(EXTRA_ROOM_ID, roomId);
             ShortcutInfoCompat.Builder sb = new ShortcutInfoCompat.Builder(c, shortcutId(roomId))

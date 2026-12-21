@@ -5,7 +5,7 @@
 // The screens come from the server, so even an app built before this popup
 // existed shows it. Those older apps (versionCode 1) can't hand a download to
 // the browser, so they get the link to copy or share instead; newer ones
-// (MainActivity's DownloadListener) open it in the browser with one tap.
+// (AppActivity's DownloadListener) open it in the browser with one tap.
 // An APK built with AppUpdaterPlugin (src/lib/appUpdater.ts) does it all
 // itself: "Update now" downloads inside the app with a progress bar, asks
 // once for Android's "Install unknown apps" switch, then opens Android's own
