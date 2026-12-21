@@ -136,6 +136,20 @@ interface GlobalSidebarProps {
 // every User Panel section and every Admin Panel module this account has been
 // granted, side by side. Visual language (profile header, violet glass
 // drawer) carried over from the old AdminSidebar.
+// App shows two sidebars (the phone drawer and the desktop column), both
+// loading the counts as they mount. One request serves both: an answer is
+// reused for a few seconds by the other instance.
+let sidebarCountsShared: { key: string; at: number; p: Promise<Record<string, number> | null> } | null = null;
+function fetchSidebarCounts(token: string, fresh: boolean): Promise<Record<string, number> | null> {
+  const key = `${token}|${fresh ? 1 : 0}`;
+  if (sidebarCountsShared && sidebarCountsShared.key === key && Date.now() - sidebarCountsShared.at < 3000) return sidebarCountsShared.p;
+  const p = fetch(apiUrl(`/api/sidebar/counts${fresh ? '?fresh=1' : ''}`), { headers: { Authorization: `Bearer ${token}` } })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+  sidebarCountsShared = { key, at: Date.now(), p };
+  return p;
+}
+
 export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
   open, onClose, onOpen, swipeAnywhere = false, variant = 'overlay', user, token, photoVersion, onLogout, onGoToDashboard, onGoToJobsTab, onGoToBillClaims,
   onGoToSelfServiceTab, onGoToAdminClaims, onGoToAdminModule, onOpenProfile, onOpenChat, onOpenAlerts, onOpenErp360, activeKey,
@@ -1012,12 +1026,8 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
   const loadPending = async () => {
     const fresh = freshNext.current;
     freshNext.current = true;
-    try {
-      const r = await fetch(apiUrl(`/api/sidebar/counts${fresh ? '?fresh=1' : ''}`), { headers: { Authorization: `Bearer ${token}` } });
-      if (r.ok) setPending(await r.json());
-    } catch {
-      /* keeps the last numbers */
-    }
+    const counts = await fetchSidebarCounts(token, fresh);
+    if (counts) setPending(counts); // null keeps the last numbers
   };
   useLiveRefresh(loadPending, undefined, 60_000);
   useEffect(() => {
@@ -1026,7 +1036,13 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
   // Back from a page (approved something, read the mail…): a fresh count.
+  // Not on the first render: the load above has just fetched them.
+  const firstActiveKey = useRef(true);
   useEffect(() => {
+    if (firstActiveKey.current) {
+      firstActiveKey.current = false;
+      return;
+    }
     if (!activeKey) return;
     const t = setTimeout(() => void loadPending(), 1500);
     return () => clearTimeout(t);
