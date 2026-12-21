@@ -1,0 +1,7 @@
+  * Recent #0: Task{62e1539 #10 type=standard A=10193:com.mprtracker.app}
+    affinity=10193:com.mprtracker.app
+  * Recent #1: Task{c03076e #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity}
+  * Recent #2: Task{d7296e1 #5 type=home A=1000:com.android.settings.FallbackHome}
+    affinity=1000:com.android.settings.FallbackHome
+    realActivity={com.mprtracker.app/com.mprtracker.app.AppActivity}
+    isExcluded=true activityType=standard windowingMode=fullscreen supportsMultiWindow=true
