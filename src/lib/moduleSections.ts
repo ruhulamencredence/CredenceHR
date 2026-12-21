@@ -33,7 +33,7 @@ export const MODULE_SECTION: Partial<Record<AdminModuleKey, SectionKey>> = {
   hr_operations: 'hrops', exit_offboarding: 'hrops', performance_management: 'hrops', recruitment: 'hrops', grievance_disciplinary: 'hrops', hr_analytics: 'hrops', management_dashboard: 'hr', data_import: 'hr', document_vault: 'hrops',
   payroll: 'payroll',
   mail_admin: 'mail',
-  users: 'mis', projects: 'mis', branches: 'mis', user_feedback: 'mis', chat_reports: 'mis', assistant_insights: 'mis', manage_extension: 'mis'
+  users: 'mis', projects: 'mis', branches: 'mis', user_feedback: 'mis', chat_reports: 'mis', assistant_insights: 'mis', developer_options: 'mis', manage_extension: 'mis'
 };
 export const sectionOfModule = (k: AdminModuleKey): SectionKey => MODULE_SECTION[k] || 'other';
 

@@ -1,4 +1,4 @@
-# CredenceHR Partner Sign-in (SSO) API
+# CredenceHR Partner Sign-in (SSO) & Service API
 
 Let people who are already signed in to **another application** (360 ERP, or any
 other partner app) open **CredenceHR** without typing a password.
@@ -7,8 +7,13 @@ Every partner application gets **its own App ID and App Secret**, its own IP lis
 request limit, link life and on/off switch — so one can be changed, switched off or
 removed without affecting the others.
 
-> Code: `Erp360InboundSsoRoutes.ts` (server), `src/components/SsoConsume.tsx`
-> (the sign-in page), `src/components/Erp360SignInCard.tsx` (settings).
+With the **same keys**, a partner server can also read CredenceHR's lists —
+users (employees), departments, designations and branches — of the company
+the application belongs to (see [11. Service API](#11-service-api--lists)). Each
+API has a **permission name** that the Superadmin ticks per application.
+
+> Code: `Erp360InboundSsoRoutes.ts` (server, and the shared API gate), `ServiceApiRoutes.ts` (the lists), `src/components/SsoConsume.tsx`
+> (the sign-in page), `src/components/DeveloperOptions.tsx` (settings, Access Logs).
 > The opposite direction (CredenceHR → 360 ERP) is `Erp360SsoRoutes.ts` and the
 > `ERP360_*` settings in `.env`.
 
@@ -26,6 +31,7 @@ removed without affecting the others.
 8. [Troubleshooting](#8-troubleshooting)
 9. [Security](#9-security)
 10. [Server requirements](#10-server-requirements)
+11. [Service API — lists](#11-service-api--lists)
 
 ---
 
@@ -61,8 +67,9 @@ sequenceDiagram
 
 ## 2. Setup in CredenceHR (Superadmin) — বাংলায়
 
-**কোথায়:** Admin Panel → **Active Users** → **Partner app sign-in (SSO)**
-(শুধু Superadmin দেখেন; API-ও শুধু Superadmin-এর জন্য।)
+**কোথায় (৯ ডিসেম্বর থেকে):** Admin Panel → **Developer Options** → **API Service**
+(Module Access-এ Developer Options আর তার **API Service** tick লাগে; Superadmin সবসময় পান। API-ও একই permission দেখে।)
+উপরে **Register New API Service Client**-এ Company, নাম, Rate limit আর IP দিয়ে Register; তালিকায় প্রতিটা client-এর 🛡 Route permission, 🔑 নতুন secret, ⏻ চালু/বন্ধ, 🗑 মোছা। **Access Logs**-এ সব API call আর SSO sign-in চেষ্টা।
 
 ### নতুন application যোগ করা
 1. **Add application** চাপুন → নাম লিখুন (যেমন `360 ERP`, `Accounts Portal`) →
@@ -80,9 +87,11 @@ sequenceDiagram
 | Setting | কী করে |
 |---|---|
 | নাম | তালিকা আর log-এ দেখায়; বদলানো যায় |
-| **Switched on** | বন্ধ করলে ওই application আর link বানাতে পারে না (`401 This app is switched off.`) |
+| **Switched on** | বন্ধ করলে ওই application আর কিছুই ডাকতে পারে না (`401 Unauthorized / Invalid API key.`) |
+| **Company** | এই application কোন company-র — শুধু সেই company-র কর্মী, department আর branch পায় (একাধিক company থাকলে দেখায়) |
+| **May use** | কোন API ডাকতে পারবে: Sign-in (SSO) `sso.initiate`, Users list `service.users.list`, Departments `service.departments.list`, Designations `service.designations.list`, Branches `service.branches.list`। নতুন application-এ শুধু Sign-in (SSO) চালু থাকে; তালিকাগুলো নিজে থেকে চালু হয় না, হাতে tick দিতে হয়। tick না থাকলে `403 This API client has no permission for this route.` |
 | **Its server IPs** | শুধু এই IP থেকে ডাকা যাবে (কমা দিয়ে একাধিক)। ফাঁকা = যেকোনো IP। লাইভে অবশ্যই বসান। |
-| **Requests per minute** | প্রতি মিনিটে কতবার link চাওয়া যাবে (ডিফল্ট ৬০, ১–১০০০) |
+| **Requests per minute** | প্রতি মিনিটে মোট কতবার ডাকা যাবে, সব API মিলিয়ে (ডিফল্ট ৬০, ১–১০০০) |
 | **Link valid for (seconds)** | link কতক্ষণ চলবে (ডিফল্ট ১২০, ৩০–৬০০) |
 | **New secret** | নতুন Secret বানায়; পুরনোটা **সাথে সাথে** অকেজো। Secret হারালে বা ফাঁস হওয়ার সন্দেহ হলে। |
 | **Remove** | application মুছে দেয়; তার App ID সাথে সাথে বন্ধ, না-খোলা link-গুলো বাতিল। log থেকে যায়। |
@@ -149,22 +158,25 @@ https://hr.credencegroupbd.com/api/v1/service/sso/initiate
 
 **Errors**
 
-All errors are JSON with a `message`; `422` also has `errors` per field.
+All errors are JSON with a `message`; `422` also has `errors` per field. The
+gate's answers (401 / 403 / 429) are the same for every Service API call and
+also carry `"status": "error"`.
 
 | HTTP | `message` | Meaning |
 |---|---|---|
-| 401 | `Missing app credentials.` | `X-App-Id` or `X-App-Secret` header missing |
-| 401 | `Invalid app credentials.` | Unknown App ID or wrong secret (or the secret was replaced) |
-| 401 | `This app is switched off.` | The Superadmin switched this application off |
-| 403 | `HTTPS is required.` | Called over plain http |
-| 403 | `This IP address is not allowed.` | The caller's IP is not in the application's IP list |
-| 403 | `This app may not use this route.` | This route isn't given to the application |
+| 401 | `Missing API credentials header.` | `X-App-Id` or `X-App-Secret` header missing |
+| 401 | `Unauthorized / Invalid API key.` | Unknown App ID, wrong secret (or the secret was replaced), or the application is switched off |
+| 403 | `HTTPS required.` | Called over plain http |
+| 403 | `IP Address not allowed.` | The caller's IP is not in the application's IP list; the body also has `your_ip` (the address CredenceHR saw) |
+| 403 | `This API client has no permission for this route.` | `sso.initiate` isn't ticked for the application |
 | 422 | `The given data was invalid.` | `email` / `employee_id` missing or malformed — see `errors` |
 | 422 | `No CredenceHR account matches this email and employee ID.` | No one, or not the same person, or no CredenceHR login |
 | 422 | `This employee is not active.` | The employee is marked inactive |
 | 422 | `This account is blocked.` | The CredenceHR account is blocked |
-| 429 | `Too many requests. Try again in a minute.` | Over the application's per-minute limit |
-| 500 | `Something went wrong. Please try again.` | Unexpected error (details only in the server log) |
+| 429 | `Rate limit exceeded for this API client.` | Over the application's per-minute limit; wait the `Retry-After` header's seconds (also `retry_after` in the body) |
+| 500 | `SSO request could not be initiated.` | Unexpected error (details only in the server log) |
+
+Every successful answer has `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers.
 
 ```json
 {
@@ -300,7 +312,7 @@ never in front-end code or a mobile app.
 
 > **Test server on plain http** (e.g. `http://192.168.x.x:3000`): `https://` with port
 > 3000 doesn't work (the server itself speaks http), and http is refused with
-> `HTTPS is required.` For a test only, put `SSO_ALLOW_HTTP="1"` in that server's
+> `HTTPS required.` For a test only, put `SSO_ALLOW_HTTP="1"` in that server's
 > `.env` and restart; remove it afterwards. `http://localhost` is always allowed.
 
 ### Checklist
@@ -310,12 +322,12 @@ never in front-end code or a mobile app.
 | Correct request | `200` + `forward_url`; opening it → Dashboard as that person |
 | Open the same link again | "expired or was already used" |
 | Open it after the link life | same |
-| Change one character of the secret | `401 Invalid app credentials.` |
+| Change one character of the secret | `401 Unauthorized / Invalid API key.` |
 | Another person's employee ID with this email | `422 No CredenceHR account matches…` |
 | Empty body `{}` | `422` with the missing fields |
-| Switch the application off | `401 This app is switched off.` |
-| Put another IP in its IP list | `403 This IP address is not allowed.` |
-| Call over http (not localhost) | `403 HTTPS is required.` |
+| Switch the application off | `401 Unauthorized / Invalid API key.` |
+| Put another IP in its IP list | `403 IP Address not allowed.` |
+| Call over http (not localhost) | `403 HTTPS required.` |
 | Block the account, then open a fresh link | the page says the account is blocked |
 
 Then check **Show recent sign-ins and calls** in the settings.
@@ -328,8 +340,8 @@ Then check **Show recent sign-ins and calls** in the settings.
 |---|---|
 | Postman: SSL error / "Could not get response" | `https://` with `:3000` — use the domain (`https://hr…`) or `http://<ip>:3000` |
 | `404` / `Not found` | That server doesn't have this version of CredenceHR yet |
-| `403 HTTPS is required.` on the live domain | Nginx doesn't pass the scheme on: add `proxy_set_header X-Forwarded-Proto $scheme;` and reload Nginx |
-| `401 Invalid app credentials.` though the secret looks right | Spaces copied before/after it, or someone pressed **New secret** |
+| `403 HTTPS required.` on the live domain | Nginx doesn't pass the scheme on: add `proxy_set_header X-Forwarded-Proto $scheme;` and reload Nginx |
+| `401 Unauthorized / Invalid API key.` though the secret looks right | Spaces copied before/after it, or someone pressed **New secret** |
 | `422 …email field is required` though it's in the body | The body wasn't sent as JSON — Body → raw → JSON, and the `Content-Type` header |
 | `422 No CredenceHR account matches…` | Email and employee ID aren't the same person, or the employee has no CredenceHR login (Employees → link the login) |
 | `forward_url` starts with the wrong address | Set `PUBLIC_APP_URL` in the server's `.env` (e.g. `https://hr.credencegroupbd.com`) and restart |
@@ -378,3 +390,131 @@ proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
 
 Opening the Android app from a phone browser needs the APK built with this
 feature (Android build #41 or later).
+
+---
+
+## 11. Service API — lists
+
+Read-only lists for a partner **server**, with the same App ID / App Secret,
+HTTPS, IP list and per-minute limit as sign-in (section 3). Each list has its
+own permission name; the Superadmin ticks it under **May use** (section 2).
+Only the records of the **application's own company** come back.
+
+**Base URL:** `https://hr.credencegroupbd.com/api` — every path below is relative to it.
+
+| # | API | Method and path | Permission name |
+|---|---|---|---|
+| 1 | Sign-in (SSO) – initiate | `POST /v1/service/sso/initiate` | `sso.initiate` |
+| 2 | User list | `GET /v1/service/users` | `service.users.list` |
+| 3 | Department list | `GET /v1/service/departments` | `service.departments.list` |
+| 4 | Designation list | `GET /v1/service/designations` | `service.designations.list` |
+| 5 | Branch list | `GET /v1/service/branches` | `service.branches.list` |
+
+Headers for every call: `X-App-Id`, `X-App-Secret`, `Accept: application/json`.
+
+**Quick test** (needs `service.departments.list`):
+
+```bash
+curl -s -i "https://hr.credencegroupbd.com/api/v1/service/departments" \
+  -H "X-App-Id: YOUR_APP_ID" -H "X-App-Secret: YOUR_APP_SECRET" -H "Accept: application/json"
+```
+
+`200` means the keys, HTTPS and IP list are fine. Errors 401 / 403 / 429 / 500
+are the table in section 3; a wrong query parameter is `422`:
+
+```json
+{ "status": "error", "message": "Validation failed.", "errors": { "per_page": ["The per page field must not be greater than 100."] } }
+```
+
+A `500` here is `{ "status": "error", "message": "Server error." }`.
+
+### `GET /v1/service/users`
+
+The **employees** of the application's company (CredenceHR's Employee records;
+`id` is the Employee record's id — many employees have no login).
+
+| Parameter | Description |
+|---|---|
+| `per_page` | 1–100 (default 25) |
+| `page` | Page number (default 1) |
+| `status` | `1` active, `0` inactive. Left out: **both** |
+| `name`, `employee_id`, `email`, `phone` | Part of the value (contains) |
+| `dept_id`, `branch_id`, `designation_id` | Exact id from the lists below |
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "id": 15,
+      "employee_id": "CPL-0101",
+      "name": "Someone",
+      "email": "someone@credencehousinglimited.com",
+      "phone": "01700000000",
+      "status": 1,
+      "joining_date": "2024-09-12",
+      "department":  { "id": 3, "name": "MIS" },
+      "branch":      { "id": 1, "name": "Head Office" },
+      "designation": { "id": 7, "name": "Senior Executive" }
+    }
+  ],
+  "meta": { "current_page": 1, "last_page": 4, "per_page": 25, "total": 92 }
+}
+```
+
+- `email` is the **office** email and `phone` the **Contact No.** (office number)
+  on the Employee record — never the personal mobile or personal email.
+- Nothing else leaves CredenceHR through this API: no salary, NID, address,
+  bank or family details.
+- `department` / `branch` / `designation`: `id` is `null` when the employee has
+  only a typed name (e.g. imported) that is not in the list; `name` is `null`
+  when there is none at all.
+- Sorted by name. To fetch everyone, ask `per_page=100` and walk `page` up to
+  `meta.last_page`.
+
+### `GET /v1/service/departments`, `/designations`, `/branches`
+
+The whole list in one answer, sorted by name.
+
+| Parameter | Description |
+|---|---|
+| `status` | `1` active only (**default**), `0` inactive only, `all` both |
+| `name` | Part of the name |
+
+| List | Fields | Notes |
+|---|---|---|
+| Departments | `id`, `name`, `code`, `status` | Only the application's company. CredenceHR keeps no department codes: `code` is always `null` |
+| Designations | `id`, `name`, `status` | One list for the whole group; deleted / merged ones are left out |
+| Branches | `id`, `name`, `status` | Only the application's company; an archived branch is `status: 0` |
+
+```json
+{ "status": "success", "data": [ { "id": 3, "name": "MIS", "code": null, "status": 1 } ], "meta": { "total": 1 } }
+```
+
+### Example (Node.js 18+)
+
+```js
+const res = await fetch('https://hr.credencegroupbd.com/api/v1/service/users?per_page=100&page=1&status=1', {
+  headers: { 'X-App-Id': process.env.CREDENCEHR_APP_ID, 'X-App-Secret': process.env.CREDENCEHR_APP_SECRET, Accept: 'application/json' },
+});
+const body = await res.json();
+if (!res.ok) throw new Error(`CredenceHR ${res.status}: ${body.message}`);
+console.log(body.meta.total, body.data[0]);
+```
+
+### Example (PHP, Laravel)
+
+```php
+$users = Http::withHeaders([
+        'X-App-Id'     => config('services.credencehr.app_id'),
+        'X-App-Secret' => config('services.credencehr.app_secret'),
+    ])->acceptJson()->timeout(15)
+    ->get('https://hr.credencegroupbd.com/api/v1/service/users', ['per_page' => 100, 'page' => 1])
+    ->throw()->json();
+```
+
+### Changelog
+
+| Date | Change |
+|---|---|
+| 2026-12-08 | Service API lists (users, departments, designations, branches) with per-application permission ticks and company. The gate's error messages now follow the common partner API wording (`Missing API credentials header.`, `Unauthorized / Invalid API key.`, `HTTPS required.`, `IP Address not allowed.`, `This API client has no permission for this route.`, `Rate limit exceeded for this API client.`) with `X-RateLimit-*` and `Retry-After` headers. Status codes are unchanged. |

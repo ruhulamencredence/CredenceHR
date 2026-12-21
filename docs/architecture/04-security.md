@@ -640,3 +640,19 @@ One-to-one chat-এ group-এর মেসেজ quote করা যায় (�
 ## আবেদনকারীর Approval history (২০ ডিসেম্বর)
 `GET /api/my-requests/approval-history` (`ApprovalRoutes.ts`) কর্মীকে তাঁর নিজের Bill Claim বা Leave Application-এর প্রতিটা Layer-এর approver-এর নাম, সিদ্ধান্ত, সময় আর remark দেখায়। দুই স্তরে আটকানো: (১) Module Access-এর switch `users.can_view_approval_history` শুরুতে বন্ধ — বন্ধ থাকলে server 403 দেয় আর পাতায় History অংশ / কলাম দেখায় না (Superadmin সবসময়); (২) আবেদনটা যাঁর (`bill_claims.user_id` / `leave_applications.user_id`) শুধু তিনিই পান — অন্য কারও id দিলে 404, Superadmin-ও অন্যের আবেদন এই পথে পান না (অন্যের আবেদন দেখার পথ আগের মতো Approval Details)। কেবল যে Layer সিদ্ধান্ত দিয়েছে তার remark যায়; approver-রা জানেন যে switch চালু থাকলে আবেদনকারী তাঁদের remark দেখবেন। শুধু পড়া — কিছু বদলায় না।
 
+## Partner app-এর Service API — কর্মী ও তালিকা পড়া (৮ ডিসেম্বর)
+- নতুন read-only route `GET /api/v1/service/users|departments|designations|branches` (`ServiceApiRoutes.ts`)। Login token নয়, partner-এর App ID / App Secret দিয়ে; SSO-র একই gate (`makeServiceGate`): HTTPS, secret-এর hash মিলানো (timing-safe), app চালু, IP allow-list, প্রতি মিনিটের সীমা, আর route-এর permission নাম সেই app-এ tick করা। প্রতিটা call, বাধা পাওয়াগুলোও, `api_access_logs`-এ।
+- Permission explicit: নতুন app-এ শুধু `sso.initiate`; তালিকার ticks Superadmin হাতে দেন (`PUT /api/system/sso-clients/:id` শুধু জানা নাম নেয়)।
+- Company আলাদা: app-এর `company_id`-র বাইরের কর্মী, department বা branch যায় না।
+- যা বাইরে যায়: নাম, Employee ID, অফিসের email, Contact No., status, joining date, department / branch / designation। বেতন, NID, ঠিকানা, ব্যক্তিগত মোবাইল / email, ব্যাংক বা পরিবারের তথ্য যায় না।
+- পরীক্ষা: header নেই 401, ভুল secret 401, app বন্ধ 401, tick নেই 403, অন্য IP 403 (`your_ip` সহ), সীমা পার 429 + `Retry-After`, `per_page=500` 422, অন্য company-তে বদলালে ০ জন, SSO আগের মতো (Employee ID ছাড়া 422)।
+- জানা সীমা: প্রতি মিনিটের গোনা প্রতিটা server worker-এ আলাদা (PM2 cluster-এ কয়েকটা worker থাকলে মোট সীমা ততগুণ)। আগের SSO-তেও তাই ছিল।
+
+
+## Developer Options — API Service ও API Client (৯ ডিসেম্বর)
+- নতুন module `developer_options`, দুটো explicit-only layer: `api_service` (partner app-এর App ID / route tick / Access Logs / guide) আর `api_client` (আমরা যে partner API ডাকি তার key ও service)। no-saved-layers default খালি — module দিলেও কিছু খোলে না; Superadmin সবসময়। আগের `/api/system/sso-clients` আগে শুধু Superadmin ছিল, এখন `requireModuleLayer("developer_options","api_service")` (Superadmin আগের মতোই পান)।
+- **API Service secret:** আগের মতোই শুধু SHA-256 hash থাকে, একবারই দেখায়। Register-এ নতুন client-এ কোনো route tick থাকে না (আগে SSO নিজে থেকেই থাকত — শুধু পুরোনো পথে নাম দিয়ে বানালে)।
+- **API Client secret:** partner-এর দেওয়া secret আমাদের ডাকতে লাগে, তাই hash নয় — AES-256-GCM-এ encrypt (`api_client_apps.secret_enc`), key `API_CLIENT_ENCRYPTION_KEY` বা না থাকলে `MAIL_ENCRYPTION_KEY` থেকে আলাদা label মিশিয়ে বানানো (দুই কাজে একই AES key নয়)। তালিকার উত্তরে secret যায় না; 👁-এর আলাদা route (`no-store`), `api_client` tick লাগে। log-এ secret লেখা হয় না।
+- **বাইরে call (SSRF):** শুধু সেই app-এর Base URL (https, বা অফিস network-এ http) + service path; path `/` দিয়ে শুরু, `//`, `..`, `\\`, `://`, `?`/`#` নিষেধ; redirect মানা হয় না; ১৫ সেকেন্ড সীমা; উত্তর ১ MB-র বেশি হলে কেটে দেয়। Base URL নিজে যেকোনো host হতে পারে (LAN-এর 192.168.x-ও) — তাই `api_client` tick শুধু বিশ্বস্ত MIS লোককে দিন। Run Test-এর data সর্বোচ্চ ২০ KB JSON object।
+- **Access Logs:** `api_access_logs`-এ এখন method, path (query সহ — secret header-এ থাকে, path-এ নয়), ms; `sso_login_requests`-এ partner যে email / Employee ID পাঠিয়েছে আর তার IP। পড়তে `api_service` tick লাগে।
+
