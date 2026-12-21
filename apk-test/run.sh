@@ -34,9 +34,9 @@ step 05-hr-icon CredenceHR
 # Recent apps
 adb shell input keyevent KEYCODE_APP_SWITCH; sleep 2.5; shot 06-recents; recents 06
 # Swipe the app away there, then open it cold from the icon.
-python3 apk-test/icon.py "Clear all" here || { echo "no Clear all (swipe)" >> $O/log.txt; adb shell input swipe 780 1500 780 150 300; }; sleep 2; shot 07-after-clear
+python3 apk-test/icon.py "Clear all" here || { echo "no Clear all (swipe)" >> $O/log.txt; adb shell input swipe 540 1170 540 60 120; sleep 1.5; shot 07-swipe1; adb shell input swipe 540 1400 540 100 200; }; sleep 2; shot 07-after-clear
 adb shell input keyevent KEYCODE_HOME; sleep 1
-echo "pid after clear: $(adb shell pidof $PKG)" >> $O/log.txt
+echo "pid after clear: $(adb shell pidof $PKG)" >> $O/log.txt; adb shell dumpsys activity recents | grep -c "realActivity=com.mprtracker" >> $O/log.txt
 sleep 1
 python3 apk-test/icon.py CredenceHR || echo "icon CredenceHR not found (cold)" >> $O/log.txt
 for i in $(seq -w 1 16); do shot 08-cold-$i; sleep 0.4; done; sleep 4; shot 08-cold-z; recents 08
