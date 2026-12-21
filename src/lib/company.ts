@@ -16,6 +16,7 @@
 import { useEffect, useState } from 'react';
 import { ACCOUNT_BLOCKED_EVENT, DEVICE_REVOKED_EVENT, SESSION_ENDED_EVENT } from './device';
 import { dedupedFetchJson } from './api';
+import { fromBootBatch } from './bootBatch';
 
 const KEY = 'credence_company_id';
 // "All companies" mode (an account the Superadmin allowed it): every API call
@@ -79,11 +80,17 @@ export function installCompanyHeader() {
         return res;
       });
     const all = getAllCompaniesMode();
-    if ((!company && !all) || !sameOriginApi) return watch(original(input, init));
-    const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
-    if (company && !headers.has('X-Company-Id')) headers.set('X-Company-Id', String(company));
-    if (all && !headers.has('X-Company-Scope')) headers.set('X-Company-Scope', 'all');
-    return watch(original(input, { ...init, headers }));
+    const send = () => {
+      if ((!company && !all) || !sameOriginApi) return original(input, init);
+      const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+      if (company && !headers.has('X-Company-Id')) headers.set('X-Company-Id', String(company));
+      if (all && !headers.has('X-Company-Scope')) headers.set('X-Company-Scope', 'all');
+      return original(input, { ...init, headers });
+    };
+    // Home's opening reads come from one batched request (bootBatch.ts).
+    const batched = sameOriginApi ? fromBootBatch(url, input, init) : null;
+    if (batched) return watch(batched.then((res) => res || send()));
+    return watch(send());
   };
 }
 

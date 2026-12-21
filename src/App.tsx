@@ -128,7 +128,9 @@ import { CallSetupPrompt } from './components/CallSetupCard';
 import { openedOnAdminUrl, adminUrlEnabled, adminPathToTab } from './lib/adminUrl';
 import { selfPathToView, selfViewToPath, canOpenSelfView } from './lib/selfUrl';
 import { requestQuickAccessTab } from './lib/quickAccess';
-import { NoticePopup } from './components/NoticePopup';
+// Its own download (with the HTML cleaner it needs), so Home's first paint
+// doesn't wait for it (Speed step ka).
+const NoticePopup = lazy(retryImport(() => import('./components/NoticePopup').then((m) => ({ default: m.NoticePopup }))));
 import { useBackButtonClose } from './lib/useBackButtonClose';
 import { useWideWeb } from './lib/useWideWeb';
 import { closeTopmostOrReturnFalse } from './lib/backButtonStack';

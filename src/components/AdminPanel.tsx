@@ -4,6 +4,7 @@ import { AttendanceEditPopup } from './AttendanceEditPopup';
 import { activePeople } from '../lib/activePeople';
 import { ColumnFilterMenu, ColumnToggleMenu } from './ColumnFilterMenu';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { markHomeShown } from '../lib/bootBatch';
 import credenceLogo from '../assets/credence-logo.png';
 import { AttendanceDateWise } from './AttendanceDateWise';
 import { drawPdfLetterhead, finalizePdfPageNumbers, loadImageElement } from '../lib/pdfLetterhead';
@@ -520,6 +521,9 @@ const LastLoginAddress: React.FC<{ lat: number; lng: number; asOf?: string }> = 
 };
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRequest, adminNavRequest, onActiveTabChange }) => {
+  // Home is on screen: the batched opening reads may now reach the cards
+  // (lib/bootBatch.ts) — not earlier, so they don't hold up its first paint.
+  useEffect(() => markHomeShown(), []);
   const isSuperAdmin = user.role === 'superadmin';
   const canEmailReports = useCanEmailReports();
   // Which Admin Panel tabs THIS logged-in Admin/Superadmin may see. A Superadmin
