@@ -261,6 +261,8 @@ interface HelpEntry {
   steps: string;
   nav?: string;
   can?: (c: Ctx) => boolean;
+  // The entry to answer with instead for someone this one is closed to.
+  alt?: string;
 }
 
 const HELP: HelpEntry[] = [
@@ -319,6 +321,45 @@ const HELP: HelpEntry[] = [
     steps: "মেনু → Others → **Employee Directory**। নাম বা ID দিয়ে খুঁজুন।", nav: "self:employeeDirectory" },
   { id: "grievance", title: "অভিযোগ (Grievance)", keys: ["grievance", "অভিযোগ", "complain", "complaint", "নালিশ"],
     steps: "মেনু → Others → **Grievance & Disciplinary** → New Grievance। গোপনীয়ভাবে HR-এর কাছে যায়।", nav: "self:myCases" },
+  // From Assistant Insights (questions it could not answer): Superadmin / HR editing someone's attendance.
+  { id: "attendance_edit_admin", title: "কারো হাজিরা (In / Out) Edit করা — HR / Superadmin",
+    keys: ["attendance edit", "attendance edit korte", "attendance edit kora", "attendance edit korar", "hajira edit", "হাজিরা edit", "হাজিরা এডিট", "এটেনডেন্স এডিট", "অ্যাটেনডেন্স এডিট",
+      "karo attendance", "karo hajira", "কারো হাজিরা", "কারও হাজিরা", "onner attendance", "অন্যের হাজিরা", "employee er attendance edit", "in out edit", "in time edit", "out time edit", "attendance change", "attendance thik kore dite", "edit log"],
+    steps:
+      "১. মেনু → Attendance & Leave → **Monthly Attendance Report** → **Month Wise** খুলুন, মাস বাছুন।\n" +
+      "২. যাঁর হাজিরা ঠিক করবেন, তাঁর সারিতে ওই দিনের ঘরে চাপুন → **Edit attendance** খুলবে।\n" +
+      "৩. In / Out সময় দিন বা ঠিক করুন, কারণ (Remarks) লিখুন — কারণ ছাড়া Save হয় না → Save।\n" +
+      "কে কবে কী বদলেছেন: একই পেজে **Edit Log** ট্যাব।\n" +
+      "Superadmin সবসময় পারেন। অন্যদের লাগে Module Access → Monthly Attendance Report → **\"Edit attendance\"** layer (আর Edit Log দেখতে **\"Edit Log\"** layer) — এগুলো আলাদা করে টিক দিতে হয়। ঘর চাপলে popup না খুললে এই layer নেই, অথবা দিনটা ভবিষ্যতের / যোগদানের আগের।\n" +
+      "নিজের হাজিরা ভুল হলে (সাধারণ কর্মী): \"আমার হাজিরা ঠিক করে দাও\" লিখুন — Timesheet correction-এর খসড়া দেব, অনুমোদনে যাবে।",
+    nav: "admin:attendance_reports", can: (c) => hasMod(c, "attendance_reports"), alt: "attendance_edit_staff" },
+  // The same question from someone without Monthly Attendance Report.
+  { id: "attendance_edit_staff", title: "কারো হাজিরা Edit করা",
+    keys: ["attendance edit", "attendance edit korte", "attendance edit kora", "attendance edit korar", "hajira edit", "হাজিরা edit", "হাজিরা এডিট", "এটেনডেন্স এডিট", "অ্যাটেনডেন্স এডিট",
+      "karo attendance", "karo hajira", "কারো হাজিরা", "কারও হাজিরা", "onner attendance", "অন্যের হাজিরা", "employee er attendance edit", "in out edit", "in time edit", "out time edit", "attendance change", "attendance thik kore dite"],
+    steps:
+      "অন্য কারো হাজিরা (In / Out) বদলানো HR-এর কাজ — Monthly Attendance Report-এর **\"Edit attendance\"** অনুমতি যাঁর আছে, তিনি কারণ লিখে ঠিক করেন, আর সব বদল Edit Log-এ থাকে। আপনার account-এ এই অনুমতি নেই; দরকার হলে HR / Superadmin-কে বলুন।\n" +
+      "**নিজের** হাজিরা ভুল হলে (check in / out দিতে ভুলে গেছেন, সময় ভুল): \"আমার হাজিরা ঠিক করে দাও\" লিখুন — Timesheet correction-এর খসড়া দেব, Submit করলে অনুমোদনে যাবে।",
+    can: (c) => !hasMod(c, "attendance_reports") },
+  { id: "purpose_edit", title: "Check In/Out-এর Purpose বদলানো",
+    keys: ["purpose edit", "purpose change", "purpose bodlano", "purpose thik", "পারপোস", "পারপাস", "purpose ki edit", "purpose edit kora", "উদ্দেশ্য বদল", "check in edit", "check-in edit", "checkin edit", "চেক ইন এডিট", "movement edit"],
+    steps:
+      "Check In দেওয়ার পর **Purpose আর বদলানো যায় না** — নিজে edit বা delete-এর কোনো বোতাম নেই।\n" +
+      "• এখনো Check In চলছে আর Purpose ভুল: মেনু → Requests & Claims → **Check In/Out** → **Check Out** দিন, তারপর ঠিক Purpose দিয়ে নতুন করে **Check In** করুন (একসাথে একটাই খোলা Check In থাকে)।\n" +
+      "• ভুল entry-টা মুছতে চাইলে HR / Admin-কে বলুন — Admin Panel-এর **Check In/Out** module যাঁর আছে, তিনি entry delete করতে পারেন। মুছে দেওয়ার পর সেটা আর Bill Claim-এ বাছা যায় না।",
+    nav: "claims:movementClaims", can: (c) => isSuper(c) || c.flags.can_view_movement_claims },
+  { id: "app_about", title: "CredenceHR অ্যাপের সুবিধা",
+    keys: ["app er subidha", "apps er subidha", "অ্যাপের সুবিধা", "আপ্স এর সুবিধা", "অ্যাপ এর সুবিধা", "এপ এর সুবিধা", "app ki kore", "app e ki ki", "অ্যাপে কী কী", "এই অ্যাপ কী", "এই আপ্স", "app ta ki", "what can this app", "what is credencehr", "credencehr ki", "benefit of this app", "features of this app", "app features", "ki ki kora jay"],
+    steps:
+      "CredenceHR-এ এক জায়গায় অফিসের প্রায় সব কাজ — কাগজ বা আলাদা ফাইল ছাড়া, ফোন আর কম্পিউটার দুটোতেই:\n" +
+      "• **হাজিরা:** অফিসের মেশিন, Check In/Out (মাঠের কাজ, লোকেশনসহ), Timesheet আর দেরির হিসাব নিজেই দেখা।\n" +
+      "• **ছুটি:** আবেদন, কত বাকি, অনুমোদন কোথায় আটকে — সব অ্যাপে; অনুমোদনকারী notification পান।\n" +
+      "• **খরচ ও অনুরোধ:** Bill Claim, Loan / Advance, Asset, গাড়ি বুকিং, Letter / Certificate।\n" +
+      "• **বেতন:** Payslip দেখা ও নামানো।\n" +
+      "• **যোগাযোগ:** Chat (মেসেজ, ছবি, ফাইল, অডিও / ভিডিও কল), Notice, Employee Directory।\n" +
+      "• **কাজ:** Target, Task, অনুমোদনের তালিকা।\n" +
+      "• **আমি (Assistant):** ছুটি কত বাকি, কয়দিন দেরি, ছুটির আবেদন — জিজ্ঞেস করলেই উত্তর বা খসড়া।\n" +
+      "কোন অংশ আপনার account-এ দেখা যাবে, তা HR / Superadmin ঠিক করেন।" },
   { id: "password", title: "Password / Profile", keys: ["password", "পাসওয়ার্ড", "profile", "প্রোফাইল", "ছবি", "photo", "username"],
     steps: "আপনার **Profile** পাতায় (ওয়েবে উপরে ডান কোণে নামের অক্ষরে চাপলে খোলে) ছবি, ব্যক্তিগত তথ্য, Username আর Password বদলানো যায়। নিচের বোতামেও খোলা যাবে।", nav: "profile" },
   { id: "chat", title: "Chatbox", keys: ["chatbox", "chat box", "chat", "চ্যাট", "message", "মেসেজ", "call", "কল"],
@@ -4640,9 +4681,18 @@ async function matchWithSpelling(c: Ctx, message: string): Promise<Answer | null
 // Runs what a learned / similar question was answered with — through the
 // same access checks as everything else: a tool this account can't use is
 // "no access", a page it can't open is "not turned on for your account".
+// A how-to entry, or its stand-in (alt) for an account it is closed to.
+const helpFor = (c: Ctx, id: string): HelpEntry | undefined => {
+  const h = HELP.find((x) => x.id === id);
+  if (h && h.can && !h.can(c) && h.alt) {
+    const alt = HELP.find((x) => x.id === h.alt);
+    if (alt && (!alt.can || alt.can(c))) return alt;
+  }
+  return h;
+};
 const learnedUsable = (c: Ctx, l: LearnedRow) => {
   if (l.help_id) {
-    const h = HELP.find((x) => x.id === l.help_id);
+    const h = helpFor(c, l.help_id);
     return !!h && (!h.can || h.can(c));
   }
   const tool = TOOLS.find((x) => x.name === l.tool);
@@ -4652,7 +4702,7 @@ const learnedUsable = (c: Ctx, l: LearnedRow) => {
 async function answerLearned(c: Ctx, message: string, hit: LearnedRow): Promise<Answer> {
   const t = norm(message);
   if (hit.help_id) {
-    const h = HELP.find((x) => x.id === hit.help_id);
+    const h = helpFor(c, hit.help_id);
     if (!h) return { reply: "", actions: [] };
     if (h.can && !h.can(c)) return blockedHelpAnswer(h);
     return { reply: `**${h.title}:** ${h.steps}`, actions: helpAction(h) };
@@ -4833,6 +4883,10 @@ const TRAINING: [string, string, Record<string, any>?][] = [
   ["taka dhar nite chai", "help:loan"], ["অগ্রিম টাকা নিতে চাই", "help:loan"], ["how to apply for salary advance", "help:loan"],
   ["password bhule gechi ki korbo", "help:password"], ["পাসওয়ার্ড বদলাব কীভাবে", "help:password"], ["how to change my photo", "help:password"],
   ["kono somossa nalish dibo kivabe", "help:grievance"], ["অভিযোগ জানাব কীভাবে", "help:grievance"],
+  ["ami to superadmin ami ki parbo attendance edit korte", "help:attendance_edit_admin"], ["karo attendance edit korar option ache", "help:attendance_edit_admin"],
+  ["employee er attendance kivabe edit korbo", "help:attendance_edit_admin"], ["কারো হাজিরা কীভাবে ঠিক করব", "help:attendance_edit_admin"], ["how can i edit someone's attendance", "help:attendance_edit_admin"],
+  ["পারপোস কি এডিট করা যাবে", "help:purpose_edit"], ["check in er purpose change kora jabe", "help:purpose_edit"], ["purpose bhul likhechi ki korbo", "help:purpose_edit"], ["can i edit the purpose of my check in", "help:purpose_edit"],
+  ["এই আপ্স এর সুবিধা কি", "help:app_about"], ["ei app er subidha ki", "help:app_about"], ["এই অ্যাপে কী কী করা যায়", "help:app_about"], ["what are the benefits of this app", "help:app_about"],
   ["karo number kivabe pabo", "help:directory"], ["সহকর্মীর ফোন নম্বর কোথায় পাব", "help:directory"],
   ["onno employee er contact number kivabe pabo", "help:directory"], ["colleague er mobile number kothay pabo", "help:directory"], ["অন্য কর্মীর ফোন নম্বর কীভাবে পাব", "help:directory"],
   ["how can i get another employee's contact number", "help:directory"], ["where do i find a colleague's phone number", "help:directory"],
@@ -5054,6 +5108,32 @@ const LOCAL_FIRST_TOOLS = new Set([
   "my_pending_approvals", "active_notices", "headcount", "admin_pending_work", "hr_dashboard", "my_team_attendance", "stuck_applications",
   "my_payslip", "my_overtime", "my_documents_to_sign", "my_breaks", "timesheet_corrections_pending", "disbursement_queue", "device_status", "user_feedback_overview", "online_users", "system_status"
 ]);
+
+// "october" / "অক্টোবর ২০২৬" on its own, after a question: the earlier
+// question asked again for that month (its "this month" / "last month" words
+// taken out), so it is answered with data instead of guessed.
+const FOLLOW_MONTHS: [string, string[]][] = [
+  ["january", ["january", "jan", "januari", "জানুয়ারি", "জানুয়ারী"]], ["february", ["february", "feb", "februari", "ফেব্রুয়ারি", "ফেব্রুয়ারী"]],
+  ["march", ["march", "mar", "মার্চ"]], ["april", ["april", "apr", "এপ্রিল"]], ["may", ["may", "মে"]], ["june", ["june", "jun", "জুন"]],
+  ["july", ["july", "jul", "জুলাই"]], ["august", ["august", "aug", "আগস্ট", "অগাস্ট"]], ["september", ["september", "sep", "sept", "সেপ্টেম্বর"]],
+  ["october", ["october", "oct", "octobor", "oktober", "অক্টোবর"]], ["november", ["november", "nov", "নভেম্বর"]], ["december", ["december", "dec", "ডিসেম্বর"]]
+];
+function monthFollowUp(message: string, history: { role: string; text: string }[]): string | null {
+  const t = norm(message).trim().replace(/\s(mase|maser|mash|month|er|e|এ|মাসে|মাসের|মাস)$/, "");
+  const m = /^(\S+)(?:\s+([\d০-৯]{4}))?$/.exec(t);
+  if (!m) return null;
+  const month = FOLLOW_MONTHS.find(([, words]) => words.includes(m[1]))?.[0];
+  if (!month) return null;
+  const prev = [...history].reverse().find((x) => x.role !== "assistant")?.text;
+  if (!prev || norm(prev).trim().length < 4) return null;
+  const year = m[2] ? " " + m[2].replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d))) : "";
+  const base = ` ${prev} `
+    .replace(/\s(ei|ai|this|goto|gato|last|previous|ager|আগের|গত|এই)\s*(maser|mase|mash|mas|month|মাসের|মাসে|মাস)\s/gi, " ")
+    .replace(/\s(january|february|march|april|may|june|july|august|september|october|november|december)(\s+\d{4})?\s/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return `${base} ${month}${year}`;
+}
 
 // A question answered here before Gemini is asked, or null.
 async function quickLocal(c: Ctx, message: string, history: { role: string; text: string }[]): Promise<Answer | null> {
@@ -5799,11 +5879,13 @@ export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
   app.post("/api/assistant/chat", authenticateToken, async (req: any, res: any) => {
     const c = await loadCtx(req);
     if (!c) return res.status(403).json({ error: "AI Assistant isn't turned on for your account." });
-    const message = String(req.body?.message || "").trim().slice(0, 1000);
-    if (!message) return res.status(400).json({ error: "Message is required." });
+    const typed = String(req.body?.message || "").trim().slice(0, 1000);
+    if (!typed) return res.status(400).json({ error: "Message is required." });
     const wait = limited(c.userId, "chat");
     if (wait) return tooMany(res, wait);
     const history = Array.isArray(req.body?.history) ? req.body.history.filter((m: any) => m && typeof m.text === "string") : [];
+    // Only a month after a question ("october"): that question for that month.
+    const message = monthFollowUp(typed, history) || typed;
     let engine: "gemini" | "local" | "cache" = "local";
     let out: Answer;
     // Why Gemini didn't answer (for the question log): no key, every key
@@ -5873,7 +5955,7 @@ export function registerAiAssistantRoutes(app: Express, deps: AiAssistantDeps) {
     try {
       const r: any = await queryDB(
         "/*unscoped*/ INSERT INTO assistant_question_log (company_id, user_id, question, engine, fallback, tools, outcome, gemini_calls, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [activeCompanyId(), c.userId, message, engine, engine === "local" ? fallback : tr.widened ? "widened" : null, [...new Set(tr.tools)].join(",").slice(0, 400) || null, outcome, Math.min(127, tr.geminiCalls), Date.now() - t0]
+        [activeCompanyId(), c.userId, typed, engine, engine === "local" ? fallback : tr.widened ? "widened" : null, [...new Set(tr.tools)].join(",").slice(0, 400) || null, outcome, Math.min(127, tr.geminiCalls), Date.now() - t0]
       );
       logId = Number(r?.insertId) || null;
     } catch (err: any) {
