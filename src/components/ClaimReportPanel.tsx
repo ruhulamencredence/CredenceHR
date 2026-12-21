@@ -6,8 +6,9 @@
 // Bill Disbursement -> Claim Report (BillClaimReport.ts): every Bill Claim in
 // a date range — for everyone (Branch / Department) or one employee — shown
 // on screen first, then as PDF or Excel. Summary (a row a claim), Details
-// (each claim with its lines and approvals) or Department wise (a total a
-// department, then its claims). Only with Bill Disbursement's "Claim Report"
+// (each claim with its lines and approvals), Employee wise (a row a person,
+// their claims added up) or Department wise (a total a department, then its
+// people one row each). Only with Bill Disbursement's "Claim Report"
 // layer; the API refuses anyone else.
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -20,7 +21,9 @@ import { LoadingBlock } from './LoadingBlock';
 import {
   amt,
   byDepartment,
+  byEmployee,
   type ClaimRow,
+  dateSpan,
   dmy,
   downloadClaimExcel,
   downloadClaimPdf,
@@ -45,6 +48,7 @@ const STATUS_TONE: Record<string, string> = {
   Returned: 'bg-orange-50 text-orange-700',
   Rejected: 'bg-rose-50 text-rose-700'
 };
+const MODE_LABEL: Record<ReportMode, string> = { summary: 'Summary', details: 'Details', employee: 'Employee wise', department: 'Department wise' };
 const STATUS_HINT: Record<string, string> = {
   Pending: 'Waiting for approval',
   Returned: 'Sent back to the employee',
@@ -106,7 +110,8 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
   }, [auth]);
 
   const one = tab === 'one';
-  const effMode: ReportMode = one && mode === 'department' ? 'summary' : mode;
+  // Employee wise / Department wise make no sense for one person.
+  const effMode: ReportMode = one && (mode === 'department' || mode === 'employee') ? 'summary' : mode;
 
   const load = useCallback(() => {
     if (one && !userId) {
@@ -301,12 +306,17 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
           ))}
         </div>
         <p className="text-xs font-semibold text-slate-700 mt-3">Report</p>
-        <div className="flex gap-1.5 mt-1.5">
+        <div className="grid grid-cols-2 gap-1.5 mt-1.5">
           {(
             [
               ['summary', 'Summary'],
               ['details', 'Details'],
-              ...(one ? [] : ([['department', 'Department wise']] as const))
+              ...(one
+                ? []
+                : ([
+                    ['employee', 'Employee wise'],
+                    ['department', 'Department wise']
+                  ] as const))
             ] as [ReportMode, string][]
           ).map(([k, l]) => (
             <button
@@ -350,12 +360,13 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
 
       <section className="bg-white border border-slate-200 rounded-2xl p-4 min-w-0" aria-label="Claim Report">
         <div className="mb-3">
-          <h3 className="text-sm font-bold text-slate-800">Claim Report — {effMode === 'summary' ? 'Summary' : effMode === 'details' ? 'Details' : 'Department wise'}</h3>
+          <h3 className="text-sm font-bold text-slate-800">Claim Report — {MODE_LABEL[effMode]}</h3>
           <p className="text-[11.5px] text-slate-500">{meta.map(([k, v]) => `${k}: ${v}`).join(' · ')}</p>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+        <div className={`grid grid-cols-2 gap-2 mb-3 ${one ? 'sm:grid-cols-4' : 'sm:grid-cols-5'}`}>
           {(
             [
+              ...(one ? [] : ([['Employees', String(t.employees)]] as const)),
               ['Claims', String(t.claims)],
               ['Claimed', `৳${amt(t.claim)}`],
               ['Approved', `৳${amt(t.approved)}`],
@@ -460,11 +471,11 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
                   {byDepartment(rows).map(([g, list], i) => {
                     const d = totalsOf(list);
                     // Department wise shows the totals only; a click opens
-                    // that department's claims right below its row.
+                    // that department's people (a row each) right below it.
                     const open = folded.has(g);
                     return (
                       <React.Fragment key={g}>
-                      <tr className="cursor-pointer hover:bg-orange-50/60" onClick={() => toggle(folded, g, setFolded)} aria-expanded={open} title={open ? 'Hide its claims' : 'Show its claims'}>
+                      <tr className="cursor-pointer hover:bg-orange-50/60" onClick={() => toggle(folded, g, setFolded)} aria-expanded={open} title={open ? 'Hide its employees' : 'Show its employees'}>
                         <td className="px-2 py-1.5">{i + 1}</td>
                         <td className="px-2 py-1.5 font-medium text-slate-800">
                           <span className="inline-block w-3 text-orange-600">{open ? '▾' : '▸'}</span> {g}
@@ -479,7 +490,7 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
                       {open && (
                         <tr>
                           <td colSpan={8} className="bg-slate-50/70 px-3 py-2">
-                            <ClaimTable rows={list} one={false} sign={sign} />
+                            <EmployeeTable rows={list} sign={sign} />
                           </td>
                         </tr>
                       )}
@@ -500,7 +511,12 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
                 </tbody>
               </table>
             </div>
-            <p className="text-[11px] text-slate-400">Click a department to see its claims. Every claim on one list: Summary or Details.</p>
+            <p className="text-[11px] text-slate-400">Click a department to see its employees, one row each; click an employee to see their claims.</p>
+          </>
+        ) : effMode === 'employee' ? (
+          <>
+            <EmployeeTable rows={rows} sign={sign} grouped={new Set(rows.map((r) => r.department || 'No department')).size > 1} />
+            <p className="text-[11px] text-slate-400 mt-2">Click an employee to see their claims.</p>
           </>
         ) : (
           <ClaimTable rows={rows} one={one} sign={sign && !one} />
@@ -602,6 +618,118 @@ const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grou
               })
             : rows.map(line)}
           {totalRow(grouped ? 'Grand total' : 'Total', rows, 'grand', true)}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+// People one row each (their claims added up); a click opens that person's
+// claims below the row. `grouped` puts them under their department with a
+// subtotal.
+const EmployeeTable: React.FC<{ rows: ClaimRow[]; sign: boolean; grouped?: boolean }> = ({ rows, sign, grouped }) => {
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const num = 'px-2 py-1.5 text-right tabular-nums whitespace-nowrap';
+  const th = 'px-2 py-2 text-left whitespace-nowrap';
+  const thn = 'px-2 py-2 text-right whitespace-nowrap';
+  const cols = 11 + (sign ? 1 : 0);
+  const flip = (id: number) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const people = (n: number) => `${n} employee${n === 1 ? '' : 's'}`;
+  const totalRow = (label: string, list: ClaimRow[], key: string, strong = false) => {
+    const t = totalsOf(list);
+    return (
+      <tr key={key} className={`bg-slate-50 ${strong ? 'font-extrabold' : 'font-bold'}`}>
+        <td className="px-2 py-1.5" colSpan={3}>
+          {label} ({people(t.employees)})
+        </td>
+        <td className={num}>{t.claims}</td>
+        <td colSpan={3} />
+        <td className={num}>{amt(t.claim)}</td>
+        <td className={num}>{amt(t.approved)}</td>
+        <td className={num}>{amt(t.disbursed)}</td>
+        <td className={num}>{amt(t.remaining)}</td>
+        {sign && <td />}
+      </tr>
+    );
+  };
+  const lines = (list: ClaimRow[]) =>
+    byEmployee(list).flatMap((e, i) => {
+      const isOpen = open.has(e.user_id);
+      return [
+        <tr key={`e-${e.user_id}`} className="cursor-pointer hover:bg-orange-50/60" onClick={() => flip(e.user_id)} aria-expanded={isOpen} title={isOpen ? 'Hide the claims' : 'Show the claims'}>
+          <td className="px-2 py-1.5">{i + 1}</td>
+          <td className="px-2 py-1.5 whitespace-nowrap">
+            <span className="inline-block w-3 text-orange-600">{isOpen ? '▾' : '▸'}</span> <span className="font-medium text-slate-800">{e.name}</span>
+            {e.code && <span className="block pl-4 text-[10px] text-slate-400">{e.code}</span>}
+          </td>
+          <td className="px-2 py-1.5">{e.designation}</td>
+          <td className={num}>{e.claims}</td>
+          <td className="px-2 py-1.5 whitespace-nowrap">{dateSpan(e)}</td>
+          <td className="px-2 py-1.5 text-slate-600 min-w-[120px]">{e.categories}</td>
+          <td className="px-2 py-1.5">
+            <div className="flex flex-wrap gap-1">
+              {e.statuses.map(([s, n]) => (
+                <span key={s} className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap ${STATUS_TONE[s] || 'bg-slate-100 text-slate-600'}`}>
+                  {n} {statusLabel(s)}
+                </span>
+              ))}
+            </div>
+          </td>
+          <td className={num}>{amt(e.claim)}</td>
+          <td className={num}>{amt(e.approved)}</td>
+          <td className={num}>{amt(e.disbursed)}</td>
+          <td className={num}>{e.remaining ? amt(e.remaining) : '—'}</td>
+          {sign && <td className="px-2 py-1.5 min-w-[90px]" />}
+        </tr>,
+        ...(isOpen
+          ? [
+              <tr key={`c-${e.user_id}`}>
+                <td colSpan={cols} className="bg-slate-50/70 px-3 py-2">
+                  <ClaimTable rows={e.rows} one sign={false} />
+                </td>
+              </tr>
+            ]
+          : [])
+      ];
+    });
+  return (
+    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+      <table className="min-w-full text-xs">
+        <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase tracking-wider">
+          <tr>
+            <th className={th}>Sl</th>
+            <th className={th}>Employee</th>
+            <th className={th}>Designation</th>
+            <th className={thn}>Claims</th>
+            <th className={th}>Claim dates</th>
+            <th className={th}>Categories</th>
+            <th className={th}>Status</th>
+            <th className={thn}>Claim</th>
+            <th className={thn}>Approved</th>
+            <th className={thn}>Disbursed</th>
+            <th className={thn}>Remaining</th>
+            {sign && <th className={th}>Signature</th>}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {grouped
+            ? byDepartment(rows).flatMap(([g, list]) => [
+                <tr key={`h-${g}`} className="bg-orange-50">
+                  <td colSpan={cols} className="px-3 py-2 border-l-4 border-orange-500 font-bold text-orange-700 text-[13px]">
+                    {g}
+                  </td>
+                </tr>,
+                ...lines(list),
+                totalRow(`Subtotal — ${g}`, list, `t-${g}`)
+              ])
+            : lines(rows)}
+          {totalRow(grouped ? 'Grand Total' : 'Total', rows, 'grand', true)}
         </tbody>
       </table>
     </div>

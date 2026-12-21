@@ -20,6 +20,7 @@ import { ensureRequisitionSchema, registerRequisitionRoutes } from "./Requisitio
 import { resolveMinLeadDays, addDaysToDateStr, DeliveryConditionType } from "./deliveryDateConditions";
 import { registerProfileRoutes } from "./profileRoutes";
 import { registerHolidayRoutes, ensureHolidayCalendarSchema } from "./holidayRoutes";
+import { registerBootBatchRoutes } from "./BootBatchRoutes";
 import { registerAlertRoutes, ensureAlertsSchema, createAlert, setAlertsIo, notifyRecordChanged, type AlertType } from "./Alerts";
 import { registerUserManagementRoutes, ensureUserExtraColumns } from "./UserManagement";
 import { ensureUserRecordsGuard } from "./UserRecordsGuard";
@@ -4243,6 +4244,9 @@ async function startServer() {
   registerChatReportRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, hasModuleLayer, queryDB });
   // Settings & Administration -> Manage Extension (module "manage_extension").
   registerExtensionRoutes(app, { authenticateToken, requireAdmin, requireModuleLayer, hasModuleLayer, queryDB, onChanged: clearEmployeeDirectoryCache });
+  // The app's opening reads in one request (BootBatchRoutes.ts): each one
+  // still answered by its own route above, asked over 127.0.0.1.
+  registerBootBatchRoutes(app, { authenticateToken, port: () => Number((httpServer.address() as any)?.port) || 0 });
 
   // An /api address no route answered: 404 JSON; bad JSON / thrown errors:
   // JSON too (ApiErrors.ts). After every route, before the web app.

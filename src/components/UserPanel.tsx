@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { markHomeShown } from '../lib/bootBatch';
+import { retryImport } from '../lib/chunkReload';
 import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
 import { Project, MprNumber, Entry, Budget, BudgetItem, User, MprUsage, ClaimsNavRequest, JobsNavRequest, DashboardNavRequest, LeaveNavRequest, chatAllowed } from '../types';
@@ -23,7 +25,8 @@ import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { setHeaderPageTitle } from '../lib/headerPageTitle';
 import { SelfBodySkeleton } from './SelfPageSkeleton';
 import { PdfPreviewModal } from './PdfPreviewModal';
-import { JobEditPanel } from './JobEditPanel';
+// Job Edits is its own download, fetched the first time it's opened (Speed step ka).
+const JobEditPanel = React.lazy(retryImport(() => import('./JobEditPanel').then((m) => ({ default: m.JobEditPanel }))));
 import { AttendanceCard } from './AttendanceCard';
 import { LeaveSummaryCard } from './LeaveSummaryCard';
 import { PendingApprovalsCard } from './PendingApprovalsCard';
@@ -968,6 +971,9 @@ const EntryCard = React.memo(function EntryCard({
 });
 
 export const UserPanel: React.FC<UserPanelProps> = ({ token, user, claimsNavRequest, jobsNavRequest, dashboardNavRequest, leaveNavRequest, onActiveSectionChange, onOpenBookRide, onOpenMyAsset, onOpenSelfService }) => {
+  // Home is on screen: the batched opening reads may now reach the cards
+  // (lib/bootBatch.ts) — not earlier, so they don't hold up its first paint.
+  useEffect(() => markHomeShown(), []);
   const [projects, setProjects] = useState<Project[]>([]);
   // True once the initial Project list fetch (fetchMasterData below) has
   // resolved (success or failure) — lets AttendanceCard tell "still loading"
@@ -1450,6 +1456,9 @@ export const UserPanel: React.FC<UserPanelProps> = ({ token, user, claimsNavRequ
     }
     return 'dashboard';
   });
+  // Mounted from the first time Job Edits is opened, then kept (its state stays).
+  const jobEditOpened = useRef(false);
+  if (mobileActiveSection === 'jobEdit' || desktopActiveSection === 'jobEdit') jobEditOpened.current = true;
   // Whether one of Entry/Jobs/Entry Details/Job Edit is the active desktop
   // section — desktop-only equivalent of showingClaimsPage above (mobile
   // already treats these as their own tile-menu pages and is unaffected).
@@ -5357,11 +5366,13 @@ export const UserPanel: React.FC<UserPanelProps> = ({ token, user, claimsNavRequ
           <ModulePath path={['Self Service', 'PEPM Operation', 'Job Edits']} />
         </div>
       )}
-      {user.can_job_edit && (
+      {user.can_job_edit && jobEditOpened.current && (
         <div className={`${mobileActiveSection === 'jobEdit' ? 'block mobile-page-in' : 'hidden'} ${
           !showingClaimsPage && desktopActiveSection === 'jobEdit' ? 'md:block' : 'md:hidden'
         } !mt-0`}>
-          <JobEditPanel token={token} />
+          <React.Suspense fallback={null}>
+            <JobEditPanel token={token} />
+          </React.Suspense>
         </div>
       )}
 
