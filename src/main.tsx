@@ -10,6 +10,7 @@ import { Capacitor } from '@capacitor/core';
 import './index.css';
 import './stoneOlive.css';
 import { installCompanyHeader } from './lib/company.ts';
+import { startBootBatch } from './lib/bootBatch.ts';
 import { applyColorMode, getSavedColorMode } from './lib/colorMode.ts';
 import { installChunkReload, retryImport } from './lib/chunkReload.ts';
 import { installAppShellUpdates } from './lib/appShell.ts';
@@ -77,6 +78,8 @@ function WebSignIn({ onSignedIn }: { onSignedIn: () => void }) {
 
 // Multi-company: every /api call carries the picked company (src/lib/company.ts).
 installCompanyHeader();
+// Home's opening reads, asked for now in one request (Speed step ka).
+void startBootBatch();
 // A tab left open across a deploy reloads once instead of going white.
 installChunkReload();
 // The app's shell kept on the phone: switch to a new version at a safe moment.
