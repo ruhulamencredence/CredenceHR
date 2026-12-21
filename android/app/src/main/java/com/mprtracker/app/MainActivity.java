@@ -1,496 +1,54 @@
 package com.mprtracker.app;
 
-import com.getcapacitor.JSObject;
-
-import android.Manifest;
-import androidx.core.graphics.Insets;
-import android.view.ViewGroup;
-import android.graphics.Color;
-import android.content.ActivityNotFoundException;
-import android.app.PictureInPictureParams;
+import android.app.Activity;
 import android.content.Intent;
-import android.content.res.Configuration;
-import android.content.pm.PackageManager;
-import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
-import android.util.Rational;
-import android.view.View;
-import android.view.WindowManager;
-import android.webkit.PermissionRequest;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebView;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.core.content.ContextCompat;
-import androidx.core.splashscreen.SplashScreen;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowCompat;
-import androidx.core.view.WindowInsetsCompat;
-import com.getcapacitor.BridgeActivity;
-import com.getcapacitor.BridgeWebChromeClient;
-import com.getcapacitor.BridgeWebViewClient;
 
-public class MainActivity extends BridgeActivity {
+// The launcher door. Both home-screen icons start here: "CredenceHR"
+// (.MainActivity — the same name as before, so icons already on a home
+// screen stay) and "Credence Chat" (the .ChatLauncher alias). It never shows
+// anything: it opens the app itself (AppActivity) saying which icon was
+// tapped, then closes.
+//
+// Why a door: when the app is already open, Android only brings it back if
+// the tapped icon is the one that first opened it — the app is never told,
+// so it stayed on Chat after a CredenceHR tap (or the other way round). This
+// door is in no task of its own (taskAffinity "", no history, not in Recent
+// apps), so Android starts it on every tap.
+//
+// Anything else that names this class (an older notification, the push
+// plugin's "open the app") is passed on to AppActivity as it came.
+public class MainActivity extends Activity {
 
-    // The exact server URL Capacitor was configured to load (see
-    // capacitor.config.ts -> server.url). Kept here so the offline page's
-    // "Try Again" button/auto-retry can navigate straight back to it instead
-    // of guessing the URL.
-    private String appServerUrl;
-    private WebView webView;
-
-    // Microphone / camera for the page (chat calls in CallLayer.tsx, voice
-    // messages on the web path). Capacitor's own BridgeWebChromeClient also
-    // asks for MODIFY_AUDIO_SETTINGS, and treats it like a runtime
-    // permission: on any build whose manifest lacks it the whole request is
-    // denied even after the user allows the microphone. MODIFY_AUDIO_SETTINGS
-    // is an install-time permission, so only the real runtime ones (camera,
-    // microphone) are asked for here, and the page gets whatever was granted.
-    private PermissionRequest pendingMediaRequest;
-
-    // Whether the app is on screen — an incoming call then rings in the page
-    // (CallLayer.tsx) rather than as the phone's call screen (IncomingCall).
-    private static volatile boolean onScreen = false;
-    static boolean isOnScreen() {
-        return onScreen;
-    }
+    static final String EXTRA_LAUNCH = "com.mprtracker.app.LAUNCH";
 
     @Override
-    public void onResume() {
-        super.onResume();
-        onScreen = true;
-        ChatHeadService.appVisible(true);
-        // Opened (e.g. from the launcher) while the call screen rings: the
-        // page shows and rings the call itself.
-        if (IncomingCallService.current() != null) {
-            IncomingCallService.stopFor(this, null);
-            CallAudioPlugin.ringHandover();
-        }
-    }
-
-    @Override
-    public void onPause() {
-        onScreen = false;
-        ChatHeadService.appVisible(false);
-        super.onPause();
-    }
-
-    // Leaving the app (Home / Recents) during a video call: keep the call in
-    // the phone's picture-in-picture window, like WhatsApp. The page then
-    // shows only the video (CallLayer.tsx, "pictureInPicture").
-    @Override
-    protected void onUserLeaveHint() {
-        super.onUserLeaveHint();
-        if (!CallAudioPlugin.videoCallOn() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        try {
-            enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(9, 16)).build());
-        } catch (Exception ignored) {
-            // Picture-in-picture turned off for the app, or not supported:
-            // the call goes on in the background (CallService).
-        }
-    }
-
-    @Override
-    public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
-        super.onPictureInPictureModeChanged(inPip, newConfig);
-        CallAudioPlugin.pictureInPictureChanged(inPip);
-    }
-
-    // Opened from the incoming-call notification (Accept / tap): hand the
-    // call to the page (CallAudioPlugin.takePendingCall / "callAction"),
-    // stop the ringing, and show over the lock screen.
-    // Opened from a chat notification (ChatNotify): the page opens that chat
-    // (ChatNotifyPlugin "chatOpen" / takePendingRoom), and its notification goes.
-    private void handleChatIntent(Intent intent) {
-        if (intent == null || !intent.hasExtra(ChatNotify.EXTRA_ROOM_ID)) return;
-        long roomId = intent.getLongExtra(ChatNotify.EXTRA_ROOM_ID, -1);
-        intent.removeExtra(ChatNotify.EXTRA_ROOM_ID);
-        if (roomId < 0) return;
-        ChatNotify.clearRoom(this, roomId);
-        ChatNotifyPlugin.setPendingRoom(roomId);
-    }
-
-    // Shown over the lock screen for a call (the phone stays locked): only the
-    // call may be used, and the lock screen comes back when it is over
-    // (callOver) — or after a minute if the call never reached the page.
-    private static java.lang.ref.WeakReference<MainActivity> current = new java.lang.ref.WeakReference<>(null);
-    private boolean overLock = false;
-    private final Handler lockHandler = new Handler(Looper.getMainLooper());
-
-    private boolean keyguardLocked() {
-        android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
-        return km != null && km.isKeyguardLocked();
-    }
-
-    static boolean lockedForCall() {
-        MainActivity a = current.get();
-        return a != null && a.overLock && a.keyguardLocked();
-    }
-
-    static void callOver() {
-        MainActivity a = current.get();
-        if (a == null) return;
-        // A moment for "Call ended" to show.
-        a.lockHandler.postDelayed(a::leaveLockScreen, 1200);
-    }
-
-    @SuppressWarnings("deprecation")
-    private void leaveLockScreen() {
-        if (!overLock) return;
-        overLock = false;
-        lockHandler.removeCallbacksAndMessages(null);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(false);
-            setTurnScreenOn(false);
-        } else {
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
-        }
-        // Still locked: back to the lock screen (the app goes behind it).
-        if (keyguardLocked()) moveTaskToBack(true);
-    }
-
-    private void handleCallIntent(Intent intent) {
-        if (intent == null) return;
-        String callId = intent.getStringExtra(IncomingCall.EXTRA_CALL_ID);
-        if (callId == null) return;
-        String action = intent.getStringExtra(IncomingCall.EXTRA_CALL_ACTION);
-        IncomingCall.cancel(this, callId);
-        current = new java.lang.ref.WeakReference<>(this);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true);
-            setTurnScreenOn(true);
-        } else {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
-        }
-        if (keyguardLocked()) {
-            overLock = true;
-            lockHandler.removeCallbacksAndMessages(null);
-            // The call never got going here (it stopped ringing first): lock again.
-            lockHandler.postDelayed(() -> {
-                if (!CallAudioPlugin.inCall()) leaveLockScreen();
-            }, 60_000);
-        }
-        JSObject group = null;
-        if (intent.getBooleanExtra(IncomingCall.EXTRA_GROUP, false)) {
-            group = new JSObject();
-            group.put("roomId", intent.getStringExtra("roomId"));
-            group.put("title", intent.getStringExtra("title"));
-            group.put("kind", intent.getStringExtra("kind"));
-            group.put("fromName", intent.getStringExtra("fromName"));
-        }
-        CallAudioPlugin.setPendingCall(callId, action == null ? "open" : action, group);
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        handleCallIntent(intent);
-        handleChatIntent(intent);
-        handleLaunch(intent);
-    }
-
-    // Opened from a home-screen icon: "Credence Chat" (.ChatLauncher) opens
-    // Chat only, "CredenceHR" the full app (ChatAppPlugin -> src/lib/chatApp.ts).
-    private void handleLaunch(Intent intent) {
-        if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction()) || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return;
-        String cls = intent.getComponent() != null ? intent.getComponent().getClassName() : "";
-        ChatAppPlugin.setLaunch(cls.endsWith(".ChatLauncher") ? "chat" : "hr");
-    }
-    private ActivityResultLauncher<String[]> mediaPermissionLauncher;
-
-    // The opening screen (orange + the app's logo, set in styles.xml) stays up
-    // until the web page has drawn its own first frame (the same logo, see
-    // index.html #mpr-boot-spinner), or at most this long on a very slow
-    // connection. Without the wait the splash left as soon as the window was
-    // ready and a white WebView showed until the page arrived.
-    private static final long SPLASH_MAX_MS = 4000;
-    private volatile boolean pageShown = false;
-
-    @Override
-    public void onCreate(Bundle savedInstanceState) {
-        // Must come before super.onCreate: installs the opening screen and
-        // holds it until the page is visible (pageShown), then removes it at
-        // once (no fade over the page, whose first frame is the same picture).
-        final long startedAt = SystemClock.uptimeMillis();
-        SplashScreen splash = SplashScreen.installSplashScreen(this);
-        splash.setKeepOnScreenCondition(() -> !pageShown && SystemClock.uptimeMillis() - startedAt < SPLASH_MAX_MS);
-        splash.setOnExitAnimationListener(provider -> provider.remove());
-        // App's own plugins have to be registered before the bridge starts.
-        registerPlugin(LocationAccessPlugin.class);
-        registerPlugin(CallAudioPlugin.class);
-        registerPlugin(AppUpdaterPlugin.class);
-        registerPlugin(ChatNotifyPlugin.class);
-        registerPlugin(GallerySaverPlugin.class);
-        registerPlugin(ChatAppPlugin.class);
+    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Over the lock screen for a call: Back leaves to the lock screen (the
-        // call goes on) instead of going back into the rest of the app.
-        // Added after the bridge's own, so it is asked first.
-        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                if (overLock && keyguardLocked()) {
-                    moveTaskToBack(true);
-                    return;
-                }
-                setEnabled(false);
-                getOnBackPressedDispatcher().onBackPressed();
-                setEnabled(true);
-            }
-        });
-        handleCallIntent(getIntent());
-        handleChatIntent(getIntent());
-        handleLaunch(getIntent());
-
-        // Set up edge-to-edge natively, synchronously, right here -- rather
-        // than solely relying on App.tsx's StatusBar.setOverlaysWebView({
-        // overlay: true }), which only runs later (async, from JS, after the
-        // bundle has loaded). On some devices/timings the window's real
-        // insets were still being computed with decorFitsSystemWindows still
-        // true when our own insets listener below first fired, so it
-        // captured a stale/zero value that never got corrected -- these two
-        // calls guarantee the window is already in its final edge-to-edge
-        // state before the very first insets dispatch, on top of what the
-        // theme's windowLayoutInDisplayCutoutMode="shortEdges" already sets.
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            WindowManager.LayoutParams attrs = getWindow().getAttributes();
-            attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            getWindow().setAttributes(attrs);
-        }
-
-        webView = this.bridge.getWebView();
-        appServerUrl = this.bridge.getServerUrl();
-        setUpNavBarStrip();
-
-        // Android's Autofill (saved passwords / "save data" suggestions)
-        // popped up on every letter typed in the sign-in fields and closed
-        // the keyboard each time. The app has its own fingerprint sign-in,
-        // so autofill is switched off for the whole WebView.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        }
-
-        mediaPermissionLauncher = registerForActivityResult(
-            new ActivityResultContracts.RequestMultiplePermissions(),
-            result -> answerMediaRequest()
-        );
-        webView.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
-            @Override
-            public void onPermissionRequest(final PermissionRequest request) {
-                runOnUiThread(() -> handleMediaRequest(request));
-            }
-        });
-
-        // Wrap Capacitor's own WebViewClient so its bridge/plugin handling
-        // (shouldOverrideUrlLoading, shouldInterceptRequest, etc.) keeps
-        // working exactly as before -- we only add error handling on top.
-        webView.setWebViewClient(new BridgeWebViewClient(this.bridge) {
-            // The page has drawn its first frame: the opening screen can go.
-            @Override
-            public void onPageCommitVisible(WebView view, String url) {
-                super.onPageCommitVisible(view, url);
-                pageShown = true;
-            }
-
-            @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                super.onReceivedError(view, request, error);
-                if (request.isForMainFrame()) {
-                    pageShown = true;
-                    showOfflinePage(view);
-                }
-            }
-
-            @Override
-            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
-                super.onReceivedHttpError(view, request, errorResponse);
-                // Also catch a main-frame request that reached the server but
-                // came back as a server-side failure (502/503/504 etc.) --
-                // same broken experience for the user as a timeout.
-                if (request.isForMainFrame() && errorResponse.getStatusCode() >= 500) {
-                    showOfflinePage(view);
-                }
-            }
-
-            // Legacy overload -- kept for WebView builds that still call it;
-            // the WebResourceRequest/WebResourceError version above covers
-            // every supported device (minSdkVersion 24, Android 7.0).
-            @SuppressWarnings("deprecation")
-            @Override
-            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                super.onReceivedError(view, errorCode, description, failingUrl);
-                showOfflinePage(view);
-            }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                pageShown = true;
-                // The very first window-insets dispatch (below) can land
-                // before the page has actually loaded, so document.documentElement
-                // isn't there yet and that evaluateJavascript call silently
-                // no-ops -- re-trigger the listener now that the page is
-                // definitely ready, so the CSS variable it sets always ends
-                // up applied at least once per load.
-                ViewCompat.requestApplyInsets(webView);
-                // Belt-and-braces: on a few OEM skins the FIRST insets
-                // dispatch after a fresh page load still lands before the
-                // window has fully settled into its edge-to-edge layout,
-                // carrying a stale (often 0) value that never gets
-                // corrected because nothing changes again afterward. One
-                // more request half a second later re-reads whatever the
-                // window's real insets are by then and re-injects them --
-                // a no-op (same value written twice) everywhere else.
-                new Handler(Looper.getMainLooper()).postDelayed(
-                    () -> ViewCompat.requestApplyInsets(webView), 500
-                );
-            }
-        });
-
-        // A link the page opens that turns out to be a download (the app's
-        // own APK from the "Update available" popup, AppUpdatePrompt.tsx)
-        // goes to the phone's browser, which downloads it and offers to
-        // install it. A WebView with no DownloadListener just drops it.
-        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
-            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return;
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-            } catch (ActivityNotFoundException e) {
-                // no browser on the phone: nothing to hand it to
-            }
-        });
-
-        // App.tsx's StatusBar.setOverlaysWebView({ overlay: true }) makes the
-        // WebView draw under the status bar/notch, and Navbar.tsx/GlobalSidebar.tsx/
-        // index.css reserve space for it via CSS `env(safe-area-inset-top)`.
-        // That works on most devices, but on some tall/high-density panels
-        // with a display cutout (observed on a 1260x2800 20:9 punch-hole
-        // display) the WebView's own env(safe-area-inset-*) comes back 0 or
-        // short of the real cutout height regardless of
-        // windowLayoutInDisplayCutoutMode, so the header ends up drawn too
-        // high and the status bar clock/icons overlap it. Bypass that by
-        // reading the REAL system bar + cutout insets straight from
-        // Android's own WindowInsetsCompat and pushing them into the page as
-        // a CSS custom property the page can prefer over env() — see
-        // `var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px))`
-        // in index.css/Navbar.tsx/GlobalSidebar.tsx/App.tsx. No-ops (falls
-        // through to the env() fallback, i.e. today's behavior) on any
-        // device where this technique isn't needed.
-        ViewCompat.setOnApplyWindowInsetsListener(webView, (view, insets) -> {
-            int topPx = insets.getInsets(
-                WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
-            ).top;
-            // The phone's own navigation bar (3 buttons or the gesture
-            // line): the page is no longer drawn behind it. The WebView ends
-            // just above it (a margin), so no popup, sheet, button or the
-            // last line of any page can sit under it, whatever its CSS does;
-            // the strip behind the bar is plain white (setUpNavBarStrip).
-            Insets nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
-            ViewGroup.LayoutParams lp = view.getLayoutParams();
-            if (lp instanceof ViewGroup.MarginLayoutParams) {
-                ViewGroup.MarginLayoutParams m = (ViewGroup.MarginLayoutParams) lp;
-                if (m.bottomMargin != nav.bottom || m.leftMargin != nav.left || m.rightMargin != nav.right) {
-                    m.bottomMargin = nav.bottom;
-                    m.leftMargin = nav.left;
-                    m.rightMargin = nav.right;
-                    view.setLayoutParams(m);
-                }
-            }
-            // What is still under something at the bottom inside the WebView
-            // (a cutout there, rare): the page keeps its own room for that.
-            int bottomPx = Math.max(0, insets.getInsets(WindowInsetsCompat.Type.displayCutout()).bottom - nav.bottom);
-            // Some heavily-customized OEM skins report a wrong (often 0)
-            // status bar inset through the modern WindowInsetsCompat API for
-            // their own non-standard status bar implementation, even with
-            // decorFitsSystemWindows/windowLayoutInDisplayCutoutMode both set
-            // correctly above. android:dimen/status_bar_height is a much
-            // older, internal-but-stable resource that's still present (and
-            // still accurate) on virtually every Android build, including
-            // those, since too much legacy platform/OEM code still depends
-            // on it directly -- used here only as a floor, never lowering
-            // whatever the modern API already got right.
-            int legacyStatusBarResId = getResources().getIdentifier("status_bar_height", "dimen", "android");
-            if (legacyStatusBarResId > 0) {
-                topPx = Math.max(topPx, getResources().getDimensionPixelSize(legacyStatusBarResId));
-            }
-            float density = getResources().getDisplayMetrics().density;
-            float topCssPx = density > 0 ? topPx / density : topPx;
-            float bottomCssPx = density > 0 ? bottomPx / density : bottomPx;
-            String js = "document.documentElement.style.setProperty('--native-safe-area-inset-top','"
-                + topCssPx + "px');"
-                + "document.documentElement.style.setProperty('--native-safe-area-inset-bottom','"
-                + bottomCssPx + "px');";
-            webView.evaluateJavascript(js, null);
-            return insets;
-        });
-        ViewCompat.requestApplyInsets(webView);
-    }
-
-    // Behind the phone's navigation bar (the page now ends above it): white,
-    // with dark buttons / gesture line on it.
-    private void setUpNavBarStrip() {
-        try {
-            View parent = (View) webView.getParent();
-            if (parent != null) parent.setBackgroundColor(Color.WHITE);
-            getWindow().getDecorView().setBackgroundColor(Color.WHITE);
-            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(true);
-        } catch (Exception ignored) {
-            // cosmetic only
-        }
-    }
-
-    private String permissionFor(String resource) {
-        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) return Manifest.permission.RECORD_AUDIO;
-        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) return Manifest.permission.CAMERA;
-        return null;
-    }
-
-    private void handleMediaRequest(PermissionRequest request) {
-        if (pendingMediaRequest != null) pendingMediaRequest.deny();
-        pendingMediaRequest = request;
-        java.util.List<String> missing = new java.util.ArrayList<>();
-        for (String resource : request.getResources()) {
-            String perm = permissionFor(resource);
-            if (perm != null && ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
-                missing.add(perm);
-            }
-        }
-        if (missing.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            answerMediaRequest();
+        Intent src = getIntent();
+        boolean fromIcon = src != null && Intent.ACTION_MAIN.equals(src.getAction()) && src.hasCategory(Intent.CATEGORY_LAUNCHER);
+        Intent open;
+        if (fromIcon) {
+            // A fresh launcher intent for the app, not a copy of this door's
+            // (that one carries the door's own "not in Recent apps" state).
+            String cls = src.getComponent() != null ? src.getComponent().getClassName() : "";
+            open = new Intent(Intent.ACTION_MAIN);
+            open.addCategory(Intent.CATEGORY_LAUNCHER);
+            open.setClass(this, AppActivity.class);
+            open.putExtra(EXTRA_LAUNCH, cls.endsWith(".ChatLauncher") ? "chat" : "hr");
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         } else {
-            mediaPermissionLauncher.launch(missing.toArray(new String[0]));
+            open = src != null ? new Intent(src) : new Intent();
+            open.setClass(this, AppActivity.class);
+            open.removeExtra(EXTRA_LAUNCH);
+            open.setFlags((open.getFlags() & ~(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS | Intent.FLAG_ACTIVITY_NO_HISTORY)) | Intent.FLAG_ACTIVITY_NEW_TASK);
         }
-    }
-
-    // Grants the page the resources whose Android permission is now held;
-    // denies the request only when none of them are.
-    private void answerMediaRequest() {
-        PermissionRequest request = pendingMediaRequest;
-        pendingMediaRequest = null;
-        if (request == null) return;
-        java.util.List<String> granted = new java.util.ArrayList<>();
-        for (String resource : request.getResources()) {
-            String perm = permissionFor(resource);
-            if (perm == null || ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED) {
-                granted.add(resource);
-            }
+        try {
+            startActivity(open);
+        } catch (Exception ignored) {
+            // nothing more we can do; the app simply doesn't open
         }
-        if (granted.isEmpty()) request.deny();
-        else request.grant(granted.toArray(new String[0]));
-    }
-
-    private void showOfflinePage(WebView view) {
-        String url = "file:///android_asset/offline.html";
-        if (appServerUrl != null) {
-            url += "?url=" + Uri.encode(appServerUrl);
-        }
-        view.loadUrl(url);
+        finish();
+        overridePendingTransition(0, 0);
     }
 }

@@ -1,0 +1,77 @@
+# TEMPORARY (branch claude/apk-test only, deleted after): runs real APKs on an
+# Android emulator against a throwaway test server with fake data, and records
+# the home-screen icon scenario for three builds.
+name: APK icon test
+on:
+  push:
+    branches: [claude/apk-test]
+jobs:
+  icons:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    services:
+      db:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: rootpw
+          MARIADB_DATABASE: mpr_tracker_db
+          MARIADB_USER: hrtest
+          MARIADB_PASSWORD: hrtest
+        ports: ["3306:3306"]
+        options: --health-cmd="healthcheck.sh --connect" --health-interval=5s --health-retries=30
+    env:
+      CAP_SERVER_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: npm ci && npm i --no-save playwright-core
+      - name: Test server
+        run: |
+          npm run build
+          NODE_ENV=production PORT=3000 DB_HOST=127.0.0.1 DB_PORT=3306 DB_USER=hrtest DB_PASSWORD=hrtest \
+            ADMIN_NAME="Test Admin" ADMIN_EMAIL=admin@credence.test ADMIN_PASSWORD=TestPass123 \
+            nohup node dist/server.cjs > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
+          curl -s -X POST http://localhost:3000/api/auth/login -H 'content-type: application/json' \
+            -d '{"email":"admin@credence.test","password":"TestPass123"}' > login.json
+          node -e "const j=require('./login.json');if(!j.token){console.log(j);process.exit(1)}"
+      - name: Build three APKs
+        run: |
+          mkdir -p apks
+          build() {
+            rm -rf android/app/src/main/java
+            git checkout "$2" -- android/app/src/main/java android/app/src/main/AndroidManifest.xml android/app/src/main/res
+            npx cap sync android
+            (cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon -q)
+            cp android/app/build/outputs/apk/debug/app-debug.apk apks/$1.apk
+          }
+          build A-before-door ca00d9c7
+          build B-door-v1 b9dd081a
+          build C-door-v2 HEAD
+          git checkout HEAD -- android
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Emulator run
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            export TOKEN=$(node -p "require('./login.json').token") USERJSON=$(node -p "JSON.stringify(require('./login.json').user)") ; for v in A-before-door B-door-v1 C-door-v2; do bash apk-test/run.sh $v apks/$v.apk; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: icon-test
+          path: |
+            out
+            server.log

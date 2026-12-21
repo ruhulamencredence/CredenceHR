@@ -36,7 +36,7 @@
         <!-- The opening screen: orange with the app's own logo, at once (the
              logo drawable is the same tile, size and place as the web page's
              first frame, so logo -> page -> open animation is one picture and
-             nothing white shows in between). MainActivity keeps this up until
+             nothing white shows in between). AppActivity keeps this up until
              the page has drawn its first frame. -->
         <item name="windowSplashScreenBackground">#F47920</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
@@ -44,5 +44,15 @@
         <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31">@drawable/splash_logo</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
         <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27">shortEdges</item>
+    </style>
+
+    <!-- The launcher door (MainActivity.java): see-through and without any
+         opening window or animation, so a tap shows only the app itself. -->
+    <style name="AppTheme.Door" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
     </style>
 </resources>

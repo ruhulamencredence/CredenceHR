@@ -71,7 +71,7 @@ public class CallService extends Service {
             nm.createNotificationChannel(ch);
         }
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
-        Intent back = new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent back = new Intent(this, AppActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this, NOTIFICATION_ID, back, piFlags);
         PendingIntent hangup = PendingIntent.getBroadcast(this, NOTIFICATION_ID + 1, new Intent(this, HangupReceiver.class).setAction(ACTION_HANGUP), piFlags);
         Notification n = new NotificationCompat.Builder(this, CHANNEL_ID)

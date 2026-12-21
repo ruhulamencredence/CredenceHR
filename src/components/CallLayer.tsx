@@ -26,7 +26,7 @@
 // call) — that can be dragged to either side while the rest of the app is
 // used; tapping it opens the call full again. Leaving the Android app during
 // a video call puts it in the phone's own picture-in-picture window
-// (MainActivity), where only the video is shown.
+// (AppActivity), where only the video is shown.
 
 import { UserAvatar } from './UserAvatar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -841,7 +841,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
     }
   };
 
-  // Android picture-in-picture on / off (MainActivity via CallAudioPlugin).
+  // Android picture-in-picture on / off (AppActivity via CallAudioPlugin).
   useEffect(() => onPictureInPicture(setPip), []);
   // A call that starts ringing here is always shown full.
   useEffect(() => {

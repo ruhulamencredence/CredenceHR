@@ -145,7 +145,7 @@ import { ensureLocationConsent } from './lib/locationDisclosure';
 import { connectChatSocket, disconnectChatSocket } from './lib/chatSocket';
 import { initPushNotifications, clearPushToken } from './lib/pushNotifications';
 import { syncWebPush, disableWebPush, listenWebPushOpens } from './lib/webPush';
-import { listenChatAppLaunch, setChatAppIcon } from './lib/chatApp';
+import { listenChatAppLaunch, setChatAppIcon, setChatTaskLook } from './lib/chatApp';
 import { skipBootIntro } from './lib/bootIntro';
 import { WebPushPrompt } from './components/WebPushPrompt';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
@@ -861,15 +861,22 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
         setShowProfilePage(false);
         setShowAlertsPage(false);
         setShowChatPopup(false);
+        // The ref at once, so a quick second icon tap reads the new mode.
+        chatAppModeRef.current = true;
         setChatAppMode(true);
         setShowChat(true);
       } else if (chatAppModeRef.current) {
         // The CredenceHR icon: the full app again.
+        chatAppModeRef.current = false;
         setChatAppMode(false);
         setShowChat(false);
       }
     });
   }, [token]);
+  // Recent apps: "Credence Chat" + Chat icon while only Chat is open.
+  useEffect(() => {
+    setChatTaskLook(chatAppMode);
+  }, [chatAppMode]);
   // Chat closed some other way (its profile button, an Alerts tap…): the full app.
   useEffect(() => {
     if (!showChat) setChatAppMode(false);

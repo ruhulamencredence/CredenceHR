@@ -22,7 +22,7 @@ public class ChatNotifyPlugin extends Plugin {
         instance = this;
     }
 
-    // MainActivity, when it was opened from a chat notification.
+    // AppActivity, when it was opened from a chat notification.
     static void setPendingRoom(long roomId) {
         ChatNotifyPlugin p = instance;
         if (p != null && p.bridge != null && p.hasListeners("chatOpen")) {
