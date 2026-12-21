@@ -217,7 +217,7 @@ export const MessageMenu: React.FC<{
   const mine = msg.sender_id === meId;
   const unsent = !!msg.unsent_at;
   const canUnsend = !unsent && ((mine && Date.now() - new Date(msg.created_at).getTime() < UNSEND_WINDOW_MS) || isRoomAdmin);
-  const canEdit = mine && !unsent && msg.message_type === 'text' && Date.now() - new Date(msg.created_at).getTime() < EDIT_WINDOW_MS;
+  const canEdit = mine && !unsent && (msg.message_type === 'text' || ((msg.message_type === 'image' || msg.message_type === 'file') && !!String(msg.content || '').trim())) && Date.now() - new Date(msg.created_at).getTime() < EDIT_WINDOW_MS;
   const myReaction = (msg.reactions || []).find((r) => r.user_id === meId)?.emoji;
   const call = async (key: string, path: string, body?: any) => {
     setBusy(key);
@@ -408,7 +408,7 @@ export const MessageMenu: React.FC<{
   ].filter(Boolean);
   const note = mine && !unsent && (!canEdit || !canUnsend) && (
     <p className={`text-[11px] text-slate-500 ${anchored ? 'px-4 pt-1 pb-2' : ''}`}>
-      {msg.message_type === 'text' && !canEdit ? 'A message can be edited within 15 minutes of sending. ' : ''}
+      {(msg.message_type === 'text' || !!String(msg.content || '').trim()) && mine && !canEdit ? 'A message can be edited within 15 minutes of sending. ' : ''}
       {!canUnsend ? 'Delete for everyone is only possible within 48 hours.' : ''}
     </p>
   );
