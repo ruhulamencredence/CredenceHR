@@ -1,7 +1,7 @@
-  * Recent #0: Task{765132d #27 type=standard A=10194:com.mprtracker.app}
+  * Recent #0: Task{cc6c356 #20 type=standard A=10194:com.mprtracker.app}
     affinity=10194:com.mprtracker.app
-  * Recent #1: Task{4788adf #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity}
-  * Recent #2: Task{14eb6ae #5 type=home A=1000:com.android.settings.FallbackHome}
+  * Recent #1: Task{b79cd64 #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity}
+  * Recent #2: Task{54ec84b #5 type=home A=1000:com.android.settings.FallbackHome}
     affinity=1000:com.android.settings.FallbackHome
     realActivity={com.mprtracker.app/com.mprtracker.app.AppActivity}
     isExcluded=false activityType=standard windowingMode=fullscreen supportsMultiWindow=true

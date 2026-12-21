@@ -1,3 +1,4 @@
 first icon not found
 no Not now
-pid after clear: 
+no Clear all
+pid after clear: 4539

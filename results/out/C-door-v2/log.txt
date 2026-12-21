@@ -1,2 +1,4 @@
 no Not now
-pid after clear: 
+icon Credence Chat not found
+no Clear all
+pid after clear: 8394
