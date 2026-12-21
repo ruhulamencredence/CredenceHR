@@ -3,14 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Clock, CheckCircle2, XCircle, AlertTriangle, Paperclip, Download, MessageSquare } from 'lucide-react';
 import { AttendanceCorrection } from '../types';
 import { apiUrl } from '../lib/api';
 import { formatDate } from '../lib/formatDate';
+import { openAttachment } from '../lib/openAttachment';
 
 interface AttendanceCorrectionStatusModalProps {
+  token: string;
   correction: AttendanceCorrection;
   projectName: string;
   onClose: () => void;
@@ -41,6 +43,7 @@ function formatRequestedTime(value?: string | null): string {
 // queue but from the requester's side. Mirrors BillClaimDetailModal's
 // look for the requested time/reason/attachment section.
 export const AttendanceCorrectionStatusModal: React.FC<AttendanceCorrectionStatusModalProps> = ({
+  token,
   correction,
   projectName,
   onClose,
@@ -49,7 +52,28 @@ export const AttendanceCorrectionStatusModal: React.FC<AttendanceCorrectionStatu
   const approval = correction.approval;
   const chainConfigured = !!approval;
   const isImage = (correction.file_mimetype || '').startsWith('image/');
-  const fileUrl = apiUrl(`/api/attendance/corrections/${correction.id}/file`);
+  // The file needs the sign-in, which a plain link / <img> doesn't send: it is
+  // fetched with it, and opened in the app's own viewer (works in the phone app too).
+  const filePath = `/api/attendance/corrections/${correction.id}/file`;
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => {
+    if (!correction.has_file || !isImage) return;
+    let url: string | null = null;
+    let gone = false;
+    fetch(apiUrl(filePath), { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => {
+        if (!b || gone) return;
+        url = URL.createObjectURL(b);
+        setPreview(url);
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [correction.id, correction.has_file, isImage, token, filePath]);
+  const openFile = () => openAttachment(token, filePath, correction.file_name || null);
   const rejectAction = approval?.actions?.find((a) => a.action === 'rejected');
   const approveActions = (approval?.actions || []).filter((a) => a.action === 'approved');
 
@@ -115,24 +139,27 @@ export const AttendanceCorrectionStatusModal: React.FC<AttendanceCorrectionStatu
             <div>
               <div className="text-[11px] font-semibold text-slate-400 mb-1.5">Attachment</div>
               {isImage ? (
-                <a href={fileUrl} target="_blank" rel="noreferrer" className="block">
-                  <img
-                    src={fileUrl}
-                    alt={correction.file_name || 'Attachment'}
-                    className="w-full max-h-56 object-contain rounded-xl border border-slate-200 bg-slate-50"
-                  />
-                </a>
+                <button type="button" onClick={openFile} className="block w-full" aria-label={`Open ${correction.file_name || 'attachment'}`}>
+                  {preview ? (
+                    <img
+                      src={preview}
+                      alt={correction.file_name || 'Attachment'}
+                      className="w-full max-h-56 object-contain rounded-xl border border-slate-200 bg-slate-50"
+                    />
+                  ) : (
+                    <div className="w-full h-32 rounded-xl border border-slate-200 bg-slate-50 animate-pulse" />
+                  )}
+                </button>
               ) : (
-                <a
-                  href={fileUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center gap-2 text-sm px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 transition-colors"
+                <button
+                  type="button"
+                  onClick={openFile}
+                  className="w-full text-left flex items-center gap-2 text-sm px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 transition-colors"
                 >
                   <Paperclip className="w-4 h-4 text-slate-400 shrink-0" />
                   <span className="truncate text-slate-700">{correction.file_name || 'View attachment'}</span>
                   <Download className="w-3.5 h-3.5 text-blue-600 ml-auto shrink-0" />
-                </a>
+                </button>
               )}
             </div>
           )}
