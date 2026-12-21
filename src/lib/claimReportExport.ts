@@ -36,7 +36,16 @@ export interface ClaimRow {
   history?: { step: number | null; approver: string; action: string; date: string; note: string }[];
 }
 
-export type ReportMode = 'summary' | 'details' | 'department';
+// Employee wise = one row a person (their claims added up); Department wise =
+// a total a department, then its people one row each.
+export type ReportMode = 'summary' | 'details' | 'employee' | 'department';
+
+export const REPORT_TITLE: Record<ReportMode, string> = {
+  summary: 'Claim Report',
+  details: 'Claim Report — Details',
+  employee: 'Claim Report — Employee wise',
+  department: 'Claim Report — Department wise'
+};
 
 export const STATUS_LABEL: Record<string, string> = { InBill: 'On a bill' };
 export const statusLabel = (s: string) => STATUS_LABEL[s] || s;
@@ -64,6 +73,51 @@ export const byDepartment = (rows: ClaimRow[]): [string, ClaimRow[]][] => {
   for (const r of rows) m.set(r.department || 'No department', [...(m.get(r.department || 'No department') || []), r]);
   return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 };
+
+// One person's claims added up: how many, first – last claim date, the
+// categories used and how many claims stand at each status.
+export interface EmployeeSum extends Totals {
+  user_id: number;
+  name: string;
+  code: string;
+  designation: string;
+  department: string;
+  first: string;
+  last: string;
+  categories: string;
+  statuses: [string, number][];
+  rows: ClaimRow[];
+}
+const STATUS_ORDER = ['Pending', 'Returned', 'Approved', 'InBill', 'Disbursed', 'Rejected'];
+export const byEmployee = (rows: ClaimRow[]): EmployeeSum[] => {
+  const m = new Map<number, ClaimRow[]>();
+  for (const r of rows) m.set(r.user_id, [...(m.get(r.user_id) || []), r]);
+  return [...m.values()]
+    .map((list) => {
+      const r0 = list[0];
+      const dates = list.map((r) => r.claim_date).filter(Boolean).sort();
+      const cats = new Set(list.flatMap((r) => (r.category || '').split(',').map((c) => c.trim()).filter(Boolean)));
+      const count = new Map<string, number>();
+      for (const r of list) count.set(r.status, (count.get(r.status) || 0) + 1);
+      const statuses = [...count.entries()].sort((a, b) => (STATUS_ORDER.indexOf(a[0]) + 99) % 99 - (STATUS_ORDER.indexOf(b[0]) + 99) % 99);
+      return {
+        ...totalsOf(list),
+        user_id: r0.user_id,
+        name: r0.name,
+        code: r0.code,
+        designation: r0.designation,
+        department: r0.department,
+        first: dates[0] || '',
+        last: dates[dates.length - 1] || '',
+        categories: [...cats].sort().join(', '),
+        statuses,
+        rows: list
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+};
+export const statusCounts = (s: [string, number][]) => s.map(([k, n]) => `${n} ${statusLabel(k)}`).join(', ');
+export const dateSpan = (e: { first: string; last: string }) => (e.first === e.last ? dmy(e.first) : `${dmy(e.first)} – ${dmy(e.last)}`);
 
 export interface ReportSpec {
   mode: ReportMode;
@@ -124,18 +178,32 @@ function departmentTables(rows: ClaimRow[], spec: ReportSpec, f: Fmt = amt) {
   });
   const all = totalsOf(rows);
   const deptTotal = ['Total', '', all.employees, all.claims, ...money4(all, f)];
-  const head = ['Sl', 'Employee', 'Designation', 'Claim No.', 'Category', 'Claim Date', 'Status', 'Claim', 'Approved', 'Disbursed', 'Remaining', ...(spec.sign ? ['Signature'] : [])];
-  const blocks = groups.map(([g, list]) => {
-    const t = totalsOf(list);
-    return {
-      group: g,
-      summary: `${t.employees} employee${t.employees === 1 ? '' : 's'} · ${t.claims} claim${t.claims === 1 ? '' : 's'}`,
-      rows: list.map((r, i) => [i + 1, `${r.name}${r.code ? ` (${r.code})` : ''}`, r.designation, r.claim_no, r.category, dmy(r.claim_date), statusLabel(r.status), f(r.claim_amount), f(r.approved_amount), f(r.disbursed_amount), remain(r, f), ...(spec.sign ? [''] : [])]),
-      total: [`${g} total`, '', '', '', '', '', '', ...money4(t, f), ...(spec.sign ? [''] : [])]
-    };
-  });
-  return { deptHead, deptBody, deptTotal, head, blocks, grand: ['Grand total', '', '', '', '', '', '', ...money4(all, f), ...(spec.sign ? [''] : [])] };
+  return { deptHead, deptBody, deptTotal };
 }
+
+// People one row each. `grouped`: under a heading for each department, with
+// a subtotal under it and a grand total at the end.
+const people = (n: number) => `${n} employee${n === 1 ? '' : 's'}`;
+function employeeTable(rows: ClaimRow[], spec: ReportSpec, grouped: boolean, f: Fmt = amt) {
+  const head = ['Serial', 'Employee', 'Designation', 'Claims', 'First – Last Claim Date', 'Categories', 'Status', 'Claim Amount', 'Approved Amount', 'Sanctioned / Disbursed Amount', 'Remaining Amount', ...(spec.sign ? ['Signature'] : [])];
+  const line = (e: EmployeeSum, i: number) => [i + 1, `${e.name}${e.code ? ` (${e.code})` : ''}`, e.designation, e.claims, dateSpan(e), e.categories, statusCounts(e.statuses), ...money4(e, f), ...(spec.sign ? [''] : [])];
+  const total = (label: string, list: ClaimRow[]) => {
+    const t = totalsOf(list);
+    return [`${label} (${people(t.employees)})`, '', '', t.claims, '', '', '', ...money4(t, f), ...(spec.sign ? [''] : [])];
+  };
+  // kind: 'group' = a department heading, 'total' = a subtotal / total row.
+  const body: { kind: 'row' | 'group' | 'total'; cells: (string | number)[] }[] = [];
+  if (grouped) {
+    for (const [g, list] of byDepartment(rows)) {
+      body.push({ kind: 'group', cells: [g] });
+      byEmployee(list).forEach((e, i) => body.push({ kind: 'row', cells: line(e, i) }));
+      body.push({ kind: 'total', cells: total(`Subtotal — ${g}`, list) });
+    }
+  } else byEmployee(rows).forEach((e, i) => body.push({ kind: 'row', cells: line(e, i) }));
+  body.push({ kind: 'total', cells: total(grouped ? 'Grand Total' : 'Total', rows) });
+  return { head, body };
+}
+const manyDepartments = (rows: ClaimRow[]) => new Set(rows.map((r) => r.department || 'No department')).size > 1;
 
 // `tab`: a tab opened at the click (openPdfTabNow) — the PDF opens there with
 // its own Download button, like the Payment Voucher. Without one (phone app,
@@ -143,19 +211,45 @@ function departmentTables(rows: ClaimRow[], spec: ReportSpec, f: Fmt = amt) {
 export async function downloadClaimPdf(token: string, rows: ClaimRow[], spec: ReportSpec, tab: Window | null = null) {
   const co = await loadPdfCompany(token);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const title = spec.mode === 'department' ? 'Claim Report — Department wise' : spec.mode === 'details' ? 'Claim Report — Details' : 'Claim Report';
-  let y = drawStandardHeader(doc, co, title, spec.meta);
+  let y = drawStandardHeader(doc, co, REPORT_TITLE[spec.mode], spec.meta);
   const bold = { fontStyle: 'bold' as const };
   // Amount (and count) columns line up on the right.
   const right = (cols: number[]) => Object.fromEntries(cols.map((c) => [c, { halign: 'right' }]));
+  const peopleTable = (grouped: boolean, startY: number) => {
+    const { head, body } = employeeTable(rows, spec, grouped);
+    const pdfBody = body.map((b) =>
+      b.kind === 'group'
+        ? [{ content: b.cells[0], colSpan: head.length, styles: { fillColor: [255, 243, 230], textColor: [154, 52, 18], fontStyle: 'bold' } }]
+        : b.kind === 'total'
+          ? [{ content: b.cells[0], colSpan: 3, styles: bold }, ...b.cells.slice(3).map((c) => ({ content: c, styles: bold }))]
+          : b.cells
+    );
+    autoTable(doc, { ...standardTable(startY), head: [head], body: pdfBody, columnStyles: right([3, 7, 8, 9, 10]) } as any);
+  };
+  const subHeading = (text: string, at: number) => {
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    doc.text(text, 14, at);
+    doc.setFont('helvetica', 'normal');
+    return at + 3;
+  };
   if (spec.mode === 'summary') {
     const { head, body, total } = summaryTable(rows, spec);
     const a = head.indexOf('Claim Amount');
     autoTable(doc, { ...standardTable(y), head: [head], body: [...body, total.map((c) => ({ content: c, styles: bold }))], columnStyles: right([a, a + 1, a + 2, a + 3]) } as any);
+  } else if (spec.mode === 'employee') {
+    peopleTable(manyDepartments(rows), y);
   } else if (spec.mode === 'department') {
+    // The department totals first, then each department's people one row each.
     const d = departmentTables(rows, spec);
+    y = subHeading('Department summary', y + 2);
     autoTable(doc, { ...standardTable(y), head: [d.deptHead], body: [...d.deptBody, d.deptTotal.map((c) => ({ content: c, styles: bold }))], columnStyles: right([2, 3, 4, 5, 6, 7]) } as any);
-    // Department wise = the department totals only (each claim: Summary / Details).
+    let ny = ((doc as any).lastAutoTable?.finalY || y) + 10;
+    if (ny > doc.internal.pageSize.getHeight() - 30) {
+      doc.addPage();
+      ny = 20;
+    }
+    peopleTable(true, subHeading('Employees by department', ny));
   } else {
     for (const r of rows) {
       const body: any[] = [
@@ -192,10 +286,17 @@ export async function downloadClaimPdf(token: string, rows: ClaimRow[], spec: Re
 
 export function downloadClaimExcel(rows: ClaimRow[], spec: ReportSpec, companyName: string) {
   const wb = XLSX.utils.book_new();
-  const top = [[companyName], [spec.mode === 'department' ? 'Claim Report — Department wise' : 'Claim Report'], ...spec.meta.map(([k, v]) => [`${k}: ${v}`]), []];
-  if (spec.mode === 'department') {
+  const top = [[companyName], [REPORT_TITLE[spec.mode]], ...spec.meta.map(([k, v]) => [`${k}: ${v}`]), []];
+  const peopleSheet = (grouped: boolean) => {
+    const { head, body } = employeeTable(rows, spec, grouped, asNumber);
+    return XLSX.utils.aoa_to_sheet([...top, head, ...body.map((b) => b.cells)]);
+  };
+  if (spec.mode === 'employee') {
+    XLSX.utils.book_append_sheet(wb, peopleSheet(manyDepartments(rows)), 'Employee wise');
+  } else if (spec.mode === 'department') {
     const d = departmentTables(rows, spec, asNumber);
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([...top, d.deptHead, ...d.deptBody, d.deptTotal]), 'Department totals');
+    XLSX.utils.book_append_sheet(wb, peopleSheet(true), 'Employees by department');
   } else {
     // Details in Excel: one row a claim line, with its claim's columns.
     if (spec.mode === 'details') {
