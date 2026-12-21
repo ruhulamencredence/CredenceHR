@@ -1,30 +1,30 @@
-  * Task{67c8f7d #18 type=standard A=10193:com.mprtracker.app U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
-    * Hist  #0: ActivityRecord{6fb27 u0 com.mprtracker.app/.AppActivity t18}
-      rootOfTask=true task=Task{67c8f7d #18 type=standard A=10193:com.mprtracker.app}
+  * Task{eb5bc45 #10 type=standard A=10193:com.mprtracker.app U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+    * Hist  #0: ActivityRecord{1db44bc u0 com.mprtracker.app/.AppActivity t10}
+      rootOfTask=true task=Task{eb5bc45 #10 type=standard A=10193:com.mprtracker.app}
       keysPaused=false inHistory=true idle=true
-      supportsEnterPipOnTaskSwitch: false
-  * Task{d0e1005 #1 type=home U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
-    * Task{b79cd64 #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity U=0 rootTaskId=1 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
-      * Hist  #0: ActivityRecord{8547af7 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
-        rootOfTask=true task=Task{b79cd64 #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity}
+      supportsEnterPipOnTaskSwitch: true
+  * Task{33f5cca #1 type=home U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+    * Task{f2c673 #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity U=0 rootTaskId=1 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+      * Hist  #0: ActivityRecord{400bfad u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
+        rootOfTask=true task=Task{f2c673 #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity}
         keysPaused=false inHistory=true idle=true
-  * Task{4f43a9f #2 type=undefined U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=2}
-    * Task{de9c7b5 #4 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window translucent=true sz=0}
-    * Task{bd397ec #3 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window translucent=true sz=0}
+  * Task{2250e1d #2 type=undefined U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=2}
+    * Task{2fa294c #4 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window translucent=true sz=0}
+    * Task{82b87c1 #3 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window translucent=true sz=0}
 ActivityTaskSupervisor state:
-  topDisplayFocusedRootTask=Task{67c8f7d #18 type=standard A=10193:com.mprtracker.app}
+  topDisplayFocusedRootTask=Task{eb5bc45 #10 type=standard A=10193:com.mprtracker.app}
     init=1080x2400 420dpi mMinSizeOfResizeableTaskDp=220 cur=1080x2400 app=1080x2209 rng=1080x954-2272x2209
             * DefaultTaskDisplayArea (organized)
   Task display areas in top down Z order:
     TaskDisplayArea DefaultTaskDisplayArea
-      mPreferredTopFocusableRootTask=Task{67c8f7d #18 type=standard A=10193:com.mprtracker.app}
-      mLastFocusedRootTask=Task{67c8f7d #18 type=standard A=10193:com.mprtracker.app}
-      * Task{67c8f7d #18 type=standard A=10193:com.mprtracker.app U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
-      * Task{d0e1005 #1 type=home U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
-        * Task{b79cd64 #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity U=0 rootTaskId=1 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
-      * Task{4f43a9f #2 type=undefined U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=2}
-        * Task{de9c7b5 #4 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window translucent=true sz=0}
-        * Task{bd397ec #3 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window translucent=true sz=0}
+      mPreferredTopFocusableRootTask=Task{eb5bc45 #10 type=standard A=10193:com.mprtracker.app}
+      mLastFocusedRootTask=Task{eb5bc45 #10 type=standard A=10193:com.mprtracker.app}
+      * Task{eb5bc45 #10 type=standard A=10193:com.mprtracker.app U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{33f5cca #1 type=home U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+        * Task{f2c673 #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity U=0 rootTaskId=1 visible=false visibleRequested=false mode=fullscreen translucent=true sz=1}
+      * Task{2250e1d #2 type=undefined U=0 visible=false visibleRequested=false mode=fullscreen translucent=true sz=2}
+        * Task{2fa294c #4 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window translucent=true sz=0}
+        * Task{82b87c1 #3 type=undefined U=0 rootTaskId=2 visible=false visibleRequested=false mode=multi-window translucent=true sz=0}
   rootHomeTask=Task=1
   PinnedTaskController
         mTiltHistory={last: 5.0}
@@ -32,9 +32,9 @@ ActivityTaskSupervisor state:
     mLockTaskModeState=NONE
     mLockTaskModeTasks=
     mLockTaskPackages (userId:packages)=
-  mCurTaskIdForUser={0=18}
+  mCurTaskIdForUser={0=16}
   mUserRootTaskInFront={}
   mNoHistoryActivities=[]
   TaskOrganizerController:
-      android.window.ITaskOrganizer$Stub$Proxy@73a5e51 uid=10168:
-        (fullscreen) Task{d0e1005 #1 type=home}
+      android.window.ITaskOrganizer$Stub$Proxy@9004867 uid=10168:
+        (fullscreen) Task{33f5cca #1 type=home}

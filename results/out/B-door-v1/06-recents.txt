@@ -1,5 +1,5 @@
-  * Recent #0: Task{b79cd64 #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity}
-  * Recent #1: Task{984d801 #15 type=standard A=10193:com.mprtracker.app}
+  * Recent #0: Task{f2c673 #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity}
+  * Recent #1: Task{eb5bc45 #10 type=standard A=10193:com.mprtracker.app}
     affinity=10193:com.mprtracker.app
-  * Recent #2: Task{54ec84b #5 type=home A=1000:com.android.settings.FallbackHome}
+  * Recent #2: Task{9031b78 #5 type=home A=1000:com.android.settings.FallbackHome}
     affinity=1000:com.android.settings.FallbackHome
