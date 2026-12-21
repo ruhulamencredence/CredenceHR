@@ -25,6 +25,7 @@ import { autoLinkByEmployeeId, employeeIdConflict, orphanLoginForEmployeeId, syn
 import { requestApprovalReconcile } from "./approvalReconcile";
 import { divisionOfBranchType } from "./BranchDivision";
 import { reportingDetailByEmployee } from "./DepartmentTeams";
+import { checkInSummaryByUser } from "./AttendanceProjects";
 
 export interface RegisterEmployeeRoutesDeps {
   ADMIN_MODULE_KEYS: any;
@@ -79,11 +80,15 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       // Direct Supervisor (Employees -> Supervisor), else their team's
       // Supervisor, else the Head (not when the team skips the Head) — with
       // where it comes from, for the Supervisor column and its filter.
-      const [line, directRows, nameRows]: any[] = await Promise.all([
+      const [line, directRows, nameRows, checkIns]: any[] = await Promise.all([
         reportingDetailByEmployee(queryDB),
         queryDB("SELECT es.employee_id, sup.name FROM employee_supervisors es JOIN all_employees sup ON sup.id = es.supervisor_id WHERE es.is_direct = 1 ORDER BY es.id").catch(() => []),
-        queryDB("SELECT u.id, COALESCE(e.name, u.name) AS name FROM users u LEFT JOIN all_employees e ON e.user_id = u.id").catch(() => [])
+        queryDB("SELECT u.id, COALESCE(e.name, u.name) AS name FROM users u LEFT JOIN all_employees e ON e.user_id = u.id").catch(() => []),
+        // Where each login may check in (Users -> Module Access -> Remote
+        // Attendance), for the "Check-in at" column and its filter.
+        checkInSummaryByUser(queryDB, todayInDhaka()).catch(() => new Map())
       ]);
+      const checkInOf = (e: any) => (e.user_id ? (checkIns as Map<number, any>).get(Number(e.user_id)) || null : null);
       const directOf = new Map<number, string>();
       for (const r of directRows || []) if (!directOf.has(Number(r.employee_id))) directOf.set(Number(r.employee_id), String(r.name || ""));
       const nameOfUser = new Map<number, string>((nameRows || []).map((r: any) => [Number(r.id), String(r.name || "")]));
@@ -106,6 +111,23 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       const departmentFilter = String(req.query.department || "").trim().toLowerCase();
       // ?supervisor=none : only the ones nobody's requests go to first.
       const noSupervisorOnly = String(req.query.supervisor || "") === "none";
+      // ?checkin=any|list|branch|none : by where they may check in ("none" =
+      // limited, and nothing counts today). Only people with a login.
+      const checkinFilter = String(req.query.checkin || "");
+      const checkinMatch = (e: any) => {
+        if (!checkinFilter) return true;
+        const c = checkInOf(e);
+        if (!c) return false;
+        return checkinFilter === "none" ? c.cannot : c.mode === checkinFilter;
+      };
+      const checkinCounts = { any: 0, list: 0, branch: 0, none: 0 };
+      for (const e of allSorted) {
+        if (!Number(e.is_active)) continue;
+        const c = checkInOf(e);
+        if (!c) continue;
+        (checkinCounts as any)[c.mode]++;
+        if (c.cannot) checkinCounts.none++;
+      }
       const noSupervisorCount = allSorted.filter((e: any) => !!Number(e.is_active) && !reportsTo(Number(e.id))).length;
       const activeCount = allSorted.filter((e: any) => !!Number(e.is_active)).length;
       // The Directory's Filters (EmployeeFilters.ts) — over the same rows.
@@ -115,6 +137,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
         ? allSorted.filter((e: any) => {
             if (!employeeMatches(e, empFilter, branchIdx!)) return false;
             if (noSupervisorOnly && reportsTo(Number(e.id))) return false;
+            if (!checkinMatch(e)) return false;
             const active = !!Number(e.is_active);
             if (status === "active" && !active) return false;
             if (status === "inactive" && active) return false;
@@ -178,7 +201,8 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
             company_id: Number(e.company_id ?? 1),
             reports_to_name: reportsTo(Number(e.id))?.name || null,
             reports_to_source: reportsTo(Number(e.id))?.source || null,
-            reports_to_why: reportsTo(Number(e.id))?.why || null
+            reports_to_why: reportsTo(Number(e.id))?.why || null,
+            checkin: checkInOf(e)
           };
           for (const field of EMPLOYEE_EXT_FIELDS) {
             out[field] = (EMPLOYEE_BOOL_FIELDS as readonly string[]).includes(field)
@@ -194,7 +218,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
               total: matched.length,
               page: pageNo,
               limit: pageLimit,
-              counts: { all: allSorted.length, active: activeCount, inactive: allSorted.length - activeCount, no_supervisor: noSupervisorCount },
+              counts: { all: allSorted.length, active: activeCount, inactive: allSorted.length - activeCount, no_supervisor: noSupervisorCount, checkin: checkinCounts },
               ...(groups ? { groups } : {}),
               // ?options=1 : the choices for each filter, from these rows.
               ...(String(req.query.options || "") === "1" ? { options: employeeFilterOptions(allSorted, branchIdx!) } : {})

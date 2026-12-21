@@ -184,6 +184,70 @@ export async function restrictedAttendanceProjects(queryDB: Query, userId: numbe
   return new Set(r.rows.filter((x) => x.active).map((x) => x.project_id));
 }
 
+// Every login's check-in places at once (Employees list: "Check-in at"
+// column and filter) — the same rule as checkInProjectsFor, in four queries.
+// mode: "any" (not limited), "list" (Only these projects), "branch" (Their
+// Branch); cannot = limited and nothing counts on `ymd`.
+export interface CheckInSummary {
+  mode: "any" | "list" | "branch";
+  projects: { name: string; valid_from: string | null; valid_to: string | null; active: boolean }[];
+  branch_name: string | null;
+  cannot: boolean;
+}
+export async function checkInSummaryByUser(queryDB: Query, ymd: string): Promise<Map<number, CheckInSummary>> {
+  const out = new Map<number, CheckInSummary>();
+  const [users, lists, emps, branches]: any[] = await Promise.all([
+    queryDB("SELECT id, role, attendance_projects_by_branch AS by_branch FROM users").catch(() => []),
+    queryDB(
+      `SELECT a.user_id, p.project_name, DATE_FORMAT(a.valid_from, '%Y-%m-%d') AS valid_from, DATE_FORMAT(a.valid_to, '%Y-%m-%d') AS valid_to
+         FROM user_attendance_projects a JOIN projects p ON p.id = a.project_id ORDER BY p.project_name`
+    ).catch(() => []),
+    queryDB("SELECT user_id, branch, branch_id, is_active, id FROM all_employees WHERE user_id IS NOT NULL ORDER BY is_active DESC, id").catch(() => []),
+    queryDB("SELECT b.id, b.branch_name, b.project_id, p.project_name FROM branches b LEFT JOIN projects p ON p.id = b.project_id").catch(() => [])
+  ]);
+  const listOf = new Map<number, CheckInSummary["projects"]>();
+  for (const r of lists || []) {
+    const k = Number(r.user_id);
+    if (!listOf.has(k)) listOf.set(k, []);
+    listOf.get(k)!.push({
+      name: String(r.project_name || ""),
+      valid_from: r.valid_from || null,
+      valid_to: r.valid_to || null,
+      active: (!r.valid_from || r.valid_from <= ymd) && (!r.valid_to || r.valid_to >= ymd)
+    });
+  }
+  const branchById = new Map<number, any>((branches || []).map((b: any) => [Number(b.id), b]));
+  const branchByName = new Map<string, any>();
+  for (const b of branches || []) {
+    const k = String(b.branch_name || "").trim().toLowerCase();
+    if (k && !branchByName.has(k)) branchByName.set(k, b);
+  }
+  const empOf = new Map<number, any>();
+  for (const e of emps || []) if (!empOf.has(Number(e.user_id))) empOf.set(Number(e.user_id), e);
+  for (const u of users || []) {
+    const id = Number(u.id);
+    if (u.role === "superadmin") {
+      out.set(id, { mode: "any", projects: [], branch_name: null, cannot: false });
+      continue;
+    }
+    if (Number(u.by_branch) === 1) {
+      const e = empOf.get(id);
+      const b = e ? (e.branch_id ? branchById.get(Number(e.branch_id)) : e.branch ? branchByName.get(String(e.branch).trim().toLowerCase()) : null) : null;
+      const has = !!(b?.project_id && b?.project_name);
+      out.set(id, {
+        mode: "branch",
+        projects: has ? [{ name: String(b.project_name), valid_from: null, valid_to: null, active: true }] : [],
+        branch_name: b?.branch_name || e?.branch || null,
+        cannot: !has
+      });
+      continue;
+    }
+    const rows = listOf.get(id) || [];
+    out.set(id, rows.length ? { mode: "list", projects: rows, branch_name: null, cannot: !rows.some((r) => r.active) } : { mode: "any", projects: [], branch_name: null, cannot: false });
+  }
+  return out;
+}
+
 interface Deps {
   authenticateToken: any;
   requireAdmin: any;

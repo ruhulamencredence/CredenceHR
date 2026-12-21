@@ -8044,6 +8044,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
         <EmployeesPanel
           token={token}
           user={user}
+          canEditCheckIn={canSee('users') && usersLayer('edit_add')}
           onOpenModuleAccess={
             canOpenModuleAccessFromEmployees
               ? (userId) => {
