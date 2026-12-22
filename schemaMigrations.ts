@@ -837,6 +837,12 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_add_call_people column: " + err.message);
   }
   try {
+    // Chat -> "Credence Chat" in the phone's Share list (ShareToChat.java, lib/shareIn.ts): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_share_to_chat TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_share_to_chat column: " + err.message);
+  }
+  try {
     // Chat -> notification options (a push when someone reacts to your message; "Mentions only" per group chat): OFF until given in Module Access.
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_chat_notify_options TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {

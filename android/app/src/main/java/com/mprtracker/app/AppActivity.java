@@ -196,6 +196,7 @@ public class AppActivity extends BridgeActivity {
         handleCallIntent(intent);
         handleChatIntent(intent);
         handleLaunch(intent);
+        ShareInbox.receive(this, intent);
     }
 
     // Opened from a home-screen icon: "Credence Chat" opens Chat only,
@@ -269,6 +270,7 @@ public class AppActivity extends BridgeActivity {
         registerPlugin(ChatNotifyPlugin.class);
         registerPlugin(GallerySaverPlugin.class);
         registerPlugin(ChatAppPlugin.class);
+        registerPlugin(ShareInPlugin.class);
         super.onCreate(savedInstanceState);
         // Over the lock screen for a call: Back leaves to the lock screen (the
         // call goes on) instead of going back into the rest of the app.
@@ -288,6 +290,8 @@ public class AppActivity extends BridgeActivity {
         handleCallIntent(getIntent());
         handleChatIntent(getIntent());
         handleLaunch(getIntent());
+        // Something shared into Credence Chat from another app (ShareToChat).
+        ShareInbox.receive(this, getIntent());
         started = true;
 
         // Set up edge-to-edge natively, synchronously, right here -- rather

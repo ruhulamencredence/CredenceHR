@@ -38,6 +38,8 @@ export interface OutboxItem {
   messageType?: 'image' | 'file' | 'audio' | 'video';
   filename?: string;
   mimetype?: string;
+  // Shared from another app on the phone (lib/shareIn.ts): the server checks that switch.
+  shared?: boolean;
   state: 'sending' | 'failed';
   error?: string;
   retryable: boolean;
@@ -50,6 +52,12 @@ export interface OutboxItem {
 }
 
 class ServerSaidNo extends Error {}
+// "You are sending too fast": the file goes by itself when the wait is over.
+class TooFast extends Error {
+  constructor(message: string, readonly seconds: number) {
+    super(message);
+  }
+}
 class Cancelled extends Error {}
 
 let items: OutboxItem[] = [];
@@ -92,7 +100,7 @@ const keyOf = (clientId: string) => `${meId}:${clientId}`;
 // What is written: everything that is needed to send it again, nothing that only lives while it is going.
 const plain = (it: OutboxItem) => ({
   clientId: it.clientId, roomId: it.roomId, kind: it.kind, content: it.content, replyToId: it.replyToId, mentionIds: it.mentionIds, replyPreview: it.replyPreview,
-  blob: it.blob, messageType: it.messageType, filename: it.filename, mimetype: it.mimetype, rich: it.rich, createdAt: it.createdAt
+  blob: it.blob, messageType: it.messageType, filename: it.filename, mimetype: it.mimetype, shared: it.shared, rich: it.rich, createdAt: it.createdAt
 });
 async function persist(it: OutboxItem) {
   const db = await openDb();
@@ -216,6 +224,68 @@ export function configureOutbox(t: string, userId: number, userName: string) {
 
 // The file goes as the request body; XMLHttpRequest (not fetch) because it
 // reports how much has gone up, and can be stopped.
+// The server takes 15 files a minute from one account (CHAT_UPLOAD_PER_MIN in
+// ChatRoutes.ts). Many files at once (30 photos, or a few shared to 5 chats)
+// wait their turn here, a few at a time, instead of being refused.
+const UPLOADS_AT_ONCE = 3;
+const UPLOADS_PER_MIN = 14;
+// Files sent to a chat together arrive in the order they were picked: the next
+// one starts when the one before it is there. Something sent later (a voice
+// message after a long video) does not wait for it.
+const SENT_TOGETHER_MS = 10_000;
+const uploading = new Set<OutboxItem>();
+let uploadStarts: number[] = [];
+let uploadHoldUntil = 0;
+interface UploadTurn {
+  it: OutboxItem;
+  go: () => void;
+  drop: () => void;
+}
+let uploadQueue: UploadTurn[] = [];
+let uploadTimer: ReturnType<typeof setTimeout> | null = null;
+const together = (a: OutboxItem, b: OutboxItem) => a.roomId === b.roomId && Math.abs(Date.parse(a.createdAt) - Date.parse(b.createdAt)) < SENT_TOGETHER_MS;
+function nextUploads() {
+  if (uploadTimer) clearTimeout(uploadTimer);
+  uploadTimer = null;
+  // Taken away meanwhile (another account signed in).
+  uploadQueue.filter((t) => !items.includes(t.it)).forEach((t) => t.drop());
+  uploadQueue = uploadQueue.filter((t) => items.includes(t.it));
+  while (uploading.size < UPLOADS_AT_ONCE) {
+    const turn = uploadQueue.find((t) => ![...uploading].some((u) => together(u, t.it)));
+    if (!turn) return;
+    const now = Date.now();
+    uploadStarts = uploadStarts.filter((t) => now - t < 60_000);
+    const wait = Math.max(uploadHoldUntil - now, uploadStarts.length >= UPLOADS_PER_MIN ? uploadStarts[0] + 60_000 - now : 0);
+    if (wait > 0) {
+      uploadTimer = setTimeout(nextUploads, wait + 50);
+      return;
+    }
+    uploading.add(turn.it);
+    uploadStarts.push(now);
+    uploadQueue = uploadQueue.filter((t) => t !== turn);
+    turn.go();
+  }
+}
+async function uploadInTurn(it: OutboxItem, url: string): Promise<ChatMessage> {
+  await new Promise<void>((go, no) => {
+    const mine: UploadTurn = { it, go, drop: () => no(new Cancelled()) };
+    uploadQueue.push(mine);
+    it.abort = () => {
+      uploadQueue = uploadQueue.filter((t) => t !== mine);
+      no(new Cancelled());
+    };
+    nextUploads();
+  });
+  try {
+    return await uploadFile(it, url);
+  } catch (e) {
+    if (e instanceof TooFast) uploadHoldUntil = Date.now() + e.seconds * 1000;
+    throw e;
+  } finally {
+    uploading.delete(it);
+    nextUploads();
+  }
+}
 function uploadFile(it: OutboxItem, url: string): Promise<ChatMessage> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -242,7 +312,8 @@ function uploadFile(it: OutboxItem, url: string): Promise<ChatMessage> {
         // not JSON
       }
       if (xhr.status >= 200 && xhr.status < 300) return resolve(d);
-      if (xhr.status >= 500 || xhr.status === 0 || xhr.status === 429) return reject(new Error(d.error || 'The server did not answer'));
+      if (xhr.status === 429) return reject(new TooFast(d.error || 'Sending too fast.', Math.min(60, Math.max(1, Number(/(\d+) second/.exec(d.error || '')?.[1]) || 10))));
+      if (xhr.status >= 500 || xhr.status === 0) return reject(new Error(d.error || 'The server did not answer'));
       reject(new ServerSaidNo(d.error || (xhr.status === 413 ? 'Attachment must be 50 MB or less.' : xhr.status === 401 ? 'Sign in again to send.' : 'Could not send.')));
     };
     xhr.send(it.blob);
@@ -286,8 +357,9 @@ async function viaRest(it: OutboxItem): Promise<ChatMessage> {
     const qs = new URLSearchParams({ messageType: it.messageType || 'file', filename: it.filename || 'file', mimetype: it.mimetype || 'application/octet-stream', clientId: it.clientId });
     if (it.content) qs.set('caption', it.content);
     if (it.replyToId) qs.set('replyToId', String(it.replyToId));
+    if (it.shared) qs.set('via', 'share');
     if (it.content && it.mentionIds?.length) qs.set('mentionIds', it.mentionIds.join(','));
-    return await uploadFile(it, apiUrl(`/api/chat/rooms/${it.roomId}/messages?${qs}`));
+    return await uploadInTurn(it, apiUrl(`/api/chat/rooms/${it.roomId}/messages?${qs}`));
   }
   try {
     res = await fetch(apiUrl(`/api/chat/rooms/${it.roomId}/messages`), {
@@ -350,8 +422,21 @@ async function transmit(it: OutboxItem) {
     if (it.kind === 'file' && it.messageType === 'file' && it.blob && message?.id && (it.mimetype === 'application/pdf' || /\.pdf$/i.test(it.filename || ''))) void sendPdfThumb(message.id, it.blob);
   } catch (e: any) {
     if (e instanceof Cancelled) return; // the person stopped it; it is already gone
-    it.state = 'failed';
+    if (e instanceof TooFast) {
+      // Still "sending": back in the queue, which holds until the wait is over.
+      setTimeout(() => {
+        if (items.includes(it)) void transmit(it);
+      }, 0);
+      return;
+    }
     it.retryable = !(e instanceof ServerSaidNo);
+    if (it.retryable && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      // The phone is offline: it keeps its clock and goes when the connection is back (flushOutbox).
+      it.progress = undefined;
+      changed();
+      return;
+    }
+    it.state = 'failed';
     it.error = e instanceof ServerSaidNo ? e.message : e?.message || 'No connection';
     changed();
   } finally {
@@ -381,7 +466,7 @@ export function sendRich(roomId: number, rich: NonNullable<OutboxItem['rich']>, 
   void transmit(it);
 }
 
-export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; mentionIds?: number[] }) {
+export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; mentionIds?: number[]; shared?: boolean }) {
   const { caption, mentionIds, ...rest } = f;
   const it: OutboxItem = {
     clientId: newId(), localId: -(++counter), roomId, kind: 'file', ...rest, content: caption?.trim() || undefined,

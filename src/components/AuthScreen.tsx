@@ -64,12 +64,14 @@ const lookupWorkspace = async (code: string): Promise<Workspace> => {
 
 interface AuthScreenProps {
   onLoginSuccess: (token: string, user: any) => void;
+  /** Shown above the form (App.tsx: something shared from another app is waiting). */
+  notice?: React.ReactNode;
 }
 
 // Styled after the Gemini app's home screen: a quiet near-white canvas, a
 // small Lottie hero animation as the one signature color accent, a large
 // centered greeting, and a single pill-shaped input area.
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, notice }) => {
   // The illustration: the still picture first; the animation after the first
   // touch / key / focus on the page (never with "reduce motion"). The app
   // (APK) has it on the device already, so it starts at once there.
@@ -536,6 +538,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
               )}
             </div>
 
+            {notice}
             {error && (
               <div className="mb-4 text-sm p-3.5 rounded-2xl flex items-center gap-2" style={{ background: '#fce8e6', color: '#c5221f' }}>
                 <span>{error}</span>
