@@ -47,12 +47,21 @@
     </style>
 
     <!-- The launcher door (MainActivity.java): see-through and without any
-         opening window or animation, so a tap shows only the app itself. -->
+         opening window or animation, so a tap shows only the app itself.
+         Some phones (Vivo) show an opening screen for it all the same, white
+         unless told otherwise (22 Dec): the same orange and logo as the app. -->
     <style name="AppTheme.Door" parent="@android:style/Theme.Translucent.NoTitleBar">
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:windowDisablePreview">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">#F47920</item>
+        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31">@drawable/splash_logo</item>
+    </style>
+
+    <!-- The Credence Chat icon's door (ChatLauncher.java): its own logo. -->
+    <style name="AppTheme.Door.Chat">
+        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31">@drawable/splash_logo_chat</item>
     </style>
 </resources>

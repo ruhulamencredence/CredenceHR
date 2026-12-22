@@ -42,7 +42,6 @@ final class LaunchCover {
 
     void show(String newMode, long maxMs) {
         remove();
-        android.util.Log.i("CoverT", "show "+newMode);
         mode = newMode;
         final boolean chat = "chat".equals(newMode);
         float density = activity.getResources().getDisplayMetrics().density;
@@ -80,7 +79,6 @@ final class LaunchCover {
     // drawn it, the cover goes. An answer for the other icon (a quick second
     // tap) is not for this cover.
     void done(String doneMode, WebView web) {
-        android.util.Log.i("CoverT", "done "+doneMode+" showing="+(view!=null));
         if (view == null || !mode.equals(doneMode)) return;
         final int mine = turn;
         if (web == null) {
@@ -98,7 +96,6 @@ final class LaunchCover {
     private void fade() {
         final FrameLayout v = view;
         if (v == null) return;
-        android.util.Log.i("CoverT", "fade");
         view = null;
         turn++;
         v.animate().alpha(0f).setDuration(FADE_MS).withEndAction(() -> detach(v)).start();
@@ -109,7 +106,7 @@ final class LaunchCover {
         turn++;
         final FrameLayout v = view;
         view = null;
-        if (v != null) { android.util.Log.i("CoverT", "removed"); detach(v); }
+        if (v != null) detach(v);
     }
 
     private static void detach(View v) {

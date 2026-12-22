@@ -48,11 +48,15 @@ jobs:
           build() {
             rm -rf android/app/src/main/java
             git checkout "$2" -- android/app/src/main/java android/app/src/main/AndroidManifest.xml android/app/src/main/res
+            # Stand-in for Vivo: let Android show the door's own opening screen.
+            case $1 in sim*) sed -i '/windowDisablePreview/d; s#windowIsTranslucent">true#windowIsTranslucent">false#' android/app/src/main/res/values/styles.xml;; esac
             npx cap sync android
             (cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon -q)
             cp android/app/build/outputs/apk/debug/app-debug.apk apks/$1.apk
           }
           build new HEAD
+          build sim-live d2f1c546b3e874609682622d3f866f76c15bc073
+          build sim-new HEAD
           git checkout HEAD -- android
       - name: Enable KVM
         run: |
@@ -68,7 +72,7 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            export TOKEN=$(node -p "require('./login.json').token") USERJSON=$(node -p "JSON.stringify(require('./login.json').user)") ; for v in new; do bash apk-test/run.sh $v apks/$v.apk; done
+            export TOKEN=$(node -p "require('./login.json').token") USERJSON=$(node -p "JSON.stringify(require('./login.json').user)") ; for v in new sim-live sim-new; do bash apk-test/run.sh $v apks/$v.apk; done
       - name: Hand the results back on this branch (no new run)
         if: always()
         run: |
