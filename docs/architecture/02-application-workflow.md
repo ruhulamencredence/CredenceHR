@@ -2094,3 +2094,5 @@ Edit → Supervisor ট্যাবের ওপরে "From the Department" অ
 - **একসাথে কয়েকজন:** নামের পাশে টিক দিলে নিচে ভাসমান বার আসে। "Check-in projects…" চাপলে Users-এর bulk popup খোলে (Add / Remove / Make it the list / Their Branch)। Login নেই এমন কর্মী বাদ পড়েন।
 - **অনুমতি:** বদলানো (tab-এর editor, টিক, bulk বার) শুধু Users module + "Edit / Add" layer থাকলে, Module Access-এর মতোই। না থাকলে tab-এ 🔒 দিয়ে শুধু দেখা যায়।
 
+**সব বড় filter card ছোট করা যায় (২২ ডিসেম্বর):** Employees-এর মতো desktop-এ এখন এই পাঁচ জায়গাতেও **Filters ▾** বোতাম আছে: Bill Disbursement, Bill Claim, PEPM Reports → MPR Entries Report, Remote Attendance → Check In / Out log, আর Approve Application → History। বোতাম চাপলে filter-এর ঘরগুলো লুকায়, আবার চাপলে খোলে। প্রতিটা page-এর অবস্থা ব্রাউজারে আলাদা করে মনে থাকে (`localStorage` `filters_folded:<page>`)। চালু filter-এর সংখ্যা বোতামে দেখায়, আর filter-এর chip বন্ধ অবস্থাতেও দেখা যায়। Phone-এ কিছু বদলায়নি (`FilterFold.tsx`, `PhoneSheet` `foldKey`)।
+

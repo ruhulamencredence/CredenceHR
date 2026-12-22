@@ -685,7 +685,7 @@ export const ConveyanceBillPanel: React.FC<ConveyanceBillPanelProps> = ({ token,
               </div>
             </div>
 
-            <PhoneSheet label="Filters" kind="filter" title="Filter claims" activeCount={chips.filter((c) => !c.label.startsWith('Search:') && !c.label.startsWith('Status:')).length}>
+            <PhoneSheet label="Filters" kind="filter" foldKey="bill_claims" title="Filter claims" activeCount={chips.filter((c) => !c.label.startsWith('Search:') && !c.label.startsWith('Status:')).length}>
               <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-2 items-end">
                 <div className="min-w-0">
                   <span className="block text-[10px] font-semibold text-slate-500 mb-1">Department</span>

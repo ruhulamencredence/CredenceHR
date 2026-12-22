@@ -7,6 +7,7 @@ import { RequestDetailsButton } from './RequestDetails';
 import React, { useEffect, useMemo, useState } from 'react';
 import { History, Search } from 'lucide-react';
 import { SearchSelect } from './Combobox';
+import { FilterFold } from './FilterFold';
 import { apiUrl } from '../lib/api';
 import { LoadingBlock } from './LoadingBlock';
 import { PagerBar } from './PagerBar';
@@ -157,6 +158,7 @@ export const ApprovalHistory: React.FC<{ token: string }> = ({ token }) => {
             </div>
           </div>
         </div>
+        <FilterFold foldKey="approval_history" activeCount={[typeFilter, who, dept, layer].filter(Boolean).length}>
         <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2 items-end">
           <div className="min-w-0">
             <label htmlFor="apph-type" className={LBL}>Type</label>
@@ -203,6 +205,7 @@ export const ApprovalHistory: React.FC<{ token: string }> = ({ token }) => {
             <input id="apph-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className={INPUT} />
           </div>
         </div>
+        </FilterFold>
       </div>
 
       {loading ? (
