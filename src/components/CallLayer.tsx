@@ -27,16 +27,22 @@
 // used; tapping it opens the call full again. Leaving the Android app during
 // a video call puts it in the phone's own picture-in-picture window
 // (AppActivity), where only the video is shown.
+//
+// The buttons: one row at the bottom, with the rest behind "…". Once the other
+// person's video is on they fade after HIDE_AFTER_MS, leaving the two pictures;
+// a tap (or the mouse / a key) brings them back. The pieces are in
+// CallScreenParts.tsx.
 
 import { UserAvatar } from './UserAvatar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2, ScreenShare, ScreenShareOff } from 'lucide-react';
+import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2, ScreenShare, ScreenShareOff, Ellipsis, MessageSquareText, AudioLines } from 'lucide-react';
 import { callAudioAvailable, callOverLockScreen, setCallSpeaker, startCallAudio, stopCallAudio, takePendingCall, onCallAction, onCallHangup, onPictureInPicture, cancelIncomingCallScreen, phoneRingFirst, onRingHandover } from '../lib/callAudio';
 import { Capacitor } from '@capacitor/core';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { setAppBusy } from '../lib/appShell';
+import { CALL_REACTIONS, CallMessageBox, FlyingReactions, NetworkBars, SelfView, useCallNetwork, type FlyingReaction } from './CallScreenParts';
 
 type Kind = 'audio' | 'video';
 type Phase = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'active';
@@ -78,6 +84,8 @@ const ENDED_TEXT: Record<string, string> = {
 const CONNECT_TIMEOUT_MS = 25 * 1000;
 // An active call whose media dropped: how long to keep trying.
 const RECONNECT_GIVE_UP_MS = 40 * 1000;
+// The buttons of a video call fade after this long without a touch.
+const HIDE_AFTER_MS = 4000;
 // ICE "disconnected" often heals by itself; restart only if it lasts.
 const ICE_RESTART_AFTER_MS = 2500;
 
@@ -143,7 +151,7 @@ function makeWebRinger() {
   };
 }
 
-export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ token, canShare }) => {
+export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?: boolean }> = ({ token, canShare, canExtras }) => {
   const [phase, setPhase] = useState<Phase>('idle');
   // A call is on: the app must not switch to a new version under it (lib/appShell.ts).
   useEffect(() => {
@@ -177,9 +185,24 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
   // Answered over the lock screen (Android): no Minimize — the rest of the app stays behind the lock.
   const [overLock, setOverLock] = useState(false);
   const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(null);
+  const openedAt = useRef(0);
   const miniDrag = useRef<{ sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
   // Android picture-in-picture (app left during a video call).
   const [pip, setPip] = useState(false);
+  // The buttons are showing (always, unless the other person's video is on); touched counts anything done with them.
+  const [controls, setControls] = useState(true);
+  const [touched, setTouched] = useState(0);
+  // What is open above the button row.
+  const [panel, setPanel] = useState<'' | 'menu' | 'message'>('');
+  const [selfBig, setSelfBig] = useState(false);
+  const [noise, setNoise] = useState(true);
+  const [noiseBusy, setNoiseBusy] = useState(false);
+  // The chat this call belongs to (the in-call message goes there).
+  const [roomId, setRoomId] = useState<number | null>(null);
+  // Module Access -> Calls: reactions & message.
+  const [flying, setFlying] = useState<FlyingReaction[]>([]);
+  const flyId = useRef(0);
+  const fly = (emoji: string, from: string) => setFlying((f) => [...f.slice(-9), { id: ++flyId.current, emoji, from }]);
 
   const callIdRef = useRef<string | null>(null);
   const roleRef = useRef<'caller' | 'callee' | null>(null);
@@ -199,6 +222,10 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
   const phaseRef = useRef<Phase>('idle');
   phaseRef.current = phase;
   kindRef.current = kind;
+  const mutedRef = useRef(false);
+  mutedRef.current = muted;
+  const peerNameRef = useRef('');
+  peerNameRef.current = peer?.name || '';
   const facingRef = useRef<'user' | 'environment'>('user');
   facingRef.current = facing;
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -271,6 +298,12 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
     setSwitching(false);
     setReconnecting(false);
     setMini(false);
+    setControls(true);
+    setPanel('');
+    setSelfBig(false);
+    setNoise(true);
+    setRoomId(null);
+    setFlying([]);
     if (text) {
       setNotice(text);
       setPhase('idle');
@@ -430,6 +463,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
       if (phaseRef.current !== 'idle') return;
       const socket = connectChatSocket(token);
       setPeer(d.peer);
+      setRoomId(d.roomId);
       setKind(d.kind);
       setNotice('');
       setPhase('outgoing');
@@ -462,7 +496,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
   // ---- socket events ---------------------------------------------------
   useEffect(() => {
     const socket = connectChatSocket(token);
-    const onIncoming = (d: { callId: string; kind: Kind; from: Peer }) => {
+    const onIncoming = (d: { callId: string; roomId?: number; kind: Kind; from: Peer }) => {
       // Already showing "Connecting…" for this call (answered from its notification): go on with it.
       const warm = !!warmMedia.current && warmMedia.current.callId === d.callId && callIdRef.current === d.callId && !pcRef.current;
       if (phaseRef.current !== 'idle' && !warm) return; // already in a call — server marks us busy anyway
@@ -471,6 +505,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
       callIdRef.current = d.callId;
       roleRef.current = 'callee';
       setPeer(d.from);
+      setRoomId(Number(d.roomId) || null);
       setKind(d.kind);
       setNotice('');
       if (!warm) setPhase('incoming');
@@ -500,6 +535,10 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
       if (!pc) return;
       if (d.data?.restart) {
         if (roleRef.current === 'caller') void restartIce();
+        return;
+      }
+      if (typeof d.data?.react === 'string') {
+        if (CALL_REACTIONS.includes(d.data.react)) fly(d.data.react, peerNameRef.current.split(/\s+/)[0]);
         return;
       }
       if (typeof d.data?.screen === 'boolean') {
@@ -721,6 +760,45 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
     setCameraOff(next);
   };
 
+  const react = (emoji: string) => {
+    if (!callIdRef.current) return;
+    getChatSocket()?.emit('call:signal', { callId: callIdRef.current, data: { react: emoji } });
+    fly(emoji, 'You');
+    setPanel('');
+  };
+  // Noise cancellation on / off: browsers can't change it on an open
+  // microphone, so a second one is opened and takes the first one's place in
+  // the call (replaceTrack). "exact": without it the new one just shares the
+  // open microphone's settings and nothing changes. If it can't be opened the first one stays as it is.
+  const toggleNoise = async () => {
+    const stream = localRef.current;
+    const old = stream?.getAudioTracks()[0];
+    if (!stream || !old || noiseBusy) return;
+    const next = !noise;
+    setNoiseBusy(true);
+    try {
+      const fresh = (await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: { exact: next } }, video: false })).getAudioTracks()[0];
+      if (localRef.current !== stream) return fresh.stop(); // the call ended meanwhile
+      fresh.enabled = !mutedRef.current;
+      try {
+        await pcRef.current?.getSenders().find((x) => x.track === old)?.replaceTrack(fresh);
+      } catch (e) {
+        fresh.stop();
+        throw e;
+      }
+      fresh.enabled = !mutedRef.current;
+      stream.removeTrack(old);
+      stream.addTrack(fresh);
+      old.stop();
+      setNoise(next);
+    } catch {
+      setNotice("Couldn't change noise cancellation.");
+      setTimeout(() => setNotice(''), 2500);
+    } finally {
+      setNoiseBusy(false);
+    }
+  };
+
   // ---- screen sharing -----------------------------------------------------------
   // The screen goes out like the camera does: in a video call it takes the
   // camera's place on the same sender (replaceTrack, nothing renegotiated);
@@ -857,6 +935,36 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
     return () => window.removeEventListener('beforeunload', bye);
   }, []);
 
+  const net = useCallNetwork(pcRef, phase === 'active');
+  // Only a call whose video fills the screen hides its buttons, and not under an open menu.
+  const canHide = phase === 'active' && remoteHasVideo && (kind === 'video' || remoteSharing) && !panel && !mini && !pip;
+  const shown = !canHide || controls;
+  useEffect(() => {
+    if (!canHide) return setControls(true);
+    if (!controls) return;
+    const t = setTimeout(() => {
+      // Someone moving through the buttons with the keyboard keeps them.
+      if (document.activeElement?.matches('[data-call-ui] :focus-visible')) return;
+      setControls(false);
+      setSelfBig(false);
+    }, HIDE_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [canHide, controls, touched]);
+  const wake = () => {
+    setControls(true);
+    setTouched((n) => n + 1);
+  };
+  const lastMove = useRef(0);
+  useEffect(() => {
+    if (phase === 'idle') return;
+    const onKey = (e: KeyboardEvent) => {
+      wake();
+      if (e.key === 'Escape') setPanel('');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [phase]);
+
   if (phase === 'idle') {
     return notice ? (
       <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[9999] px-4 py-2.5 rounded-full bg-slate-900/90 text-white text-sm shadow-lg max-w-[90vw] text-center">
@@ -879,21 +987,20 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
 
   const roundBtn = 'w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-transform active:scale-95';
 
-  // A labelled round button (Mute / Speaker / Camera / End).
+  // A round button of the bottom row.
   const control = (label: string, on: boolean, onClick: () => void, icon: React.ReactNode, cls?: string) => (
-    <div className="flex flex-col items-center gap-1.5 w-[64px] sm:w-[72px]">
-      <button
-        type="button"
-        onClick={onClick}
-        aria-pressed={on}
-        aria-label={label}
-        className={`${roundBtn} ${cls || (on ? 'bg-white text-slate-900' : 'bg-white/15 hover:bg-white/25')}`}
-      >
-        {icon}
-      </button>
-      <span className="text-[11.5px] text-white/80">{label}</span>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      aria-label={label}
+      title={label}
+      className={`w-[50px] h-[50px] rounded-full flex items-center justify-center transition-transform active:scale-95 ${cls || (on ? 'bg-white text-[#17120f]' : 'bg-white/[0.12] hover:bg-white/20')}`}
+    >
+      {icon}
+    </button>
   );
+  const menuRow = 'w-full min-h-[52px] px-3 flex items-center gap-3.5 rounded-2xl text-left text-[15px] hover:bg-white/10 disabled:opacity-60';
 
   // ---- minimized: the floating window ------------------------------------
   const videoShown = showVideo && phase === 'active' && remoteHasVideo;
@@ -927,7 +1034,10 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
           miniDrag.current = null;
           if (!d) return;
           // A tap opens the call again; a drag settles on the nearer side.
-          if (!d.moved) return setMini(false);
+          if (!d.moved) {
+            openedAt.current = Date.now();
+            return setMini(false);
+          }
           setMiniPos((p) => {
             const cur = p || pos;
             return clampMini(cur.x + miniW / 2 < window.innerWidth / 2 ? 0 : window.innerWidth, cur.y);
@@ -946,9 +1056,20 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
     : 'fixed inset-0 z-[9999] bg-gradient-to-b from-violet-950 via-slate-900 to-slate-950 text-white flex flex-col';
   const rootStyle: React.CSSProperties | undefined = mini && !pip ? { left: pos.x, top: pos.y, width: miniW, height: miniH } : undefined;
   const compact = pip || mini;
+  const wakeIfShown = () => {
+    if (shown) setTouched((n) => n + 1);
+  };
 
   return createPortal(
-    <div className={rootClass} style={rootStyle} role="dialog" aria-label={mini ? 'Call (minimized) — tap to open' : 'Call'} {...miniHandlers}>
+    <div className={rootClass} style={rootStyle} role="dialog" aria-label={mini ? 'Call (minimized) — tap to open' : 'Call'}
+      data-call-ui=""
+      onPointerDownCapture={wakeIfShown}
+      onPointerMoveCapture={(e) => {
+        if (e.pointerType !== 'mouse' || !canHide || Date.now() - lastMove.current < 500) return;
+        lastMove.current = Date.now();
+        wake();
+      }}
+      {...miniHandlers}>
       <audio ref={remoteAudio} autoPlay playsInline />
       {showVideo && (
         <>
@@ -958,29 +1079,43 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
             playsInline
             className={`absolute inset-0 w-full h-full pointer-events-none ${remoteSharing ? 'object-contain bg-black' : 'object-cover'} ${videoShown ? 'opacity-100' : 'opacity-0'}`}
           />
-          <video
-            ref={localVideo}
-            autoPlay
-            playsInline
-            muted
-            className={`absolute right-4 top-4 w-28 sm:w-40 aspect-[3/4] object-cover rounded-2xl border border-white/30 shadow-xl bg-black ${cameraOff ? 'opacity-30' : ''} ${compact ? 'hidden' : ''}`}
-            // Mirror only the front camera, like the phone's own camera app.
-            style={facing === 'user' ? { transform: 'scaleX(-1)' } : undefined}
-          />
         </>
       )}
 
-      {!compact && (sharing || remoteSharing) && (
-        <div className="absolute left-1/2 -translate-x-1/2 top-3 z-10 flex items-center gap-2 rounded-full bg-black/60 text-white text-xs px-3 py-1.5" data-testid="call-share-banner">
-          <ScreenShare className="w-3.5 h-3.5" />
-          {sharing ? "You're sharing your screen" : `${peer?.name || 'They'} is sharing their screen`}
-          {sharing && (
-            <button type="button" onClick={() => void stopShare()} className="underline font-semibold">
-              Stop
-            </button>
-          )}
-        </div>
+      {/* The bare picture: a tap shows / hides the buttons, or closes what is open above them. */}
+      {!compact && phase !== 'incoming' && (
+        <div
+          className="absolute inset-0"
+          data-testid="call-tap"
+          onClick={() => {
+            // The click of the tap that opened the small window lands here too.
+            if (Date.now() - openedAt.current < 500) return;
+            if (panel) return setPanel('');
+            if (!canHide) return;
+            if (shown) setSelfBig(false);
+            setControls(!shown);
+          }}
+        />
       )}
+      {!compact && videoShown && <div className={`absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/60 to-transparent pointer-events-none transition-opacity ${shown ? '' : 'opacity-0'}`} />}
+      {kind === 'video' && phase !== 'incoming' && (
+        <SelfView
+          videoRef={localVideo}
+          hidden={compact}
+          mirror={facing === 'user'}
+          cameraOff={cameraOff}
+          big={selfBig}
+          controls={shown}
+          switching={switching}
+          onTap={() => {
+            setPanel('');
+            setSelfBig(!selfBig);
+            wake();
+          }}
+          onFlip={() => void switchCamera()}
+        />
+      )}
+      {!compact && <FlyingReactions items={flying} onDone={(id) => setFlying((f) => f.filter((x) => x.id !== id))} />}
 
       {compact ? (
         showVideo ? (
@@ -1038,55 +1173,146 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean }> = ({ tok
         )
       ) : (
         <>
-          {phase !== 'incoming' && !overLock && (
-            <button
-              type="button"
-              onClick={() => setMini(true)}
-              aria-label="Minimize call"
-              title="Minimize"
-              className="absolute left-4 z-10 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur flex items-center justify-center"
-              style={{ top: 'max(1rem, calc(env(safe-area-inset-top) + 0.5rem))' }}
+          {phase !== 'incoming' && (
+            <div
+              className={`absolute inset-x-0 z-10 px-3.5 flex items-center justify-between gap-3 pointer-events-none transition-all duration-200 ${shown ? '' : 'opacity-0 invisible -translate-y-4'}`}
+              style={{ top: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 14px)' }}
             >
-              <Minimize2 className="w-5 h-5" />
-            </button>
+              {overLock ? (
+                <span className="w-11 h-11 shrink-0" />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPanel('');
+                    setMini(true);
+                  }}
+                  aria-label="Minimize call"
+                  title="Minimize"
+                  className="w-11 h-11 shrink-0 rounded-full bg-[#17120f]/85 hover:bg-[#17120f] flex items-center justify-center pointer-events-auto"
+                >
+                  <Minimize2 className="w-5 h-5" />
+                </button>
+              )}
+              <div className="min-w-0 text-center drop-shadow">
+                <div className="text-lg font-semibold leading-tight truncate">{peer?.name}</div>
+                <div className={`text-sm ${reconnecting ? 'text-amber-300 animate-pulse' : 'text-white/85'}`}>{status}</div>
+              </div>
+              {phase === 'active' ? <NetworkBars level={reconnecting ? 1 : net} /> : <span className="w-11 h-11 shrink-0" />}
+            </div>
           )}
-      <div className={`relative flex-1 flex flex-col items-center justify-center gap-3 px-6 ${videoShown ? 'justify-start pt-10' : ''}`}>
-        {!videoShown && (
-          <UserAvatar
-            userId={(peer as any)?.id ?? (peer as any)?.user_id}
-            name={peer?.name || ''}
-            fallback={initials(peer?.name || '')}
-            className={`w-28 h-28 text-4xl border border-white/20 ${phase === 'incoming' || phase === 'outgoing' ? 'animate-pulse' : ''}`}
-            color="rgba(255,255,255,0.1)"
-          />
-        )}
-        <div className="text-2xl font-semibold text-center drop-shadow">{peer?.name}</div>
-        <div className={`text-sm drop-shadow ${reconnecting ? 'text-amber-300 animate-pulse' : 'text-white/70'}`}>{status}</div>
-        {notice && <div className="text-xs text-white/80 bg-black/40 rounded-full px-3 py-1">{notice}</div>}
-      </div>
-      <div className="relative pt-4 px-2 flex flex-wrap items-start justify-center gap-x-1 gap-y-3 sm:gap-6" style={{ paddingBottom: 'max(3rem, calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 2rem))' }}>
-        {phase === 'incoming' ? (
-          <>
-            <button type="button" onClick={decline} className={`${roundBtn} bg-rose-600 hover:bg-rose-500`} aria-label="Decline">
-              <PhoneOff className="w-6 h-6" />
-            </button>
-            <button type="button" onClick={() => void accept()} className={`${roundBtn} bg-emerald-500 hover:bg-emerald-400`} aria-label="Accept">
-              {kind === 'video' ? <Video className="w-6 h-6" /> : <Phone className="w-6 h-6" />}
-            </button>
-          </>
-        ) : (
-          <>
-            {control(muted ? 'Unmute' : 'Mute', muted, toggleMute, muted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />)}
-            {speakerChoice &&
-              control(speaker ? 'Speaker' : 'Earpiece', speaker, toggleSpeaker, speaker ? <Volume2 className="w-6 h-6" /> : <Ear className="w-6 h-6" />)}
-            {kind === 'video' &&
-              control(cameraOff ? 'Camera on' : 'Camera off', cameraOff, toggleCamera, cameraOff ? <VideoOff className="w-6 h-6" /> : <Video className="w-6 h-6" />)}
-            {canShare && shareSupported && control(sharing ? 'Stop sharing' : 'Share screen', sharing, () => void (sharing ? stopShare() : startShare()), sharing ? <ScreenShareOff className="w-6 h-6" /> : <ScreenShare className="w-6 h-6" />)}
-            {kind === 'video' && !cameraOff && control('Flip', false, switchCamera, <SwitchCamera className={`w-6 h-6 ${switching ? 'animate-spin' : ''}`} />)}
-            {control('End', false, hangUp, <PhoneOff className="w-6 h-6" />, 'bg-rose-600 hover:bg-rose-500')}
-          </>
-        )}
-      </div>
+          <div className="absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-4 pointer-events-none" style={{ top: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 78px)' }}>
+            {(sharing || remoteSharing) && (
+              <div className="flex items-center gap-2 rounded-full bg-black/60 text-white text-xs px-3 py-1.5 pointer-events-auto" data-testid="call-share-banner">
+                <ScreenShare className="w-3.5 h-3.5" />
+                {sharing ? "You're sharing your screen" : `${peer?.name || 'They'} is sharing their screen`}
+                {sharing && (
+                  <button type="button" onClick={() => void stopShare()} className="underline font-semibold">
+                    Stop
+                  </button>
+                )}
+              </div>
+            )}
+            {phase === 'active' && net === 1 && !reconnecting && <div className="text-[13px] text-amber-300 bg-[#17120f]/85 rounded-full px-3.5 py-1">Weak network</div>}
+            {notice && <div role="status" className="text-[13px] text-white bg-[#17120f]/85 rounded-full px-3.5 py-1 text-center">{notice}</div>}
+          </div>
+
+          <div className="relative flex-1 flex flex-col items-center justify-center gap-3 px-6 pointer-events-none">
+            {!videoShown && (
+              <UserAvatar
+                userId={(peer as any)?.id ?? (peer as any)?.user_id}
+                name={peer?.name || ''}
+                fallback={initials(peer?.name || '')}
+                className={`w-32 h-32 text-4xl border border-white/20 ${phase === 'incoming' || phase === 'outgoing' ? 'animate-pulse' : ''}`}
+                color="rgba(255,255,255,0.1)"
+              />
+            )}
+            {phase === 'incoming' && (
+              <>
+                <div className="text-2xl font-semibold text-center drop-shadow">{peer?.name}</div>
+                <div className="text-sm drop-shadow text-white/70">{status}</div>
+              </>
+            )}
+          </div>
+
+          {phase === 'incoming' ? (
+            <div className="relative pt-4 px-2 flex items-start justify-center gap-10" style={{ paddingBottom: 'max(3rem, calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 2rem))' }}>
+              <button type="button" onClick={decline} className={`${roundBtn} bg-rose-600 hover:bg-rose-500`} aria-label="Decline">
+                <PhoneOff className="w-6 h-6" />
+              </button>
+              <button type="button" onClick={() => void accept()} className={`${roundBtn} bg-emerald-500 hover:bg-emerald-400`} aria-label="Accept">
+                {kind === 'video' ? <Video className="w-6 h-6" /> : <Phone className="w-6 h-6" />}
+              </button>
+            </div>
+          ) : (
+            <div
+              className={`absolute z-30 left-1/2 -translate-x-1/2 w-[318px] max-w-[calc(100vw-16px)] flex flex-col items-center gap-2.5 pointer-events-none transition-all duration-200 ${shown ? '' : 'opacity-0 invisible translate-y-6'}`}
+              style={{ bottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 22px)' }}
+            >
+              {panel === 'menu' && (
+                <div className="w-full pointer-events-auto" role="group" aria-label="More">
+                  {canExtras && phase === 'active' && (
+                    <div className="mb-2 rounded-full bg-[#17120f]/95 px-2.5 py-1 flex justify-between">
+                      {CALL_REACTIONS.map((e) => (
+                        <button key={e} type="button" onClick={() => react(e)} aria-label={`React ${e}`} className="w-11 h-11 text-[26px] leading-none rounded-full hover:bg-white/10 active:scale-90 transition-transform">
+                          {e}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="rounded-[26px] bg-[#17120f]/95 p-2">
+                    {canExtras && roomId && !overLock && (
+                      <button type="button" onClick={() => setPanel('message')} className={menuRow}>
+                        <MessageSquareText className="w-[22px] h-[22px]" />
+                        Send message
+                      </button>
+                    )}
+                    {canShare && shareSupported && phase === 'active' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPanel('');
+                          void (sharing ? stopShare() : startShare());
+                        }}
+                        className={menuRow}
+                      >
+                        {sharing ? <ScreenShareOff className="w-[22px] h-[22px]" /> : <ScreenShare className="w-[22px] h-[22px]" />}
+                        {sharing ? 'Stop sharing' : 'Share screen'}
+                      </button>
+                    )}
+                    <button type="button" role="switch" aria-checked={noise} disabled={noiseBusy} onClick={() => void toggleNoise()} className={menuRow}>
+                      <AudioLines className="w-[22px] h-[22px]" />
+                      Noise cancellation
+                      <span className={`ml-auto relative w-[46px] h-[27px] rounded-full transition-colors ${noise ? 'bg-[#F47920]' : 'bg-white/25'}`}>
+                        <i className={`absolute top-[3px] w-[21px] h-[21px] rounded-full bg-white transition-all ${noise ? 'left-[22px]' : 'left-[3px]'}`} />
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+              {panel === 'message' && roomId && (
+                <div className="w-full pointer-events-auto">
+                  <CallMessageBox
+                    token={token}
+                    roomId={roomId}
+                    name={peer?.name || ''}
+                    onSent={() => {
+                      setPanel('');
+                      setNotice('Sent to chat');
+                      setTimeout(() => setNotice((n) => (n === 'Sent to chat' ? '' : n)), 2000);
+                    }}
+                  />
+                </div>
+              )}
+              <div className="pointer-events-auto rounded-full bg-[#17120f]/90 px-3 py-[9px] flex items-center gap-2.5">
+                {control('More', !!panel, () => setPanel(panel ? '' : 'menu'), <Ellipsis className="w-6 h-6" />)}
+                {speakerChoice && control(speaker ? 'Speaker' : 'Earpiece', speaker, toggleSpeaker, speaker ? <Volume2 className="w-6 h-6" /> : <Ear className="w-6 h-6" />)}
+                {kind === 'video' && control(cameraOff ? 'Camera on' : 'Camera off', cameraOff, toggleCamera, cameraOff ? <VideoOff className="w-6 h-6" /> : <Video className="w-6 h-6" />)}
+                {control(muted ? 'Unmute' : 'Mute', muted, toggleMute, muted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />)}
+                {control('End', false, hangUp, <PhoneOff className="w-6 h-6" />, 'bg-rose-600 hover:bg-rose-500')}
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>,
