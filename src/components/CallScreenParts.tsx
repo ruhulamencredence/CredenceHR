@@ -23,17 +23,18 @@ const MEASURE_MS = 2500;
 // How well the call's media gets through: round-trip time, and the share of
 // packets lost on the way in and (as the other side reports) on the way out.
 // "Weak" only after two bad readings in a row, so one hiccup doesn't flash it.
-export function useCallNetwork(pcRef: React.MutableRefObject<RTCPeerConnection | null>, on: boolean): NetLevel {
+// With several people it is the best of the connections: one person's bad
+// network is theirs (their tile says so), all of them bad is ours.
+export function useCallNetwork(pcs: () => RTCPeerConnection[], on: boolean): NetLevel {
+  const list = useRef(pcs);
+  list.current = pcs;
   const [level, setLevel] = useState<NetLevel>(0);
   useEffect(() => {
     if (!on) return setLevel(0);
     let live = true;
-    let lost = 0;
-    let got = 0;
+    const before = new WeakMap<RTCPeerConnection, { lost: number; got: number }>();
     let bad = 0;
-    const measure = async () => {
-      const pc = pcRef.current;
-      if (!pc) return;
+    const read = async (pc: RTCPeerConnection): Promise<NetLevel> => {
       try {
         let rtt = 0;
         let l = 0;
@@ -47,33 +48,37 @@ export function useCallNetwork(pcRef: React.MutableRefObject<RTCPeerConnection |
           }
           if (s.type === 'remote-inbound-rtp') out = Math.max(out, Number(s.fractionLost) || 0);
         });
-        if (!live) return;
-        const dl = Math.max(0, l - lost);
-        const dg = Math.max(0, g - got);
-        lost = l;
-        got = g;
+        const was = before.get(pc) || { lost: 0, got: 0 };
+        const dl = Math.max(0, l - was.lost);
+        const dg = Math.max(0, g - was.got);
+        before.set(pc, { lost: l, got: g });
         // Too few packets (both muted) say nothing about loss.
         const loss = Math.max(dl + dg >= 20 ? dl / (dl + dg) : 0, out);
-        const now: NetLevel = rtt > 0.6 || loss > 0.08 ? 1 : rtt > 0.3 || loss > 0.03 ? 2 : 3;
-        bad = now === 1 ? bad + 1 : 0;
-        setLevel(now === 1 && bad < 2 ? 2 : now);
+        return rtt > 0.6 || loss > 0.08 ? 1 : rtt > 0.3 || loss > 0.03 ? 2 : 3;
       } catch {
-        // an old browser without these numbers: the bars stay grey
+        return 0; // an old browser without these numbers: the bars stay grey
       }
+    };
+    const measure = async () => {
+      const now = Math.max(0, ...(await Promise.all(list.current().map(read)))) as NetLevel;
+      if (!live || !now) return;
+      bad = now === 1 ? bad + 1 : 0;
+      setLevel(now === 1 && bad < 2 ? 2 : now);
     };
     const t = setInterval(() => void measure(), MEASURE_MS);
     return () => {
       live = false;
       clearInterval(t);
     };
-  }, [on, pcRef]);
+  }, [on]);
   return level;
 }
 
 const NET_TEXT = ['Checking the network', 'Weak network', 'Fair network', 'Good network'];
-export const NetworkBars: React.FC<{ level: NetLevel }> = ({ level }) => (
-  <div role="img" aria-label={NET_TEXT[level]} title={NET_TEXT[level]} data-testid="call-network" data-level={level} className="w-11 h-11 rounded-full bg-[#17120f]/85 flex items-center justify-center shrink-0">
-    <div className="flex items-end gap-[3px] h-4">
+// small: beside the call's time, when the Add people button has the corner.
+export const NetworkBars: React.FC<{ level: NetLevel; small?: boolean }> = ({ level, small }) => (
+  <div role="img" aria-label={NET_TEXT[level]} title={NET_TEXT[level]} data-testid="call-network" data-level={level} className={small ? 'shrink-0' : 'w-11 h-11 rounded-full bg-[#17120f]/85 flex items-center justify-center shrink-0'}>
+    <div className={`flex items-end ${small ? 'gap-[2px] h-3' : 'gap-[3px] h-4'}`}>
       {[40, 70, 100].map((h, i) => (
         <i key={h} className={`w-1 rounded-sm ${i < level ? (level === 1 ? 'bg-amber-400' : 'bg-green-400') : 'bg-white/30'}`} style={{ height: `${h}%` }} />
       ))}

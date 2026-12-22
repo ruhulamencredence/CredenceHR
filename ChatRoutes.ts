@@ -722,7 +722,7 @@ async function isRoomAdmin(queryDB: ChatRouteDeps["queryDB"], roomId: number, re
 // Existing direct room between exactly these two accounts, if any — used so
 // "message this person" from a directory never creates a duplicate direct
 // room every time it's opened.
-async function findOrCreateDirectRoom(queryDB: ChatRouteDeps["queryDB"], userAId: number, userBId: number): Promise<number> {
+export async function findOrCreateDirectRoom(queryDB: ChatRouteDeps["queryDB"], userAId: number, userBId: number): Promise<number> {
   const existing = await queryDB(
     `SELECT r.id FROM chat_rooms r
      JOIN chat_room_members m1 ON m1.room_id = r.id AND m1.user_id = ?
@@ -1222,14 +1222,14 @@ export async function canUseChat(queryDB: (sql: string, params?: any[]) => Promi
   return ok;
 }
 // SQL condition: the account in `alias` has Chat.
-const CHAT_ON_SQL = (alias: string) => `(${alias}.role = 'superadmin' OR COALESCE(${alias}.can_use_chat, 1) <> 0)`;
+export const CHAT_ON_SQL = (alias: string) => `(${alias}.role = 'superadmin' OR COALESCE(${alias}.can_use_chat, 1) <> 0)`;
 
 // SQL condition: the person in `alias` is still with the company — their login
 // isn't blocked, and if they are an Employee, at least one of their Employee
 // records is Active (a Superadmin always counts). Inactive people are left out
 // of every Chat list: the directory, who can be added or forwarded to, a
 // group's member list, and one-to-one chats in the list. What they wrote stays.
-const CHAT_PERSON_SQL = (alias: string) =>
+export const CHAT_PERSON_SQL = (alias: string) =>
   `(${alias}.role = 'superadmin' OR (COALESCE(${alias}.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM all_employees ce WHERE ce.user_id = ${alias}.id) OR EXISTS (SELECT 1 FROM all_employees ce WHERE ce.user_id = ${alias}.id AND ce.is_active = 1))))`;
 
 export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatRouteDeps) {

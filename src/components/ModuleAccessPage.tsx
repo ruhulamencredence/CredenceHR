@@ -80,6 +80,7 @@ type FlagKey =
   | 'can_view_chat_communities'
   | 'can_share_screen'
   | 'can_use_call_extras'
+  | 'can_add_call_people'
   | 'can_use_chat_privacy'
   | 'can_use_chat_notes'
   | 'can_edit_chat_photos'
@@ -149,6 +150,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_message_group_members', label: 'Chat: message a group member', desc: 'In a group or community: "Message <name>" and "Reply privately" on someone else\'s message, and tapping a member in Group info shows their card (Employee ID, designation, office phone / email, groups in common) with Message. Only people who have Chat can be messaged, as with New chat. On with Chat; untick to take it away.', section: 'general', endpoint: 'chat-member-message-access', parent: 'can_use_chat' , defaultOn: true },
   { key: 'can_share_screen', label: 'Chat: screen sharing', desc: 'May share their screen during an audio / video call (one-to-one or group) from a computer. The picture goes straight to the other people on the call (not through the server). Not available in the phone app.', section: 'general', endpoint: 'chat-screen-share-access', parent: 'can_use_calls' , defaultOn: true },
   { key: 'can_use_call_extras', label: 'Calls: reactions & message', desc: 'In a one-to-one audio / video call: send a reaction (👍 ❤️ 😂 😮 👏 🙏) that floats up on both screens, and write a message to that person without leaving the call. Reactions are not kept; the message is an ordinary chat message.', section: 'general', endpoint: 'call-extras-access', parent: 'can_use_calls' },
+  { key: 'can_add_call_people', label: 'Calls: add people', desc: 'During a one-to-one audio / video call: ring more people into it (up to 8 in the call) without hanging up. They only join the call; they do not see the chat of the two people, and no group is made. Only people with Calls on can be added.', section: 'general', endpoint: 'call-people-access', parent: 'can_use_calls' },
   { key: 'can_translate_chat', label: 'Chat: translate messages', desc: 'A Translate option on a message (English <-> Bangla). The text of THAT message — nothing else — is sent to the AI service (Gemini) for the moment it takes to translate; nothing is stored.', section: 'general', endpoint: 'chat-translate-access', parent: 'can_use_chat' },
   { key: 'can_mention_all_chat', label: 'Chat: @all in groups', desc: 'May write @all or @everyone in a group: every member gets a notification for that message, even if they muted the group. Use for real announcements; without this switch @all is just text.', section: 'general', endpoint: 'chat-mention-all-access', parent: 'can_use_chat' },
   { key: 'can_use_chat_bubbles', label: 'Chat: bubbles', desc: 'Android app (Android 11 or newer): a new message can float as a round chat bubble over other apps, like Messenger; tap it to read and reply without opening the app, drag it to ✕ to close. The phone asks once whether to allow bubbles.', section: 'general', endpoint: 'chat-bubbles-access', parent: 'can_use_chat' , defaultOn: true },

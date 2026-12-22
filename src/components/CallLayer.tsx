@@ -32,17 +32,25 @@
 // person's video is on they fade after HIDE_AFTER_MS, leaving the two pictures;
 // a tap (or the mouse / a key) brings them back. The pieces are in
 // CallScreenParts.tsx.
+//
+// More people (Module Access -> Calls: add people): the round button at the top
+// right rings others into the call (call:add). The connection the two have stays
+// as it is; everyone else is on their own connection (`mesh`, lib/callMesh.ts)
+// and the server says who is in, ringing or didn't answer (`party`). Someone
+// who was added has only `mesh` connections. The tiles are in CallPeople.tsx.
 
 import { UserAvatar } from './UserAvatar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2, ScreenShare, ScreenShareOff, Ellipsis, MessageSquareText, AudioLines } from 'lucide-react';
+import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2, ScreenShare, ScreenShareOff, Ellipsis, MessageSquareText, AudioLines, UserPlus } from 'lucide-react';
 import { callAudioAvailable, callOverLockScreen, setCallSpeaker, startCallAudio, stopCallAudio, takePendingCall, onCallAction, onCallHangup, onPictureInPicture, cancelIncomingCallScreen, phoneRingFirst, onRingHandover } from '../lib/callAudio';
 import { Capacitor } from '@capacitor/core';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { setAppBusy } from '../lib/appShell';
 import { CALL_REACTIONS, CallMessageBox, FlyingReactions, NetworkBars, SelfView, useCallNetwork, type FlyingReaction } from './CallScreenParts';
+import { AddPeopleSheet, CallAudio, CallTiles, firstName, type CallTile, type Party } from './CallPeople';
+import { CallMesh, fitVideo } from '../lib/callMesh';
 
 type Kind = 'audio' | 'video';
 type Phase = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'active';
@@ -86,6 +94,8 @@ const CONNECT_TIMEOUT_MS = 25 * 1000;
 const RECONNECT_GIVE_UP_MS = 40 * 1000;
 // The buttons of a video call fade after this long without a touch.
 const HIDE_AFTER_MS = 4000;
+// What this call screen can do, told to the server (2: more than two people).
+const CALL_V = 2;
 // ICE "disconnected" often heals by itself; restart only if it lasts.
 const ICE_RESTART_AFTER_MS = 2500;
 
@@ -151,7 +161,7 @@ function makeWebRinger() {
   };
 }
 
-export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?: boolean }> = ({ token, canShare, canExtras }) => {
+export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?: boolean; canAdd?: boolean }> = ({ token, canShare, canExtras, canAdd }) => {
   const [phase, setPhase] = useState<Phase>('idle');
   // A call is on: the app must not switch to a new version under it (lib/appShell.ts).
   useEffect(() => {
@@ -204,8 +214,19 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
   const flyId = useRef(0);
   const fly = (emoji: string, from: string) => setFlying((f) => [...f.slice(-9), { id: ++flyId.current, emoji, from }]);
 
+  // More people in the call (null: still just the two).
+  const [party, setParty] = useState<Party | null>(null);
+  const partyRef = useRef<Party | null>(null);
+  // Ringing here because someone in a call added us: who is in it.
+  const [askedBy, setAskedBy] = useState<Peer[] | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [, redraw] = useState(0);
+  // The camera picture in use (after Flip a tile needs a fresh <video>).
+  const [cameraNo, setCameraNo] = useState(0);
+
   const callIdRef = useRef<string | null>(null);
-  const roleRef = useRef<'caller' | 'callee' | null>(null);
+  // added: rung into a call that was already on — no first connection of our own.
+  const roleRef = useRef<'caller' | 'callee' | 'added' | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localRef = useRef<MediaStream | null>(null);
   const remoteRef = useRef<MediaStream | null>(null);
@@ -262,11 +283,27 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     }
     return iceServersRef.current || [{ urls: 'stun:stun.l.google.com:19302' }];
   }, [token]);
+  const iceRef = useRef(iceServers);
+  iceRef.current = iceServers;
+  const meshChanged = useRef<() => void>(() => undefined);
+  const mesh = useRef<CallMesh>(null as unknown as CallMesh);
+  if (!mesh.current)
+    mesh.current = new CallMesh({
+      iceServers: () => iceRef.current(),
+      local: () => localRef.current,
+      send: (to, data) => void (callIdRef.current && getChatSocket()?.emit('call:signal', { callId: callIdRef.current, to, data })),
+      onChange: () => meshChanged.current(),
+    });
 
   const cleanup = useCallback((text?: string) => {
     dropWarm();
     ringer.current.stop();
     cancelIncomingCallScreen(callIdRef.current);
+    mesh.current.close();
+    partyRef.current = null;
+    setParty(null);
+    setAskedBy(null);
+    setAdding(false);
     if (connectTimer.current) clearTimeout(connectTimer.current);
     connectTimer.current = null;
     if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
@@ -389,10 +426,11 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
         return;
       }
       setReconnecting(true);
-      if (!reconnectTimer.current) {
+      // With more people the call goes on without this one (see "nobody reachable" below).
+      if (!reconnectTimer.current && !partyRef.current) {
         reconnectTimer.current = setTimeout(() => {
           reconnectTimer.current = null;
-          if (pc !== pcRef.current || !callIdRef.current) return;
+          if (pc !== pcRef.current || !callIdRef.current || partyRef.current) return;
           getChatSocket()?.emit('call:end', { callId: callIdRef.current });
           cleanup(ENDED_TEXT.disconnected);
         }, RECONNECT_GIVE_UP_MS);
@@ -457,6 +495,71 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     for (const c of pendingIce.current.splice(0)) await pc.addIceCandidate(c).catch(() => undefined);
   };
 
+  // ---- more people -------------------------------------------------------
+  const say = (text: string, ms = 2500) => {
+    setNotice(text);
+    setTimeout(() => setNotice((n) => (n === text ? '' : n)), ms);
+  };
+  // Who is in the call, from the server. joining: we just got in, so we call the others.
+  const takeParty = (d: Party, joining = false) => {
+    if (d.callId !== callIdRef.current) return;
+    const was = partyRef.current;
+    partyRef.current = d;
+    setParty(d);
+    mesh.current.me = d.you;
+    const others = d.people.filter((p) => p.id !== d.you && p.state === 'in');
+    const partner = d.pair?.includes(d.you) ? d.pair.find((id) => id !== d.you) : undefined;
+    // The other one of the two who started has left: their connection is done, the rest go on.
+    if (!partner && pcRef.current) {
+      pcRef.current.onconnectionstatechange = pcRef.current.oniceconnectionstatechange = null;
+      pcRef.current.close();
+      pcRef.current = null;
+      remoteRef.current = null;
+      pendingIce.current = [];
+      if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
+      reconnectTimer.current = null;
+      if (iceRestartTimer.current) clearTimeout(iceRestartTimer.current);
+      iceRestartTimer.current = null;
+      setReconnecting(false);
+      setRemoteHasVideo(false);
+      setRemoteSharing(false);
+      setRoomId(null);
+    }
+    const ids = others.map((p) => p.id).filter((id) => id !== partner);
+    mesh.current.keepOnly(ids);
+    if (joining) mesh.current.join(ids);
+    if (was || !joining) {
+      const before = (was?.people || []).filter((p) => p.state === 'in');
+      const came = was ? others.filter((p) => !before.some((x) => x.id === p.id)) : [];
+      const left = before.filter((p) => p.id !== d.you && !others.some((x) => x.id === p.id));
+      if (came.length) say(`${came.map((p) => firstName(p.name)).join(', ')} joined`);
+      else if (left.length) say(`${left.map((p) => firstName(p.name)).join(', ')} left`);
+    }
+  };
+  const takePartyRef = useRef(takeParty);
+  takePartyRef.current = takeParty;
+  meshChanged.current = () => {
+    redraw((n) => n + 1);
+    // An added person's call begins with the first person they reach.
+    if (roleRef.current === 'added' && phaseRef.current === 'connecting' && mesh.current.peers().some((p) => p.state === 'up')) {
+      if (connectTimer.current) clearTimeout(connectTimer.current);
+      connectTimer.current = null;
+      startedAt.current = Date.now();
+      setPhase('active');
+    }
+  };
+  const addPeople = (ids: number[]) =>
+    new Promise<string>((resolve) => {
+      const socket = getChatSocket();
+      if (!callIdRef.current || !socket?.connected) return resolve("Couldn't add them — check the internet.");
+      const t = setTimeout(() => resolve("Couldn't add them — try again."), 12000);
+      socket.emit('call:add', { callId: callIdRef.current, userIds: ids }, (r: any) => {
+        clearTimeout(t);
+        if (r?.ok && r.busy?.length) say(`${r.busy.join(', ')} — on another call`, 3500);
+        resolve(r?.ok ? '' : r?.error || "Couldn't add them.");
+      });
+    });
+
   // ---- starting a call -------------------------------------------------
   const startCall = useCallback(
     async (d: StartCallDetail) => {
@@ -476,7 +579,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       } catch (e: any) {
         return cleanup(e.message);
       }
-      socket.emit('call:invite', { roomId: d.roomId, kind: d.kind }, (r: any) => {
+      socket.emit('call:invite', { roomId: d.roomId, kind: d.kind, v: CALL_V }, (r: any) => {
         if (!r?.ok) return cleanup(r?.error || "Couldn't start the call.");
         callIdRef.current = r.callId;
         roleRef.current = 'caller';
@@ -496,14 +599,15 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
   // ---- socket events ---------------------------------------------------
   useEffect(() => {
     const socket = connectChatSocket(token);
-    const onIncoming = (d: { callId: string; roomId?: number; kind: Kind; from: Peer }) => {
+    const onIncoming = (d: { callId: string; roomId?: number; kind: Kind; from: Peer; people?: Peer[] }) => {
       // Already showing "Connecting…" for this call (answered from its notification): go on with it.
       const warm = !!warmMedia.current && warmMedia.current.callId === d.callId && callIdRef.current === d.callId && !pcRef.current;
       if (phaseRef.current !== 'idle' && !warm) return; // already in a call — server marks us busy anyway
       if (warmTimer.current) clearTimeout(warmTimer.current);
       warmTimer.current = null;
       callIdRef.current = d.callId;
-      roleRef.current = 'callee';
+      roleRef.current = d.people ? 'added' : 'callee';
+      setAskedBy(d.people || null);
       setPeer(d.from);
       setRoomId(Number(d.roomId) || null);
       setKind(d.kind);
@@ -529,8 +633,19 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       await pc.setLocalDescription(offer);
       socket.emit('call:signal', { callId: d.callId, data: { sdp: pc.localDescription } });
     };
-    const onSignal = async (d: { callId: string; data: any }) => {
+    const onParty = (d: Party) => {
+      // Not before our own answer is through (its reply brings the first list).
+      if (roleRef.current === 'added' && !partyRef.current) return;
+      takePartyRef.current(d);
+    };
+    const onSignal = async (d: { callId: string; from?: number; data: any }) => {
       if (d.callId !== callIdRef.current) return;
+      if (d.from) {
+        if (typeof d.data?.react !== 'string') return mesh.current.signal(d.from, d.data);
+        const who = partyRef.current?.people.find((p) => p.id === d.from);
+        if (who && CALL_REACTIONS.includes(d.data.react)) fly(d.data.react, firstName(who.name));
+        return;
+      }
       const pc = pcRef.current;
       if (!pc) return;
       if (d.data?.restart) {
@@ -594,6 +709,11 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       socket.emit('call:rejoin', { callId }, (r: any) => {
         if (callId !== callIdRef.current) return;
         if (!r?.ok) return cleanup(ENDED_TEXT.disconnected);
+        if (r.party) {
+          takePartyRef.current(r.party);
+          mesh.current.poke();
+          if (!pcRef.current) return;
+        }
         // Accepted while we were offline: start the media now.
         if (roleRef.current === 'caller' && r.state === 'active' && !pcRef.current) return void onAccepted({ callId });
         if (mediaUp()) setReconnecting(false);
@@ -606,6 +726,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     socket.on('call:incoming', onIncoming);
     socket.on('call:accepted', onAccepted);
     socket.on('call:signal', onSignal);
+    socket.on('call:party', onParty);
     socket.on('call:ended', onEnded);
     socket.on('call:taken', onTaken);
     return () => {
@@ -615,6 +736,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       socket.off('call:incoming', onIncoming);
       socket.off('call:accepted', onAccepted);
       socket.off('call:signal', onSignal);
+      socket.off('call:party', onParty);
       socket.off('call:ended', onEnded);
       socket.off('call:taken', onTaken);
     };
@@ -641,10 +763,48 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     return () => clearInterval(t);
   }, [phase]);
 
+  // ---- who is on the screen ----------------------------------------------
+  const partnerId = party ? (party.pair?.includes(party.you) ? party.pair.find((id) => id !== party.you) : undefined) : peer?.id;
+  const tiles: CallTile[] = (party?.people || [])
+    .filter((p) => p.id !== party!.you)
+    .map((p) => {
+      if (p.id === partnerId) return { ...p, stream: remoteRef.current, video: (kind === 'video' || remoteSharing) && remoteHasVideo, sharing: remoteSharing, link: reconnecting ? 'lost' : 'up' };
+      const m = mesh.current.get(p.id);
+      return { ...p, stream: m?.stream || null, video: !!m && (kind === 'video' || m.sharing) && m.hasVideo, sharing: !!m?.sharing, link: m?.state || 'connecting' };
+    });
+  // One other person, really in: the plain two-person screen, whichever connection they are on.
+  const only = tiles.length === 1 && tiles[0].state === 'in' ? tiles[0] : null;
+  const many = !!party && !only;
+  // Who the minimized window shows (and the plain screen, when it isn't the first partner).
+  const lead = tiles.find((t) => t.id === partnerId) || tiles.find((t) => t.state === 'in' && t.video) || tiles.find((t) => t.state === 'in') || null;
+  const shownPeer: Peer | null = lead || peer;
+  const leadStream = party && lead && lead.id !== partnerId ? lead.stream : remoteRef.current;
+  const leadHasVideo = party && lead ? lead.video : remoteHasVideo;
+  const leadSharing = party && lead ? lead.sharing : remoteSharing;
+  const inCall = party ? tiles.filter((t) => t.state === 'in').length + 1 : 2;
+  const connectedPcs = () => [...(pcRef.current ? [pcRef.current] : []), ...mesh.current.pcs()];
+
+  // Nobody reachable for a while: our own network is gone, the call is over.
+  const alone = !!party && phase === 'active' && tiles.some((t) => t.state === 'in') && !tiles.some((t) => t.state === 'in' && t.link === 'up');
+  useEffect(() => {
+    if (!alone) return;
+    const t = setTimeout(() => {
+      if (callIdRef.current) getChatSocket()?.emit('call:end', { callId: callIdRef.current });
+      cleanup(ENDED_TEXT.disconnected);
+    }, RECONNECT_GIVE_UP_MS);
+    return () => clearTimeout(t);
+  }, [alone, cleanup]);
+  // The more people, the smaller the picture each of them is sent.
+  const upCount = tiles.filter((t) => t.link === 'up' && t.state === 'in').length;
+  useEffect(() => {
+    if (party) void fitVideo(connectedPcs(), screenTrackRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!party, upCount, sharing, cameraNo]);
+
   // Keep the local preview attached as the screen changes.
   useEffect(() => {
     if (localVideo.current && localRef.current && localVideo.current.srcObject !== localRef.current) localVideo.current.srcObject = localRef.current;
-    if (remoteVideo.current && remoteRef.current && remoteVideo.current.srcObject !== remoteRef.current) remoteVideo.current.srcObject = remoteRef.current;
+    if (remoteVideo.current && leadStream && remoteVideo.current.srcObject !== leadStream) remoteVideo.current.srcObject = leadStream;
     if (remoteAudio.current && remoteRef.current && remoteAudio.current.srcObject !== remoteRef.current) remoteAudio.current.srcObject = remoteRef.current;
   });
 
@@ -697,9 +857,18 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       getChatSocket()?.emit('call:decline', { callId });
       return cleanup(e.message);
     }
-    await makePc(callId);
-    getChatSocket()?.emit('call:accept', { callId }, (r: any) => {
-      if (!r?.ok) cleanup(r?.error || 'This call has ended.');
+    const added = roleRef.current === 'added';
+    if (added) {
+      if (connectTimer.current) clearTimeout(connectTimer.current);
+      connectTimer.current = setTimeout(() => {
+        if (callIdRef.current !== callId || phaseRef.current === 'active') return;
+        getChatSocket()?.emit('call:end', { callId });
+        cleanup(hasTurnRef.current ? ENDED_TEXT.failed : ENDED_TEXT['failed-no-turn']);
+      }, CONNECT_TIMEOUT_MS);
+    } else await makePc(callId);
+    getChatSocket()?.emit('call:accept', { callId, v: CALL_V }, (r: any) => {
+      if (!r?.ok) return callIdRef.current === callId ? cleanup(r?.error || 'This call has ended.') : undefined;
+      if (r.party) takePartyRef.current(r.party, true);
     });
   };
   acceptRef.current = (k?: Kind) => void accept(k);
@@ -786,6 +955,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
         fresh.stop();
         throw e;
       }
+      await mesh.current.replace(old, fresh);
       fresh.enabled = !mutedRef.current;
       stream.removeTrack(old);
       stream.addTrack(fresh);
@@ -827,6 +997,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     shareSavedRef.current = null;
     track?.stop();
     setSharing(false);
+    await mesh.current.stopScreen();
     if (pc && saved) {
       if (saved.added) {
         try {
@@ -840,11 +1011,11 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
         await sender?.replaceTrack(saved.camera).catch(() => undefined);
       }
     }
-    if (callIdRef.current) getChatSocket()?.emit('call:signal', { callId: callIdRef.current, data: { screen: false } });
+    if (pc && callIdRef.current) getChatSocket()?.emit('call:signal', { callId: callIdRef.current, data: { screen: false } });
   };
   const startShare = async () => {
     const pc = pcRef.current;
-    if (!pc || !callIdRef.current || screenTrackRef.current) return;
+    if ((!pc && !partyRef.current) || !callIdRef.current || screenTrackRef.current) return;
     let display: MediaStream;
     try {
       display = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15 } }, audio: false });
@@ -855,6 +1026,9 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     if (!track) return;
     screenTrackRef.current = track;
     track.onended = () => void stopShare();
+    setSharing(true);
+    await mesh.current.shareScreen(track);
+    if (!pc || pc !== pcRef.current) return;
     const sender = pc.getSenders().find((x) => x.track?.kind === 'video');
     if (sender) {
       shareSavedRef.current = { camera: sender.track, added: null };
@@ -864,7 +1038,6 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       await renegotiate();
     }
     getChatSocket()?.emit('call:signal', { callId: callIdRef.current, data: { screen: true } });
-    setSharing(true);
   };
 
   // Front <-> back camera. Many phones can't open both at once, so the old
@@ -906,6 +1079,8 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       stream.addTrack(track);
       if (sender) await sender.replaceTrack(track);
       else pcRef.current?.addTrack(track, stream);
+      if (old) await mesh.current.replace(old, track);
+      setCameraNo((n) => n + 1);
       if (localVideo.current) {
         localVideo.current.srcObject = null;
         localVideo.current.srcObject = stream;
@@ -935,9 +1110,10 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     return () => window.removeEventListener('beforeunload', bye);
   }, []);
 
-  const net = useCallNetwork(pcRef, phase === 'active');
+  const net = useCallNetwork(connectedPcs, phase === 'active');
   // Only a call whose video fills the screen hides its buttons, and not under an open menu.
-  const canHide = phase === 'active' && remoteHasVideo && (kind === 'video' || remoteSharing) && !panel && !mini && !pip;
+  // Tiles of three or more others leave the buttons their own room, and one still to answer needs them.
+  const canHide = phase === 'active' && (many ? tiles.length === 2 && tiles.every((t) => t.state === 'in' && t.video) : leadHasVideo && (kind === 'video' || leadSharing)) && !panel && !mini && !pip && !adding;
   const shown = !canHide || controls;
   useEffect(() => {
     if (!canHide) return setControls(true);
@@ -959,7 +1135,10 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     if (phase === 'idle') return;
     const onKey = (e: KeyboardEvent) => {
       wake();
-      if (e.key === 'Escape') setPanel('');
+      if (e.key === 'Escape') {
+        setPanel('');
+        setAdding(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -973,15 +1152,21 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     ) : null;
   }
 
-  const showVideo = kind === 'video' || remoteSharing;
+  const showVideo = kind === 'video' || leadSharing;
+  // One person's drop is said on their own tile when there are more.
+  const trouble = party ? alone || (!!only && (only.link === 'lost' || only.away)) : reconnecting;
+  const title = !many || !tiles.length ? shownPeer?.name || '' : tiles.length === 2 ? tiles.map((t) => firstName(t.name)).join(', ') : `${firstName(tiles[0].name)} +${tiles.length - 1}`;
+  const addButton = canAdd && phase === 'active' && !overLock;
   const status =
     phase === 'outgoing'
       ? 'Ringing…'
       : phase === 'incoming'
-      ? `Incoming ${kind === 'video' ? 'video' : 'audio'} call`
+      ? askedBy
+        ? `added you to ${kind === 'video' ? 'a video' : 'an audio'} call`
+        : `Incoming ${kind === 'video' ? 'video' : 'audio'} call`
       : phase === 'connecting'
       ? 'Connecting…'
-      : reconnecting
+      : trouble
       ? 'Reconnecting…'
       : clock(seconds);
 
@@ -1003,7 +1188,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
   const menuRow = 'w-full min-h-[52px] px-3 flex items-center gap-3.5 rounded-2xl text-left text-[15px] hover:bg-white/10 disabled:opacity-60';
 
   // ---- minimized: the floating window ------------------------------------
-  const videoShown = showVideo && phase === 'active' && remoteHasVideo;
+  const videoShown = showVideo && phase === 'active' && leadHasVideo;
   const miniW = showVideo ? 120 : 216;
   const miniH = showVideo ? 172 : 64;
   const clampMini = (x: number, y: number) => {
@@ -1071,13 +1256,15 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       }}
       {...miniHandlers}>
       <audio ref={remoteAudio} autoPlay playsInline />
-      {showVideo && (
+      {party && mesh.current.peers().map((p) => <CallAudio key={p.id} stream={p.stream} />)}
+      {showVideo && (!many || compact) && (
         <>
           <video
             ref={remoteVideo}
             autoPlay
             playsInline
-            className={`absolute inset-0 w-full h-full pointer-events-none ${remoteSharing ? 'object-contain bg-black' : 'object-cover'} ${videoShown ? 'opacity-100' : 'opacity-0'}`}
+            muted={!!party}
+            className={`absolute inset-0 w-full h-full pointer-events-none ${leadSharing ? 'object-contain bg-black' : 'object-cover'} ${videoShown ? 'opacity-100' : 'opacity-0'}`}
           />
         </>
       )}
@@ -1097,11 +1284,26 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
           }}
         />
       )}
-      {!compact && videoShown && <div className={`absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/60 to-transparent pointer-events-none transition-opacity ${shown ? '' : 'opacity-0'}`} />}
+      {/* Above the tap layer: the tiles let taps through, their own buttons don't. */}
+      {many && !compact && phase === 'active' && (
+        <CallTiles
+          token={token}
+          tiles={tiles}
+          me={{ id: party!.you, name: party!.people.find((p) => p.id === party!.you)?.name || 'You', stream: localRef.current, video: kind === 'video' && !cameraOff, mirror: facing === 'user', muted, canFlip: kind === 'video' && !cameraOff, switching }}
+          meKey={`me-${cameraNo}`}
+          controls={shown}
+          selfFloats={kind === 'video'}
+          canAdd={!!addButton}
+          onRing={(id) => void addPeople([id]).then((e) => e && say(e, 3500))}
+          onDrop={(id) => callIdRef.current && getChatSocket()?.emit('call:drop', { callId: callIdRef.current, userId: id })}
+          onFlip={() => void switchCamera()}
+        />
+      )}
+      {!compact && (many ? tiles.length <= 2 : videoShown) && <div className={`absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/60 to-transparent pointer-events-none transition-opacity ${shown ? '' : 'opacity-0'}`} />}
       {kind === 'video' && phase !== 'incoming' && (
         <SelfView
           videoRef={localVideo}
-          hidden={compact}
+          hidden={compact || (many && tiles.length > 2)}
           mirror={facing === 'user'}
           cameraOff={cameraOff}
           big={selfBig}
@@ -1123,17 +1325,17 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
             {!videoShown && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-2 pointer-events-none">
                 <UserAvatar
-                  userId={(peer as any)?.id ?? (peer as any)?.user_id}
-                  name={peer?.name || ''}
-                  fallback={initials(peer?.name || '')}
+                  userId={shownPeer?.id}
+                  name={shownPeer?.name || ''}
+                  fallback={initials(shownPeer?.name || '')}
                   className={`${pip ? 'w-16 h-16 text-xl' : 'w-12 h-12 text-base'} border border-white/20`}
                   color="rgba(255,255,255,0.1)"
                 />
-                <div className="text-[11px] font-semibold text-center leading-tight line-clamp-2">{peer?.name}</div>
+                <div className="text-[11px] font-semibold text-center leading-tight line-clamp-2">{title}</div>
               </div>
             )}
             <div className="absolute top-0 inset-x-0 pt-1.5 pb-3 text-center text-[10.5px] font-semibold bg-gradient-to-b from-black/60 to-transparent pointer-events-none">
-              <span className={reconnecting ? 'text-amber-300' : ''}>{status}</span>
+              <span className={trouble ? 'text-amber-300' : ''}>{status}</span>
             </div>
             {mini && !pip && (
               <button
@@ -1149,15 +1351,15 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
         ) : (
           <div className="h-full flex items-center gap-2.5 pl-2.5 pr-2">
             <UserAvatar
-              userId={(peer as any)?.id ?? (peer as any)?.user_id}
-              name={peer?.name || ''}
-              fallback={initials(peer?.name || '')}
+              userId={shownPeer?.id}
+              name={shownPeer?.name || ''}
+              fallback={initials(shownPeer?.name || '')}
               className="w-10 h-10 text-sm border border-white/20 shrink-0"
               color="rgba(255,255,255,0.1)"
             />
             <div className="flex-1 min-w-0 pointer-events-none">
-              <div className="text-[13px] font-semibold truncate">{peer?.name}</div>
-              <div className={`text-[11px] ${reconnecting ? 'text-amber-300' : 'text-white/70'}`}>{status}</div>
+              <div className="text-[13px] font-semibold truncate">{title}</div>
+              <div className={`text-[11px] ${trouble ? 'text-amber-300' : 'text-white/70'}`}>{status}</div>
             </div>
             {!pip && (
               <button
@@ -1195,17 +1397,39 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
                 </button>
               )}
               <div className="min-w-0 text-center drop-shadow">
-                <div className="text-lg font-semibold leading-tight truncate">{peer?.name}</div>
-                <div className={`text-sm ${reconnecting ? 'text-amber-300 animate-pulse' : 'text-white/85'}`}>{status}</div>
+                <div className="text-lg font-semibold leading-tight truncate" data-testid="call-title">{title}</div>
+                <div className={`text-sm flex items-center justify-center gap-1.5 ${trouble ? 'text-amber-300 animate-pulse' : 'text-white/85'}`}>
+                  {addButton && <NetworkBars small level={trouble ? 1 : net} />}
+                  {status}
+                  {many && <span>· {inCall} people</span>}
+                </div>
               </div>
-              {phase === 'active' ? <NetworkBars level={reconnecting ? 1 : net} /> : <span className="w-11 h-11 shrink-0" />}
+              {addButton ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPanel('');
+                    setSelfBig(false);
+                    setAdding(true);
+                  }}
+                  aria-label="Add people"
+                  title="Add people"
+                  className="w-11 h-11 shrink-0 rounded-full bg-[#F47920] hover:bg-[#ff8a33] flex items-center justify-center pointer-events-auto"
+                >
+                  <UserPlus className="w-5 h-5" />
+                </button>
+              ) : phase === 'active' ? (
+                <NetworkBars level={trouble ? 1 : net} />
+              ) : (
+                <span className="w-11 h-11 shrink-0" />
+              )}
             </div>
           )}
           <div className="absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-4 pointer-events-none" style={{ top: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 78px)' }}>
-            {(sharing || remoteSharing) && (
+            {(sharing || (many ? tiles.some((t) => t.sharing) : leadSharing)) && (
               <div className="flex items-center gap-2 rounded-full bg-black/60 text-white text-xs px-3 py-1.5 pointer-events-auto" data-testid="call-share-banner">
                 <ScreenShare className="w-3.5 h-3.5" />
-                {sharing ? "You're sharing your screen" : `${peer?.name || 'They'} is sharing their screen`}
+                {sharing ? "You're sharing your screen" : `${(many ? tiles.find((t) => t.sharing)?.name : shownPeer?.name) || 'They'} is sharing their screen`}
                 {sharing && (
                   <button type="button" onClick={() => void stopShare()} className="underline font-semibold">
                     Stop
@@ -1213,24 +1437,34 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
                 )}
               </div>
             )}
-            {phase === 'active' && net === 1 && !reconnecting && <div className="text-[13px] text-amber-300 bg-[#17120f]/85 rounded-full px-3.5 py-1">Weak network</div>}
+            {phase === 'active' && net === 1 && !trouble && <div className="text-[13px] text-amber-300 bg-[#17120f]/85 rounded-full px-3.5 py-1">Weak network</div>}
             {notice && <div role="status" className="text-[13px] text-white bg-[#17120f]/85 rounded-full px-3.5 py-1 text-center">{notice}</div>}
           </div>
 
           <div className="relative flex-1 flex flex-col items-center justify-center gap-3 px-6 pointer-events-none">
-            {!videoShown && (
+            {!videoShown && !(many && phase === 'active') && (
               <UserAvatar
-                userId={(peer as any)?.id ?? (peer as any)?.user_id}
-                name={peer?.name || ''}
-                fallback={initials(peer?.name || '')}
+                userId={shownPeer?.id}
+                name={shownPeer?.name || ''}
+                fallback={initials(shownPeer?.name || '')}
                 className={`w-32 h-32 text-4xl border border-white/20 ${phase === 'incoming' || phase === 'outgoing' ? 'animate-pulse' : ''}`}
                 color="rgba(255,255,255,0.1)"
               />
             )}
             {phase === 'incoming' && (
               <>
-                <div className="text-2xl font-semibold text-center drop-shadow">{peer?.name}</div>
+                <div className="text-2xl font-semibold text-center drop-shadow">{shownPeer?.name}</div>
                 <div className="text-sm drop-shadow text-white/70">{status}</div>
+                {askedBy && (
+                  <div className="flex flex-col items-center gap-1.5 text-sm text-white/85">
+                    <div className="flex -space-x-2">
+                      {askedBy.slice(0, 7).map((p) => (
+                        <UserAvatar key={p.id} userId={p.id} name={p.name} token={token} className="w-10 h-10 text-xs ring-2 ring-slate-900 rounded-full" />
+                      ))}
+                    </div>
+                    {askedBy.length} people in the call
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -1261,7 +1495,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
                     </div>
                   )}
                   <div className="rounded-[26px] bg-[#17120f]/95 p-2">
-                    {canExtras && roomId && !overLock && (
+                    {canExtras && roomId && !many && !overLock && (
                       <button type="button" onClick={() => setPanel('message')} className={menuRow}>
                         <MessageSquareText className="w-[22px] h-[22px]" />
                         Send message
@@ -1290,12 +1524,12 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
                   </div>
                 </div>
               )}
-              {panel === 'message' && roomId && (
+              {panel === 'message' && roomId && !many && (
                 <div className="w-full pointer-events-auto">
                   <CallMessageBox
                     token={token}
                     roomId={roomId}
-                    name={peer?.name || ''}
+                    name={shownPeer?.name || ''}
                     onSent={() => {
                       setPanel('');
                       setNotice('Sent to chat');
@@ -1312,6 +1546,16 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
                 {control('End', false, hangUp, <PhoneOff className="w-6 h-6" />, 'bg-rose-600 hover:bg-rose-500')}
               </div>
             </div>
+          )}
+          {adding && addButton && (
+            <AddPeopleSheet
+              token={token}
+              inCall={party ? party.people.map((p) => p.id) : peer ? [peer.id] : []}
+              room={(party?.max ?? 8) - (party?.people.length ?? 2)}
+              max={party?.max ?? 8}
+              onAdd={addPeople}
+              onClose={() => setAdding(false)}
+            />
           )}
         </>
       )}
