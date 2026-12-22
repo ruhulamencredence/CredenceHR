@@ -423,6 +423,18 @@ body::before {
 }
 .liquid-glass-button:active { transform: scale(0.97); }
 .liquid-glass-button:hover { filter: brightness(1.05); }
+/* A reaction in a call floats up and fades (CallScreenParts.tsx). */
+@keyframes call-reaction {
+  0% { opacity: 0; transform: translateY(40%) scale(0.5); }
+  15% { opacity: 1; transform: none; }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-260%); }
+}
+.call-reaction { animation: call-reaction 2.6s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  @keyframes call-reaction-still { 0%, 90% { opacity: 1; } 100% { opacity: 0; } }
+  .call-reaction { animation-name: call-reaction-still; }
+}
 /* Notice sheet entrance. */
 @keyframes liquid-glass-in {
   from { opacity: 0; transform: translateY(16px) scale(0.96); }

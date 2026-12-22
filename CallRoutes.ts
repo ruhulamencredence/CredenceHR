@@ -13,6 +13,7 @@
 //   call:accept  {callId}            callee -> caller: call:accepted (other devices: call:taken)
 //   call:decline {callId}            callee -> caller: call:ended {reason:'declined'}
 //   call:signal  {callId, data}      offer / answer / ICE candidates, to the other side
+//                                    (also {screen} and {react}: each behind its own switch)
 //   call:end     {callId}            either side -> the other: call:ended
 //
 //   call:rejoin  {callId}            a side whose connection dropped is back (new socket)
@@ -67,6 +68,14 @@ import { inGroupCall } from "./GroupCallRoutes";
 export async function mayShareScreen(queryDB: QueryDB, userId: number): Promise<boolean> {
   const rows: any[] = (await queryDB("SELECT role, can_share_screen FROM users WHERE id = ?", [userId]).catch(() => [])) || [];
   return rows[0]?.role === "superadmin" || !!Number(rows[0]?.can_share_screen);
+}
+
+// Reactions in a one-to-one call (Module Access -> Calls: reactions & message; Superadmin always).
+// The same six as the call screen's row (src/components/CallScreenParts.tsx).
+const CALL_REACTIONS = new Set(["👍", "❤️", "😂", "😮", "👏", "🙏"]);
+export async function mayUseCallExtras(queryDB: QueryDB, userId: number): Promise<boolean> {
+  const rows: any[] = (await queryDB("SELECT role, can_use_call_extras FROM users WHERE id = ?", [userId]).catch(() => [])) || [];
+  return rows[0]?.role === "superadmin" || !!Number(rows[0]?.can_use_call_extras);
 }
 
 export let inOneToOneCall: (userId: number) => boolean = () => false;
@@ -364,6 +373,7 @@ export function setupCallSocket(io: SocketIOServer, deps: { queryDB: QueryDB }) 
     if (Array.from(calls.values()).some((x) => x.calleeId === me && x.state === "ringing")) handle("announce", "", me, socket.id, null);
     if (clustered()) (io as any).serverSideEmit("call:relay", { type: "announce", callId: "", me, socketId: socket.id, data: null });
 
+    let lastReact = 0;
     socket.on("call:invite", async (data: { roomId: number; kind: string }, ack?: (r: any) => void) => {
       const reply = (r: any) => ack && ack(r);
       try {
@@ -454,6 +464,14 @@ export function setupCallSocket(io: SocketIOServer, deps: { queryDB: QueryDB }) 
     // account without the switch, and the other side only gives the share its own screen on that signal.
     socket.on("call:signal", async (data: { callId: string; data: any }) => {
       if (data?.data?.screen === true && !(await mayShareScreen(queryDB, me))) return;
+      // A reaction: one of the known six, not faster than a person taps, and only with the switch.
+      if (data?.data?.react !== undefined) {
+        const now = Date.now();
+        if (!CALL_REACTIONS.has(data.data.react) || now - lastReact < 200) return;
+        lastReact = now;
+        if (!(await mayUseCallExtras(queryDB, me))) return;
+        return void handleOrRelay("signal", String(data?.callId), me, socket.id, { react: data.data.react });
+      }
       void handleOrRelay("signal", String(data?.callId), me, socket.id, data?.data);
     });
     socket.on("call:end", (data: { callId: string }) => void handleOrRelay("end", String(data?.callId), me, socket.id, null));
