@@ -113,6 +113,7 @@ public class AppActivity extends BridgeActivity {
         intent.removeExtra(ChatNotify.EXTRA_ROOM_ID);
         cover.remove();
         if (roomId < 0) return;
+        coverColdChat();
         ChatNotify.clearRoom(this, roomId);
         ChatNotifyPlugin.setPendingRoom(roomId);
     }
@@ -219,7 +220,16 @@ public class AppActivity extends BridgeActivity {
         cover.done(mode, webView);
     }
 
+    // Opened from closed by a chat notification: the Chat logo until the chat
+    // is there, as with the Chat icon (App.tsx onChatTap says when).
+    private void coverColdChat() {
+        if (!started && !cover.showing() && IncomingCallService.current() == null) cover.show("chat", COVER_COLD_MAX_MS);
+    }
+
     private void handleLaunch(Intent intent) {
+        // A chat message shown by Firebase itself (PushNotifications plugin
+        // hands it to the page).
+        if (intent != null && intent.hasExtra(MainActivity.EXTRA_PUSH_ID) && intent.hasExtra("roomId")) coverColdChat();
         if (intent == null || !intent.hasExtra(MainActivity.EXTRA_LAUNCH)) return;
         String mode = intent.getStringExtra(MainActivity.EXTRA_LAUNCH);
         intent.removeExtra(MainActivity.EXTRA_LAUNCH);
