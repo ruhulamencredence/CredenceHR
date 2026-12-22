@@ -194,7 +194,7 @@ public class AppActivity extends BridgeActivity {
         super.onNewIntent(intent);
         handleCallIntent(intent);
         handleChatIntent(intent);
-        handleLaunch(intent, false);
+        handleLaunch(intent);
     }
 
     // Opened from a home-screen icon: "Credence Chat" opens Chat only,
@@ -205,7 +205,12 @@ public class AppActivity extends BridgeActivity {
     // While the page changes to the other one, LaunchCover hides the screen it
     // was left on; the same icon again changes nothing, so no cover.
     private final LaunchCover cover = new LaunchCover(this);
-    private static final long COVER_MAX_MS = 1500;
+    // The page normally answers well within a second; this is for a slow phone
+    // (leaving too early would show the previous screen after all).
+    private static final long COVER_MAX_MS = 4000;
+    // onCreate is over. Capacitor's own onCreate already calls onNewIntent with
+    // the opening intent, so that alone doesn't mean the app was open before.
+    private boolean started = false;
     // Opened from closed with the Chat icon: until Chat is there (the page
     // still has to load), instead of a moment of the HR loading screen.
     private static final long COVER_COLD_MAX_MS = 6000;
@@ -214,13 +219,13 @@ public class AppActivity extends BridgeActivity {
         cover.done(mode, webView);
     }
 
-    private void handleLaunch(Intent intent, boolean cold) {
+    private void handleLaunch(Intent intent) {
         if (intent == null || !intent.hasExtra(MainActivity.EXTRA_LAUNCH)) return;
         String mode = intent.getStringExtra(MainActivity.EXTRA_LAUNCH);
         intent.removeExtra(MainActivity.EXTRA_LAUNCH);
         boolean chat = "chat".equals(mode);
         if (IncomingCallService.current() == null) {
-            if (cold) {
+            if (!started) {
                 if (chat) cover.show("chat", COVER_COLD_MAX_MS);
             } else if (ChatAppPlugin.willSwitch(chat)) {
                 cover.show(chat ? "chat" : "hr", COVER_MAX_MS);
@@ -272,7 +277,8 @@ public class AppActivity extends BridgeActivity {
         });
         handleCallIntent(getIntent());
         handleChatIntent(getIntent());
-        handleLaunch(getIntent(), true);
+        handleLaunch(getIntent());
+        started = true;
 
         // Set up edge-to-edge natively, synchronously, right here -- rather
         // than solely relying on App.tsx's StatusBar.setOverlaysWebView({
