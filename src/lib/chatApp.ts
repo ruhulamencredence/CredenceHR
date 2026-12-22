@@ -52,15 +52,24 @@ export function setChatTaskLook(chat: boolean): void {
  * No-op on web and on older APKs. */
 export function chatCoverDone(mode: ChatAppLaunch): void {
   if (!hasAndroidIcon()) return;
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      try {
-        void Promise.resolve(ChatApp.coverDone?.({ mode })).catch(() => {});
-      } catch {
-        /* older APK without coverDone */
-      }
-    }),
-  );
+  const send = () => {
+    // First start: Chat may be ready under the web page's own logo (the boot
+    // logo / the skipped open animation) — wait until that has gone too.
+    if (document.querySelector('#mpr-boot-spinner, .boot-intro')) {
+      setTimeout(send, 50);
+      return;
+    }
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        try {
+          void Promise.resolve(ChatApp.coverDone?.({ mode })).catch(() => {});
+        } catch {
+          /* older APK without coverDone */
+        }
+      }),
+    );
+  };
+  send();
 }
 
 // credencehr://chat/open?t=<time> (iPhone "Chat" shortcut). Each press only

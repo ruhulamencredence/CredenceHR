@@ -27,7 +27,7 @@ stop warm
 shot after-warm; adb shell dumpsys activity recents | grep -E "Recent #" > $O/recents.txt
 for c in "Credence Chat" CredenceHR; do
   adb shell am force-stop $PKG; sleep 2
-  n=cold-${c// /}; rec $n; tap "$c"; sleep 5; stop $n
+  n=cold-${c// /}; rec $n; tap "$c"; sleep 12; stop $n
 done
-adb logcat -d -s AndroidRuntime:E > $O/crash.txt
+adb logcat -d -v time -s CoverT:* > $O/cover.txt; adb logcat -d -s AndroidRuntime:E > $O/crash.txt
 exit 0

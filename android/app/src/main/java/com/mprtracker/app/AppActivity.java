@@ -215,6 +215,7 @@ public class AppActivity extends BridgeActivity {
     }
 
     private void handleLaunch(Intent intent, boolean cold) {
+        android.util.Log.i("CoverT", "launch cold="+cold+" extra="+(intent!=null?intent.getStringExtra(MainActivity.EXTRA_LAUNCH):null)+" act="+this.hashCode());
         if (intent == null || !intent.hasExtra(MainActivity.EXTRA_LAUNCH)) return;
         String mode = intent.getStringExtra(MainActivity.EXTRA_LAUNCH);
         intent.removeExtra(MainActivity.EXTRA_LAUNCH);
