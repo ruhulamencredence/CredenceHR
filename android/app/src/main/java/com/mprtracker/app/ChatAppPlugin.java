@@ -19,6 +19,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 //  - setIcon: show / hide that icon — on only for an account that may use Chat.
 //  - takeLaunch + the "launch" event: which icon opened the app ("chat" or
 //    "hr"), so the page opens Chat only, or goes back to the full app.
+//  - coverDone: the screen for the tapped icon is drawn — LaunchCover may go.
 //  - setTaskLook: the name and icon Recent apps shows for the app — "Credence
 //    Chat" and the Chat icon while only Chat is open, "CredenceHR" otherwise.
 @CapacitorPlugin(name = "ChatApp")
@@ -26,14 +27,24 @@ public class ChatAppPlugin extends Plugin {
 
     private static ChatAppPlugin instance;
     private static String pendingLaunch = null;
+    // Chat only is open in the page (it says so in setTaskLook).
+    private static volatile boolean chatOnly = false;
 
     @Override
     public void load() {
         instance = this;
+        chatOnly = false;
     }
 
     static ComponentName chatIcon(android.content.Context c) {
         return new ComponentName(c.getPackageName(), AppActivity.class.getPackage().getName() + ".ChatLauncher");
+    }
+
+    // Whether this icon makes the running page change screen. Not when nobody
+    // is signed in (the page isn't listening): the sign-in page stays.
+    static boolean willSwitch(boolean chat) {
+        ChatAppPlugin p = instance;
+        return p != null && p.hasListeners("launch") && chat != chatOnly;
     }
 
     // AppActivity, when a home-screen icon opened it.
@@ -58,8 +69,17 @@ public class ChatAppPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void coverDone(PluginCall call) {
+        final String mode = "chat".equals(call.getString("mode")) ? "chat" : "hr";
+        final Activity a = getActivity();
+        if (a instanceof AppActivity) a.runOnUiThread(() -> ((AppActivity) a).coverDone(mode));
+        call.resolve();
+    }
+
+    @PluginMethod
     public void setTaskLook(PluginCall call) {
         final boolean chat = Boolean.TRUE.equals(call.getBoolean("chat", false));
+        chatOnly = chat;
         final Activity a = getActivity();
         if (a == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) { call.resolve(); return; }
         a.runOnUiThread(() -> {
