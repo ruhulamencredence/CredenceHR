@@ -37,7 +37,7 @@ export function HeadStatus({
   const typing = useRoomTyping(roomId);
   const online = useIsOnline(isDirect ? otherId : null);
   return (
-    <span className="block text-xs text-slate-500 truncate" title={!typing && !isDirect ? memberNames : undefined}>
+    <span className="block text-[13px] leading-[18px] text-slate-500 truncate" title={!typing && !isDirect ? memberNames : undefined}>
       {isSelf
         ? 'শুধু আপনি দেখতে পান · নিজের জন্য লিখে রাখুন'
         : typing

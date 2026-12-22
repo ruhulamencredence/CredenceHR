@@ -27,6 +27,7 @@ import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
+import { ChatListResizer, savedListWidth } from './chat/ChatListResizer';
 import { ChatCamera } from './chat/ChatCamera';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { ChatFileCard } from './chat/ChatFileCard';
@@ -223,6 +224,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selectIds === null, forwardMany]);
+  const [listWidth] = useState(savedListWidth);
   const [roomSearch, setRoomSearch] = useChatState('');
   // Chat list: only one-to-one chats with people of these Departments (empty = all).
   const [roomDepts, setRoomDepts] = useChatState<string[]>([]);
@@ -1168,6 +1170,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     if (!activeRoomId || draftRoomRef.current !== activeRoomId || editing) return;
     setDraft(user.id, activeRoomId, messageInput);
   }, [messageInput, activeRoomId, editing, user.id]);
+
+  // The full-screen chat's popups (menus, photo viewer…) sit outside it in the page: they get its font too.
+  useEffect(() => {
+    if (variant !== 'fullscreen') return;
+    document.body.classList.add('chat-font');
+    return () => document.body.classList.remove('chat-font');
+  }, [variant]);
 
   // On a computer you can type as soon as a chat opens, without clicking the
   // message box (WhatsApp Web's way); and after a click somewhere else in the
@@ -2139,7 +2148,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const dayText = !prevShown || dayKey(prevShown.created_at) !== dayKey(msg.created_at) ? dayLabel(msg.created_at) : '';
                 const dayDivider = dayText ? (
                   <div key={`day-${msg.id}`} data-day-label={dayText} data-testid="chat-day-divider" className="flex justify-center py-1" role="separator" aria-label={dayText}>
-                    <span className="text-[11px] font-medium text-slate-600 bg-white/90 border border-white rounded-lg px-3 py-1 shadow-sm">{dayText}</span>
+                    <span className="text-xs font-medium text-slate-600 bg-white/90 border border-white rounded-lg px-3 py-1 shadow-sm">{dayText}</span>
                   </div>
                 ) : null;
                 // "N unread messages" goes above the first message from someone else after where reading stopped.
@@ -2327,7 +2336,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     )}
                     <div data-swipe className={`max-w-[75%] md:max-w-md flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                       {!isMe && activeRoom.type !== 'direct' && !runPrev && (
-                        <div className="text-[11px] font-semibold text-slate-500 ml-1 mb-0.5">{msg.sender_name}</div>
+                        <div className="text-xs font-medium text-slate-500 ml-1 mb-0.5">{msg.sender_name}</div>
                       )}
                       <div
                         onContextMenu={(e) => {
@@ -2345,7 +2354,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         }}
                         onTouchEnd={cancelPress}
                         onTouchMove={cancelPress}
-                        className={`group relative text-[15px] leading-[1.38] md:text-sm md:leading-normal text-slate-800 select-none md:select-text ${
+                        className={`group relative text-[15px] leading-[1.38] md:text-[14.2px] md:leading-5 text-slate-900 select-none md:select-text ${
                           jumbo
                             ? 'px-1 py-0.5 border border-transparent'
                             : `px-3 py-1.5 rounded-[18px] border ${bubbleCorners} ${
@@ -2394,7 +2403,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                     ? void openQuotedElsewhere(msg.reply_room_id, msg.reply_to_id!)
                                     : jumpToMessage(msg.reply_to_id!)
                                 }
-                                className="block w-full text-left mb-1.5 pl-2 pr-1 py-1 border-l-[3px] border-[rgba(var(--g-accent-rgb,127,0,255),0.55)] rounded-md bg-black/[0.04] text-xs text-slate-500"
+                                className="block w-full text-left mb-1.5 pl-2 pr-1 py-1 border-l-[3px] border-[rgba(var(--g-accent-rgb,127,0,255),0.55)] rounded-md bg-black/[0.04] text-[13px] text-slate-500"
                               >
                                 {msg.reply_room_id && msg.reply_room_title && (
                                   <div data-testid="chat-quote-from" className="flex items-center gap-1 text-[11px] text-slate-400">
@@ -2480,7 +2489,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               ) : (
                                 <p className="whitespace-pre-wrap break-words">
                                   {renderMessageContent(stat.content, members, messageMentionsAll(stat))}
-                                  {inlineMeta && <span aria-hidden className="inline-block" style={{ width: (isMe ? 66 : 46) + (stat.edited_at ? 40 : 0) + (msg.starred ? 16 : 0) + (msg.expires_at ? 16 : 0) }} />}
+                                  {inlineMeta && <span aria-hidden className="inline-block" style={{ width: (isMe ? 76 : 57) + (stat.edited_at ? 40 : 0) + (msg.starred ? 16 : 0) + (msg.expires_at ? 16 : 0) }} />}
                                 </p>
                               )
                             )}
@@ -2488,12 +2497,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           </>
                         )}
                         <div
-                          className={`flex justify-end items-center gap-1 text-[10px] ${
+                          className={`flex justify-end items-center gap-1 text-[11px] ${
                             jumbo
                               ? 'mt-0.5 text-slate-500 bg-white/80 rounded-full px-1.5 py-px w-fit ml-auto'
                               : inlineMeta
-                                ? 'absolute right-3 bottom-1.5 text-slate-400'
-                                : 'mt-1 text-slate-400'
+                                ? 'absolute right-3 bottom-1.5 text-slate-500'
+                                : 'mt-1 text-slate-500'
                           }`}
                         >
                           {msg.expires_at && !unsent && <Timer className="w-3 h-3" aria-label="Disappearing message" />}
@@ -2579,7 +2588,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
 
   return (
     <div
-      className={variant === 'modal' ? 'flex bg-white w-full h-full min-h-0' : 'chat-shell flex bg-white'}
+      className={variant === 'modal' ? 'chat-font flex bg-white w-full h-full min-h-0' : 'chat-shell chat-font flex bg-white'}
       style={
         variant === 'fullscreen'
           ? {
@@ -2640,7 +2649,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         </div>
       )}
       {/* Sidebar: room list */}
-      <div className={`relative w-full md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px] shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
+      <div
+        // Full screen: its right edge can be dragged (ChatListResizer); the open chat always keeps room for itself.
+        style={variant === 'fullscreen' ? listWidth : undefined}
+        className={`relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''}`}
+      >
+        {variant === 'fullscreen' && <ChatListResizer />}
         <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
           {/* Phones always; on a computer only in the installed app (no
               browser Back there) — a browser tab has its own. */}
@@ -2655,7 +2669,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             <ArrowLeft className="w-5 h-5" />
           </button>
           )}
-          <h2 className="font-bold text-slate-900 text-lg flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : 'Chats'}</h2>
+          <h2 className="font-bold text-slate-900 text-xl flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : 'Chats'}</h2>
           {canApprovals && (
             <button type="button" onClick={() => setShowApprovals(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Approvals" aria-label={approvalCount ? `Approvals, ${approvalCount} waiting` : 'Approvals'} data-testid="chat-approvals-button">
               <ClipboardCheck className="w-5 h-5" />
@@ -2771,7 +2785,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     value={roomSearch}
                     onChange={(e) => setRoomSearch(e.target.value)}
                     placeholder="Search chats..."
-                    className={`w-full pl-9 ${canFilter ? 'pr-11' : 'pr-3'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none`}
+                    className={`w-full pl-9 ${canFilter ? 'pr-11' : 'pr-3'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-[15px] focus:ring-2 focus:ring-blue-600 focus:outline-none`}
                   />
                   {canFilter && (
                     <button
@@ -2958,13 +2972,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               >
                 <div className="relative shrink-0">
                   {room.type !== 'direct' && !!Number(room.has_avatar) ? (
-                    <GroupAvatar token={token} room={room} color={avatarColor(name)} className="w-11 h-11" />
+                    <GroupAvatar token={token} room={room} color={avatarColor(name)} className="w-12 h-12" />
                   ) : (
                   <UserAvatar
                     userId={room.type === 'direct' ? room.other_participant?.id : null}
                     name={name}
                     token={token}
-                    className="w-11 h-11 text-sm"
+                    className="w-12 h-12 text-base"
                     fallback={room.is_self ? <Bookmark className="w-5 h-5" /> : room.type === 'community' ? <Shield className="w-5 h-5" /> : room.type === 'group' ? <Users className="w-5 h-5" /> : undefined}
                   />
                   )}
@@ -2973,8 +2987,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 {listTab === 'calls' && canCall ? (
                   <>
                     <div className="flex-1 min-w-0">
-                      <span className="block font-semibold text-sm text-slate-900 truncate">{name}</span>
-                      <span className="text-xs text-slate-500"><OnlineText userId={dotUserId} offline="Offline" /></span>
+                      <span className="block text-base leading-[22px] text-slate-900 truncate">{name}</span>
+                      <span className="text-sm text-slate-500"><OnlineText userId={dotUserId} offline="Offline" /></span>
                     </div>
                     {(['audio', 'video'] as const).map((k) => (
                       <span
@@ -2995,11 +3009,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 ) : (
                 <div className="flex-1 min-w-0">
                   <div className="flex justify-between items-baseline gap-2">
-                    <span className="font-semibold text-sm text-slate-900 truncate">{name}</span>
-                    {room.last_message_at && <span className="text-[11px] text-slate-400 shrink-0">{listTimeLabel(room.last_message_at)}</span>}
+                    <span className="text-base leading-[22px] text-slate-900 truncate">{name}</span>
+                    {room.last_message_at && <span className={`text-xs shrink-0 ${room.unread_count > 0 && !isMuted(room) ? 'text-slate-900 font-medium' : 'text-slate-500'}`}>{listTimeLabel(room.last_message_at)}</span>}
                   </div>
                   <div className="flex justify-between items-center gap-2">
-                    <span className="text-xs text-slate-500 truncate">
+                    <span className="text-sm text-slate-500 truncate">
                       {roomDraft || roomFiles ? (
                         <>
                           <span className="text-emerald-600 font-semibold" data-testid="chat-draft-label">Draft: </span>
@@ -3095,10 +3109,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     className="w-full text-left px-4 py-2 border-b border-slate-100 hover:bg-slate-50"
                   >
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-800 truncate">{h.room_name}</span>
-                      <span className="text-[11px] text-slate-400 shrink-0">{formatDate(h.created_at)}</span>
+                      <span className="text-base leading-[22px] text-slate-900 truncate">{h.room_name}</span>
+                      <span className="text-xs text-slate-500 shrink-0">{formatDate(h.created_at)}</span>
                     </div>
-                    <div className="text-xs text-slate-500 truncate">
+                    <div className="text-sm text-slate-500 truncate">
                       <span className="text-slate-400">{h.sender_id === user.id ? 'You' : h.sender_name.split(' ')[0]}: </span>
                       {globalKind === 'files' && <Paperclip className="inline w-3 h-3 mr-1 -mt-0.5" />}
                       {from > 0 && '…'}
@@ -3334,7 +3348,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 />
                 )}
                 <div className="min-w-0">
-                  <h3 className="font-semibold text-sm text-slate-900 truncate">{roomDisplayName(activeRoom, user.id)}</h3>
+                  <h3 className="font-medium text-base leading-[21px] text-slate-900 truncate">{roomDisplayName(activeRoom, user.id)}</h3>
                   <HeadStatus
                     roomId={activeRoom.id}
                     isSelf={!!activeRoom.is_self}
@@ -3567,7 +3581,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 data-testid="chat-float-day"
                 aria-hidden="true"
               >
-                <span className="text-[11px] font-medium text-slate-600 bg-white/95 border border-white rounded-lg px-3 py-1 shadow-md" />
+                <span className="text-xs font-medium text-slate-600 bg-white/95 border border-white rounded-lg px-3 py-1 shadow-md" />
               </div>
               {scrolledUp && (
                 <button
@@ -3827,7 +3841,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     }}
                     placeholder={activeRoom.type !== 'direct' ? 'Type a message, @ to mention' : 'Type a message'}
                     rows={1}
-                    className="flex-1 py-2.5 px-4 bg-white/90 border border-violet-100 rounded-2xl resize-none leading-5 max-h-32 overflow-y-auto focus:outline-none focus:ring-2 focus:ring-violet-400 text-sm"
+                    className="flex-1 py-2.5 px-4 bg-white/90 border border-violet-100 rounded-2xl resize-none leading-5 max-h-32 overflow-y-auto focus:outline-none focus:border-violet-300 text-[15px]"
                   />
                   {messageInput.trim() ? (
                     <button
