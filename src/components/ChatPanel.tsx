@@ -1169,6 +1169,43 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     setDraft(user.id, activeRoomId, messageInput);
   }, [messageInput, activeRoomId, editing, user.id]);
 
+  // On a computer you can type as soon as a chat opens, without clicking the
+  // message box (WhatsApp Web's way); and after a click somewhere else in the
+  // chat, typing goes back to the box. Not on a phone: the keyboard would jump
+  // up over the messages each time.
+  const openChatId = activeRoom?.id ?? null;
+  useEffect(() => {
+    if (openChatId === null || Capacitor.isNativePlatform() || !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) return;
+    // The box when it can be typed in now: on screen, and no popup open over it.
+    const box = () => {
+      const el = messageInputRef.current;
+      if (!el || !el.offsetParent || el.disabled) return null;
+      return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"], .liquid-glass-backdrop')).some((d) => d.getClientRects().length > 0) ? null : el;
+    };
+    // After the chat's draft is in the box: the caret goes behind it.
+    const t = setTimeout(() => {
+      const el = box();
+      if (!el || document.activeElement === el) return;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(el.value.length, el.value.length);
+    }, 50);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey) return;
+      const paste = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v';
+      // A letter, or the start of one in a Bangla / other input method. Space and Enter stay with a focused button.
+      const typed = !e.ctrlKey && !e.metaKey && ((e.key.length === 1 && e.key !== ' ') || e.key === 'Process' || e.key === 'Dead');
+      if (!paste && !typed) return;
+      const at = document.activeElement as HTMLElement | null;
+      if (at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(at.tagName))) return;
+      box()?.focus({ preventScroll: true }); // the same key press then lands in the box
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openChatId]);
+
   // Opening a chat: what was last seen in it shows at once (when nothing new
   // came in since — otherwise it waits, so it can start at "N unread"), and
   // ONE request (GET /open) brings the messages, pins, ticks and members.
