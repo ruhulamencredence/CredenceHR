@@ -13,6 +13,7 @@ import { LocationPing } from '../types';
 import { cleanPath, ROUGH_LABEL, MAX_ACCURACY_M, RoughReason } from '../lib/trackPath';
 import { apiUrl } from '../lib/api';
 import { TrackingStatusCards, useTrackingStatus } from './TrackingStatusCards';
+import { TrackingViaSummary, TrackingViaTags } from './TrackingViaTags';
 import { TrackingStayReport } from './TrackingStayReport';
 import { LiveFollowModal } from './LiveFollowModal';
 import { TrackingScheduleSheet } from './TrackingScheduleSheet';
@@ -1363,6 +1364,7 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
             collapsed={!!collapsed.people}
             onToggle={() => toggleCard('people')}
           >
+            <TrackingViaSummary people={status?.employees || []} />
             <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100">
               {loading ? (
                 <div className="p-4 text-sm text-slate-400">Loading…</div>
@@ -1400,6 +1402,7 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
                               <span className={`flex items-center gap-1 ${lowBattery ? 'text-rose-600 font-semibold' : ''}`}><BatteryMedium className="w-3 h-3" /> {p.battery_pct}%</span>
                             )}
                           </span>
+                          <TrackingViaTags via={p.seen_via} />
                         </span>
                       </button>
                       {/* Nearest company project, and the distance from their own branch. */}

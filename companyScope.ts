@@ -212,6 +212,7 @@ export const LINKED_TABLES = new Map<string, [string, string]>([
   ["department_team_auto", ["team_id", "department_teams"]],
   ["tracking_department_access", ["user_id", "users"]],
   ["tracking_employee_access", ["user_id", "users"]],
+  ["tracking_rule_access", ["user_id", "users"]],
   ["budget_items", ["budget_id", "budgets"]],
   ["budget_submissions", ["budget_id", "budgets"]],
   ["budget_project_locks", ["budget_id", "budgets"]],

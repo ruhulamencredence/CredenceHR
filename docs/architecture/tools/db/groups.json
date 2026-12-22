@@ -115,6 +115,7 @@
   "tracking_device_state",
   "tracking_employee_access",
   "tracking_notice_recipients",
+  "tracking_rule_access",
   "tracking_schedule_settings",
   "tracking_schedules",
   "user_attendance_projects",

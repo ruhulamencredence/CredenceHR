@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০৫টি টেবিল, ৩৩১০টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০৬টি টেবিল, ৩৩১৪টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -1722,6 +1722,17 @@ Unique: `unique_user_employee`(user_id,employee_pk)
 | `last_ping` | datetime | হ্যাঁ |  | |
 | `sent_by` | int(11) | হ্যাঁ |  | |
 | `sent_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `tracking_rule_access`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `user_id` | int(11) | না |  | FK → `users.id` |
+| `rule_key` | varchar(20) | না |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+Unique: `unique_user_rule`(user_id,rule_key)
 
 ### `tracking_schedule_settings`
 

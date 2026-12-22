@@ -251,6 +251,11 @@ erDiagram
     datetime last_ping
     timestamp sent_at
   }
+  tracking_rule_access {
+    int id PK
+    int user_id FK
+    varchar rule_key
+  }
   tracking_schedule_settings {
     int id PK
     int buffer_minutes
@@ -357,6 +362,7 @@ erDiagram
   users ||--o{ tracking_employee_access : "user_id"
   notices ||--o{ tracking_notice_recipients : "notice_id"
   users ||--o{ tracking_notice_recipients : "user_id"
+  users ||--o{ tracking_rule_access : "user_id"
   users ||--o{ tracking_schedules : "user_id"
   projects ||--o{ user_attendance_projects : "project_id"
   users ||--o{ user_attendance_projects : "user_id"

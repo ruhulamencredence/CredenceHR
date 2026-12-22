@@ -302,6 +302,8 @@ export function registerEmployeeTrackingRoutes(app: Express, deps: RegisterEmplo
             employee_code: emp?.employee_id || null,
             designation: emp?.designation || null,
             department: emp?.department || null,
+            // Why this viewer sees them; nothing when they see everyone.
+            seen_via: scope?.viaByUser.get(Number(r.user_id)) || null,
             ...placeFacts(Number(r.lat), Number(r.lng), emp, sites)
           };
         })
@@ -407,6 +409,7 @@ export function registerEmployeeTrackingRoutes(app: Express, deps: RegisterEmplo
         designation: e.designation || "",
         department: e.department || "Unassigned",
         user_id: e.user_id || null,
+        seen_via: scope?.viaByEmployee.get(Number(e.id)) || null,
         tracking_enabled: enabled,
         tracked,
         last_ping: p?.last_ping || null,
@@ -438,6 +441,7 @@ export function registerEmployeeTrackingRoutes(app: Express, deps: RegisterEmplo
             designation: "",
             department: "No employee record",
             user_id: Number(p.user_id),
+            seen_via: null,
             tracking_enabled: true,
             tracked: true,
             last_ping: p.last_ping,

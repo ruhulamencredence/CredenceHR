@@ -504,6 +504,13 @@ export interface LocationPing {
   department?: string | null;
   nearest_project?: { id: number; name: string; distance_m: number; radius_m: number; status: 'at_site' | 'near' | 'away' } | null;
   own_branch?: { id: number | null; name: string; distance_m: number | null; radius_m: number | null; status: 'at_branch' | 'away' | 'no_location' } | null;
+  // Why the viewer sees this person (TrackingScope.ts); null = sees everyone.
+  seen_via?: TrackingVia[] | null;
+}
+
+export interface TrackingVia {
+  kind: 'team' | 'direct' | 'head' | 'department' | 'picked';
+  label: string;
 }
 
 // One row of the company-wide Employee Directory (Admin Panel -> Employees, an
