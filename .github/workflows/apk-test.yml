@@ -54,9 +54,8 @@ jobs:
             (cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon -q)
             cp android/app/build/outputs/apk/debug/app-debug.apk apks/$1.apk
           }
+          build live 7314f72fb8f14e8f1d27d3e147daacd252388285
           build new HEAD
-          build sim-live d2f1c546b3e874609682622d3f866f76c15bc073
-          build sim-new HEAD
           git checkout HEAD -- android
       - name: Enable KVM
         run: |
@@ -72,7 +71,7 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            export TOKEN=$(node -p "require('./login.json').token") USERJSON=$(node -p "JSON.stringify(require('./login.json').user)") ; for v in new sim-live sim-new; do bash apk-test/run.sh $v apks/$v.apk; done
+            export TOKEN=$(node -p "require('./login.json').token") USERJSON=$(node -p "JSON.stringify(require('./login.json').user)") ; for v in live new; do bash apk-test/run.sh $v apks/$v.apk; done
       - name: Hand the results back on this branch (no new run)
         if: always()
         run: |

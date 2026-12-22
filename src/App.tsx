@@ -949,6 +949,9 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
           setShowAlertsPage(false);
           setPendingChatRoomId(roomId);
           setShowChat(true);
+          // From closed the app holds its Chat cover until the chat is on.
+          if (chatOnRef.current) setIconLaunch((p) => ({ mode: 'chat', n: (p?.n || 0) + 1 }));
+          else chatCoverDone('chat');
         },
         onAlertTap: (a) => {
           setSelfServiceView(null);

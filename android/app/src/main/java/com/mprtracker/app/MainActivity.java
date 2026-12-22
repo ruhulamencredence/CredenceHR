@@ -24,13 +24,17 @@ import android.window.SplashScreen;
 public class MainActivity extends Activity {
 
     static final String EXTRA_LAUNCH = "com.mprtracker.app.LAUNCH";
+    static final String EXTRA_PUSH_ID = "google.message_id";
     private static final String ACTION_SWITCH = "com.mprtracker.app.SWITCH";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Intent src = getIntent();
-        boolean fromIcon = src != null && Intent.ACTION_MAIN.equals(src.getAction()) && src.hasCategory(Intent.CATEGORY_LAUNCHER);
+        // A tapped Firebase notification comes as a launcher intent too, with
+        // the chat / alert it is about in its extras: that one is passed on.
+        boolean fromIcon = src != null && Intent.ACTION_MAIN.equals(src.getAction()) && src.hasCategory(Intent.CATEGORY_LAUNCHER)
+            && !src.hasExtra(EXTRA_PUSH_ID);
         Intent open;
         Bundle options = null;
         if (fromIcon) {
