@@ -145,7 +145,7 @@ import { ensureLocationConsent } from './lib/locationDisclosure';
 import { connectChatSocket, disconnectChatSocket } from './lib/chatSocket';
 import { initPushNotifications, clearPushToken } from './lib/pushNotifications';
 import { syncWebPush, disableWebPush, listenWebPushOpens } from './lib/webPush';
-import { listenChatAppLaunch, setChatAppIcon, setChatTaskLook } from './lib/chatApp';
+import { chatCoverDone, type ChatAppLaunch, listenChatAppLaunch, setChatAppIcon, setChatTaskLook } from './lib/chatApp';
 import { skipBootIntro } from './lib/bootIntro';
 import { WebPushPrompt } from './components/WebPushPrompt';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
@@ -157,6 +157,15 @@ import { SESSION_CHANGED_EVENT, ChangeTempPassword } from './components/Onboardi
 import { isStandalone } from './components/AddToHomeScreen';
 import { OPEN_TUTORIALS_EVENT, START_TOUR_EVENT, TOUR_GO_EVENT, getTutorialsState, setTutorialsState, startTour, toursFor, useTutorialsState, type Tour } from './lib/tutorials';
 import { clearChatCache } from './lib/chatCache';
+
+// Next to ChatPanel inside the same <Suspense>: its effect runs only when
+// ChatPanel itself is on screen, not its loading skeleton.
+function ChatCoverDone({ launch }: { launch: number }) {
+  useEffect(() => {
+    chatCoverDone('chat');
+  }, [launch]);
+  return null;
+}
 
 export default function App({ freshLogin = false }: { freshLogin?: boolean } = {}) {
   // Fixed for this mount: switching component type later would remount the Dashboard.
@@ -851,11 +860,24 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
   useEffect(() => {
     if (token) setChatAppIcon(chatOn);
   }, [token, chatOn]);
+  // Each icon tap: when its screen is on, the app's cover goes (chatCoverDone;
+  // for Chat from inside <Suspense>, once ChatPanel's code is there too).
+  const [iconLaunch, setIconLaunch] = useState<{ mode: ChatAppLaunch; n: number } | null>(null);
+  useEffect(() => {
+    if (iconLaunch?.mode === 'hr') chatCoverDone('hr');
+  }, [iconLaunch]);
+  useEffect(() => {
+    if (!token) chatCoverDone('chat'); // signed out: the sign-in page
+  }, [token]);
   useEffect(() => {
     if (!token) return;
     return listenChatAppLaunch((mode) => {
+      if (mode === 'chat' && !chatOnRef.current) {
+        chatCoverDone('chat');
+        return;
+      }
+      setIconLaunch((p) => ({ mode, n: (p?.n || 0) + 1 }));
       if (mode === 'chat') {
-        if (!chatOnRef.current) return;
         skipBootIntro();
         setSelfServiceView(null);
         setShowProfilePage(false);
@@ -1843,6 +1865,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
             )
           }
         >
+        {showChat && chatOn && iconLaunch?.mode === 'chat' && <ChatCoverDone launch={iconLaunch.n} />}
         {showChat && chatOn ? (
           <ChatPanel
             user={user}
