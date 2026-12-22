@@ -42,6 +42,14 @@ jobs:
             -d '{"email":"admin@credence.test","password":"TestPass123"}' > login.json
           node -e "const j=require('./login.json');if(!j.token){console.log(j);process.exit(1)}"
           curl -s -X POST http://localhost:3000/api/welcome-slides/seen -H "authorization: Bearer $(node -p "require('./login.json').token")"
+      - name: Restart the server (its tables are complete the second time) and make a chat with a message
+        run: |
+          pkill -f dist/server.cjs; sleep 3
+          NODE_ENV=production PORT=3000 DB_HOST=127.0.0.1 DB_PORT=3306 DB_USER=hrtest DB_PASSWORD=hrtest nohup node dist/server.cjs > server.log 2>&1 &
+          sleep 25; T=$(node -p "require('./login.json').token"); H="authorization: Bearer $T"
+          R=$(curl -s -X POST http://localhost:3000/api/chat/self -H "$H" | node -p "JSON.parse(require('fs').readFileSync(0)).id")
+          curl -s -X POST http://localhost:3000/api/chat/rooms/$R/messages -H "$H" -H 'content-type: application/json' -d '{"content":"Hello from the test chat","message_type":"text"}'
+          curl -sf http://localhost:3000/api/chat/rooms -H "$H" | head -c 600; test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/chat/rooms -H "$H")" = 200
       - name: Build three APKs
         run: |
           mkdir -p apks
@@ -54,7 +62,6 @@ jobs:
             (cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon -q)
             cp android/app/build/outputs/apk/debug/app-debug.apk apks/$1.apk
           }
-          build live 7314f72fb8f14e8f1d27d3e147daacd252388285
           build new HEAD
           git checkout HEAD -- android
       - name: Enable KVM
@@ -71,7 +78,7 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            export TOKEN=$(node -p "require('./login.json').token") USERJSON=$(node -p "JSON.stringify(require('./login.json').user)") ; for v in live new; do bash apk-test/run.sh $v apks/$v.apk; done
+            export TOKEN=$(node -p "require('./login.json').token") USERJSON=$(node -p "JSON.stringify(require('./login.json').user)") ; for v in new; do bash apk-test/run.sh $v apks/$v.apk; done
       - name: Hand the results back on this branch (no new run)
         if: always()
         run: |
