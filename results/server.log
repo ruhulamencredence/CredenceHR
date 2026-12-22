@@ -1,0 +1,66 @@
+⚠️ JWT_SECRET is not set — signing with the key in /home/runner/work/CredenceHR/CredenceHR/.jwt-secret. Put a long random value (openssl rand -hex 48) in .env.
+ Connected to MySQL Database successfully!
+MySQL query error: Error: Duplicate column name 'daily_limit'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at ensureBillClaimPolicySchema (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:35197:11)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async ensureSchemaMigrations (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:69500:3)
+    at async initDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:88570:5)
+    at async startServer (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90409:3) {
+  code: 'ER_DUP_FIELDNAME',
+  errno: 1060,
+  sqlState: '42S21',
+  sqlMessage: "Duplicate column name 'daily_limit'",
+  sql: 'ALTER TABLE bill_claim_categories ADD COLUMN daily_limit DECIMAL(12, 2) NULL AFTER max_per_bill'
+}
+MySQL query error: Error: Duplicate column name 'designation_limits'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at ensureBillClaimPolicySchema (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:35197:11)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async ensureSchemaMigrations (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:69500:3)
+    at async initDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:88570:5)
+    at async startServer (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90409:3) {
+  code: 'ER_DUP_FIELDNAME',
+  errno: 1060,
+  sqlState: '42S21',
+  sqlMessage: "Duplicate column name 'designation_limits'",
+  sql: 'ALTER TABLE bill_claim_categories ADD COLUMN designation_limits TEXT NULL'
+}
+MySQL query error: Error: Duplicate column name 'non_employee_reason'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at ensureUserExtraColumns (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:32826:11)
+    at initDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:88623:11)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async startServer (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90409:3) {
+  code: 'ER_DUP_FIELDNAME',
+  errno: 1060,
+  sqlState: '42S21',
+  sqlMessage: "Duplicate column name 'non_employee_reason'",
+  sql: '/*unscoped*/ ALTER TABLE users ADD COLUMN non_employee_reason VARCHAR(255) NULL'
+}
+✅ ZK attendance sync scheduled: polling every 15s during 08:00–11:00 & 17:59–20:00, plus full pulls at 15:00 & 02:00
+⚠️ ADMIN_EMAIL / ADMIN_PASSWORD not set in .env — no superadmin account will be created. Please set them and restart.
+⚠️ CORS_ORIGINS is not set — any website may call this server's API from a browser. Set it in .env (see WebSecurity.ts).
+⚠️ Calls: no TURN relay set (CLOUDFLARE_TURN_KEY_ID / CLOUDFLARE_TURN_API_TOKEN or TURN_URLS in .env) — calls between phones on mobile data or strict networks will stay on "Connecting…" and fail.
+ Server running on http://localhost:3000
+MySQL query error: Error: Duplicate column name 'designation_id'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:80389:11
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_DUP_FIELDNAME',
+  errno: 1060,
+  sqlState: '42S21',
+  sqlMessage: "Duplicate column name 'designation_id'",
+  sql: '/*unscoped*/ ALTER TABLE all_employees ADD COLUMN designation_id INT NULL'
+}
+MySQL query error: Error: Duplicate key name 'idx_emp_designation_id'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:80390:11
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_DUP_KEYNAME',
+  errno: 1061,
+  sqlState: '42000',
+  sqlMessage: "Duplicate key name 'idx_emp_designation_id'",
+  sql: '/*unscoped*/ ALTER TABLE all_employees ADD INDEX idx_emp_designation_id (designation_id)'
+}
+ℹ️ FIREBASE_SERVICE_ACCOUNT_JSON not set — push notifications disabled (everything else works normally).

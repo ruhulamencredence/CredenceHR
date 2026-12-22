@@ -1,0 +1,3 @@
+  * Recent #0: Task{e4ba0c2 #20 type=standard A=10192:com.mprtracker.app}
+  * Recent #1: Task{ac65aa5 #7 type=home I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity}
+  * Recent #2: Task{10e638e #5 type=home A=1000:com.android.settings.FallbackHome}
