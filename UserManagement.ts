@@ -24,7 +24,7 @@ import { activeCompanyId } from "./companyContext";
 import { appOn } from "./AppAccess";
 import { TEMPLATE_FEATURES, ensureAccessTemplateSchema, ensureDefaultAccessTemplate, ensureRoleAccessTemplates } from "./AccessTemplateDefaults";
 import { passwordProblem } from "./src/lib/passwordPolicy";
-import { getTrackingScopeLists } from "./TrackingScope";
+import { getTrackingScopeLists, TRACKING_RULES, trackingRulePeople } from "./TrackingScope";
 import { employeeIdConflict } from "./EmployeeLoginId";
 import { keptUserRecordsOf } from "./UserRecordsGuard";
 
@@ -1205,15 +1205,19 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
   });
 
   // Employee Tracking -> whom this account may see (TrackingScope.ts):
-  // Departments plus single Employees; both empty = everyone. The GET also
-  // returns the Employees to pick from (Name · ID · Designation · Department).
+  // Departments, single Employees and the rules (their teams / direct reports /
+  // the Department they head); all empty = everyone. The GET also returns the
+  // Employees to pick from (Name · ID · Designation · Department) and whom
+  // each rule covers right now.
   app.get("/api/users/:id/tracking-scope", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
     try {
       const lists = await getTrackingScopeLists(queryDB, Number(req.params.id));
+      const people = await trackingRulePeople(queryDB, Number(req.params.id));
       const employees: any[] =
         (await queryDB("SELECT id, employee_id, name, designation, department FROM all_employees WHERE is_active = 1 ORDER BY name ASC", [])) || [];
       res.json({
         ...lists,
+        rule_people: Object.fromEntries(TRACKING_RULES.map((r) => [r, { labels: people[r].labels, employee_ids: people[r].employee_ids }])),
         employees: employees.map((e) => ({ id: Number(e.id), employee_id: e.employee_id || "", name: e.name, designation: e.designation || "", department: e.department || "" }))
       });
     } catch (err: any) {
@@ -1238,6 +1242,12 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
       const realEmployees: any = await queryDB("SELECT id FROM all_employees");
       const realIds = new Set<number>(realEmployees.map((e: any) => Number(e.id)));
       const employee_ids = Array.from(new Set(requestedEmps.map(Number).filter((n) => realIds.has(n))));
+      // A page from before the rules existed doesn't send them: left as they are.
+      if (Array.isArray(req.body?.rules)) {
+        const rules = TRACKING_RULES.filter((r) => req.body.rules.includes(r));
+        for (const r of rules) await queryDB("INSERT IGNORE INTO tracking_rule_access (user_id, rule_key) VALUES (?, ?)", [id, r]);
+        for (const r of TRACKING_RULES) if (!rules.includes(r)) await queryDB("DELETE FROM tracking_rule_access WHERE user_id = ? AND rule_key = ?", [id, r]);
+      }
       await queryDB("DELETE FROM tracking_department_access WHERE user_id = ?", [id]);
       for (const department of departments) {
         await queryDB("INSERT INTO tracking_department_access (user_id, department) VALUES (?, ?)", [id, department]);

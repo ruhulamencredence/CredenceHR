@@ -34,6 +34,7 @@ const ACCESS_TABLES = new Set([
   "user_attendance_projects",
   "tracking_employee_access",
   "tracking_department_access",
+  "tracking_rule_access",
   "bill_claim_department_access",
   "duty_roster_department_access",
   "claim_department_access",

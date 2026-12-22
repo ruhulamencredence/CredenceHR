@@ -142,11 +142,6 @@ erDiagram
     int battery_pct
     timestamp recorded_at
   }
-  place_name_cache {
-    varchar place_key PK
-    varchar address
-    timestamp created_at
-  }
   ot_entries {
     int id PK
     int employee_id FK
@@ -182,6 +177,10 @@ erDiagram
     decimal multiplier
     decimal off_multiplier
     decimal fixed_rate
+  }
+  place_name_cache {
+    varchar place_key PK
+    varchar address
   }
   site_attendance_entries {
     int id PK
@@ -251,6 +250,11 @@ erDiagram
     varchar reason
     datetime last_ping
     timestamp sent_at
+  }
+  tracking_rule_access {
+    int id PK
+    int user_id FK
+    varchar rule_key
   }
   tracking_schedule_settings {
     int id PK
@@ -358,6 +362,7 @@ erDiagram
   users ||--o{ tracking_employee_access : "user_id"
   notices ||--o{ tracking_notice_recipients : "notice_id"
   users ||--o{ tracking_notice_recipients : "user_id"
+  users ||--o{ tracking_rule_access : "user_id"
   users ||--o{ tracking_schedules : "user_id"
   projects ||--o{ user_attendance_projects : "project_id"
   users ||--o{ user_attendance_projects : "user_id"

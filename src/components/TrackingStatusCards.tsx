@@ -20,6 +20,8 @@ const TrackingNoticeReport = lazy(retryImport(() => import('./TrackingNoticeRepo
 // A person's location on a map (Leaflet), fetched when someone is tapped.
 const TrackingPersonMap = lazy(retryImport(() => import('./TrackingPersonMap').then((m) => ({ default: m.TrackingPersonMap }))));
 import { apiUrl } from '../lib/api';
+import type { TrackingVia } from '../types';
+import { TrackingViaTags } from './TrackingViaTags';
 import { readScreenCache, writeScreenCache } from '../lib/screenCache';
 
 interface TrackingRow {
@@ -29,6 +31,8 @@ interface TrackingRow {
   designation: string;
   department: string;
   user_id: number | null;
+  // Why the viewer sees them (TrackingScope.ts); null = sees everyone.
+  seen_via?: TrackingVia[] | null;
   tracking_enabled: boolean;
   tracked: boolean;
   last_ping: string | null;
@@ -595,6 +599,7 @@ export const TrackingStatusCards: React.FC<Props> = ({ token, variant = 'panel',
                         <span className="min-w-0 flex-1">
                           <span className="block text-slate-800 font-semibold truncate">{r.name}</span>
                           <span className="block text-[10px] text-slate-400 truncate">{[r.employee_id, r.designation].filter(Boolean).join(' · ') || '—'}</span>
+                          <TrackingViaTags via={r.seen_via} />
                           {r.app_status === 'old' && (
                             <span className="inline-block mt-0.5 px-1.5 py-px rounded-full bg-rose-50 text-rose-700 text-[9px] font-bold" title={`App ${r.app_version || ''} — too old to stop tracking at the end of the Tracking Schedule. Ask them to install the latest app.`}>
                               Old app — update needed

@@ -268,7 +268,15 @@ interface DeptState {
   draft: Record<DeptKind, Set<string>>;
 }
 // Employee Tracking -> whom they may see (TrackingScope.ts): Departments plus
-// single Employees; both empty = everyone.
+// single Employees, and rules that follow Departments and the Employee record
+// by themselves; all empty = everyone.
+type TrackRule = 'team' | 'direct' | 'head';
+const TRACK_RULES: { key: TrackRule; label: string; desc: string; none: string }[] = [
+  { key: 'team', label: 'The team(s) they supervise', desc: 'Everyone in the teams where they are Supervisor in Admin Panel → Departments. An "everyone else" team also covers that department\'s people who are in no other team.', none: 'Not Supervisor of any team now.' },
+  { key: 'direct', label: 'Their direct reports', desc: 'People whose Employee record names them as Direct Supervisor.', none: 'Nobody has them as Direct Supervisor now.' },
+  { key: 'head', label: 'The whole department, where they are Department Head', desc: 'Every employee of each department they head.', none: 'Not Head of any department now.' }
+];
+type RulePeople = Record<TrackRule, { labels: string[]; employee_ids: number[] }>;
 interface TrackEmployee {
   id: number;
   employee_id: string;
@@ -277,10 +285,14 @@ interface TrackEmployee {
   department: string;
 }
 interface TrackScope {
-  saved: { departments: string[]; employee_ids: number[] };
-  draft: { departments: Set<string>; employees: Set<number> };
+  saved: { departments: string[]; employee_ids: number[]; rules: string[] };
+  draft: { departments: Set<string>; employees: Set<number>; rules: Set<TrackRule> };
   options: TrackEmployee[];
+  people: RulePeople;
 }
+const seesEveryone = (d: TrackScope['draft']) => d.departments.size === 0 && d.employees.size === 0 && d.rules.size === 0;
+const trackChanged = (t: TrackScope) =>
+  !sameSet(t.saved.departments, t.draft.departments) || !sameSet(t.saved.employee_ids.map(String), [...t.draft.employees].map(String)) || !sameSet(t.saved.rules, t.draft.rules);
 const fetchTrackScope = (token: string, userId: number) =>
   fetch(apiUrl(`/api/users/${userId}/tracking-scope`), { headers: { Authorization: `Bearer ${token}` } })
     .then((r) => (r.ok ? r.json() : {}))
@@ -288,8 +300,18 @@ const fetchTrackScope = (token: string, userId: number) =>
     .then((d: any) => ({
       departments: Array.isArray(d?.departments) ? (d.departments as string[]) : [],
       employee_ids: Array.isArray(d?.employee_ids) ? (d.employee_ids as number[]).map(Number) : [],
+      rules: TRACK_RULES.map((r) => r.key).filter((k) => Array.isArray(d?.rules) && d.rules.includes(k)),
+      people: Object.fromEntries(TRACK_RULES.map(({ key }) => [key, { labels: d?.rule_people?.[key]?.labels || [], employee_ids: (d?.rule_people?.[key]?.employee_ids || []).map(Number) }])) as RulePeople,
       employees: Array.isArray(d?.employees) ? (d.employees as TrackEmployee[]) : []
     }));
+
+// all_employees.id of everyone the ticks on screen cover.
+const trackPeople = (t: TrackScope): Set<number> => {
+  const out = new Set<number>(t.draft.employees);
+  for (const e of t.options) if (t.draft.departments.has(e.department)) out.add(e.id);
+  for (const r of t.draft.rules) for (const id of t.people[r].employee_ids) out.add(id);
+  return out;
+};
 
 const flagOf = (u: User, k: FlagKey): boolean => {
   const v = (u as any)[k];
@@ -388,8 +410,8 @@ function changesFor(token: string, u: User, base: Access, draft: Access, dept: D
       out.push({ label: `${d.module} departments`, run: () => put(d.endpoint, { departments: [...dept.draft[d.module]] }) });
     }
   }
-  if (track && draft.modules.has('tracking') && (!sameSet(track.saved.departments, track.draft.departments) || !sameSet(track.saved.employee_ids.map(String), [...track.draft.employees].map(String)))) {
-    out.push({ label: 'Employee Tracking — who they can see', run: () => put('tracking-scope', { departments: [...track.draft.departments], employee_ids: [...track.draft.employees] }) });
+  if (track && draft.modules.has('tracking') && trackChanged(track)) {
+    out.push({ label: 'Employee Tracking — who they can see', run: () => put('tracking-scope', { departments: [...track.draft.departments], employee_ids: [...track.draft.employees], rules: [...track.draft.rules] }) });
   }
   for (const f of FLAGS) {
     if (f.adminOnly && u.role !== 'admin') continue;
@@ -591,7 +613,12 @@ export function ModuleAccessPage({ token, users, initialIds, departments, viewer
       if (cancelled) return;
       setTracks((m) => ({
         ...m,
-        [u.id]: { saved: { departments: d.departments, employee_ids: d.employee_ids }, draft: { departments: new Set(d.departments), employees: new Set(d.employee_ids) }, options: d.employees }
+        [u.id]: {
+          saved: { departments: d.departments, employee_ids: d.employee_ids, rules: d.rules },
+          draft: { departments: new Set(d.departments), employees: new Set(d.employee_ids), rules: new Set(d.rules) },
+          options: d.employees,
+          people: d.people
+        }
       }));
     });
     return () => {
@@ -604,7 +631,7 @@ export function ModuleAccessPage({ token, users, initialIds, departments, viewer
     setTracks((m) => {
       const cur = m[single.id];
       if (!cur) return m;
-      const draft = { departments: new Set(cur.draft.departments), employees: new Set(cur.draft.employees) };
+      const draft = { departments: new Set(cur.draft.departments), employees: new Set(cur.draft.employees), rules: new Set(cur.draft.rules) };
       fn(draft);
       return { ...m, [single.id]: { ...cur, draft } };
     });
@@ -853,7 +880,7 @@ export function ModuleAccessPage({ token, users, initialIds, departments, viewer
       setTracks((m) => {
         const cur = m[target.id];
         if (!cur) return m;
-        return { ...m, [target.id]: { ...cur, draft: { departments: new Set(t.departments), employees: new Set(t.employee_ids) } } };
+        return { ...m, [target.id]: { ...cur, draft: { departments: new Set(t.departments), employees: new Set(t.employee_ids), rules: new Set(t.rules) } } };
       });
     }
     setNotice(`Copied access from ${src.name} — check it, then Save.`);
@@ -868,6 +895,20 @@ export function ModuleAccessPage({ token, users, initialIds, departments, viewer
     const work = pending.filter((p) => p.changes.length > 0);
     if (work.length === 0) return;
     if (work.length > 1 && !(await confirmDialog(`Save ${changeCount} change${changeCount === 1 ? '' : 's'} for ${work.length} accounts?`))) return;
+    // Nothing ticked meant everyone; the first tick narrows it — ask first
+    // (and the other way round, when the last tick is taken off).
+    for (const { u } of work) {
+      const t = tracks[u.id];
+      if (!t || !base[u.id]?.modules.has('tracking') || !drafts[u.id]?.modules.has('tracking') || !trackChanged(t)) continue;
+      const was = t.saved.departments.length === 0 && t.saved.employee_ids.length === 0 && t.saved.rules.length === 0;
+      const now = seesEveryone(t.draft);
+      if (was && !now) {
+        const n = trackPeople(t).size;
+        if (!(await confirmDialog(`${u.name} sees every employee on Employee Tracking now. After saving: only ${n} ${n === 1 ? 'person' : 'people'}. Save?`))) return;
+      } else if (!was && now) {
+        if (!(await confirmDialog(`Nothing is chosen for ${u.name} on Employee Tracking any more, so they will see EVERY employee. Save?`, { tone: 'danger' }))) return;
+      }
+    }
     const total = work.reduce((s, p) => s + p.changes.length, 0);
     let done = 0;
     const failed: string[] = [];
@@ -1031,20 +1072,61 @@ export function ModuleAccessPage({ token, users, initialIds, departments, viewer
     const ts = tracks[single.id];
     const empById = new Map((ts?.options || []).map((e) => [e.id, e]));
     const picked = ts ? [...ts.draft.employees].map((id) => empById.get(id) || { id, employee_id: '', name: `Employee #${id}`, designation: '', department: '' }) : [];
-    const everyone = !!ts && ts.draft.departments.size === 0 && ts.draft.employees.size === 0;
+    const everyone = !!ts && seesEveryone(ts.draft);
+    const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+    // A ticked Department brings in everyone of it, whatever team they are in.
+    const teamDepts = departments.filter((x) => ts?.draft.departments.has(x.name) && x.teams?.some((t) => t.supervisor_user_id === single.id)).map((x) => x.name);
     return (
       <div className="ml-9 -mt-1 mb-3 p-3 bg-amber-50 border border-amber-200 rounded-xl">
         <p className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 mb-0.5">
           <UsersIcon className="w-3.5 h-3.5 text-amber-600" /> Who they can see on Employee Tracking
         </p>
         <p className="text-[11px] text-slate-500 mb-2">
-          Nothing chosen = every employee. Chosen = only the people in the ticked Departments plus the employees added below — on the map, status cards, history, Stay Report and Live Follow.
+          Nothing chosen = every employee. Chosen = only the people below, all ticks added together — on the map, status cards, history, Stay Report and Live Follow.
         </p>
         {!ts ? (
           <p className="text-[11px] text-slate-400">Loading…</p>
         ) : (
           <>
-            <p className="text-[11px] font-semibold text-amber-900 mb-2">{everyone ? 'Now: everyone' : `Now: ${ts.draft.departments.size} department${ts.draft.departments.size === 1 ? '' : 's'} + ${ts.draft.employees.size} employee${ts.draft.employees.size === 1 ? '' : 's'}`}</p>
+            <p className="text-[11px] font-semibold text-amber-900 mb-2">{everyone
+                ? 'Now: everyone'
+                : `Now: ${count(ts.draft.rules.size, 'rule', 'rules')} + ${count(ts.draft.departments.size, 'department', 'departments')} + ${count(ts.draft.employees.size, 'employee', 'employees')} → ${count(trackPeople(ts).size, 'person', 'people')}`}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Follows Departments and the Employee record by itself</p>
+            <div className="mb-3 rounded-xl border border-amber-200 bg-white divide-y divide-amber-100">
+              {TRACK_RULES.map((r) => {
+                const on = ts.draft.rules.has(r.key);
+                const who = ts.people[r.key];
+                const inTeam = r.key === 'direct' ? who.employee_ids.filter((id) => ts.people.team.employee_ids.includes(id)).length : 0;
+                return (
+                  <label key={r.key} className="flex items-start gap-2.5 px-3 py-2.5 cursor-pointer" data-testid={`track-rule-${r.key}`}>
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={() => editTrack((d) => (d.rules.has(r.key) ? d.rules.delete(r.key) : d.rules.add(r.key)))}
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 accent-amber-600 shrink-0"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-[12.5px] font-semibold text-slate-800">{r.label}</span>
+                      <span className="block text-[11px] text-slate-500">{r.desc}</span>
+                      {who.employee_ids.length === 0 && who.labels.length === 0 ? (
+                        <span className="block text-[11px] text-slate-400 mt-0.5">{r.none}</span>
+                      ) : (
+                        <span className="flex flex-wrap gap-1 mt-1">
+                          {[...who.labels, count(who.employee_ids.length, 'person', 'people'), ...(inTeam > 0 ? [`${inTeam} also in a team above`] : [])].map((c) => (
+                            <span key={c} className="px-2 py-0.5 rounded-full border border-slate-200 bg-slate-50 text-[10.5px] font-semibold text-slate-600">{c}</span>
+                          ))}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            {ts.draft.rules.has('team') && teamDepts.length > 0 && (
+              <p className="text-[11px] font-semibold text-rose-700 mb-2" data-testid="track-dept-warning">
+                {teamDepts.join(', ')} {teamDepts.length === 1 ? 'is' : 'are'} also ticked below, so they still see the whole department. Untick it to keep them to their own team.
+              </p>
+            )}
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Departments</p>
             {departments.length === 0 ? (
               <p className="text-[11px] text-slate-400 mb-2">No Departments set up yet (Admin Panel → Departments).</p>

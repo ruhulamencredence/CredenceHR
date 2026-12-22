@@ -144,6 +144,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>App খোলার সময়ের এক-request batch (<code>POST /api/boot-batch</code>) দিয়ে কি অন্যের তথ্য বা অনুমতির বাইরের কিছু পাওয়া যায়?</td>
+<td>না। শুধু নির্দিষ্ট তালিকার read-only GET (সর্বোচ্চ ২৫টা) নেয়, আর প্রতিটা server নিজের কাছে caller-এর নিজের token দিয়ে চায় — প্রতিটা নিজের route-এর অনুমতি-যাচাই আগের মতোই পার হয়। বদলানোর (POST/PUT/DELETE) কোনো request চাওয়া যায় না।</td>
+<td>✅</td>
+</tr>
+<tr>
 <td>একাধিক কোম্পানির ডাটা আলাদা থাকে?</td>
 <td>হ্যাঁ, কোডে প্রতিটি SQL-এ কোম্পানির ফিল্টার বসে। (ডাটাবেস-স্তরে আলাদা স্কিমা নেই, একই ডাটাবেসে।)</td>
 <td>⚠️</td>
@@ -220,7 +225,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 </tr>
 <tr>
 <td>Access Template দিয়ে কেউ কি নিজের চেয়ে বেশি access অন্যকে দিয়ে দিতে পারে?</td>
-<td>না। Template শুধু Module Access-এর form পূরণ করে; Save হয় প্রতিটা account-এর access endpoint দিয়ে, যা দেওয়ার মানুষটির নিজের অনুমতি যাচাই করে ও audit log-এ রাখে। Template বানাতে Users module-এর Edit / Add অনুমতি লাগে।</td>
+<td>না। Template শুধু Module Access-এর form পূরণ করে; Save হয় প্রতিটা account-এর access endpoint দিয়ে, যা দেওয়ার মানুষটির নিজের অনুমতি যাচাই করে ও audit log-এ রাখে। Template বানাতে Users module-এর Edit / Add অনুমতি লাগে। Template-এ module-এর ভেতরের অনুমতি (layer) রাখা যায়, তবে server শুধু সেই module-এর আসল layer রাখে; Data Import-এ default template-এর layer বসে কেবল module-দেওয়ার অধিকারওয়ালা কেউ import করলে, আর শুধু নতুন যোগ হওয়া module-এ।</td>
 <td>✅</td>
 </tr>
 <tr>
@@ -390,6 +395,26 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>লিখিত পরিকল্পনা <strong>নেই</strong>।</td>
 <td>🏢 ❌</td>
 </tr>
+<tr>
+<td>App দ্রুত খোলার জন্য phone-এ কী রাখা হয়? কারো তথ্য কি phone-এ থেকে যায়?</td>
+<td>শুধু app-এর design (পাতা, JS, CSS, ছবি) phone-এর browser cache-এ (<code>public/sw.js</code>)। বেতন, ছুটি, chat-এর মতো কোনো data (<code>/api</code>) বা upload করা file সেখানে রাখা হয় না; প্রতিটা অনুমতি আগের মতো server-এ যাচাই হয়।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Profile photo কি phone-এ থেকে যায়? তাতে কি GPS অবস্থান থাকে?</td>
+<td>সহকর্মীদের avatar-এর ছোট copy (২৫৬ px) দ্রুত দেখাতে phone-এ রাখা হয়, sign-out করলে মুছে যায়। নতুন photo upload-এর আগে phone-এ নতুন করে বানানো হয়, তাই camera-র লুকোনো তথ্য (GPS অবস্থান সহ) আর যায় না।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Chat-এর ফাইল Download করলে কোথায় যায়? App কি phone-এর অন্য ছবি / ফাইল পড়তে পারে?</td>
+<td>Android app-এ Download করলে ফাইলটা phone-এর Gallery (CredenceHR album) বা Download/CredenceHR folder-এ যায়, শুধু যিনি নিজে Download চাপলেন তাঁর phone-এ; কে কোন ফাইল দেখতে পারেন তা আগের মতো server যাচাই করে। App শুধু নিজের রাখা ফাইল লেখে — phone-এর অন্য ছবি বা ফাইল পড়ার permission নেয় না (Android 7–9-এ শুধু লেখার permission)।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Tracking report-এর ঠিকানা খুঁজতে কর্মীর তথ্য কি বাইরের service-এ যায়?</td>
+<td>না। Server শুধু জায়গার coordinate OpenStreetMap-কে পাঠায় (নাম, সময় বা কার জায়গা নয়), আর ঠিকানাটা মানুষের সাথে যুক্ত না করে রেখে দেয় (<code>place_name_cache</code>)। Project / Branch-এর ভেতরের জায়গার নাম আমাদের database থেকেই আসে।</td>
+<td>✅</td>
+</tr>
 </tbody>
 </table>
 <h2 id="_4">ঘ. নিরীক্ষা ও লগ</h2>
@@ -410,6 +435,11 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <tr>
 <td>অনুমোদনের মাঝখানে কেউ নিজের ইচ্ছামতো অন্য কাউকে approver বানাতে পারে?</td>
 <td>শুধু সেই মুহূর্তে যে Layer-এর approver, এবং যাঁর Module Access-এ <strong>Approvals — add an ad-hoc approver</strong> (<code>users.can_add_adhoc_approver</code>, শুরুতে বন্ধ) চালু; Superadmin সবসময়। আবেদনকারী নিজে বা নিজেকে বাছা যায় না, একসাথে একজনই, কারণ লেখা বাধ্যতামূলক; server-এ যাচাই হয় (<code>POST /api/my-approvals/:id/adhoc</code>) এবং পুরো ঘটনা approval trail-এ থাকে।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>আবেদনকারী কি approver-দের remark দেখতে পান? অন্য কারও আবেদনের remark?</td>
+<td>শুধু নিজের Bill Claim / Leave-এর, আর শুধু যদি Module Access-এ <strong>Approval history of own requests</strong> (<code>users.can_view_approval_history</code>, শুরুতে বন্ধ) চালু থাকে; Superadmin সবসময়। সিদ্ধান্ত দেওয়া Layer-এর remark-ই দেখা যায়, আগে নয়। Server যাচাই করে (<code>GET /api/my-requests/approval-history</code>): switch বন্ধ হলে 403, আবেদন অন্যের হলে 404।</td>
 <td>✅</td>
 </tr>
 <tr>
@@ -661,6 +691,16 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>ফোন lock থাকলে কি unlock ছাড়া app-এ ঢোকা যায়?</td>
+<td>না। শুধু আসা call ধরা যায় (WhatsApp-এর মতো)। তখন শুধু call screen দেখায়: Minimize নেই, Back চাপলে lock screen-এ ফেরে, আর call শেষ হলে app আবার lock-এর পেছনে চলে যায়।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Chat-এর কিছু কি ফোন / কম্পিউটারে জমা থাকে?</td>
+<td>হ্যাঁ, অল্প: chat তালিকা (নাম, শেষ message-এর preview) দ্রুত খোলার জন্য ওই device-এর localStorage-এ থাকে, আর না-পাঠানো draft। খোলা chat-এর message শুধু memory-তে থাকে। Logout-এ তালিকা মুছে যায়। শেয়ার করা device-এ logout করা দরকার।</td>
+<td>⚠️</td>
+</tr>
+<tr>
 <td>সম্মতি (compliance) সার্টিফিকেট (ISO 27001, SOC 2)?</td>
 <td>নেই।</td>
 <td>❌</td>
@@ -724,10 +764,16 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 উত্তর: Contact card-এর নাম, পদ, ফোন ও ইমেল সার্ভার নিজে কর্মী-রেকর্ড থেকে পড়ে — অনুরোধে অন্য নাম/ফোন পাঠালেও কাজে লাগে না, তাই কার্ড সবসময় রেকর্ডের সঙ্গে মেলে। পাঠাতে আলাদা switch লাগে (শুরুতে কারোরই নেই)। Location-এ অ্যাপ নিজের GPS ঠিকানা পাঠায় (attendance-এর মতোই), আর ফোনে নকল GPS-এর সংকেত আলাদা — তবে Chat-এর Location কার্ড প্রমাণ হিসেবে নয়, শুধু সুবিধার; হাজিরার প্রমাণ আগের মতো Attendance/Check In-এ। এই তিনটা forward করা যায় না, তাই অন্যের পাঠানো কার্ড switch ছাড়া ছড়ায় না।</p>
 <p><strong>প্রশ্ন: Chat-এর Approvals বোতাম দিয়ে কেউ এমন কিছু অনুমোদন করতে পারে কি যা সে আগে পারত না?</strong>
 উত্তর: না। বোতামটা আগের approval API-ই ডাকে — <code>GET /api/my-approvals</code> শুধু সেই অনুরোধগুলো দেয় যেগুলোর এখনকার ধাপে আপনি approver, আর সিদ্ধান্ত নেওয়ার endpoint নিজেও একই যাচাই করে (ভুল লোক হলে সার্ভার ফিরিয়ে দেয়)। তাই অন্যের approval chat থেকে করা যায় না। টাকা ঠিক করার মতো বাড়তি ইনপুট লাগে এমন ধরন (Bill claim, Asset, Ride…) chat-এ Approve/Reject বোতামই পায় না; সেগুলো পুরো Approve Application পাতায় যায়। বোতামটা দেখা যাবে শুধু Superadmin-এর দেওয়া "Chat: approvals" switch থাকলে।</p>
+<p><strong>প্রশ্ন: "Message yourself" (আমার নোট)-এ রাখা জিনিস অন্য কেউ দেখতে পায় কি?</strong>
+উত্তর: না। নোট-চ্যাটের একমাত্র সদস্য আপনি নিজে, আর Chat-এর সব পড়া-লেখা সদস্যপদ দেখে সার্ভারে আটকানো হয় — অন্য কর্মী, Admin বা Superadmin কেউ সেটা খুলতে পারেন না। এটা শুধু তাঁদের জন্য যাঁদের Module Access-এ "Chat: message yourself" switch দেওয়া হয়েছে (শুরুতে বন্ধ); switch তুলে নিলে নোট-চ্যাট তালিকা থেকে সরে যায় আর খোলা যায় না, তবে মোছে না।</p>
 <p><strong>প্রশ্ন: কেউ read receipt বন্ধ করে "আমি দেখিনি" বলে এড়াতে পারে কি? আর last seen দিয়ে কর্মীদের ওপর নজর রাখা হয় কি?</strong>
 উত্তর: Read receipt বন্ধ করা আর last seen লুকানো শুধু তাঁরাই পারেন যাঁদের Superadmin Module Access-এ "Chat: last seen &amp; privacy" switch দিয়েছেন — শুরুতে কারোরই নেই; switch না থাকলে সবকিছু আগের মতো দেখা যায়। বন্ধ করলেও পড়ার রেকর্ড সার্ভারে থাকে (শুধু অন্যদের দেখানো হয় না), তাই প্রয়োজনে রেকর্ড নষ্ট হয় না। উল্টো দিকে, "last seen" দেখানোই হয় না যতক্ষণ না দুজনেরই switch আছে আর কেউ লুকায়নি — প্রতিষ্ঠান চাইলে কাউকেই না দিয়ে এটা বন্ধ রাখতে পারে; Superadmin-সহ কেউ switch-হীন কারো last seen দেখেন না।</p>
 <p><strong>প্রশ্ন: Chat কি end-to-end encrypted? কোম্পানি/Superadmin কি লোকের chat পড়তে পারে? কতদিন রাখা হয়? Unsend করলে কি আসলেই মোছে?</strong>
 উত্তর: end-to-end encrypted <strong>নয়</strong>, ইচ্ছাকৃতভাবে — এটা কোম্পানির সিস্টেম, তাই রেকর্ড দেখাতে পারা দরকার (কারণ ও বিকল্প <code>docs/plans/chat-data-policy.md</code>-এ); তবে সংযোগ সবসময় HTTPS। অ্যাপে কোনো admin-পর্দা নেই যেখানে অন্যের chat পড়া যায় — প্রতিটা API সদস্য কি না যাচাই করে (শুধু ডাটাবেসে সরাসরি ঢোকার অধিকার যাঁর আছেন তিনি পারেন, তাই সেটা সীমিত রাখতে হবে)। <strong>কতদিন:</strong> এখন মেসেজ বয়সের কারণে নিজে মোছে না; Unsend (৪৮ ঘণ্টার মধ্যে) লেখা ও ফাইল আসলেই মুছে দেয় (শুধু "This message was deleted" থাকে); Edit-এ আগের লেখা রাখা হয় না; Disappearing চালু থাকলে সময়ে মুছে যায় (শুধু যাঁর switch আছে চালু করতে পারেন); "Delete for me" শুধু ওই জনের কাছে লুকায়। পুরোনো <strong>backup</strong>-এ আগের মেসেজ থেকে যেতে পারে। কতদিন রাখা হবে, export, আর আইনি কারণে সংরক্ষণ-আটকানো (legal hold) — এগুলো এখনও প্রতিষ্ঠানের সিদ্ধান্তের অপেক্ষায়; খসড়া ও সুপারিশ <code>docs/plans/chat-data-policy.md</code>-এ।</p>
+<p><strong>প্রশ্ন: কলের মাঝে পাঠানো reaction বা মেসেজ কি জমা থাকে?</strong>
+উত্তর: Reaction জমা থাকে না, সার্ভার শুধু অন্যজনের পর্দায় পৌঁছে দেয় (Module Access-এর "Calls: reactions &amp; message" switch থাকলে)। মেসেজ সাধারণ chat মেসেজ হয়েই যায়, তাই chat-এ থাকে।</p>
+<p><strong>প্রশ্ন: কলের মাঝে কাউকে যোগ করলে সে কি আগের দুজনের chat দেখতে পায়?</strong>
+উত্তর: না। সে শুধু কলে ঢোকে; chat-এর সদস্য হয় না, নতুন group-ও তৈরি হয় না। যোগ করতে পারে শুধু "Calls: add people" switch থাকা কেউ, আর কে যোগ হলো তা কলের সবাই সাথে সাথে দেখে।</p>
 <p><strong>প্রশ্ন: কলে স্ক্রিন শেয়ার কে করতে পারে? সার্ভার কি স্ক্রিনের ছবি দেখে বা রাখে?</strong>
 উত্তর: শুধু তাঁরাই যাঁদের Superadmin Module Access-এ "Chat: screen sharing" switch দিয়েছেন (শুরুতে কারোরই নেই), আর শুধু কম্পিউটারের ব্রাউজারে। ছবি কলের অন্যদের কাছে <strong>সরাসরি</strong> যায় — সার্ভার দেখে না, রাখেও না (কোনো রেকর্ডিং নেই)। সীমাবদ্ধতা: সার্ভার ছবির bytes আটকাতে পারে না, শুধু switch-হীনের "শেয়ার করছি" সংকেত ফেলে দেয়; নিষিদ্ধ হলে আরও শক্ত করতে SFU লাগবে (<code>docs/plans/chat-big-group-calls.md</code>)। শেয়ার শুরুর আগে ব্রাউজার নিজে জিজ্ঞেস করে কোন পর্দা/জানালা যাবে, আর ওপরে স্পষ্ট "You're sharing your screen" লেখা থাকে।</p>
 <p><strong>প্রশ্ন: Group-এ যে-কেউ @all লিখে সবাইকে ডাকতে পারে? mute করা থাকলেও ফোন বাজে?</strong>
@@ -879,6 +925,16 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>শুধু সেই ডিভাইসে (IndexedDB), account ও chat অনুযায়ী আলাদা — একই ডিভাইসে অন্য account সেটা দেখায় না; সার্ভারে Send-এর আগে কিছু যায় না। Send / Discard-এ মোছে, ৭ দিন পর নিজে মোছে। পাঠানোর সময় সার্ভারের সব যাচাই আগের মতোই (৯ ডিসেম্বর)।</td>
 <td>✅</td>
 </tr>
+<tr>
+<td>Developer Options কে দেখতে পারে, partner-এর secret কোথায় থাকে?</td>
+<td>Module Access-এ Developer Options আর আলাদা tick (API Service / API Client) যার আছে — দুটোই explicit-only, module দিলেই কিছু খোলে না; Superadmin সবসময়। UI আর API দুটোই আটকায়। আমাদের দেওয়া secret শুধু hash হিসেবে থাকে (একবারই দেখায়); আমরা যে partner API ডাকি তার secret AES-256-GCM-এ encrypt, শুধু 👁 চাপলে tick থাকা লোক দেখেন, log-এ কখনো যায় না। Partner call শুধু সেই app-এর Base URL-এ, redirect ছাড়া, ১৫ সেকেন্ড ও ১ MB সীমায় (৯ ডিসেম্বর)।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Partner app কি project-এর ঠিকানা পায়?</td>
+<td>শুধু যে app-এ Superadmin <code>service.projects.list</code> tick দিয়েছেন, আর শুধু সেই app-এর company-র project: নাম, status, site-এর ঠিকানা আর map pin। এটা কাজের জায়গার ঠিকানা; কর্মীর বাসার ঠিকানা Service API-তে যায় না।</td>
+<td></td>
+</tr>
 </tbody>
 </table>
 <p>প্রশ্ন: Live কোড office repo-তে নিজে নিজে যায় — এতে office repo-র token কি ফাঁস হতে পারে?
@@ -902,7 +958,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <p><strong>প্রশ্ন: Assistant দিয়ে কে online বা কার কোন access আছে জানা যায়?</strong>
 উত্তর: কার কোন module আছে — শুধু যাঁর Users module আছে, আর তিনি Superadmin-এর account দেখেন না। কে online আর সিস্টেমের অবস্থা — শুধু Superadmin। online তালিকায় নাম, app না website আর device আসে; IP address বা login Google-এ পাঠানো হয় না।</p>
 <p><strong>প্রশ্ন: Settle হওয়া Exit-এর হিসাব (কত টাকা, কবে) কারা দেখতে পারেন?</strong> Exit / Offboarding module যাঁর আছে এবং যাঁর "Exit Report" layer আছে (layer save না থাকলে নিজে থেকেই থাকে; save করা থাকলে টিক দিতে হয়) — server-এ module আর layer দুটোই দেখা হয়। শুধু নিজের company-র কর্মী। HR Operations-এর Ready Reports-এর "Left / settled" preset-এ শুধু তারিখ ও পদ, টাকা নেই। Admin Dashboard-এর "Exits settled this month" শুধু একটা সংখ্যা, Exit / Offboarding module থাকলেই দেখা যায়।</p>
-<p><strong>প্রশ্ন: Chat-এ ছবির ছোট কপি কে বদলাতে পারে? কেউ কি অন্য কারো ছবির জায়গায় অন্য ছবি দেখাতে পারে?</strong> না। ছোট কপি পাঠাতে পারেন শুধু যিনি ছবিটা পাঠিয়েছেন, একবারই, আর server শুধু আসল JPEG নেয় (২০০ KB পর্যন্ত)। দেখতে পারেন শুধু সেই chat-এর সদস্যরা — পুরো ছবির মতোই। ছবি মুছলে বা unsend করলে ছোট কপিও মোছে।</p>
+<p><strong>প্রশ্ন: Chat-এ ছবির ছোট কপি কে বদলাতে পারে? কেউ কি অন্য কারো ছবির জায়গায় অন্য ছবি দেখাতে পারে?</strong> না। ছোট কপি পাঠাতে পারেন শুধু যিনি ছবিটা পাঠিয়েছেন, একবারই, আর server শুধু আসল JPEG নেয় (৩০০ KB পর্যন্ত; ১৫ ডিসেম্বরের আগে ২০০ KB)। দেখতে পারেন শুধু সেই chat-এর সদস্যরা — পুরো ছবির মতোই। ছবি মুছলে বা unsend করলে ছোট কপিও মোছে।</p>
 <p><strong>প্রশ্ন: Audit-এর লোককে কি শুধু Claim Report দেখতে দেওয়া যায়, যাতে তিনি টাকা দিতে বা বিল বদলাতে না পারেন?</strong> হ্যাঁ। Bill Disbursement-এ শুধু "Claim Report (PDF / Excel)" টিক দিন, "Disbursement — pay / undo" টিক তুলে দিন। তখন তিনি শুধু Claim Report পান। Disburse / Undo আর বিলের তালিকা server-এও 403।</p>
 <p><strong>প্রশ্ন: Bill Claim কি শুধু দেখার জন্য দেওয়া যায়?</strong> হ্যাঁ। "Bill Claim" টিক রেখে "Edit bills / items / claims" আর "Delete bills / items / claims" তুলে দিন। নতুন কাউকে দিলে এ দুটো নিজে থেকে টিক থাকে না। Server ও UI দুই জায়গাতেই আটকানো।</p>
 <p><strong>প্রশ্ন: Chat-এ কেউ অন্যের পাঠানো ছবিতে দাগ দিলে কি আসল ছবি বদলে যায়?</strong> না। ঘোরানো আর দাগ শুধু নিজের পর্দায় হয়। "Send in this chat" চাপলে দাগ দেওয়া ছবিটা আলাদা নতুন ছবি হয়ে যায়, আসলটা যেমন ছিল তেমন থাকে। পাঠানো যায় শুধু যেখানে তিনি এমনিতেই ছবি পাঠাতে পারেন। আলাদা কোনো অনুমতি নেই, ছবি দেখতে পারলেই এটা করা যায়।</p>
@@ -922,4 +978,32 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <p><strong>প্রশ্ন: Manage Extension-এ কে কী করতে পারে, আর বদলের রেকর্ড থাকে কি?</strong>
 Manage Extension-এর PDF / Excel export কি আলাদা অনুমতি চায়? না — View যার আছে সে যে তালিকা দেখে, export-এ শুধু সেটাই যায় (অন্য কোম্পানির কেউ নয়, ব্যক্তিগত ফোন নয়)। Users → Module Access-এ Manage Extension-এর চারটা আলাদা টিক: View, Add, Edit / Update, Delete। Add / Edit / Delete নিজে থেকে কারো চালু হয় না, টিক দিতে হয়; যার টিক নেই তার বোতাম দেখায় না আর server-ও ৪০৩ দেয়। প্রতিটা যোগ / বদল / মোছা কে কখন করল, আগে-পরে কী ছিল — <code>extension_change_log</code>-এ থাকে, পাতার "Last changed" থেকে দেখা যায়। Employees → Edit বা Data Import দিয়ে extension বদলালেও একই ইতিহাসে ওঠে, পাশে লেখা থাকে কোথা থেকে।</p>
 <p><strong>প্রশ্ন: Manage Extension-এর "Office numbers" (Reception, Kitchen…) কে দেখতে আর বদলাতে পারে?</strong>
-এগুলো কোনো কর্মীর নম্বর নয়, অফিসের। Module Access-এ দুটো আলাদা টিক: "Office numbers — View" আর "Office numbers — Add / Edit / Delete"। বদলানোর টিক নিজে থেকে কারো চালু হয় না; যার নেই তার বোতাম দেখায় না, server-ও 403 দেয়। View টিক না থাকলে পাতায় অংশটা দেখায় না আর PDF / Excel-এ যায় না। প্রতিটা কোম্পানির নম্বর আলাদা — অন্য কোম্পানির নম্বর দেখা যায় না। প্রতিটা যোগ / বদল / মোছা কে কখন করল, আগে-পরে কী — <code>office_extension_log</code>-এ থাকে।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+এগুলো কোনো কর্মীর নম্বর নয়, অফিসের। Module Access-এ দুটো আলাদা টিক: "Office numbers — View" আর "Office numbers — Add / Edit / Delete"। বদলানোর টিক নিজে থেকে কারো চালু হয় না; যার নেই তার বোতাম দেখায় না, server-ও 403 দেয়। View টিক না থাকলে পাতায় অংশটা দেখায় না আর PDF / Excel-এ যায় না। প্রতিটা কোম্পানির নম্বর আলাদা — অন্য কোম্পানির নম্বর দেখা যায় না। প্রতিটা যোগ / বদল / মোছা কে কখন করল, আগে-পরে কী — <code>office_extension_log</code>-এ থাকে।</p>
+<p><strong>প্রশ্ন: Attendance Date Wise-এর "Employee wise"-এ কি সবাই কর্মীদের Break Time দেখতে পায়?</strong>
+না। Report খুলতে আগের মতোই Attendance Reports module আর নিজের Department সীমা লাগে। Break Time কলাম আসে শুধু যার Break Time module-এর View (read) অনুমতি আছে; না থাকলে server break-এর তথ্য পাঠায়ই না, কলামটাও থাকে না।</p>
+<p><strong>প্রশ্ন: Chat-এর "Search by date" দিয়ে কি অন্যের chat-এর message দেখা যায়?</strong>
+না। তারিখে যাওয়ার API (<code>/api/chat/rooms/:id/on-date</code>) শুধু ওই chat-এর সদস্যকে উত্তর দেয়, অন্যদের 403। উত্তরে থাকে শুধু ওই দিনের প্রথম message-এর id আর সময়; message-টা দেখায় chat নিজে, আগের নিয়মে। নিজে মুছে ফেলা, "Delete for me" আর মেয়াদ-শেষ message কখনো আসে না।</p>
+<p><strong>প্রশ্ন: নতুন user তৈরি হলে কি তাঁর location track হওয়া শুরু হয়?</strong>
+হ্যাঁ, ১৭ ডিসেম্বর থেকে নতুন account-এ "Live location tracking" switch শুরু থেকেই চালু (HR-এর সিদ্ধান্ত), সাথে Remote Attendance, Fingerprint, Timesheet, Update check-out ও Break Time। ফোন location পাঠায় শুধু কর্মী ফোনে অনুমতি দিলে; সেটা দেখতে পারেন শুধু যাঁর Tracking module আছে। Module Access থেকে যেকোনো account-এ বন্ধ করা যায়। পুরনো account-এ কিছু বদলায়নি। অন্যদের login-এর জায়গা দেখার অনুমতি ("Login location দেখা") ডিফল্টে দেওয়া হয় না।</p>
+<p><strong>প্রশ্ন: ছুটির Balance Snapshot কারা দেখতে বা নিতে পারে?</strong>
+দেখতে পারেন শুধু যাঁদের Leave Manage-এ সবার ব্যালেন্স দেখার অনুমতি আছে — এটা একই তথ্য, অতীতের একটা সময়ের। হাতে নতুন snapshot নিতে পারেন শুধু যাঁদের "Apply Now"-এর অনুমতি (workflow_manage) আছে; অন্যদের বোতাম দেখায় না, server-ও আটকায়। Snapshot কিছু বদলায় না, শুধু কপি রাখে; এক কোম্পানি group-এর snapshot অন্য group দেখে না।</p>
+<p><strong>প্রশ্ন: HR কি যেকোনো কর্মীর নামে ছুটি নিয়ে নিতে পারে (Leave on Behalf)?</strong>
+শুধু যাঁদের Leave Manage-এ "Leave on Behalf: Apply" টিক দেওয়া আছে, আর শুধু তাঁদের company-র কর্মীর জন্য। আবেদনে লেখা থাকে কে জমা দিয়েছেন, কর্মী নিজের তালিকায় সেটা দেখেন, আর সাধারণত approver-দের অনুমোদন লাগে। সরাসরি Approved রাখতে আলাদা টিক ("Record approved") লাগে, সাথে কর্মীর সই করা চিঠি আর সইকারীর নাম — HR নিজেকে সইকারী দিতে পারেন না।</p>
+<p><strong>প্রশ্ন: Leave Manage-এর নতুন Reports (Leave Balance, Leave Analysis, Leave Summary, Approver History) কারা দেখতে পারে?</strong>
+শুধু যাঁদের Leave Manage আছে <strong>এবং</strong> Module Access → Leave Manage-এ সেই report-এর টিক দেওয়া আছে — প্রতিটা report আলাদা টিক। আগে থেকে Leave Manage আছে এমন কেউ টিক ছাড়া পান না; টিক না থাকলে Reports ভাগ দেখায় না আর server-ও ৪০৩ দেয়। Superadmin সব পান। Report শুধু পড়ে, কিছু বদলায় না, আর নিজের কোম্পানির কর্মীদেরই দেখায়।</p>
+<p><strong>প্রশ্ন: Chat-এ ছবি এডিট করলে আসল ছবি কি server-এ যায়?</strong>
+না। আঁকা, লেখা, blur, crop — সব ব্যবহারকারীর ফোন / কম্পিউটারেই হয়; Send-এ শুধু এডিট করা ছবিটা যায়। Blur করা অংশ পাঠানো ছবিতে পড়া যায় না। সুবিধাটা Module Access-এর "Chat: edit photos before sending" টিক যাঁর আছে শুধু তাঁর (শুরুতে কারো নেই); টিক দিতে Module Access দেওয়ার অধিকার লাগে।</p>
+<p><strong>প্রশ্ন: Chat-এ PDF-এর প্রথম পাতার ছবি কে দেখতে পায়, কোথায় তৈরি হয়?</strong>
+প্রথম পাতার ছবি পাঠানো মানুষের নিজের device-এ তৈরি হয়ে server-এ যায়, আর দেখতে পায় শুধু সেই chat-এর সদস্যরা — PDF-টা যারা আগেই খুলতে পারত তারাই। অন্য কেউ কোনো message-এর ছবি বদলাতে পারে না; শুধু পাঠানো মানুষ, একবার।</p>
+<p><strong>প্রশ্ন: Chat-এ reply দিয়ে কি অন্যের chat-এর মেসেজ পড়া যেত?</strong>
+২০ ডিসেম্বরের আগে API সরাসরি ব্যবহার করে যেত: অন্য chat-এর message id দিয়ে নিজের chat-এ reply পাঠালে উত্তরে সেই message-এর লেখা আর পাঠানোর জনের নাম আসত (ফাইল নয়)। App-এর বোতাম দিয়ে এটা হতো না। এখন server quote করা message একই chat-এর কি না দেখে — না হলে quote বাদ দেয়, আর দেখানোর সময়ও শুধু একই chat-এর quote জোড়ে।</p>
+<p><strong>প্রশ্ন: "Reply privately" দিয়ে কি group-এর বাইরের কাউকে group-এর মেসেজ দেখানো যায়?</strong>
+না। Group-এর মেসেজ one-to-one chat-এ quote হয় শুধু যখন সেই one-to-one chat-এর দুজনেই group-এর সদস্য; না হলে server quote বাদ দেয়। আর কেউ group-এর মেসেজ অন্যকে দেখাতে চাইলে সেটা Forward — যার নিজের নিয়ম আছে।</p>
+<p><strong>প্রশ্ন: Group info-তে কারও নামে চাপলে কী তথ্য দেখা যায়, কারা দেখতে পারে?</strong>
+নাম, About, Employee ID, পদ, Department, Branch, অফিসের phone ও email, আর দুজনের common group — one-to-one chat-এর Contact info-তে যা থাকে তা-ই; ব্যক্তিগত mobile নয়। দেখতে পারেন শুধু একই group-এর সদস্য, আর যাঁর Module Access-এ "Chat: message a group member" টিক আছে। Server নিজে সদস্যপদ যাচাই করে।</p>
+<p><strong>প্রশ্ন: Android-এর নতুন launcher "দরজা" (<code>MainActivity</code>) দিয়ে কি অন্য app আমাদের app-কে কিছু করাতে পারে?</strong>
+না, আগের চেয়ে বেশি কিছু নয়। দরজাটা আগের মতোই exported (home-screen icon-এর জন্য লাগে), নিজে কিছু দেখায় না, শুধু আসা intent হুবহু <code>AppActivity</code>-কে দিয়ে বন্ধ হয়। "কোন icon" (<code>EXTRA_LAUNCH</code>) সে বসায় শুধু launcher থেকে এলে; অন্য কোথাও থেকে আসা intent-এ ঐ মান থাকলে মুছে দেয়। কেউ সরাসরি <code>AppActivity</code>-কে "chat" পাঠালেও সর্বোচ্চ Chat পর্দা খোলে — তাও শুধু যাঁর login আর Chat চালু; সব তথ্য আগের মতো server-এর permission দিয়েই আসে।</p>
+<p><strong>প্রশ্ন: Employees-এর HR কি কারও team বদলে আবেদন অন্য Supervisor-এর কাছে পাঠাতে পারেন?</strong>
+উত্তর: শুধু Employees module দিয়ে পারেন না। Edit → Supervisor-এ team শুধু দেখা যায় (🔒)। বদলাতে Departments module আর তার "Edit / Add" layer লাগে, যা Departments page-এ team বানাতেও লাগে। API (<code>PUT /api/employees/:id/team</code>) একই অনুমতি দেখে, না থাকলে 403 দেয়। login নেই বা চালু নয় এমন কর্মীর team বদলায় না। বন্ধ team-ও বাছা যায় না (<code>DepartmentTeams.ts</code>)।</p>
+<p><strong>প্রশ্ন: Employees-এর HR কি কারও Check In করার project বদলাতে পারেন?</strong>
+উত্তর: শুধু Employees module দিয়ে পারেন না, শুধু দেখতে পারেন (Edit → Check-in-এ 🔒)। বদলাতে Users module-এর "Edit / Add" অনুমতি লাগে, Module Access-এর মতোই। API-ও একই অনুমতি দেখে, না থাকলে 403 দেয়। একজন Admin অন্য Admin বা Superadmin-এর project বদলাতে পারেন না (<code>AttendanceProjects.ts</code>)।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
