@@ -144,6 +144,7 @@ public final class IncomingCall {
             .putExtra(EXTRA_CALL_ACTION, action)
             // For the phone's own call engine (CallAnswerActivity -> NativeCallActivity).
             .putExtra("fromName", d.getString("fromName"))
+            .putExtra("people", d.getString("people"))
             .putExtra("kind", d.getString("kind"));
         if ("1".equals(d.getString("group"))) {
             i.putExtra(EXTRA_GROUP, true)

@@ -94,7 +94,7 @@ export default function ChatStandalone() {
           other tab. */}
       {/* Not in a bubble: the app itself (or the phone's call screen) rings
           and holds calls — a second ringing copy in the bubble would clash. */}
-      {!IN_BUBBLE && (user.role === 'superadmin' || user.can_use_calls) && <CallLayer token={token} canShare={user.role === 'superadmin' || !!user.can_share_screen} canExtras={user.role === 'superadmin' || !!user.can_use_call_extras} />}
+      {!IN_BUBBLE && (user.role === 'superadmin' || user.can_use_calls) && <CallLayer token={token} canShare={user.role === 'superadmin' || !!user.can_share_screen} canExtras={user.role === 'superadmin' || !!user.can_use_call_extras} canAdd={user.role === 'superadmin' || !!user.can_add_call_people} />}
       {!IN_BUBBLE && (user.role === 'superadmin' || user.can_use_calls) && <GroupCallLayer token={token} userId={user.id} userName={user.name} canShare={user.role === 'superadmin' || !!user.can_share_screen} />}
       {!IN_BUBBLE && (user.role === 'superadmin' || user.can_use_calls) && <CallSetupPrompt />}
       <Suspense fallback={null}>

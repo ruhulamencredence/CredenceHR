@@ -1040,6 +1040,8 @@ export interface User {
   can_share_screen?: boolean;
   // Calls: reactions and a message from inside a one-to-one call.
   can_use_call_extras?: boolean;
+  // Calls: ring more people into a one-to-one call.
+  can_add_call_people?: boolean;
   // Chat: last seen and privacy (Module Access -> Chat; off until given).
   can_use_chat_privacy?: boolean;
   // Chat -> message yourself ("My notes", ChatRoutes.ts /api/chat/self).

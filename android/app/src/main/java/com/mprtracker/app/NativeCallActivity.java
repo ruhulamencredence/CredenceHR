@@ -52,7 +52,8 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
     // the caller then goes the old way (the app opens and answers).
     static boolean answer(Context c, Bundle d) {
         if (d == null) return false;
-        if ("1".equals(d.getString("group"))) return false;
+        // A call people were added to is answered in the app (this engine knows only two-person calls).
+        if ("1".equals(d.getString("group")) || "1".equals(d.getString("people"))) return false;
         String callId = d.getString("callId");
         if (callId == null || callId.isEmpty()) return false;
         if (ChatNotify.token(c) == null) return false;

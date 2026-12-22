@@ -25,6 +25,7 @@ public class CallAnswerActivity extends Activity {
                 d.putString("callId", callId);
                 d.putString("fromName", in.getStringExtra("fromName"));
                 d.putString("kind", in.getStringExtra("kind"));
+                d.putString("people", in.getStringExtra("people"));
             }
             if (NativeCallActivity.answer(this, d)) {
                 IncomingCall.cancel(this, callId);
