@@ -22,11 +22,12 @@ import { MemberSheet } from './chat/MemberSheet';
 import { ForwardIcon } from './chat/ForwardIcon';
 import { MultiSelectFilter } from './MultiSelectFilter';
 import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
+import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
 import { ChatListResizer, savedListWidth } from './chat/ChatListResizer';
 import { ChatCamera } from './chat/ChatCamera';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
@@ -58,7 +59,7 @@ import { enableWebPush, webPushPermission } from '../lib/webPush';
 import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
 import { loadCachedRooms, saveCachedRooms, cachedMessages, cacheMessages, forgetCachedMessages } from '../lib/chatCache';
-import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
+import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, mentionName, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
 import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
 export { firstLink, buildAlbums };
 
@@ -1575,12 +1576,46 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     return members.filter((m) => m.user_id !== user.id && (!q || memberHay(m).includes(q))).slice(0, 12);
   }, [mentionQuery, members, user.id]);
 
+  // The list from the keyboard: ↑ ↓ move, Enter / Tab pick, Esc closes. Row 0 is @all when it is offered.
+  const [mentionAt, setMentionAt] = useState(0);
+  useEffect(() => setMentionAt(0), [mentionQuery]);
+  const mentionListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // In braces: newer browsers return a promise here, which React would take for a clean-up function.
+    mentionListRef.current?.querySelector('[data-at="1"]')?.scrollIntoView({ block: 'nearest' });
+  }, [mentionAt]);
+  const mentionKey = (e: React.KeyboardEvent): boolean => {
+    const n = mentionCandidates.length + (allOption ? 1 : 0);
+    if (mentionQuery === null || activeRoom?.type === 'direct' || !n || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') setMentionAt((at) => (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n);
+    else if (e.key === 'Escape') setMentionQuery(null);
+    // "meet @ 5": a space right after the @ is not the start of a name — Enter sends.
+    else if ((e.key === 'Enter' || e.key === 'Tab') && !/^\s/.test(mentionQuery)) {
+      const m = mentionCandidates[Math.min(mentionAt, n - 1) - (allOption ? 1 : 0)];
+      if (m) insertMention(m.name, m.user_id);
+      else insertMention('all');
+    } else return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  };
+  // Names written in the box, in bold there too (chat/MentionOverlay.tsx).
+  const boxNames = useMemo(
+    () => (activeRoom && activeRoom.type !== 'direct' && membersRoomId === activeRoom.id ? boxMentions(messageInput, members.map((m) => m.name || ''), canMentionAll && members.length >= 3) : null),
+    [messageInput, members, membersRoomId, activeRoom, canMentionAll]
+  );
+  const boxNamesRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (boxNamesRef.current && messageInputRef.current) boxNamesRef.current.scrollTop = messageInputRef.current.scrollTop;
+  });
+
   // Who was picked from the @ list, by id (name -> ids). Sent with the message so two people with one name are told apart.
   const mentionPicksRef = useRef<Map<string, number>>(new Map());
   // The message box had the keyboard when Send was pressed: give it back after sending.
   const keepTypingRef = useRef(false);
   const insertMention = useCallback(
     (name: string, id?: number) => {
+      name = mentionName(name);
       if (id) mentionPicksRef.current.set(name + '#' + id, id);
       const input = messageInputRef.current;
       const cursorPos = input?.selectionStart ?? messageInput.length;
@@ -3667,25 +3702,27 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             )}
             <div className={`relative p-3 bg-white/85 border-t border-violet-100/70 items-center gap-2 ${cannotSend ? 'hidden' : 'flex'}`}>
               {mentionQuery !== null && activeRoom.type !== 'direct' && (mentionCandidates.length > 0 || allOption) && (
-                <div className="absolute bottom-full left-3 right-3 mb-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-10">
+                <div ref={mentionListRef} className="absolute bottom-full left-3 right-3 mb-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-10">
                   {allOption && (
                     <button
                       type="button"
                       data-testid="mention-all-option"
                       onClick={() => insertMention('all')}
-                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-amber-50 text-left text-sm border-b border-slate-100"
+                      data-at={mentionAt === 0 ? '1' : undefined}
+                      className={`w-full flex items-center gap-2 px-3 py-2 hover:bg-amber-50 text-left text-sm border-b border-slate-100 ${mentionAt === 0 ? 'md:bg-amber-50' : ''}`}
                     >
                       <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><Users className="w-3.5 h-3.5" /></span>
                       <span><b>@all</b> <span className="text-slate-500">— notify everyone ({members.length - 1})</span></span>
                     </button>
                   )}
-                  {mentionCandidates.map((m) => (
+                  {mentionCandidates.map((m, i) => (
                     <button
                       key={m.user_id}
                       type="button"
                       data-testid="mention-option"
                       onClick={() => insertMention(m.name, m.user_id)}
-                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-left text-sm"
+                      data-at={mentionAt === i + (allOption ? 1 : 0) ? '1' : undefined}
+                      className={`w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-left text-sm ${mentionAt === i + (allOption ? 1 : 0) ? 'md:bg-slate-100' : ''}`}
                     >
                       <UserAvatar userId={m.user_id} name={m.name} token={token} className="w-6 h-6 text-[10px]" />
                       <span className="min-w-0">
@@ -3813,14 +3850,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       {messageInput.trim().length > CHAT_TEXT_MAX ? ' — too long, split it' : ''}
                     </span>
                   )}
+                  <div className="relative flex-1 min-w-0 flex">
                   <textarea
                     ref={messageInputRef}
+                    onScroll={(e) => boxNamesRef.current && (boxNamesRef.current.scrollTop = e.currentTarget.scrollTop)}
+                    style={boxNames ? { WebkitTextFillColor: 'transparent', scrollbarWidth: 'none' } : undefined}
                     value={messageInput}
                     onBlur={(e) => (caretRef.current = e.currentTarget.selectionStart)}
                     onSelect={(e) => (caretRef.current = e.currentTarget.selectionStart)}
                     onChange={(e) => handleTyping(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                     onKeyDown={(e) => {
-                      if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                      if (e.nativeEvent.isComposing) return;
+                      if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches) && mentionKey(e)) return;
+                      if (e.key !== 'Enter') return;
                       // A computer: Enter sends, Ctrl/Cmd+Enter (or Shift+Enter)
                       // starts a new line. A phone / the app keeps its
                       // keyboard's return key as a new line (Send button sends).
@@ -3841,8 +3883,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     }}
                     placeholder={activeRoom.type !== 'direct' ? 'Type a message, @ to mention' : 'Type a message'}
                     rows={1}
-                    className="flex-1 py-2.5 px-4 bg-white/90 border border-violet-100 rounded-2xl resize-none leading-5 max-h-32 overflow-y-auto focus:outline-none focus:border-violet-300 text-[15px]"
+                    className="w-full py-2.5 px-4 bg-white/90 border border-violet-100 rounded-2xl resize-none leading-5 max-h-32 overflow-y-auto focus:outline-none focus:border-violet-300 text-[15px]"
                   />
+                  {boxNames && <MentionOverlay ref={boxNamesRef}>{boxNames}</MentionOverlay>}
+                  </div>
                   {messageInput.trim() ? (
                     <button
                       type="button"

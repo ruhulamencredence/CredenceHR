@@ -133,11 +133,18 @@ export function messageMentionsAll(msg: { payload?: string | null }): boolean {
   }
 }
 
+// A name as it is written after "@": some records carry a double or trailing space, which a sent message doesn't keep.
+export const mentionName = (name: string) => name.replace(/\s+/g, ' ').trim();
+// "@Name" of anyone in `names`, the longest name first; the name has to end there (not "@Rahimul" for "Rahim").
+export function mentionPattern(names: string[]): RegExp | null {
+  const list = [...new Set(names.map(mentionName).filter(Boolean))].sort((a, b) => b.length - a.length);
+  return list.length ? new RegExp(`@(${list.map((n) => escapeRegExp(n).replace(/ /g, '\\s+')).join('|')})(?![\\p{L}\\p{N}])`, 'gu') : null;
+}
+export const mentionTone = (name: string, all: boolean) => (all && /^(all|everyone)$/.test(name) ? 'text-amber-700 bg-amber-100/70 rounded' : 'text-blue-700');
 export function renderMessageContent(content: string, members: ChatRoomMember[], mentionsAll = false): React.ReactNode {
   // "@all" / "@everyone" is marked only when the server accepted it as a group-wide mention (message payload {"all":1}).
-  const names = [...new Set([...members.map((m) => m.name), ...(mentionsAll ? ['all', 'everyone'] : [])])].sort((a, b) => b.length - a.length);
-  if (names.length === 0) return linkify(content, 'l');
-  const pattern = new RegExp(`@(${names.map(escapeRegExp).join('|')})`, 'g');
+  const pattern = content.includes('@') ? mentionPattern([...members.map((m) => m.name || ''), ...(mentionsAll ? ['all', 'everyone'] : [])]) : null;
+  if (!pattern) return linkify(content, 'l');
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -145,7 +152,7 @@ export function renderMessageContent(content: string, members: ChatRoomMember[],
   while ((match = pattern.exec(content)) !== null) {
     if (match.index > lastIndex) parts.push(...linkify(content.slice(lastIndex, match.index), `t${key++}`));
     parts.push(
-      <span key={key++} className={`font-semibold ${mentionsAll && /^(all|everyone)$/.test(match[1]) ? 'text-amber-700 bg-amber-100/70 rounded px-0.5' : 'text-blue-700'}`}>
+      <span key={key++} data-mention className={`font-bold ${mentionTone(match[1], mentionsAll)}`}>
         @{match[1]}
       </span>
     );
