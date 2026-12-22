@@ -541,3 +541,6 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 **প্রশ্ন: Employees-এর HR কি কারও team বদলে আবেদন অন্য Supervisor-এর কাছে পাঠাতে পারেন?**
 উত্তর: শুধু Employees module দিয়ে পারেন না। Edit → Supervisor-এ team শুধু দেখা যায় (🔒)। বদলাতে Departments module আর তার "Edit / Add" layer লাগে, যা Departments page-এ team বানাতেও লাগে। API (`PUT /api/employees/:id/team`) একই অনুমতি দেখে, না থাকলে 403 দেয়। login নেই বা চালু নয় এমন কর্মীর team বদলায় না। বন্ধ team-ও বাছা যায় না (`DepartmentTeams.ts`)।
 
+**প্রশ্ন: Employees-এর HR কি কারও Check In করার project বদলাতে পারেন?**
+উত্তর: শুধু Employees module দিয়ে পারেন না, শুধু দেখতে পারেন (Edit → Check-in-এ 🔒)। বদলাতে Users module-এর "Edit / Add" অনুমতি লাগে, Module Access-এর মতোই। API-ও একই অনুমতি দেখে, না থাকলে 403 দেয়। একজন Admin অন্য Admin বা Superadmin-এর project বদলাতে পারেন না (`AttendanceProjects.ts`)।
+
