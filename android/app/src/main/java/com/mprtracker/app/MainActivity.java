@@ -21,6 +21,7 @@ import android.os.Bundle;
 public class MainActivity extends Activity {
 
     static final String EXTRA_LAUNCH = "com.mprtracker.app.LAUNCH";
+    private static final String ACTION_SWITCH = "com.mprtracker.app.SWITCH";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -32,11 +33,21 @@ public class MainActivity extends Activity {
             // A fresh launcher intent for the app, not a copy of this door's
             // (that one carries the door's own "not in Recent apps" state).
             String cls = src.getComponent() != null ? src.getComponent().getClassName() : "";
-            open = new Intent(Intent.ACTION_MAIN);
-            open.addCategory(Intent.CATEGORY_LAUNCHER);
+            boolean chat = cls.endsWith(".ChatLauncher");
+            if (ChatAppPlugin.willSwitch(chat)) {
+                // The app is open on the other one. For a launcher intent
+                // Android first shows a saved picture of the screen the app
+                // was left on; for any other it shows the plain orange
+                // opening colour, which LaunchCover then carries on.
+                open = new Intent(ACTION_SWITCH);
+                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            } else {
+                open = new Intent(Intent.ACTION_MAIN);
+                open.addCategory(Intent.CATEGORY_LAUNCHER);
+                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            }
             open.setClass(this, AppActivity.class);
-            open.putExtra(EXTRA_LAUNCH, cls.endsWith(".ChatLauncher") ? "chat" : "hr");
-            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            open.putExtra(EXTRA_LAUNCH, chat ? "chat" : "hr");
         } else {
             open = src != null ? new Intent(src) : new Intent();
             open.setClass(this, AppActivity.class);

@@ -21,6 +21,7 @@ interface ChatAppNative {
   setIcon(o: { enabled: boolean }): Promise<{ changed: boolean }>;
   takeLaunch(): Promise<{ mode?: ChatAppLaunch }>;
   setTaskLook?(o: { chat: boolean }): Promise<void>;
+  coverDone?(o: { mode: ChatAppLaunch }): Promise<void>;
   addListener(event: 'launch', fn: (d: { mode: ChatAppLaunch }) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -44,6 +45,31 @@ export function setChatTaskLook(chat: boolean): void {
   } catch {
     /* older APK without setTaskLook */
   }
+}
+
+/** The screen for the tapped home-screen icon is on: the app's orange cover
+ * (LaunchCover.java) may go. Two frames later, so it has been painted.
+ * No-op on web and on older APKs. */
+export function chatCoverDone(mode: ChatAppLaunch): void {
+  if (!hasAndroidIcon()) return;
+  const send = () => {
+    // First start: Chat may be ready under the web page's own logo (the boot
+    // logo / the skipped open animation) — wait until that has gone too.
+    if (document.querySelector('#mpr-boot-spinner, .boot-intro')) {
+      setTimeout(send, 50);
+      return;
+    }
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        try {
+          void Promise.resolve(ChatApp.coverDone?.({ mode })).catch(() => {});
+        } catch {
+          /* older APK without coverDone */
+        }
+      }),
+    );
+  };
+  send();
 }
 
 // credencehr://chat/open?t=<time> (iPhone "Chat" shortcut). Each press only
