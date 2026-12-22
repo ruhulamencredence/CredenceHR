@@ -1,12 +1,15 @@
 package com.mprtracker.app;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
+import android.window.SplashScreen;
 
 // The launcher door. Both home-screen icons start here: "CredenceHR"
 // (.MainActivity — the same name as before, so icons already on a home
-// screen stay) and "Credence Chat" (the .ChatLauncher alias). It never shows
+// screen stay) and "Credence Chat" (ChatLauncher). It never shows
 // anything: it opens the app itself (AppActivity) saying which icon was
 // tapped, then closes.
 //
@@ -29,6 +32,7 @@ public class MainActivity extends Activity {
         Intent src = getIntent();
         boolean fromIcon = src != null && Intent.ACTION_MAIN.equals(src.getAction()) && src.hasCategory(Intent.CATEGORY_LAUNCHER);
         Intent open;
+        Bundle options = null;
         if (fromIcon) {
             // A fresh launcher intent for the app, not a copy of this door's
             // (that one carries the door's own "not in Recent apps" state).
@@ -45,6 +49,14 @@ public class MainActivity extends Activity {
                 open = new Intent(Intent.ACTION_MAIN);
                 open.addCategory(Intent.CATEGORY_LAUNCHER);
                 open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                // Opened from closed into Chat: Android's opening screen
+                // without the CredenceHR logo (plain orange); LaunchCover
+                // puts the Chat logo on it.
+                if (chat && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    options = ActivityOptions.makeBasic()
+                        .setSplashScreenStyle(SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR)
+                        .toBundle();
+                }
             }
             open.setClass(this, AppActivity.class);
             open.putExtra(EXTRA_LAUNCH, chat ? "chat" : "hr");
@@ -55,7 +67,7 @@ public class MainActivity extends Activity {
             open.setFlags((open.getFlags() & ~(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS | Intent.FLAG_ACTIVITY_NO_HISTORY)) | Intent.FLAG_ACTIVITY_NEW_TASK);
         }
         try {
-            startActivity(open);
+            startActivity(open, options);
         } catch (Exception ignored) {
             // nothing more we can do; the app simply doesn't open
         }

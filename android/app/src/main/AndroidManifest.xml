@@ -39,8 +39,8 @@
         </activity>
 
         <!-- The launcher door (MainActivity.java): the "CredenceHR" icon (same
-             name as before, so icons already on home screens stay) and, through
-             the alias below, the "Credence Chat" icon. In no task of its own
+             name as before, so icons already on home screens stay); ChatLauncher
+             below is the same for the "Credence Chat" icon. In no task of its own
              and never in Recent apps, so it runs on every tap and tells the app
              which icon it was — then closes. -->
         <activity
@@ -58,13 +58,16 @@
         </activity>
 
         <!-- "Credence Chat": a second home-screen icon of the same app that
-             opens straight into Chat only (MainActivity -> AppActivity.handleLaunch ->
+             opens straight into Chat only (ChatLauncher, a MainActivity -> AppActivity.handleLaunch ->
              ChatAppPlugin -> src/lib/chatApp.ts). Off until the page turns it
              on for an account that may use Chat (ChatAppPlugin.setIcon), so
              nobody without Chat sees it. -->
-        <activity-alias
+        <activity
             android:name=".ChatLauncher"
-            android:targetActivity=".MainActivity"
+            android:theme="@style/AppTheme.Door.Chat"
+            android:taskAffinity=""
+            android:noHistory="true"
+            android:excludeFromRecents="true"
             android:label="@string/chat_app_name"
             android:icon="@mipmap/ic_launcher_chat"
             android:roundIcon="@mipmap/ic_launcher_chat_round"
@@ -74,7 +77,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity-alias>
+        </activity>
 
         <provider
             android:name="androidx.core.content.FileProvider"
