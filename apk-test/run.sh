@@ -18,15 +18,16 @@ adb forward tcp:9222 localabstract:webview_devtools_remote_$PID
 node apk-test/login.mjs 9222 "$TOKEN" "$USERJSON" || echo "login failed"
 sleep 3; python3 apk-test/icon.py "Not now" here || echo "no Not now" >> $O/log.txt; sleep 2; shot 00-signed-in
 
-adb shell screenrecord --bit-rate 4000000 --time-limit 120 /sdcard/run.mp4 &
-REC=$!
-sleep 1
-for c in hr chat; do
+rec() { adb shell screenrecord --size 540x1200 --bit-rate 3000000 --time-limit 100 /sdcard/$1.mp4 & REC=$!; sleep 1.5; }
+stop() { adb shell pkill -INT screenrecord; sleep 3; wait $REC 2>/dev/null; adb pull /sdcard/$1.mp4 $O/$1.mp4 >/dev/null; }
+tap() { echo "$(date +%s.%N) $1" >> $O/log.txt; python3 apk-test/icon.py "$1" || echo "icon $1 not found" >> $O/log.txt; sleep 5; }
+rec warm
+tap "Credence Chat"; tap CredenceHR; tap CredenceHR; tap "Credence Chat"; tap "Credence Chat"; tap CredenceHR
+stop warm
+shot after-warm; adb shell dumpsys activity recents | grep -E "Recent #" > $O/recents.txt
+for c in "Credence Chat" CredenceHR; do
   adb shell am force-stop $PKG; sleep 2
-  if [ $c = hr ]; then L=CredenceHR; else L="Credence Chat"; fi
-  python3 apk-test/icon.py "$L" || echo "icon $L not found" >> $O/log.txt
-  for i in $(seq -w 1 20); do shot cold-$c-$i; sleep 0.3; done; sleep 5; shot cold-$c-z
+  n=cold-${c// /}; rec $n; tap "$c"; sleep 5; stop $n
 done
-adb shell pkill -INT screenrecord; sleep 4; wait $REC 2>/dev/null
-adb pull /sdcard/run.mp4 $O/run.mp4 >/dev/null
+adb logcat -d -s AndroidRuntime:E > $O/crash.txt
 exit 0

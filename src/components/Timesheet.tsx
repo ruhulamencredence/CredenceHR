@@ -951,6 +951,7 @@ useLiveRefresh(() => loadData());
 
       {statusCorrection && (
         <AttendanceCorrectionStatusModal
+          token={token}
           correction={statusCorrection}
           projectName={projectNameById.get(statusCorrection.project_id) || 'Project'}
           onClose={() => setStatusCorrection(null)}

@@ -4354,7 +4354,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       {activeTab === 'reports' && reportCan.read && reportView === 'entries' && (
         <div className="space-y-6">
           {/* Filters Bar */}
-          <PhoneSheet label="Filters" kind="filter" title="Filter Entries Report" closeOnApply activeCount={[filterJobNo, filterProjectId, filterBudgetId, filterStartDate, filterEndDate].filter(Boolean).length}>
+          <PhoneSheet label="Filters" kind="filter" foldKey="pepm_entries_report" title="Filter Entries Report" closeOnApply activeCount={[filterJobNo, filterProjectId, filterBudgetId, filterStartDate, filterEndDate].filter(Boolean).length}>
           <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
             <h3 className="text-sm font-bold text-slate-900 mb-4 flex items-center gap-2">
               <Filter className="w-4 h-4 text-blue-600" /> Filter Entries Report
@@ -4854,7 +4854,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
               </div>
             </div>
             {remoteView === 'log' && (
-            <PhoneSheet label="Filters" kind="filter" title="Filter check-ins" closeOnApply activeCount={[attendanceProjectFilter, attendanceUserFilter, attendanceFromFilter, attendanceToFilter].filter(Boolean).length}>
+            <PhoneSheet label="Filters" kind="filter" foldKey="remote_attendance_log" title="Filter check-ins" closeOnApply activeCount={[attendanceProjectFilter, attendanceUserFilter, attendanceFromFilter, attendanceToFilter].filter(Boolean).length}>
             <div className="flex flex-wrap items-end gap-2">
               <div>
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">Project</label>
@@ -8044,6 +8044,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
         <EmployeesPanel
           token={token}
           user={user}
+          canEditCheckIn={canSee('users') && usersLayer('edit_add')}
           onOpenModuleAccess={
             canOpenModuleAccessFromEmployees
               ? (userId) => {

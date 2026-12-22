@@ -544,6 +544,11 @@ export interface Employee {
   zk_device_pin?: string | null;
   // Who their requests go to first (GET /api/employees): Direct Supervisor, else team Supervisor, else Head (not when the team skips the Head).
   reports_to_name?: string | null;
+  // Where reports_to_name comes from: Direct Supervisor, team Supervisor or the Head; why = team name / "<Department> Head".
+  reports_to_source?: 'direct' | 'team' | 'head' | null;
+  reports_to_why?: string | null;
+  // Where their login may check in (Users -> Module Access -> Remote Attendance); null without a login.
+  checkin?: { mode: 'any' | 'list' | 'branch'; projects: { name: string; valid_from: string | null; valid_to: string | null; active: boolean }[]; branch_name: string | null; cannot: boolean } | null;
 
   // --- Employee Info tab ---
   middle_name?: string | null;

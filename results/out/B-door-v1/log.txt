@@ -1,3 +1,0 @@
-no Not now
-no Clear all
-pid after clear: 7197

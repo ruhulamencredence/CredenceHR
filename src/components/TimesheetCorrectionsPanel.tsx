@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import * as XLSX from "xlsx";
 import { Check, Download, FileText, RotateCcw, Search, X } from "lucide-react";
 import { apiUrl } from "../lib/api";
+import { openAttachment } from "../lib/openAttachment";
 import { confirmDialog, promptDialog } from "../lib/confirmDialog";
 import { LoadingBlock } from "./LoadingBlock";
 
@@ -298,15 +299,8 @@ export const TimesheetCorrectionsPanel: React.FC<{
     );
   };
 
-  const fileUrl = (r: Row) =>
-    apiUrl(`/api/attendance/corrections/${r.id}/file`);
-  const openFile = async (r: Row) => {
-    const res = await fetch(fileUrl(r), { headers: auth });
-    if (!res.ok) return setNotice("Could not open the file.");
-    const url = URL.createObjectURL(await res.blob());
-    window.open(url, "_blank", "noopener");
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  };
+  // In the app's own viewer (a new tab with a blob did nothing in the phone app).
+  const openFile = (r: Row) => openAttachment(token, `/api/attendance/corrections/${r.id}/file`, r.file_name || null);
 
   const actions = (
     <div className="flex gap-2">

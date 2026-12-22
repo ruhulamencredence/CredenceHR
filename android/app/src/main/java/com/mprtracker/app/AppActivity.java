@@ -111,6 +111,7 @@ public class AppActivity extends BridgeActivity {
         if (intent == null || !intent.hasExtra(ChatNotify.EXTRA_ROOM_ID)) return;
         long roomId = intent.getLongExtra(ChatNotify.EXTRA_ROOM_ID, -1);
         intent.removeExtra(ChatNotify.EXTRA_ROOM_ID);
+        cover.remove();
         if (roomId < 0) return;
         ChatNotify.clearRoom(this, roomId);
         ChatNotifyPlugin.setPendingRoom(roomId);
@@ -159,6 +160,7 @@ public class AppActivity extends BridgeActivity {
         if (intent == null) return;
         String callId = intent.getStringExtra(IncomingCall.EXTRA_CALL_ID);
         if (callId == null) return;
+        cover.remove();
         String action = intent.getStringExtra(IncomingCall.EXTRA_CALL_ACTION);
         IncomingCall.cancel(this, callId);
         current = new java.lang.ref.WeakReference<>(this);
@@ -192,7 +194,7 @@ public class AppActivity extends BridgeActivity {
         super.onNewIntent(intent);
         handleCallIntent(intent);
         handleChatIntent(intent);
-        handleLaunch(intent);
+        handleLaunch(intent, false);
     }
 
     // Opened from a home-screen icon: "Credence Chat" opens Chat only,
@@ -200,11 +202,31 @@ public class AppActivity extends BridgeActivity {
     // icons go through MainActivity (the launcher door), which runs on every
     // tap and says which icon it was in EXTRA_LAUNCH — Android doesn't tell
     // an already-open app when the icon that first opened it is tapped again.
-    private void handleLaunch(Intent intent) {
+    // While the page changes to the other one, LaunchCover hides the screen it
+    // was left on; the same icon again changes nothing, so no cover.
+    private final LaunchCover cover = new LaunchCover(this);
+    private static final long COVER_MAX_MS = 1500;
+    // Opened from closed with the Chat icon: until Chat is there (the page
+    // still has to load), instead of a moment of the HR loading screen.
+    private static final long COVER_COLD_MAX_MS = 6000;
+
+    void coverDone(String mode) {
+        cover.done(mode, webView);
+    }
+
+    private void handleLaunch(Intent intent, boolean cold) {
         if (intent == null || !intent.hasExtra(MainActivity.EXTRA_LAUNCH)) return;
         String mode = intent.getStringExtra(MainActivity.EXTRA_LAUNCH);
         intent.removeExtra(MainActivity.EXTRA_LAUNCH);
-        ChatAppPlugin.setLaunch("chat".equals(mode) ? "chat" : "hr");
+        boolean chat = "chat".equals(mode);
+        if (IncomingCallService.current() == null) {
+            if (cold) {
+                if (chat) cover.show("chat", COVER_COLD_MAX_MS);
+            } else if (ChatAppPlugin.willSwitch(chat)) {
+                cover.show(chat ? "chat" : "hr", COVER_MAX_MS);
+            }
+        }
+        ChatAppPlugin.setLaunch(chat ? "chat" : "hr");
     }
     private ActivityResultLauncher<String[]> mediaPermissionLauncher;
 
@@ -223,7 +245,7 @@ public class AppActivity extends BridgeActivity {
         // once (no fade over the page, whose first frame is the same picture).
         final long startedAt = SystemClock.uptimeMillis();
         SplashScreen splash = SplashScreen.installSplashScreen(this);
-        splash.setKeepOnScreenCondition(() -> !pageShown && SystemClock.uptimeMillis() - startedAt < SPLASH_MAX_MS);
+        splash.setKeepOnScreenCondition(() -> !cover.showing() && !pageShown && SystemClock.uptimeMillis() - startedAt < SPLASH_MAX_MS);
         splash.setOnExitAnimationListener(provider -> provider.remove());
         // App's own plugins have to be registered before the bridge starts.
         registerPlugin(LocationAccessPlugin.class);
@@ -250,7 +272,7 @@ public class AppActivity extends BridgeActivity {
         });
         handleCallIntent(getIntent());
         handleChatIntent(getIntent());
-        handleLaunch(getIntent());
+        handleLaunch(getIntent(), true);
 
         // Set up edge-to-edge natively, synchronously, right here -- rather
         // than solely relying on App.tsx's StatusBar.setOverlaysWebView({
@@ -491,6 +513,7 @@ public class AppActivity extends BridgeActivity {
     }
 
     private void showOfflinePage(WebView view) {
+        cover.remove();
         String url = "file:///android_asset/offline.html";
         if (appServerUrl != null) {
             url += "?url=" + Uri.encode(appServerUrl);

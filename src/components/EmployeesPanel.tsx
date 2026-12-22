@@ -21,11 +21,13 @@ import { useMyCompanies } from '../lib/company';
 import { DateInput } from './DateInput';
 import { TransferForm } from './TransferForm';
 import { SearchSelect, Combobox } from './Combobox';
+import { EmployeeTeamCard, SupervisorSourceTag } from './EmployeeTeamCard';
 import { UnlinkedLoginsPopup } from './UnlinkedLoginsPopup';
 import { EmployeeHeadcountSheet, employeeLayer, exportEmployees } from './EmployeeHeadcountSheet';
 import { DeptHeaderRow, GroupByBar, statsText, useDeptGrouping } from './DeptGroupRows';
 import { EmployeeFilterBar } from './EmployeeFilterBar';
 import { EmployeeViewPopup } from './EmployeeViewPopup';
+import { CheckInCell, EmployeeCheckInBulkBar, EmployeeCheckInTab } from './EmployeeCheckIn';
 // Add/Edit Employee modal tabs — Basic + Employee Info fields live under
 // "info", the rest mirror the reference HR system's own tab split (Status /
 // Contact / Supervisor), just restyled to this app's own design. "payment"
@@ -33,7 +35,7 @@ import { EmployeeViewPopup } from './EmployeeViewPopup';
 // of that reference split.
 // "career" (previous experience + education) saves into HR Operations'
 // Employee 360 records (HrOps360Routes.ts) right after the Employee itself.
-type EmployeeFormTab = 'info' | 'status' | 'contact' | 'career' | 'supervisor' | 'payment' | 'history';
+type EmployeeFormTab = 'info' | 'status' | 'contact' | 'career' | 'supervisor' | 'checkin' | 'payment' | 'history';
 
 // `short` is the phone label (the tabs sit in a grid there, no sideways scroll).
 const FORM_TABS: { key: EmployeeFormTab; label: string; short: string; icon: React.ReactNode }[] = [
@@ -42,6 +44,7 @@ const FORM_TABS: { key: EmployeeFormTab; label: string; short: string; icon: Rea
   { key: 'contact', label: 'Personal Contact', short: 'Personal', icon: <MapPin className="w-3.5 h-3.5" /> },
   { key: 'career', label: 'Experience & Education', short: 'Career', icon: <GraduationCap className="w-3.5 h-3.5" /> },
   { key: 'supervisor', label: 'Supervisor', short: 'Supervisor', icon: <Users2 className="w-3.5 h-3.5" /> },
+  { key: 'checkin', label: 'Check-in', short: 'Check-in', icon: <MapPin className="w-3.5 h-3.5" /> },
   { key: 'payment', label: 'Payment', short: 'Payment', icon: <Landmark className="w-3.5 h-3.5" /> },
   // Read-only audit trail: Department/Designation changes (employee_transfers)
   // merged with every other field changed by an Edit save (employee_change_log).
@@ -54,6 +57,9 @@ interface EmployeesPanelProps {
   // Opens this login account's Module Access page (Users). Left out for
   // accounts that can't grant module access.
   onOpenModuleAccess?: (userId: number) => void;
+  // Users module + its "Edit / Add" layer: may change where people check in
+  // (Check-in tab, bulk bar) — the same as Module Access.
+  canEditCheckIn?: boolean;
 }
 
 interface EmployeeFormState {
@@ -261,7 +267,7 @@ const MFS_PROVIDERS = ['bKash', 'Nagad', 'Rocket', 'Upay', 'SureCash'];
 
 // Loading placeholder for the directory: the same white card, header row
 // and columns as the real table, so nothing jumps when the list arrives.
-const SKELETON_COLS = ['Employee', 'Designation', 'Department', 'Duty Location / Branch', 'Contact', 'Status', 'Login', 'Actions'];
+const SKELETON_COLS = ['Employee', 'Designation', 'Department', 'Supervisor', 'Duty Location / Branch', 'Contact', 'Status', 'Login', 'Actions'];
 const EmployeesTableSkeleton: React.FC = () => {
   const bar = (w: string, tone = 'bg-slate-200/80') => <div className={`h-3 rounded ${tone} ${w}`} />;
   return (
@@ -288,6 +294,7 @@ const EmployeesTableSkeleton: React.FC = () => {
                 </td>
                 <td className="px-4 py-3.5">{bar(i % 2 ? 'w-24' : 'w-32')}</td>
                 <td className="px-4 py-3.5">{bar(i % 2 ? 'w-28' : 'w-20')}</td>
+                <td className="px-4 py-3.5">{bar(i % 2 ? 'w-20' : 'w-24')}</td>
                 <td className="px-4 py-3.5">
                   <div className="space-y-1.5">
                     {bar('w-36', 'bg-slate-100')}
@@ -330,7 +337,7 @@ function takeReturnView(): EmployeesReturnView | null {
   }
 }
 
-export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onOpenModuleAccess }) => {
+export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onOpenModuleAccess, canEditCheckIn = false }) => {
   const returnView = useRef<EmployeesReturnView | null | undefined>(undefined);
   if (returnView.current === undefined) returnView.current = takeReturnView();
   const rv = returnView.current;
@@ -364,11 +371,17 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const [pageSize, setPageSize] = useState(rv?.pageSize ?? 50);
   // The server pages and searches the directory; `employees` is just the page on screen.
   const [total, setTotal] = useState(0);
-  const [counts, setCounts] = useState({ all: 0, active: 0, inactive: 0 });
+  const [counts, setCounts] = useState<{ all: number; active: number; inactive: number; no_supervisor: number; checkin?: { any: number; list: number; branch: number; none: number } }>({ all: 0, active: 0, inactive: 0, no_supervisor: 0 });
+  // ?checkin= filter: '' | any | list | branch | none (can't check in).
+  const [checkinFilter, setCheckinFilter] = useState('');
+  // Ticked rows (employee ids) for the Check-in bulk bar.
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  // Only the ones whose requests go to nobody first (Supervisor: Not set).
+  const [noSupervisor, setNoSupervisor] = useState(false);
   // Who's who for the Supervisor / Transfer pickers (light: id, code, name…).
   const [pickerEmployees, setPickerEmployees] = useState<Employee[]>([]);
   const empReq = useRef(0);
-  const listQuery = useRef<{ page: number; pageSize: number; q: string; status: string; department: string; filters: Record<string, string>; group: boolean }>({ page: 1, pageSize: 50, q: '', status: 'all', department: '', filters: {}, group: true });
+  const listQuery = useRef<{ page: number; pageSize: number; q: string; status: string; department: string; filters: Record<string, string>; group: boolean; noSupervisor?: boolean; checkin?: string }>({ page: 1, pageSize: 50, q: '', status: 'all', department: '', filters: {}, group: true });
   // Department by Department (DeptGroupRows.tsx): header rows with each
   // Department's totals over the whole filtered list (from the API).
   const grouping = useDeptGrouping('employees');
@@ -537,19 +550,21 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   // One page of the directory, as the search / status / page currently say.
   const fetchEmployees = useCallback(async () => {
     const req = ++empReq.current;
-    const { page: p, pageSize: size, q, status, department, filters: fl, group } = listQuery.current;
+    const { page: p, pageSize: size, q, status, department, filters: fl, group, noSupervisor: noSup, checkin: ck } = listQuery.current;
     setLoading(true);
     try {
       const params = new URLSearchParams({ page: String(p), limit: String(size), q, status, options: '1', ...fl });
       if (department) params.set('department', department);
       if (group) params.set('group', 'department');
+      if (noSup) params.set('supervisor', 'none');
+      if (ck) params.set('checkin', ck);
       const res = await fetch(apiUrl(`/api/employees?${params.toString()}`), { headers: authHeaders });
       if (req !== empReq.current) return; // a newer request is on its way
       if (res.ok) {
         const data = await res.json();
         setEmployees(Array.isArray(data) ? data : data.rows || []);
         setTotal(Array.isArray(data) ? data.length : Number(data.total) || 0);
-        if (data.counts) setCounts(data.counts);
+        if (data.counts) setCounts({ no_supervisor: 0, ...data.counts });
         setDeptGroups(Array.isArray(data.groups) ? data.groups : []);
         if (data.options) setFilterOptions(data.options);
       }
@@ -1246,7 +1261,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
       return;
     }
     setPage(1);
-  }, [appliedSearch, statusFilter, deptFilter, filters, pageSize, grouping.grouped]);
+    setPicked(new Set());
+  }, [appliedSearch, statusFilter, deptFilter, filters, pageSize, grouping.grouped, noSupervisor, checkinFilter]);
   // Back at the same place in the list once it has loaded.
   const restoreScroll = useRef(rv?.scrollY ?? 0);
   useEffect(() => {
@@ -1256,9 +1272,9 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     requestAnimationFrame(() => window.scrollTo({ top: y }));
   }, [loading]);
   useEffect(() => {
-    listQuery.current = { page, pageSize, q: appliedSearch, status: statusFilter, department: deptFilter, filters, group: grouping.grouped };
+    listQuery.current = { page, pageSize, q: appliedSearch, status: statusFilter, department: deptFilter, filters, group: grouping.grouped, noSupervisor, checkin: checkinFilter };
     fetchEmployees();
-  }, [page, pageSize, appliedSearch, statusFilter, deptFilter, filters, grouping.grouped, fetchEmployees]);
+  }, [page, pageSize, appliedSearch, statusFilter, deptFilter, filters, grouping.grouped, noSupervisor, checkinFilter, fetchEmployees]);
   const filtered = employees;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -1378,8 +1394,42 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
             setSearch('');
             setDeptFilter('');
             setFilters({});
+            setNoSupervisor(false);
+            setCheckinFilter('');
           }}
         />
+        <div className="flex flex-wrap items-center gap-2 mt-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] text-slate-500">
+          <button
+            type="button"
+            data-testid="filter-no-supervisor"
+            aria-pressed={noSupervisor}
+            onClick={() => setNoSupervisor((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border font-semibold transition-colors ${
+              noSupervisor ? 'bg-rose-600 border-rose-600 text-white' : 'bg-white border-rose-200 text-rose-700 hover:bg-rose-50'
+            }`}
+            title="Active employees whose requests go to nobody first — no Direct Supervisor, team Supervisor or Head"
+          >
+            Supervisor: Not set ({(counts.no_supervisor || 0).toLocaleString()}){noSupervisor ? ' ✕' : ''}
+          </button>
+          <select
+            aria-label="Check-in"
+            data-testid="filter-checkin"
+            value={checkinFilter}
+            onChange={(e) => setCheckinFilter(e.target.value)}
+            className={`px-2.5 py-1 rounded-full border font-semibold text-[11px] ${checkinFilter ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-600'}`}
+            title="Where they may check in (Users → Module Access → Remote Attendance)"
+          >
+            <option value="">Check-in: All</option>
+            <option value="any">Any project ({counts.checkin?.any ?? 0})</option>
+            <option value="list">Only listed projects ({counts.checkin?.list ?? 0})</option>
+            <option value="branch">Their Branch ({counts.checkin?.branch ?? 0})</option>
+            <option value="none">Can't check in ({counts.checkin?.none ?? 0})</option>
+          </select>
+          <span className="hidden sm:inline-flex items-center gap-1.5">
+            Supervisor from: <SupervisorSourceTag source="direct" /> <SupervisorSourceTag source="team" /> <SupervisorSourceTag source="head" />
+            <span className="text-slate-400">— the first one set is used</span>
+          </span>
+        </div>
         </div>
       )}
 
@@ -1411,16 +1461,44 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
               onUnfoldAll={grouping.unfoldAll}
             />
           </div>
+          {canEditCheckIn && picked.size > 0 && (
+            <EmployeeCheckInBulkBar
+              token={token}
+              picked={picked.size}
+              userIds={pageRows.filter((x) => picked.has(x.id) && x.user_id).map((x) => Number(x.user_id))}
+              projects={projects}
+              onClear={() => setPicked(new Set())}
+              onDone={(msg) => {
+                setPicked(new Set());
+                setMessage({ type: 'success', text: msg });
+                void fetchEmployees();
+              }}
+            />
+          )}
           {/* Wide screens: no side-scroll box, so the column titles stick to the
               page right under the sticky filter bar. Phones show cards. */}
           <div className="overflow-x-auto xl:overflow-x-visible">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-slate-50">
-                  <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Employee</th>
+                  <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <span className="inline-flex items-center gap-2">
+                      {canEditCheckIn && (
+                        <input
+                          type="checkbox"
+                          aria-label="Select every row on this page"
+                          title="Select rows to change their check-in projects together"
+                          checked={pageRows.length > 0 && pageRows.every((x) => picked.has(x.id))}
+                          onChange={(e) => setPicked(e.target.checked ? new Set(pageRows.map((x) => x.id)) : new Set())}
+                        />
+                      )}
+                      Employee
+                    </span>
+                  </th>
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Designation</th>
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Department</th>
-                  <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Duty Location<br />/ Branch</th>
+                  <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Supervisor</th>
+                  <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Duty Location<br />/ Branch · Check-in</th>
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Contact</th>
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Status</th>
                   <th style={{ top: 64 + barH }} className="sticky z-[2] bg-slate-50 shadow-[inset_0_-1px_0_#e2e8f0] px-2.5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Login</th>
@@ -1437,7 +1515,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   <React.Fragment key={emp.id}>
                   {head && (
                     <DeptHeaderRow
-                      colSpan={8}
+                      colSpan={9}
                       department={dept}
                       continued={i === 0 && currentPage > 1 && (g?.count || 0) > 0 && !!pageRows.length && (() => { const prev = (currentPage - 1) * pageSize; let before = 0; for (const x of deptGroups) { if (x.department === dept) break; before += x.count; } return prev > before; })()}
                       stats={g ? statsText(`${g.count.toLocaleString()} ${g.count === 1 ? 'person' : 'people'}`, [['Active', g.active], ['Inactive', g.inactive], ['Has login', g.has_login]]) : ''}
@@ -1457,6 +1535,21 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   >
                     <td className="px-2.5 py-3 min-w-[160px]">
                       <div className="flex items-center gap-2.5">
+                    {canEditCheckIn && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${emp.name}`}
+                          checked={picked.has(emp.id)}
+                          onChange={(e) =>
+                            setPicked((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(emp.id);
+                              else next.delete(emp.id);
+                              return next;
+                            })
+                          }
+                        />
+                    )}
                       {/* Their profile photo (Self Service -> Personal Data), or
                           initials when there is none / no login is linked. */}
                       <UserAvatar userId={emp.user_id ?? null} name={emp.name} token={token} className="w-8 h-8 text-[11px]" />
@@ -1487,12 +1580,25 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                         </span>
                       ) : '—'}
                     </td>
-                    <td className="px-2.5 py-3 text-xs text-slate-700 min-w-[105px] max-w-[170px]">
+                    <td className="px-2.5 py-3 text-xs text-slate-700 min-w-[95px] max-w-[150px]" data-testid="emp-supervisor">
+                      {emp.reports_to_name ? (
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-medium text-slate-800">{emp.reports_to_name}</span>
+                            <SupervisorSourceTag source={emp.reports_to_source || 'direct'} />
+                          </div>
+                          {emp.reports_to_why && <div className="text-[10.5px] text-slate-400 truncate" title={emp.reports_to_why}>{emp.reports_to_why}</div>}
+                        </div>
+                      ) : (
+                        <span className="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-100">Not set</span>
+                      )}
+                    </td>
+                    <td className="px-2.5 py-3 text-xs text-slate-700 min-w-[110px] max-w-[150px]">
                       {(() => {
                         // The linked Branch (Admin Panel -> Branches), else the imported text.
                         const b = emp.branch_id ? branches.find((x) => x.id === Number(emp.branch_id)) : undefined;
                         const label = b?.branch_name || emp.branch || '';
-                        if (!label) return '—';
+                        if (!label) return <span className="text-slate-400">—</span>;
                         return (
                           <span className="flex items-start gap-1" title={b ? undefined : 'Not in Admin Panel -> Branches'}>
                             <MapPin className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
@@ -1507,6 +1613,13 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                           </span>
                         );
                       })()}
+                      {/* Where their login may check in (Users -> Module Access -> Remote Attendance). */}
+                      {emp.user_id && (
+                        <div className="mt-1.5 pt-1.5 border-t border-dashed border-slate-200" data-testid="emp-checkin">
+                          <span className="block text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 mb-0.5">Check-in</span>
+                          <CheckInCell summary={emp.checkin} hasLogin />
+                        </div>
+                      )}
                     </td>
                     <td className="px-2.5 py-3 text-xs text-slate-600 min-w-[130px] max-w-[180px]">
                       {emp.email && (
@@ -1691,9 +1804,9 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                 to this app's own look (not the reference screenshots' purple
                 sidebar). Supervisor is disabled until the employee has been
                 saved once (it needs a real employee id to attach rows to). */}
-            <div className="grid grid-cols-4 sm:grid-cols-7 gap-1 px-3 sm:px-5 pt-2 border-b border-slate-900/5 sticky top-[77px] bg-white/75 backdrop-blur-md z-10">
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-1 px-3 sm:px-5 pt-2 border-b border-slate-900/5 sticky top-[77px] bg-white/75 backdrop-blur-md z-10">
               {FORM_TABS.map((t) => {
-                const disabled = (t.key === 'supervisor' || t.key === 'payment' || t.key === 'history') && !editingId;
+                const disabled = (t.key === 'supervisor' || t.key === 'checkin' || t.key === 'payment' || t.key === 'history') && !editingId;
                 const active = formTab === t.key;
                 return (
                   <button
@@ -2212,6 +2325,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
               {formTab === 'supervisor' && editingId && (
                 <div className="space-y-4">
+                  <EmployeeTeamCard token={token} employeeId={editingId} hasDirect={supervisors.some((s) => !!s.is_direct)} onSaved={() => void fetchEmployees()} />
                   <div className="rounded-xl border border-slate-200 p-3.5 space-y-3">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                       <Users2 className="w-3.5 h-3.5 text-slate-400" /> {editingSupervisorRowId ? 'Edit Supervisor' : 'Add Supervisor'}
@@ -2302,6 +2416,21 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   </p>
                 </div>
               )}
+
+              {formTab === 'checkin' && editingId && (() => {
+                const emp = employees.find((x) => x.id === editingId);
+                return (
+                  <EmployeeCheckInTab
+                    token={token}
+                    name={emp?.name || form.name}
+                    userId={emp?.user_id ? Number(emp.user_id) : null}
+                    summary={emp?.checkin}
+                    canEdit={canEditCheckIn}
+                    projects={projects}
+                    onChanged={() => void fetchEmployees()}
+                  />
+                );
+              })()}
 
               {formTab === 'payment' && editingId && (
                 <div className="space-y-4">
@@ -2532,9 +2661,9 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   onClick={closeForm}
                   className="px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
                 >
-                  {formTab === 'supervisor' || formTab === 'payment' || formTab === 'history' ? 'Close' : 'Cancel'}
+                  {formTab === 'supervisor' || formTab === 'checkin' || formTab === 'payment' || formTab === 'history' ? 'Close' : 'Cancel'}
                 </button>
-                {formTab !== 'supervisor' && formTab !== 'payment' && formTab !== 'history' && (
+                {formTab !== 'supervisor' && formTab !== 'checkin' && formTab !== 'payment' && formTab !== 'history' && (
                   <button
                     type="submit"
                     disabled={saving}

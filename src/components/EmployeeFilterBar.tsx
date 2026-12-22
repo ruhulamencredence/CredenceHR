@@ -9,8 +9,9 @@
 // (PhoneSheet). The server does the filtering: EmployeeFilters.ts, given to
 // GET /api/employees and to the Export.
 
-import React from 'react';
-import { Search, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { ChevronDown, ChevronUp, Search, SlidersHorizontal, X } from 'lucide-react';
+import { useAdminPhoneFlag } from '../lib/adminPhone';
 import { SearchSelect } from './Combobox';
 import { DateInput } from './DateInput';
 import { PhoneSheet } from './PhoneSheet';
@@ -31,6 +32,16 @@ const VALUE_FIELDS: { key: string; label: string; all: string }[] = [
   { key: 'blood_group', label: 'Blood Group', all: 'Any blood group' }
 ];
 const PLACE_LABEL: Record<string, string> = { head_office: 'Head Office', project: 'Project', not_set: 'Not set' };
+// Desktop: the grid of filters can be folded away (the choice is kept in
+// this browser). Phones keep the "Filters" button + sheet.
+const FOLD_KEY = 'emp_filters_folded';
+const readFolded = () => {
+  try {
+    return localStorage.getItem(FOLD_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
 const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
 export const EmployeeFilterBar: React.FC<{
@@ -74,6 +85,19 @@ export const EmployeeFilterBar: React.FC<{
     ...(filters.missing ? [{ label: `Missing: ${missingLabel(filters.missing)}`, clear: () => onFilter('missing', '') }] : [])
   ];
   const active = chips.filter((c) => !c.label.startsWith('Search:')).length;
+  const phone = useAdminPhoneFlag();
+  const [folded, setFolded] = useState(readFolded);
+  const toggleFold = () => {
+    setFolded((f) => {
+      try {
+        localStorage.setItem(FOLD_KEY, f ? '0' : '1');
+      } catch {
+        /* private window: just not remembered */
+      }
+      return !f;
+    });
+  };
+  const showGrid = phone || !folded;
 
   return (
     <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-3 sm:p-4 flex flex-col gap-3" data-testid="emp-filters">
@@ -111,8 +135,24 @@ export const EmployeeFilterBar: React.FC<{
             ))}
           </div>
         </div>
+        {!phone && (
+          <button
+            type="button"
+            onClick={toggleFold}
+            aria-expanded={!folded}
+            data-testid="emp-filters-fold"
+            title={folded ? 'Show the filters' : 'Hide the filters'}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Filters
+            {active > 0 && <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] grid place-items-center">{active}</span>}
+            {folded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+          </button>
+        )}
       </div>
 
+      {showGrid && (
       <PhoneSheet label="Filters" kind="filter" title="Filter employees" activeCount={active}>
         <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-2 items-end">
           <div className="min-w-0">
@@ -174,6 +214,7 @@ export const EmployeeFilterBar: React.FC<{
           </div>
         </div>
       </PhoneSheet>
+      )}
 
       {chips.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="emp-chips">
