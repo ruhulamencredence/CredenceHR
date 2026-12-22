@@ -145,6 +145,7 @@ import { ensureLocationConsent } from './lib/locationDisclosure';
 import { connectChatSocket, disconnectChatSocket } from './lib/chatSocket';
 import { initPushNotifications, clearPushToken } from './lib/pushNotifications';
 import { syncWebPush, disableWebPush, listenWebPushOpens } from './lib/webPush';
+import { clearShareIn, setShareInEnabled, sharedWhat, startShareIn, useShareIn } from './lib/shareIn';
 import { chatCoverDone, type ChatAppLaunch, listenChatAppLaunch, setChatAppIcon, setChatTaskLook } from './lib/chatApp';
 import { skipBootIntro } from './lib/bootIntro';
 import { WebPushPrompt } from './components/WebPushPrompt';
@@ -657,6 +658,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     if (token && !sessionEndedRef.current) {
       void fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {});
     }
+    const sessionWasOver = sessionEndedRef.current;
     sessionEndedRef.current = false;
     // Also drop this account's remembered mobile/desktop User Panel section
     // (see UserPanel.tsx) — otherwise the next login on this device restores
@@ -684,6 +686,9 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     setShowChat(false);
     setShowAlertsPage(false);
     setChatAppIcon(false);
+    setShareInEnabled(false);
+    // Signed out by hand: what was shared goes too. A sign-in that ran out keeps it.
+    if (!sessionWasOver) clearShareIn();
     if (token) clearPushToken(token);
     // This browser stops getting the signed-out account's desktop notifications.
     void disableWebPush(token);
@@ -860,6 +865,12 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
   useEffect(() => {
     if (token) setChatAppIcon(chatOn);
   }, [token, chatOn]);
+  // "Credence Chat" in the phone's Share list: only with Chat: share from phone.
+  const shareInOn = chatOn && (user?.role === 'superadmin' || !!user?.can_share_to_chat);
+  useEffect(() => {
+    if (token) setShareInEnabled(shareInOn);
+  }, [token, shareInOn]);
+  useEffect(() => startShareIn(), []);
   // Each icon tap: when its screen is on, the app's cover goes (chatCoverDone;
   // for Chat from inside <Suspense>, once ChatPanel's code is there too).
   const [iconLaunch, setIconLaunch] = useState<{ mode: ChatAppLaunch; n: number } | null>(null);
@@ -895,6 +906,25 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
       }
     });
   }, [token]);
+  // Something was shared from another app (lib/shareIn.ts): Chat opens and asks
+  // who it is for (chat/ShareToChat.tsx). Signed out, it waits for the sign-in.
+  const sharedIn = useShareIn();
+  useEffect(() => {
+    if (!token || !user || user.is_onboarding || !sharedIn?.id) return;
+    if (!shareInOn) {
+      clearShareIn();
+      return;
+    }
+    skipBootIntro();
+    setSelfServiceView(null);
+    setShowProfilePage(false);
+    setShowAlertsPage(false);
+    setShowChatPopup(false);
+    chatAppModeRef.current = true;
+    setChatAppMode(true);
+    setShowChat(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, user?.id, sharedIn?.id, shareInOn]);
   // Recent apps: "Credence Chat" + Chat icon while only Chat is open.
   useEffect(() => {
     setChatTaskLook(chatAppMode);
@@ -1425,7 +1455,25 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
   if (!token || !user) {
     return (
       <>
-        <AuthScreen onLoginSuccess={handleLoginSuccess} />
+        <AuthScreen
+          onLoginSuccess={handleLoginSuccess}
+          notice={
+            sharedIn && (
+              <div role="status" data-testid="share-sign-in" className="mb-4 rounded-2xl p-3 flex items-center gap-3 text-left" style={{ background: 'rgba(255,106,0,0.10)' }}>
+                <img src="/icons/chat-192.png" alt="" className="w-10 h-10 rounded-full shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold" style={{ color: 'var(--g-text)' }}>Sign in first</p>
+                  <p className="text-[13px] leading-snug" style={{ color: 'var(--g-text-muted)' }}>
+                    {sharedIn.total ? `Your ${sharedWhat(sharedIn)} ${sharedIn.total === 1 ? 'is' : 'are'} kept. You can send ${sharedIn.total === 1 ? 'it' : 'them'} right after signing in.` : 'What you shared is kept. You can send it right after signing in.'}
+                  </p>
+                </div>
+                <button type="button" onClick={clearShareIn} aria-label="Don't send" className="w-8 h-8 rounded-full flex items-center justify-center shrink-0" style={{ color: 'var(--g-text-muted)' }}>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )
+          }
+        />
         {/* Android app: a newer APK is on the server (AppUpdatePrompt.tsx). */}
         <AppUpdatePrompt />
         {pullToRefreshIndicator}

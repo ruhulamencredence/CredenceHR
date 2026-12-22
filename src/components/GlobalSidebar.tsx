@@ -1258,7 +1258,8 @@ export const GlobalSidebar: React.FC<GlobalSidebarProps> = ({
         style={{
           // --g-sidebar-bg: set by a whole-app theme (Minimal Mono, index.css).
           background: 'var(--g-sidebar-bg, linear-gradient(165deg, rgba(var(--g-accent-rgb,127,0,255),0.94) 0%, rgba(99,0,198,0.94) 55%, rgba(71,0,142,0.96) 100%))',
-          boxShadow: isPersistent ? 'none' : '12px 0 40px rgba(47,0,94,0.35)',
+          // None while closed: it reached back onto the left edge of the page.
+          boxShadow: isPersistent || (!open && !dragging) ? 'none' : '12px 0 40px rgba(47,0,94,0.35)',
           borderRight: isPersistent ? '1px solid rgba(255,255,255,0.08)' : undefined,
           paddingTop: isPersistent ? undefined : 'var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px))',
           // While a finger drags it: exactly where the finger is.

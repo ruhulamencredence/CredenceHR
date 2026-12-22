@@ -60,6 +60,7 @@ import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
 import { loadCachedRooms, saveCachedRooms, cachedMessages, cacheMessages, forgetCachedMessages } from '../lib/chatCache';
 import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, mentionName, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
+import { ShareToChat } from './chat/ShareToChat';
 import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
 export { firstLink, buildAlbums };
 
@@ -4590,6 +4591,30 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 }
               : null
           }
+        />
+      )}
+      {/* Photos / files / a link shared from another app on the phone (Chat: share from phone). */}
+      {variant === 'fullscreen' && !inBubble && (user.role === 'superadmin' || !!user.can_share_to_chat) && (
+        <ShareToChat
+          token={token}
+          user={user}
+          rooms={rooms}
+          directory={directory}
+          accept={attachAccept}
+          canSendVideo={canSendVideo}
+          onNeedPeople={fetchDirectory}
+          onRoomsChanged={fetchRooms}
+          onSent={(ids) => {
+            if (ids.length === 1) return void openRoom(ids[0]);
+            setActiveRoomId(null);
+            setToast(navigator.onLine ? `Sent to ${ids.length} chats` : `Waiting for a connection: ${ids.length} chats`);
+            setTimeout(() => setToast(''), 3000);
+          }}
+          onTextReady={(id) => {
+            // Already open: its box doesn't read the draft again by itself.
+            if (id === activeRoomId) setMessageInput(getDraft(user.id, id));
+            else void openRoom(id);
+          }}
         />
       )}
       {reportMsg && (

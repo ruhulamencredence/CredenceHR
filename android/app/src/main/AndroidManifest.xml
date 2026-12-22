@@ -79,6 +79,29 @@
             </intent-filter>
         </activity>
 
+        <!-- "Credence Chat" in the phone's Share list (ShareToChat.java): photos,
+             videos, any file, or a text / link from another app, to send in a
+             chat. Off until the page turns it on for an account with "Chat:
+             share from phone" (ShareInPlugin.setEnabled); off = not listed. -->
+        <activity
+            android:name=".ShareToChat"
+            android:theme="@style/AppTheme.Door.Chat"
+            android:taskAffinity=""
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:label="@string/chat_app_name"
+            android:icon="@mipmap/ic_launcher_chat"
+            android:roundIcon="@mipmap/ic_launcher_chat_round"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

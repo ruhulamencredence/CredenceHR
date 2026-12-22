@@ -296,9 +296,11 @@ export const ChatAttachPreview: React.FC<{
   replyTo?: { name: string; text: string } | null;
   /** A group's other members, for @ in a caption (empty in a one-to-one chat). */
   mentionMembers?: { id: number; name: string; sub: string }[];
+  /** Say who it goes to under the tools too — on a phone they take that line's room (shared from another app). */
+  sayTo?: boolean;
   /** "@all" may be offered (Chat: @all in groups). */
   canMentionAll?: boolean;
-}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, mentionMembers = [], canMentionAll = false }) => {
+}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, mentionMembers = [], canMentionAll = false, sayTo = false }) => {
   const [activeKey, setActiveKey] = useState(drafts[0]?.key);
   const active = drafts.find((d) => d.key === activeKey) || drafts[0];
   const urls = useImageUrls(drafts);
@@ -748,7 +750,8 @@ export const ChatAttachPreview: React.FC<{
       {/* Always the same height, so picking a tool never moves the photo. */}
       {editable && (
         <div className={`shrink-0 h-11 flex items-center justify-center gap-2 px-3 overflow-x-auto ${dark ? '' : 'bg-white/60'}`}>
-          {!tool && <span className={`text-xs ${dark ? 'text-white/60' : 'text-slate-400'}`}>Pick a tool above to draw, write, box, blur or crop</span>}
+          {!tool && sayTo && <span className={`text-sm truncate ${dark ? 'text-white/80' : 'text-slate-600'}`}>Send to <b className="font-semibold">{roomName}</b></span>}
+          {!tool && !sayTo && <span className={`text-xs ${dark ? 'text-white/60' : 'text-slate-400'}`}>Pick a tool above to draw, write, box, blur or crop</span>}
           {showStyle &&
             EDIT_COLORS.map((c) => (
               <button key={c} type="button" onClick={() => setColor(c)} aria-label={`Colour ${c}`} className={`w-6 h-6 rounded-full border ${color === c ? 'ring-2 ring-offset-1 ring-orange-500' : ''} ${c === '#ffffff' ? 'border-slate-300' : 'border-transparent'}`} style={{ background: c }} />

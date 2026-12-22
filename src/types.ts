@@ -1049,6 +1049,8 @@ export interface User {
   can_use_call_extras?: boolean;
   // Calls: ring more people into a one-to-one call.
   can_add_call_people?: boolean;
+  // Chat -> share photos / files / links into Credence Chat from the phone's Share list (lib/shareIn.ts).
+  can_share_to_chat?: boolean;
   // Chat: last seen and privacy (Module Access -> Chat; off until given).
   can_use_chat_privacy?: boolean;
   // Chat -> message yourself ("My notes", ChatRoutes.ts /api/chat/self).

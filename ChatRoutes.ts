@@ -1078,6 +1078,11 @@ async function roomRules(queryDB: ChatRouteDeps["queryDB"], roomId: number, user
     canSend: !!membership && (room.type === "direct" || admin || !Number(room.send_admins_only))
   };
 }
+// Share from the phone into Chat (Module Access -> Chat: share from phone; Superadmin always).
+async function canShareIn(queryDB: ChatRouteDeps["queryDB"], userId: number): Promise<boolean> {
+  const rows: any[] = (await queryDB("SELECT role, can_share_to_chat FROM users WHERE id = ?", [userId]).catch(() => [])) || [];
+  return rows[0]?.role === "superadmin" || !!Number(rows[0]?.can_share_to_chat);
+}
 const SEND_ADMINS_ONLY = "Only group admins can send messages in this group.";
 
 // Chat -> last seen & privacy. An account with the "Chat: last seen & privacy"
@@ -1840,6 +1845,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       // A file sent as the raw body may carry its caption in ?caption= (the
       // attach preview, ChatAttachPreview.tsx) — shown under the photo / file.
       const q = req.query || {};
+      // Shared from another app on the phone (src/lib/shareIn.ts): its own switch.
+      if (raw && q.via === "share" && !(await canShareIn(queryDB, req.user.id))) {
+        return res.status(403).json({ error: "Sharing from the phone into Chat is not turned on for your account.", code: "SHARE_NOT_ALLOWED" });
+      }
       const { content, messageType, attachment_base64, attachment_mimetype, attachment_filename, replyToId } = raw
         ? { content: typeof q.caption === "string" && q.caption.trim() ? q.caption.slice(0, 4000) : null, messageType: q.messageType, attachment_base64: null, attachment_mimetype: q.mimetype || req.headers["content-type"], attachment_filename: q.filename, replyToId: q.replyToId }
         : req.body || {};
