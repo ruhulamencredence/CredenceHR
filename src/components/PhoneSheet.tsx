@@ -29,6 +29,7 @@ import { createPortal } from 'react-dom';
 import { Plus, SlidersHorizontal, X } from 'lucide-react';
 import { useAdminPhoneFlag } from '../lib/adminPhone';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
+import { FilterFold } from './FilterFold';
 
 interface PhoneSheetProps {
   label: string;
@@ -39,11 +40,14 @@ interface PhoneSheetProps {
   doneKey?: unknown;
   closeOnApply?: boolean;
   activeCount?: number;
+  // kind="filter" on a desktop: a "Filters ▴ / ▾" button folds the filters
+  // away, remembered in this browser under this key (FilterFold.tsx).
+  foldKey?: string;
   editPopupOnDesktop?: boolean;
   children: React.ReactNode;
 }
 
-export const PhoneSheet: React.FC<PhoneSheetProps> = ({ label, title, kind = 'add', editing, onCancelEdit, doneKey, closeOnApply, activeCount, editPopupOnDesktop, children }) => {
+export const PhoneSheet: React.FC<PhoneSheetProps> = ({ label, title, kind = 'add', editing, onCancelEdit, doneKey, closeOnApply, activeCount, editPopupOnDesktop, foldKey, children }) => {
   const phone = useAdminPhoneFlag();
   // Desktop edit popup: the inline block's last height, kept as an empty
   // space while the form is in the popup.
@@ -105,7 +109,7 @@ export const PhoneSheet: React.FC<PhoneSheetProps> = ({ label, title, kind = 'ad
       </>
     );
   }
-  if (!phone) return <>{children}</>;
+  if (!phone) return foldKey ? <FilterFold foldKey={foldKey} activeCount={activeCount}>{children}</FilterFold> : <>{children}</>;
 
   const onClickCapture = (e: React.MouseEvent) => {
     if (!closeOnApply) return;

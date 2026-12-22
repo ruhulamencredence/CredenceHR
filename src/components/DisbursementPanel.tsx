@@ -824,7 +824,7 @@ export const DisbursementPanel: React.FC<DisbursementPanelProps> = ({ token, use
               </div>
             </div>
 
-            <PhoneSheet label="Filters" kind="filter" title="Filter bills" activeCount={chips.filter((c) => !c.label.startsWith('Search:')).length}>
+            <PhoneSheet label="Filters" kind="filter" foldKey="bill_disbursement" title="Filter bills" activeCount={chips.filter((c) => !c.label.startsWith('Search:')).length}>
               <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-2 items-end">
                 <div className="min-w-0">
                   <span className={LBL}>Department</span>
