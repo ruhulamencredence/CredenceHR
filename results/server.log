@@ -1,0 +1,409 @@
+⚠️ JWT_SECRET is not set — signing with the key in /home/runner/work/CredenceHR/CredenceHR/.jwt-secret. Put a long random value (openssl rand -hex 48) in .env.
+ Connected to MySQL Database successfully!
+✅ Empty database: created the base tables from schema.sql.
+⚠️ Could not give HR Operations accounts the Quick reports layer: Table 'mpr_tracker_db.admin_module_permission_layers' doesn't exist
+⚠️ Could not give Quick reports accounts the Overtime report layer: Table 'mpr_tracker_db.admin_module_permission_layers' doesn't exist
+⚠️ Chat: Table 'mpr_tracker_db.chat_room_settings' doesn't exist
+⚠️ Chat: Table 'mpr_tracker_db.chat_room_settings' doesn't exist
+⚠️ Chat: Table 'mpr_tracker_db.chat_room_settings' doesn't exist
+⚠️ Chat: Table 'mpr_tracker_db.chat_room_settings' doesn't exist
+⚠️ Chat: Table 'mpr_tracker_db.chat_room_settings' doesn't exist
+⚠️ Chat: Table 'mpr_tracker_db.chat_room_settings' doesn't exist
+⚠️ Multi-company (departments.company_id): Table 'mpr_tracker_db.departments' doesn't exist
+⚠️ Multi-company (departments key): Table 'mpr_tracker_db.departments' doesn't exist
+⚠️ Multi-company (departments old key): Table 'mpr_tracker_db.departments' doesn't exist
+⚠️ Multi-company (admin_module_permission_layers.company_id): Table 'mpr_tracker_db.admin_module_permission_layers' doesn't exist
+⚠️ Multi-company (admin_module_permission_layers key): Table 'mpr_tracker_db.admin_module_permission_layers' doesn't exist
+⚠️ Multi-company (admin_module_permission_layers old key): Table 'mpr_tracker_db.admin_module_permission_layers' doesn't exist
+⚠️ Department teams (department_teams.skip_head): Table 'mpr_tracker_db.department_teams' doesn't exist
+⚠️ Department teams (department_teams.supervisor_skip_head): Table 'mpr_tracker_db.department_teams' doesn't exist
+⚠️ partner sign-in schema: Table 'mpr_tracker_db.api_access_logs' doesn't exist
+⚠️ partner sign-in schema: Table 'mpr_tracker_db.api_access_logs' doesn't exist
+⚠️ partner sign-in schema: Table 'mpr_tracker_db.api_access_logs' doesn't exist
+⚠️ partner sign-in schema: Table 'mpr_tracker_db.api_access_logs' doesn't exist
+⚠️ partner sign-in schema: Table 'mpr_tracker_db.sso_login_requests' doesn't exist
+⚠️ partner sign-in schema: Table 'mpr_tracker_db.sso_login_requests' doesn't exist
+⚠️ partner sign-in schema: Table 'mpr_tracker_db.sso_login_requests' doesn't exist
+🔒 late_waivers.employee_id: an Employee with these records can no longer be deleted
+🔒 advance_requests.employee_id: an Employee with these records can no longer be deleted
+🔒 hr_letters.employee_id: an Employee with these records can no longer be deleted
+🔒 employee_pay_items.employee_id: an Employee with these records can no longer be deleted
+🔒 payrolls.employee_id: an Employee with these records can no longer be deleted
+🔒 employee_advances.employee_id: an Employee with these records can no longer be deleted
+🔒 salary_adjustments.employee_id: an Employee with these records can no longer be deleted
+🔒 employee_transfers.employee_id: an Employee with these records can no longer be deleted
+🔒 pending_bonuses.employee_id: an Employee with these records can no longer be deleted
+🔒 hr_actions.employee_id: an Employee with these records can no longer be deleted
+🔒 salary_structures.employee_id: an Employee with these records can no longer be deleted
+🔒 approval_requests.requested_by: a login with these records can no longer be deleted
+🔒 document_signers.signer_user_id: a login with these records can no longer be deleted
+🔒 exit_requests.user_id: a login with these records can no longer be deleted
+🔒 bill_claims.user_id: a login with these records can no longer be deleted
+🔒 final_settlements.user_id: a login with these records can no longer be deleted
+🔒 attendance_corrections.user_id: a login with these records can no longer be deleted
+🔒 asset_requisitions.employee_user_id: a login with these records can no longer be deleted
+🔒 asset_assignments.employee_user_id: a login with these records can no longer be deleted
+🔒 asset_assignments.assigned_by: a login with these records can no longer be deleted
+🔒 target_task_updates.user_id: a login with these records can no longer be deleted
+🔒 tasks.created_by: a login with these records can no longer be deleted
+🔒 asset_assignment_claims.employee_user_id: a login with these records can no longer be deleted
+🔒 job_edit_requests.requested_by: a login with these records can no longer be deleted
+🔒 mobile_limit_requests.user_id: a login with these records can no longer be deleted
+🔒 job_submissions.user_id: a login with these records can no longer be deleted
+🔒 document_signatures.signer_user_id: a login with these records can no longer be deleted
+🔒 employee_breaks.user_id: a login with these records can no longer be deleted
+🔒 vehicle_requisitions.employee_user_id: a login with these records can no longer be deleted
+🔒 budget_submissions.user_id: a login with these records can no longer be deleted
+🔒 location_pings.user_id: a login with these records can no longer be deleted
+🔒 performance_goals.user_id: a login with these records can no longer be deleted
+🔒 attendance.user_id: a login with these records can no longer be deleted
+🔒 leave_applications.user_id: a login with these records can no longer be deleted
+🔒 grievances.raised_by: a login with these records can no longer be deleted
+🔒 disciplinary_actions.user_id: a login with these records can no longer be deleted
+🔒 leave_category_balances.user_id: a login with these records can no longer be deleted
+🔒 employee_documents.user_id: a login with these records can no longer be deleted
+🔒 chat_messages.sender_id: a login with these records can no longer be deleted
+🔒 targets.user_id: a login with these records can no longer be deleted
+🔒 targets.created_by: a login with these records can no longer be deleted
+🔒 claims.user_id: a login with these records can no longer be deleted
+🔒 conveyance_bills.user_id: a login with these records can no longer be deleted
+🔒 leave_balances.user_id: a login with these records can no longer be deleted
+🔒 performance_reviews.user_id: a login with these records can no longer be deleted
+✅ ZK attendance sync scheduled: polling every 15s during 08:00–11:00 & 17:59–20:00, plus full pulls at 15:00 & 02:00
+✅ Superadmin account created from .env: admin@credence.test
+⚠️ CORS_ORIGINS is not set — any website may call this server's API from a browser. Set it in .env (see WebSecurity.ts).
+⚠️ Calls: no TURN relay set (CLOUDFLARE_TURN_KEY_ID / CLOUDFLARE_TURN_API_TOKEN or TURN_URLS in .env) — calls between phones on mobile data or strict networks will stay on "Connecting…" and fail.
+ Server running on http://localhost:3000
+MySQL query error: Error: Unknown column 'st.archived' in 'SELECT'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:56462:27
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_BAD_FIELD_ERROR',
+  errno: 1054,
+  sqlState: '42S22',
+  sqlMessage: "Unknown column 'st.archived' in 'SELECT'",
+  sql: 'SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by, r.is_self,\n' +
+    '                (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, r.description,\n' +
+    '                r.info_admins_only, r.send_admins_only, r.disappear_seconds,\n' +
+    '                IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,\n' +
+    '                COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,\n' +
+    "                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,\n" +
+    '                m.role AS my_role,\n' +
+    "                lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,\n" +
+    '                lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,\n' +
+    '                lm.created_at AS last_message_at\n' +
+    '         FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS m\n' +
+    '         JOIN (SELECT * FROM chat_rooms WHERE group_id = 1) AS r ON r.id = m.room_id\n' +
+    '         LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id\n' +
+    '         LEFT JOIN (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS lm ON lm.id = (\n' +
+    '           SELECT id FROM (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS chat_messages WHERE room_id = r.id AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY id DESC LIMIT 1\n' +
+    '         )\n' +
+    '         WHERE m.user_id = ?\n' +
+    '           -- "Delete chat": gone from this list until a newer message comes.\n' +
+    '           AND (st.hidden_after_id IS NULL OR COALESCE(lm.id, 0) > st.hidden_after_id)\n' +
+    '           -- "My notes" only while the account has Chat -> message yourself.\n' +
+    '           AND (r.is_self = 0 OR ? = 1)\n' +
+    '           -- A one-to-one chat with someone who has left (inactive / blocked) is not listed.\n' +
+    "           AND (r.type <> 'direct' OR NOT EXISTS (\n" +
+    '             SELECT 1 FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS om JOIN (SELECT * FROM users WHERE group_id = 1 OR id = 1) AS ou ON ou.id = om.user_id\n' +
+    "             WHERE om.room_id = r.id AND om.user_id <> m.user_id AND NOT (ou.role = 'superadmin' OR (COALESCE(ou.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id) OR EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id AND ce.is_active = 1))))\n" +
+    '           ))\n' +
+    '         ORDER BY COALESCE(lm.created_at, r.created_at) DESC'
+}
+⚠️ GET /api/chat/rooms: Unknown column 'st.archived' in 'SELECT'
+MySQL query error: Error: Unknown column 'st.archived' in 'SELECT'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:56462:27
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_BAD_FIELD_ERROR',
+  errno: 1054,
+  sqlState: '42S22',
+  sqlMessage: "Unknown column 'st.archived' in 'SELECT'",
+  sql: 'SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by, r.is_self,\n' +
+    '                (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, r.description,\n' +
+    '                r.info_admins_only, r.send_admins_only, r.disappear_seconds,\n' +
+    '                IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,\n' +
+    '                COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,\n' +
+    "                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,\n" +
+    '                m.role AS my_role,\n' +
+    "                lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,\n" +
+    '                lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,\n' +
+    '                lm.created_at AS last_message_at\n' +
+    '         FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS m\n' +
+    '         JOIN (SELECT * FROM chat_rooms WHERE group_id = 1) AS r ON r.id = m.room_id\n' +
+    '         LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id\n' +
+    '         LEFT JOIN (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS lm ON lm.id = (\n' +
+    '           SELECT id FROM (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS chat_messages WHERE room_id = r.id AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY id DESC LIMIT 1\n' +
+    '         )\n' +
+    '         WHERE m.user_id = ?\n' +
+    '           -- "Delete chat": gone from this list until a newer message comes.\n' +
+    '           AND (st.hidden_after_id IS NULL OR COALESCE(lm.id, 0) > st.hidden_after_id)\n' +
+    '           -- "My notes" only while the account has Chat -> message yourself.\n' +
+    '           AND (r.is_self = 0 OR ? = 1)\n' +
+    '           -- A one-to-one chat with someone who has left (inactive / blocked) is not listed.\n' +
+    "           AND (r.type <> 'direct' OR NOT EXISTS (\n" +
+    '             SELECT 1 FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS om JOIN (SELECT * FROM users WHERE group_id = 1 OR id = 1) AS ou ON ou.id = om.user_id\n' +
+    "             WHERE om.room_id = r.id AND om.user_id <> m.user_id AND NOT (ou.role = 'superadmin' OR (COALESCE(ou.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id) OR EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id AND ce.is_active = 1))))\n" +
+    '           ))\n' +
+    '         ORDER BY COALESCE(lm.created_at, r.created_at) DESC'
+}
+⚠️ GET /api/chat/rooms: Unknown column 'st.archived' in 'SELECT'
+MySQL query error: Error: Unknown column 'st.archived' in 'SELECT'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:56462:27
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_BAD_FIELD_ERROR',
+  errno: 1054,
+  sqlState: '42S22',
+  sqlMessage: "Unknown column 'st.archived' in 'SELECT'",
+  sql: 'SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by, r.is_self,\n' +
+    '                (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, r.description,\n' +
+    '                r.info_admins_only, r.send_admins_only, r.disappear_seconds,\n' +
+    '                IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,\n' +
+    '                COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,\n' +
+    "                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,\n" +
+    '                m.role AS my_role,\n' +
+    "                lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,\n" +
+    '                lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,\n' +
+    '                lm.created_at AS last_message_at\n' +
+    '         FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS m\n' +
+    '         JOIN (SELECT * FROM chat_rooms WHERE group_id = 1) AS r ON r.id = m.room_id\n' +
+    '         LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id\n' +
+    '         LEFT JOIN (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS lm ON lm.id = (\n' +
+    '           SELECT id FROM (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS chat_messages WHERE room_id = r.id AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY id DESC LIMIT 1\n' +
+    '         )\n' +
+    '         WHERE m.user_id = ?\n' +
+    '           -- "Delete chat": gone from this list until a newer message comes.\n' +
+    '           AND (st.hidden_after_id IS NULL OR COALESCE(lm.id, 0) > st.hidden_after_id)\n' +
+    '           -- "My notes" only while the account has Chat -> message yourself.\n' +
+    '           AND (r.is_self = 0 OR ? = 1)\n' +
+    '           -- A one-to-one chat with someone who has left (inactive / blocked) is not listed.\n' +
+    "           AND (r.type <> 'direct' OR NOT EXISTS (\n" +
+    '             SELECT 1 FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS om JOIN (SELECT * FROM users WHERE group_id = 1 OR id = 1) AS ou ON ou.id = om.user_id\n' +
+    "             WHERE om.room_id = r.id AND om.user_id <> m.user_id AND NOT (ou.role = 'superadmin' OR (COALESCE(ou.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id) OR EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id AND ce.is_active = 1))))\n" +
+    '           ))\n' +
+    '         ORDER BY COALESCE(lm.created_at, r.created_at) DESC'
+}
+⚠️ GET /api/chat/rooms: Unknown column 'st.archived' in 'SELECT'
+MySQL query error: Error: Unknown column 'st.archived' in 'SELECT'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:56462:27
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_BAD_FIELD_ERROR',
+  errno: 1054,
+  sqlState: '42S22',
+  sqlMessage: "Unknown column 'st.archived' in 'SELECT'",
+  sql: 'SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by, r.is_self,\n' +
+    '                (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, r.description,\n' +
+    '                r.info_admins_only, r.send_admins_only, r.disappear_seconds,\n' +
+    '                IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,\n' +
+    '                COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,\n' +
+    "                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,\n" +
+    '                m.role AS my_role,\n' +
+    "                lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,\n" +
+    '                lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,\n' +
+    '                lm.created_at AS last_message_at\n' +
+    '         FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS m\n' +
+    '         JOIN (SELECT * FROM chat_rooms WHERE group_id = 1) AS r ON r.id = m.room_id\n' +
+    '         LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id\n' +
+    '         LEFT JOIN (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS lm ON lm.id = (\n' +
+    '           SELECT id FROM (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS chat_messages WHERE room_id = r.id AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY id DESC LIMIT 1\n' +
+    '         )\n' +
+    '         WHERE m.user_id = ?\n' +
+    '           -- "Delete chat": gone from this list until a newer message comes.\n' +
+    '           AND (st.hidden_after_id IS NULL OR COALESCE(lm.id, 0) > st.hidden_after_id)\n' +
+    '           -- "My notes" only while the account has Chat -> message yourself.\n' +
+    '           AND (r.is_self = 0 OR ? = 1)\n' +
+    '           -- A one-to-one chat with someone who has left (inactive / blocked) is not listed.\n' +
+    "           AND (r.type <> 'direct' OR NOT EXISTS (\n" +
+    '             SELECT 1 FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS om JOIN (SELECT * FROM users WHERE group_id = 1 OR id = 1) AS ou ON ou.id = om.user_id\n' +
+    "             WHERE om.room_id = r.id AND om.user_id <> m.user_id AND NOT (ou.role = 'superadmin' OR (COALESCE(ou.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id) OR EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id AND ce.is_active = 1))))\n" +
+    '           ))\n' +
+    '         ORDER BY COALESCE(lm.created_at, r.created_at) DESC'
+}
+⚠️ GET /api/chat/rooms: Unknown column 'st.archived' in 'SELECT'
+MySQL query error: Error: Unknown column 'st.archived' in 'SELECT'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:56462:27
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_BAD_FIELD_ERROR',
+  errno: 1054,
+  sqlState: '42S22',
+  sqlMessage: "Unknown column 'st.archived' in 'SELECT'",
+  sql: 'SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by, r.is_self,\n' +
+    '                (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, r.description,\n' +
+    '                r.info_admins_only, r.send_admins_only, r.disappear_seconds,\n' +
+    '                IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,\n' +
+    '                COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,\n' +
+    "                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,\n" +
+    '                m.role AS my_role,\n' +
+    "                lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,\n" +
+    '                lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,\n' +
+    '                lm.created_at AS last_message_at\n' +
+    '         FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS m\n' +
+    '         JOIN (SELECT * FROM chat_rooms WHERE group_id = 1) AS r ON r.id = m.room_id\n' +
+    '         LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id\n' +
+    '         LEFT JOIN (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS lm ON lm.id = (\n' +
+    '           SELECT id FROM (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS chat_messages WHERE room_id = r.id AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY id DESC LIMIT 1\n' +
+    '         )\n' +
+    '         WHERE m.user_id = ?\n' +
+    '           -- "Delete chat": gone from this list until a newer message comes.\n' +
+    '           AND (st.hidden_after_id IS NULL OR COALESCE(lm.id, 0) > st.hidden_after_id)\n' +
+    '           -- "My notes" only while the account has Chat -> message yourself.\n' +
+    '           AND (r.is_self = 0 OR ? = 1)\n' +
+    '           -- A one-to-one chat with someone who has left (inactive / blocked) is not listed.\n' +
+    "           AND (r.type <> 'direct' OR NOT EXISTS (\n" +
+    '             SELECT 1 FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS om JOIN (SELECT * FROM users WHERE group_id = 1 OR id = 1) AS ou ON ou.id = om.user_id\n' +
+    "             WHERE om.room_id = r.id AND om.user_id <> m.user_id AND NOT (ou.role = 'superadmin' OR (COALESCE(ou.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id) OR EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id AND ce.is_active = 1))))\n" +
+    '           ))\n' +
+    '         ORDER BY COALESCE(lm.created_at, r.created_at) DESC'
+}
+⚠️ GET /api/chat/rooms: Unknown column 'st.archived' in 'SELECT'
+MySQL query error: Error: Unknown column 'st.archived' in 'SELECT'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:56462:27
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_BAD_FIELD_ERROR',
+  errno: 1054,
+  sqlState: '42S22',
+  sqlMessage: "Unknown column 'st.archived' in 'SELECT'",
+  sql: 'SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by, r.is_self,\n' +
+    '                (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, r.description,\n' +
+    '                r.info_admins_only, r.send_admins_only, r.disappear_seconds,\n' +
+    '                IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,\n' +
+    '                COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,\n' +
+    "                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,\n" +
+    '                m.role AS my_role,\n' +
+    "                lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,\n" +
+    '                lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,\n' +
+    '                lm.created_at AS last_message_at\n' +
+    '         FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS m\n' +
+    '         JOIN (SELECT * FROM chat_rooms WHERE group_id = 1) AS r ON r.id = m.room_id\n' +
+    '         LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id\n' +
+    '         LEFT JOIN (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS lm ON lm.id = (\n' +
+    '           SELECT id FROM (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS chat_messages WHERE room_id = r.id AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY id DESC LIMIT 1\n' +
+    '         )\n' +
+    '         WHERE m.user_id = ?\n' +
+    '           -- "Delete chat": gone from this list until a newer message comes.\n' +
+    '           AND (st.hidden_after_id IS NULL OR COALESCE(lm.id, 0) > st.hidden_after_id)\n' +
+    '           -- "My notes" only while the account has Chat -> message yourself.\n' +
+    '           AND (r.is_self = 0 OR ? = 1)\n' +
+    '           -- A one-to-one chat with someone who has left (inactive / blocked) is not listed.\n' +
+    "           AND (r.type <> 'direct' OR NOT EXISTS (\n" +
+    '             SELECT 1 FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS om JOIN (SELECT * FROM users WHERE group_id = 1 OR id = 1) AS ou ON ou.id = om.user_id\n' +
+    "             WHERE om.room_id = r.id AND om.user_id <> m.user_id AND NOT (ou.role = 'superadmin' OR (COALESCE(ou.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id) OR EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id AND ce.is_active = 1))))\n" +
+    '           ))\n' +
+    '         ORDER BY COALESCE(lm.created_at, r.created_at) DESC'
+}
+⚠️ GET /api/chat/rooms: Unknown column 'st.archived' in 'SELECT'
+MySQL query error: Error: Unknown column 'st.archived' in 'SELECT'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:56462:27
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_BAD_FIELD_ERROR',
+  errno: 1054,
+  sqlState: '42S22',
+  sqlMessage: "Unknown column 'st.archived' in 'SELECT'",
+  sql: 'SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by, r.is_self,\n' +
+    '                (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, r.description,\n' +
+    '                r.info_admins_only, r.send_admins_only, r.disappear_seconds,\n' +
+    '                IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,\n' +
+    '                COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,\n' +
+    "                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,\n" +
+    '                m.role AS my_role,\n' +
+    "                lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,\n" +
+    '                lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,\n' +
+    '                lm.created_at AS last_message_at\n' +
+    '         FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS m\n' +
+    '         JOIN (SELECT * FROM chat_rooms WHERE group_id = 1) AS r ON r.id = m.room_id\n' +
+    '         LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id\n' +
+    '         LEFT JOIN (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS lm ON lm.id = (\n' +
+    '           SELECT id FROM (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS chat_messages WHERE room_id = r.id AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY id DESC LIMIT 1\n' +
+    '         )\n' +
+    '         WHERE m.user_id = ?\n' +
+    '           -- "Delete chat": gone from this list until a newer message comes.\n' +
+    '           AND (st.hidden_after_id IS NULL OR COALESCE(lm.id, 0) > st.hidden_after_id)\n' +
+    '           -- "My notes" only while the account has Chat -> message yourself.\n' +
+    '           AND (r.is_self = 0 OR ? = 1)\n' +
+    '           -- A one-to-one chat with someone who has left (inactive / blocked) is not listed.\n' +
+    "           AND (r.type <> 'direct' OR NOT EXISTS (\n" +
+    '             SELECT 1 FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS om JOIN (SELECT * FROM users WHERE group_id = 1 OR id = 1) AS ou ON ou.id = om.user_id\n' +
+    "             WHERE om.room_id = r.id AND om.user_id <> m.user_id AND NOT (ou.role = 'superadmin' OR (COALESCE(ou.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id) OR EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id AND ce.is_active = 1))))\n" +
+    '           ))\n' +
+    '         ORDER BY COALESCE(lm.created_at, r.created_at) DESC'
+}
+⚠️ GET /api/chat/rooms: Unknown column 'st.archived' in 'SELECT'
+MySQL query error: Error: Unknown column 'st.archived' in 'SELECT'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:56462:27
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_BAD_FIELD_ERROR',
+  errno: 1054,
+  sqlState: '42S22',
+  sqlMessage: "Unknown column 'st.archived' in 'SELECT'",
+  sql: 'SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by, r.is_self,\n' +
+    '                (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, r.description,\n' +
+    '                r.info_admins_only, r.send_admins_only, r.disappear_seconds,\n' +
+    '                IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,\n' +
+    '                COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,\n' +
+    "                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,\n" +
+    '                m.role AS my_role,\n' +
+    "                lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,\n" +
+    '                lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,\n' +
+    '                lm.created_at AS last_message_at\n' +
+    '         FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS m\n' +
+    '         JOIN (SELECT * FROM chat_rooms WHERE group_id = 1) AS r ON r.id = m.room_id\n' +
+    '         LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id\n' +
+    '         LEFT JOIN (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS lm ON lm.id = (\n' +
+    '           SELECT id FROM (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS chat_messages WHERE room_id = r.id AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY id DESC LIMIT 1\n' +
+    '         )\n' +
+    '         WHERE m.user_id = ?\n' +
+    '           -- "Delete chat": gone from this list until a newer message comes.\n' +
+    '           AND (st.hidden_after_id IS NULL OR COALESCE(lm.id, 0) > st.hidden_after_id)\n' +
+    '           -- "My notes" only while the account has Chat -> message yourself.\n' +
+    '           AND (r.is_self = 0 OR ? = 1)\n' +
+    '           -- A one-to-one chat with someone who has left (inactive / blocked) is not listed.\n' +
+    "           AND (r.type <> 'direct' OR NOT EXISTS (\n" +
+    '             SELECT 1 FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS om JOIN (SELECT * FROM users WHERE group_id = 1 OR id = 1) AS ou ON ou.id = om.user_id\n' +
+    "             WHERE om.room_id = r.id AND om.user_id <> m.user_id AND NOT (ou.role = 'superadmin' OR (COALESCE(ou.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id) OR EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id AND ce.is_active = 1))))\n" +
+    '           ))\n' +
+    '         ORDER BY COALESCE(lm.created_at, r.created_at) DESC'
+}
+⚠️ GET /api/chat/rooms: Unknown column 'st.archived' in 'SELECT'
+MySQL query error: Error: Unknown column 'st.archived' in 'SELECT'
+    at queryDB (/home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:90330:35)
+    at /home/runner/work/CredenceHR/CredenceHR/dist/server.cjs:56462:27
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ER_BAD_FIELD_ERROR',
+  errno: 1054,
+  sqlState: '42S22',
+  sqlMessage: "Unknown column 'st.archived' in 'SELECT'",
+  sql: 'SELECT r.id, r.type, r.title, r.parent_room_id, r.created_by, r.is_self,\n' +
+    '                (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, r.description,\n' +
+    '                r.info_admins_only, r.send_admins_only, r.disappear_seconds,\n' +
+    '                IF(st.muted_until > NOW(), st.muted_until, NULL) AS muted_until,\n' +
+    '                COALESCE(st.archived, 0) AS archived, st.pinned_at, COALESCE(st.marked_unread, 0) AS marked_unread,\n' +
+    "                COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,\n" +
+    '                m.role AS my_role,\n' +
+    "                lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,\n" +
+    '                lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,\n' +
+    '                lm.created_at AS last_message_at\n' +
+    '         FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS m\n' +
+    '         JOIN (SELECT * FROM chat_rooms WHERE group_id = 1) AS r ON r.id = m.room_id\n' +
+    '         LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id\n' +
+    '         LEFT JOIN (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS lm ON lm.id = (\n' +
+    '           SELECT id FROM (SELECT * FROM chat_messages WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS chat_messages WHERE room_id = r.id AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY id DESC LIMIT 1\n' +
+    '         )\n' +
+    '         WHERE m.user_id = ?\n' +
+    '           -- "Delete chat": gone from this list until a newer message comes.\n' +
+    '           AND (st.hidden_after_id IS NULL OR COALESCE(lm.id, 0) > st.hidden_after_id)\n' +
+    '           -- "My notes" only while the account has Chat -> message yourself.\n' +
+    '           AND (r.is_self = 0 OR ? = 1)\n' +
+    '           -- A one-to-one chat with someone who has left (inactive / blocked) is not listed.\n' +
+    "           AND (r.type <> 'direct' OR NOT EXISTS (\n" +
+    '             SELECT 1 FROM (SELECT * FROM chat_room_members WHERE (room_id IN (SELECT id FROM (SELECT * FROM chat_rooms WHERE group_id = 1) gp) OR room_id IS NULL)) AS om JOIN (SELECT * FROM users WHERE group_id = 1 OR id = 1) AS ou ON ou.id = om.user_id\n' +
+    "             WHERE om.room_id = r.id AND om.user_id <> m.user_id AND NOT (ou.role = 'superadmin' OR (COALESCE(ou.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id) OR EXISTS (SELECT 1 FROM (SELECT * FROM all_employees WHERE company_id IN (SELECT id FROM companies WHERE group_id = 1)) AS ce WHERE ce.user_id = ou.id AND ce.is_active = 1))))\n" +
+    '           ))\n' +
+    '         ORDER BY COALESCE(lm.created_at, r.created_at) DESC'
+}
+⚠️ GET /api/chat/rooms: Unknown column 'st.archived' in 'SELECT'
