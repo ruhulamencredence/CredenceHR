@@ -693,16 +693,15 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
       theme: 'grid',
         startY: contentStartY,
         margin: { top: contentStartY, left: 8, right: 8 },
-        head: [['SL', 'Date & Time', 'Location', 'Accuracy (m)', 'Battery']],
+        head: [['SL', 'Date & Time', 'Location', 'Accuracy (m)']],
         body: sorted.map((p, idx) => [
           String(idx + 1),
           formatDateTime(p.recorded_at),
           addressOf(p),
-          (p.accuracy_m != null ? String(p.accuracy_m) : '—') + (roughById.get(p) ? ` (${roughById.get(p) === 'mock' ? 'Fake GPS' : roughById.get(p) === 'jump' ? 'jump' : 'rough'})` : ''),
-          p.battery_pct != null ? `${p.battery_pct}%` : '—'
+          (p.accuracy_m != null ? String(p.accuracy_m) : '—') + (roughById.get(p) ? ` (${roughById.get(p) === 'mock' ? 'Fake GPS' : roughById.get(p) === 'jump' ? 'jump' : 'rough'})` : '')
         ]),
         styles: { ...STD_STYLES, fontSize: 8, cellPadding: 1.5, overflow: 'linebreak' },
-        columnStyles: { 0: { cellWidth: 10 }, 1: { cellWidth: 38 }, 3: { cellWidth: 22 }, 4: { cellWidth: 16 } },
+        columnStyles: { 0: { cellWidth: 10 }, 1: { cellWidth: 38 }, 3: { cellWidth: 22 } },
         headStyles: { ...STD_HEAD, fontSize: 8 },
         didDrawPage: () => { drawPdfLetterhead(doc, logoImg, letterheadOptions); }
       });
@@ -1536,7 +1535,6 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
                     <th className="px-3 py-2 font-semibold whitespace-nowrap">Date &amp; Time</th>
                     <th className="px-3 py-2 font-semibold">Location</th>
                     <th className="px-3 py-2 font-semibold whitespace-nowrap">Accuracy (m)</th>
-                    <th className="px-3 py-2 font-semibold">Battery</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1583,7 +1581,6 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-slate-600">{p.battery_pct != null ? `${p.battery_pct}%` : '—'}</td>
                       </tr>
                     );
                   })}

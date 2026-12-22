@@ -2110,3 +2110,5 @@ Edit → Supervisor ট্যাবের ওপরে "From the Department" অ
 
 **সব বড় filter card ছোট করা যায় (২২ ডিসেম্বর):** Employees-এর মতো desktop-এ এখন এই পাঁচ জায়গাতেও **Filters ▾** বোতাম আছে: Bill Disbursement, Bill Claim, PEPM Reports → MPR Entries Report, Remote Attendance → Check In / Out log, আর Approve Application → History। বোতাম চাপলে filter-এর ঘরগুলো লুকায়, আবার চাপলে খোলে। প্রতিটা page-এর অবস্থা ব্রাউজারে আলাদা করে মনে থাকে (`localStorage` `filters_folded:<page>`)। চালু filter-এর সংখ্যা বোতামে দেখায়, আর filter-এর chip বন্ধ অবস্থাতেও দেখা যায়। Phone-এ কিছু বদলায়নি (`FilterFold.tsx`, `PhoneSheet` `foldKey`)।
 
+**Tracking History Report-এ Battery নেই (২২ ডিসেম্বর):** Employee Tracking → Report-এর তালিকা আর তার PDF-এ (Download PDF ও Email দুটোতেই) এখন SL, Date & Time, Location আর Accuracy (m) column থাকে। Battery column সরানো হয়েছে (`EmployeeTrackingPanel.tsx`)। Map-এর popup আর live তালিকায় battery আগের মতোই দেখায়, আর "Battery below …" সতর্কবার্তাও আগের মতো থাকে।
+
