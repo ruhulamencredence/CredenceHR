@@ -36,6 +36,13 @@ public class ChatAppPlugin extends Plugin {
         chatOnly = false;
     }
 
+    // The app's screen is gone (the process may live on): no page to switch.
+    @Override
+    protected void handleOnDestroy() {
+        if (instance == this) instance = null;
+        super.handleOnDestroy();
+    }
+
     static ComponentName chatIcon(android.content.Context c) {
         return new ComponentName(c.getPackageName(), AppActivity.class.getPackage().getName() + ".ChatLauncher");
     }
