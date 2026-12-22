@@ -95,12 +95,14 @@ export async function mentionedIdsFor(queryDB: ChatRouteDeps["queryDB"], message
   for (const id of namesInText(String(message.content), members)) ids.add(id);
   return [...ids];
 }
+const tidyName = (s: any) => String(s ?? "").replace(/\s+/g, " ").trim();
 // Members whose "@Full Name" is written in the text, each name matching only if it is unique among the members.
 export function namesInText(content: string, members: { id: any; name: string }[]): number[] {
   const byName = new Map<string, number[]>();
-  for (const m of members) if (m.name) byName.set(m.name, [...(byName.get(m.name) || []), Number(m.id)]);
+  // A record's double or trailing space is not in the text (ChatMessageParts.tsx mentionName).
+  for (const m of members) if (tidyName(m.name)) byName.set(tidyName(m.name), [...(byName.get(tidyName(m.name)) || []), Number(m.id)]);
   const out: number[] = [];
-  let text = content;
+  let text = content.replace(/\s+/g, " ");
   for (const name of [...byName.keys()].sort((a, b) => b.length - a.length)) {
     const token = `@${name}`;
     let at = 0;
@@ -847,7 +849,7 @@ export async function insertChatMessage(
     if (picked.length && params.content.includes("@")) {
       try {
         const rows: any[] = (await queryDB(`SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id IN (${picked.map(() => "?").join(",")})`, [params.roomId, ...picked])) || [];
-        const kept = rows.filter((r) => r.name && params.content!.includes(`@${r.name}`)).map((r) => Number(r.id));
+        const kept = rows.filter((r) => tidyName(r.name) && params.content!.replace(/\s+/g, " ").includes(`@${tidyName(r.name)}`)).map((r) => Number(r.id));
         if (kept.length) extra.mentions = kept;
       } catch {
         /* no picked mentions */

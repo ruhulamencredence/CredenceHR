@@ -339,6 +339,9 @@ body::before {
    ChatPanel fully covers the Navbar while open (z-index above its 50) —
    intentional: a conversation is meant to take over the whole screen, the
    same as it visually already did before, just anchored correctly now. */
+/* The chat's letters are WhatsApp's: Roboto (Android's own font, a web font
+   elsewhere — index.html). Bangla comes from the device, as before. */
+.chat-font { font-family: 'Roboto', 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif; }
 .chat-shell {
   position: fixed;
   inset: 0;

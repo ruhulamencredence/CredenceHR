@@ -97,7 +97,7 @@ export const ChatListChips: React.FC<{
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const unread = rooms.filter((r) => !r.archived && isUnread(r)).length;
   const unreadGroups = rooms.filter((r) => !r.archived && r.type !== 'direct' && isUnread(r)).length;
-  const base = 'shrink-0 px-3 py-1 rounded-full text-xs font-semibold border transition-colors';
+  const base = 'shrink-0 px-3 py-1 rounded-full text-[13px] font-medium border transition-colors';
   const on = (x: boolean) => (x ? 'border-transparent text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50');
   const accent = (x: boolean) => (x ? { background: 'var(--g-accent, #7f00ff)' } : undefined);
   const count = (n: number, x: boolean) => (n ? <span className={`ml-1 ${x ? '' : 'text-violet-600'}`}>{n}</span> : null);

@@ -22,11 +22,13 @@ import { MemberSheet } from './chat/MemberSheet';
 import { ForwardIcon } from './chat/ForwardIcon';
 import { MultiSelectFilter } from './MultiSelectFilter';
 import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
+import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
+import { ChatListResizer, savedListWidth } from './chat/ChatListResizer';
 import { ChatCamera } from './chat/ChatCamera';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { ChatFileCard } from './chat/ChatFileCard';
@@ -57,7 +59,7 @@ import { enableWebPush, webPushPermission } from '../lib/webPush';
 import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
 import { loadCachedRooms, saveCachedRooms, cachedMessages, cacheMessages, forgetCachedMessages } from '../lib/chatCache';
-import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
+import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, mentionName, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
 import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
 export { firstLink, buildAlbums };
 
@@ -223,6 +225,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selectIds === null, forwardMany]);
+  const [listWidth] = useState(savedListWidth);
   const [roomSearch, setRoomSearch] = useChatState('');
   // Chat list: only one-to-one chats with people of these Departments (empty = all).
   const [roomDepts, setRoomDepts] = useChatState<string[]>([]);
@@ -1169,6 +1172,50 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     setDraft(user.id, activeRoomId, messageInput);
   }, [messageInput, activeRoomId, editing, user.id]);
 
+  // The full-screen chat's popups (menus, photo viewer…) sit outside it in the page: they get its font too.
+  useEffect(() => {
+    if (variant !== 'fullscreen') return;
+    document.body.classList.add('chat-font');
+    return () => document.body.classList.remove('chat-font');
+  }, [variant]);
+
+  // On a computer you can type as soon as a chat opens, without clicking the
+  // message box (WhatsApp Web's way); and after a click somewhere else in the
+  // chat, typing goes back to the box. Not on a phone: the keyboard would jump
+  // up over the messages each time.
+  const openChatId = activeRoom?.id ?? null;
+  useEffect(() => {
+    if (openChatId === null || Capacitor.isNativePlatform() || !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) return;
+    // The box when it can be typed in now: on screen, and no popup open over it.
+    const box = () => {
+      const el = messageInputRef.current;
+      if (!el || !el.offsetParent || el.disabled) return null;
+      return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"], .liquid-glass-backdrop')).some((d) => d.getClientRects().length > 0) ? null : el;
+    };
+    // After the chat's draft is in the box: the caret goes behind it.
+    const t = setTimeout(() => {
+      const el = box();
+      if (!el || document.activeElement === el) return;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(el.value.length, el.value.length);
+    }, 50);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey) return;
+      const paste = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v';
+      // A letter, or the start of one in a Bangla / other input method. Space and Enter stay with a focused button.
+      const typed = !e.ctrlKey && !e.metaKey && ((e.key.length === 1 && e.key !== ' ') || e.key === 'Process' || e.key === 'Dead');
+      if (!paste && !typed) return;
+      const at = document.activeElement as HTMLElement | null;
+      if (at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(at.tagName))) return;
+      box()?.focus({ preventScroll: true }); // the same key press then lands in the box
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openChatId]);
+
   // Opening a chat: what was last seen in it shows at once (when nothing new
   // came in since — otherwise it waits, so it can start at "N unread"), and
   // ONE request (GET /open) brings the messages, pins, ticks and members.
@@ -1529,12 +1576,46 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     return members.filter((m) => m.user_id !== user.id && (!q || memberHay(m).includes(q))).slice(0, 12);
   }, [mentionQuery, members, user.id]);
 
+  // The list from the keyboard: ↑ ↓ move, Enter / Tab pick, Esc closes. Row 0 is @all when it is offered.
+  const [mentionAt, setMentionAt] = useState(0);
+  useEffect(() => setMentionAt(0), [mentionQuery]);
+  const mentionListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // In braces: newer browsers return a promise here, which React would take for a clean-up function.
+    mentionListRef.current?.querySelector('[data-at="1"]')?.scrollIntoView({ block: 'nearest' });
+  }, [mentionAt]);
+  const mentionKey = (e: React.KeyboardEvent): boolean => {
+    const n = mentionCandidates.length + (allOption ? 1 : 0);
+    if (mentionQuery === null || activeRoom?.type === 'direct' || !n || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') setMentionAt((at) => (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n);
+    else if (e.key === 'Escape') setMentionQuery(null);
+    // "meet @ 5": a space right after the @ is not the start of a name — Enter sends.
+    else if ((e.key === 'Enter' || e.key === 'Tab') && !/^\s/.test(mentionQuery)) {
+      const m = mentionCandidates[Math.min(mentionAt, n - 1) - (allOption ? 1 : 0)];
+      if (m) insertMention(m.name, m.user_id);
+      else insertMention('all');
+    } else return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  };
+  // Names written in the box, in bold there too (chat/MentionOverlay.tsx).
+  const boxNames = useMemo(
+    () => (activeRoom && activeRoom.type !== 'direct' && membersRoomId === activeRoom.id ? boxMentions(messageInput, members.map((m) => m.name || ''), canMentionAll && members.length >= 3) : null),
+    [messageInput, members, membersRoomId, activeRoom, canMentionAll]
+  );
+  const boxNamesRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (boxNamesRef.current && messageInputRef.current) boxNamesRef.current.scrollTop = messageInputRef.current.scrollTop;
+  });
+
   // Who was picked from the @ list, by id (name -> ids). Sent with the message so two people with one name are told apart.
   const mentionPicksRef = useRef<Map<string, number>>(new Map());
   // The message box had the keyboard when Send was pressed: give it back after sending.
   const keepTypingRef = useRef(false);
   const insertMention = useCallback(
     (name: string, id?: number) => {
+      name = mentionName(name);
       if (id) mentionPicksRef.current.set(name + '#' + id, id);
       const input = messageInputRef.current;
       const cursorPos = input?.selectionStart ?? messageInput.length;
@@ -2102,7 +2183,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const dayText = !prevShown || dayKey(prevShown.created_at) !== dayKey(msg.created_at) ? dayLabel(msg.created_at) : '';
                 const dayDivider = dayText ? (
                   <div key={`day-${msg.id}`} data-day-label={dayText} data-testid="chat-day-divider" className="flex justify-center py-1" role="separator" aria-label={dayText}>
-                    <span className="text-[11px] font-medium text-slate-600 bg-white/90 border border-white rounded-lg px-3 py-1 shadow-sm">{dayText}</span>
+                    <span className="text-xs font-medium text-slate-600 bg-white/90 border border-white rounded-lg px-3 py-1 shadow-sm">{dayText}</span>
                   </div>
                 ) : null;
                 // "N unread messages" goes above the first message from someone else after where reading stopped.
@@ -2290,7 +2371,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     )}
                     <div data-swipe className={`max-w-[75%] md:max-w-md flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                       {!isMe && activeRoom.type !== 'direct' && !runPrev && (
-                        <div className="text-[11px] font-semibold text-slate-500 ml-1 mb-0.5">{msg.sender_name}</div>
+                        <div className="text-xs font-medium text-slate-500 ml-1 mb-0.5">{msg.sender_name}</div>
                       )}
                       <div
                         onContextMenu={(e) => {
@@ -2308,7 +2389,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         }}
                         onTouchEnd={cancelPress}
                         onTouchMove={cancelPress}
-                        className={`group relative text-[15px] leading-[1.38] md:text-sm md:leading-normal text-slate-800 select-none md:select-text ${
+                        className={`group relative text-[15px] leading-[1.38] md:text-[14.2px] md:leading-5 text-slate-900 select-none md:select-text ${
                           jumbo
                             ? 'px-1 py-0.5 border border-transparent'
                             : `px-3 py-1.5 rounded-[18px] border ${bubbleCorners} ${
@@ -2357,7 +2438,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                     ? void openQuotedElsewhere(msg.reply_room_id, msg.reply_to_id!)
                                     : jumpToMessage(msg.reply_to_id!)
                                 }
-                                className="block w-full text-left mb-1.5 pl-2 pr-1 py-1 border-l-[3px] border-[rgba(var(--g-accent-rgb,127,0,255),0.55)] rounded-md bg-black/[0.04] text-xs text-slate-500"
+                                className="block w-full text-left mb-1.5 pl-2 pr-1 py-1 border-l-[3px] border-[rgba(var(--g-accent-rgb,127,0,255),0.55)] rounded-md bg-black/[0.04] text-[13px] text-slate-500"
                               >
                                 {msg.reply_room_id && msg.reply_room_title && (
                                   <div data-testid="chat-quote-from" className="flex items-center gap-1 text-[11px] text-slate-400">
@@ -2443,7 +2524,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               ) : (
                                 <p className="whitespace-pre-wrap break-words">
                                   {renderMessageContent(stat.content, members, messageMentionsAll(stat))}
-                                  {inlineMeta && <span aria-hidden className="inline-block" style={{ width: (isMe ? 66 : 46) + (stat.edited_at ? 40 : 0) + (msg.starred ? 16 : 0) + (msg.expires_at ? 16 : 0) }} />}
+                                  {inlineMeta && <span aria-hidden className="inline-block" style={{ width: (isMe ? 76 : 57) + (stat.edited_at ? 40 : 0) + (msg.starred ? 16 : 0) + (msg.expires_at ? 16 : 0) }} />}
                                 </p>
                               )
                             )}
@@ -2451,12 +2532,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           </>
                         )}
                         <div
-                          className={`flex justify-end items-center gap-1 text-[10px] ${
+                          className={`flex justify-end items-center gap-1 text-[11px] ${
                             jumbo
                               ? 'mt-0.5 text-slate-500 bg-white/80 rounded-full px-1.5 py-px w-fit ml-auto'
                               : inlineMeta
-                                ? 'absolute right-3 bottom-1.5 text-slate-400'
-                                : 'mt-1 text-slate-400'
+                                ? 'absolute right-3 bottom-1.5 text-slate-500'
+                                : 'mt-1 text-slate-500'
                           }`}
                         >
                           {msg.expires_at && !unsent && <Timer className="w-3 h-3" aria-label="Disappearing message" />}
@@ -2542,7 +2623,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
 
   return (
     <div
-      className={variant === 'modal' ? 'flex bg-white w-full h-full min-h-0' : 'chat-shell flex bg-white'}
+      className={variant === 'modal' ? 'chat-font flex bg-white w-full h-full min-h-0' : 'chat-shell chat-font flex bg-white'}
       style={
         variant === 'fullscreen'
           ? {
@@ -2603,7 +2684,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         </div>
       )}
       {/* Sidebar: room list */}
-      <div className={`relative w-full md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px] shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
+      <div
+        // Full screen: its right edge can be dragged (ChatListResizer); the open chat always keeps room for itself.
+        style={variant === 'fullscreen' ? listWidth : undefined}
+        className={`relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''}`}
+      >
+        {variant === 'fullscreen' && <ChatListResizer />}
         <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
           {/* Phones always; on a computer only in the installed app (no
               browser Back there) — a browser tab has its own. */}
@@ -2618,7 +2704,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             <ArrowLeft className="w-5 h-5" />
           </button>
           )}
-          <h2 className="font-bold text-slate-900 text-lg flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : 'Chats'}</h2>
+          <h2 className="font-bold text-slate-900 text-xl flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : 'Chats'}</h2>
           {canApprovals && (
             <button type="button" onClick={() => setShowApprovals(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Approvals" aria-label={approvalCount ? `Approvals, ${approvalCount} waiting` : 'Approvals'} data-testid="chat-approvals-button">
               <ClipboardCheck className="w-5 h-5" />
@@ -2734,7 +2820,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     value={roomSearch}
                     onChange={(e) => setRoomSearch(e.target.value)}
                     placeholder="Search chats..."
-                    className={`w-full pl-9 ${canFilter ? 'pr-11' : 'pr-3'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none`}
+                    className={`w-full pl-9 ${canFilter ? 'pr-11' : 'pr-3'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-[15px] focus:ring-2 focus:ring-blue-600 focus:outline-none`}
                   />
                   {canFilter && (
                     <button
@@ -2921,13 +3007,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               >
                 <div className="relative shrink-0">
                   {room.type !== 'direct' && !!Number(room.has_avatar) ? (
-                    <GroupAvatar token={token} room={room} color={avatarColor(name)} className="w-11 h-11" />
+                    <GroupAvatar token={token} room={room} color={avatarColor(name)} className="w-12 h-12" />
                   ) : (
                   <UserAvatar
                     userId={room.type === 'direct' ? room.other_participant?.id : null}
                     name={name}
                     token={token}
-                    className="w-11 h-11 text-sm"
+                    className="w-12 h-12 text-base"
                     fallback={room.is_self ? <Bookmark className="w-5 h-5" /> : room.type === 'community' ? <Shield className="w-5 h-5" /> : room.type === 'group' ? <Users className="w-5 h-5" /> : undefined}
                   />
                   )}
@@ -2936,8 +3022,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 {listTab === 'calls' && canCall ? (
                   <>
                     <div className="flex-1 min-w-0">
-                      <span className="block font-semibold text-sm text-slate-900 truncate">{name}</span>
-                      <span className="text-xs text-slate-500"><OnlineText userId={dotUserId} offline="Offline" /></span>
+                      <span className="block text-base leading-[22px] text-slate-900 truncate">{name}</span>
+                      <span className="text-sm text-slate-500"><OnlineText userId={dotUserId} offline="Offline" /></span>
                     </div>
                     {(['audio', 'video'] as const).map((k) => (
                       <span
@@ -2958,11 +3044,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 ) : (
                 <div className="flex-1 min-w-0">
                   <div className="flex justify-between items-baseline gap-2">
-                    <span className="font-semibold text-sm text-slate-900 truncate">{name}</span>
-                    {room.last_message_at && <span className="text-[11px] text-slate-400 shrink-0">{listTimeLabel(room.last_message_at)}</span>}
+                    <span className="text-base leading-[22px] text-slate-900 truncate">{name}</span>
+                    {room.last_message_at && <span className={`text-xs shrink-0 ${room.unread_count > 0 && !isMuted(room) ? 'text-slate-900 font-medium' : 'text-slate-500'}`}>{listTimeLabel(room.last_message_at)}</span>}
                   </div>
                   <div className="flex justify-between items-center gap-2">
-                    <span className="text-xs text-slate-500 truncate">
+                    <span className="text-sm text-slate-500 truncate">
                       {roomDraft || roomFiles ? (
                         <>
                           <span className="text-emerald-600 font-semibold" data-testid="chat-draft-label">Draft: </span>
@@ -3058,10 +3144,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     className="w-full text-left px-4 py-2 border-b border-slate-100 hover:bg-slate-50"
                   >
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-800 truncate">{h.room_name}</span>
-                      <span className="text-[11px] text-slate-400 shrink-0">{formatDate(h.created_at)}</span>
+                      <span className="text-base leading-[22px] text-slate-900 truncate">{h.room_name}</span>
+                      <span className="text-xs text-slate-500 shrink-0">{formatDate(h.created_at)}</span>
                     </div>
-                    <div className="text-xs text-slate-500 truncate">
+                    <div className="text-sm text-slate-500 truncate">
                       <span className="text-slate-400">{h.sender_id === user.id ? 'You' : h.sender_name.split(' ')[0]}: </span>
                       {globalKind === 'files' && <Paperclip className="inline w-3 h-3 mr-1 -mt-0.5" />}
                       {from > 0 && '…'}
@@ -3297,7 +3383,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 />
                 )}
                 <div className="min-w-0">
-                  <h3 className="font-semibold text-sm text-slate-900 truncate">{roomDisplayName(activeRoom, user.id)}</h3>
+                  <h3 className="font-medium text-base leading-[21px] text-slate-900 truncate">{roomDisplayName(activeRoom, user.id)}</h3>
                   <HeadStatus
                     roomId={activeRoom.id}
                     isSelf={!!activeRoom.is_self}
@@ -3530,7 +3616,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 data-testid="chat-float-day"
                 aria-hidden="true"
               >
-                <span className="text-[11px] font-medium text-slate-600 bg-white/95 border border-white rounded-lg px-3 py-1 shadow-md" />
+                <span className="text-xs font-medium text-slate-600 bg-white/95 border border-white rounded-lg px-3 py-1 shadow-md" />
               </div>
               {scrolledUp && (
                 <button
@@ -3616,25 +3702,27 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             )}
             <div className={`relative p-3 bg-white/85 border-t border-violet-100/70 items-center gap-2 ${cannotSend ? 'hidden' : 'flex'}`}>
               {mentionQuery !== null && activeRoom.type !== 'direct' && (mentionCandidates.length > 0 || allOption) && (
-                <div className="absolute bottom-full left-3 right-3 mb-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-10">
+                <div ref={mentionListRef} className="absolute bottom-full left-3 right-3 mb-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-10">
                   {allOption && (
                     <button
                       type="button"
                       data-testid="mention-all-option"
                       onClick={() => insertMention('all')}
-                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-amber-50 text-left text-sm border-b border-slate-100"
+                      data-at={mentionAt === 0 ? '1' : undefined}
+                      className={`w-full flex items-center gap-2 px-3 py-2 hover:bg-amber-50 text-left text-sm border-b border-slate-100 ${mentionAt === 0 ? 'md:bg-amber-50' : ''}`}
                     >
                       <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><Users className="w-3.5 h-3.5" /></span>
                       <span><b>@all</b> <span className="text-slate-500">— notify everyone ({members.length - 1})</span></span>
                     </button>
                   )}
-                  {mentionCandidates.map((m) => (
+                  {mentionCandidates.map((m, i) => (
                     <button
                       key={m.user_id}
                       type="button"
                       data-testid="mention-option"
                       onClick={() => insertMention(m.name, m.user_id)}
-                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-left text-sm"
+                      data-at={mentionAt === i + (allOption ? 1 : 0) ? '1' : undefined}
+                      className={`w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-left text-sm ${mentionAt === i + (allOption ? 1 : 0) ? 'md:bg-slate-100' : ''}`}
                     >
                       <UserAvatar userId={m.user_id} name={m.name} token={token} className="w-6 h-6 text-[10px]" />
                       <span className="min-w-0">
@@ -3762,14 +3850,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       {messageInput.trim().length > CHAT_TEXT_MAX ? ' — too long, split it' : ''}
                     </span>
                   )}
+                  <div className="relative flex-1 min-w-0 flex">
                   <textarea
                     ref={messageInputRef}
+                    onScroll={(e) => boxNamesRef.current && (boxNamesRef.current.scrollTop = e.currentTarget.scrollTop)}
+                    style={boxNames ? { WebkitTextFillColor: 'transparent', scrollbarWidth: 'none' } : undefined}
                     value={messageInput}
                     onBlur={(e) => (caretRef.current = e.currentTarget.selectionStart)}
                     onSelect={(e) => (caretRef.current = e.currentTarget.selectionStart)}
                     onChange={(e) => handleTyping(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                     onKeyDown={(e) => {
-                      if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                      if (e.nativeEvent.isComposing) return;
+                      if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches) && mentionKey(e)) return;
+                      if (e.key !== 'Enter') return;
                       // A computer: Enter sends, Ctrl/Cmd+Enter (or Shift+Enter)
                       // starts a new line. A phone / the app keeps its
                       // keyboard's return key as a new line (Send button sends).
@@ -3790,8 +3883,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     }}
                     placeholder={activeRoom.type !== 'direct' ? 'Type a message, @ to mention' : 'Type a message'}
                     rows={1}
-                    className="flex-1 py-2.5 px-4 bg-white/90 border border-violet-100 rounded-2xl resize-none leading-5 max-h-32 overflow-y-auto focus:outline-none focus:ring-2 focus:ring-violet-400 text-sm"
+                    className="w-full py-2.5 px-4 bg-white/90 border border-violet-100 rounded-2xl resize-none leading-5 max-h-32 overflow-y-auto focus:outline-none focus:border-violet-300 text-[15px]"
                   />
+                  {boxNames && <MentionOverlay ref={boxNamesRef}>{boxNames}</MentionOverlay>}
+                  </div>
                   {messageInput.trim() ? (
                     <button
                       type="button"
