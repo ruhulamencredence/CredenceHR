@@ -1998,6 +1998,18 @@ html[data-dark] input.chat-list-search.chat-list-search.chat-list-search { backg
 html[data-dark] .chat-chip-on { background: color-mix(in srgb, var(--g-accent, #7f00ff) 38%, transparent); color: #fff; }
 html[data-dark] .chat-mention-list { border-color: rgba(255, 255, 255, .1); }
 html[data-dark] .chat-drop { background: #26292e; color: #e5e7eb; }
+/* A phone's bottom bar in Chat, and the list fading out behind it (a mask, so it fits every theme's background). */
+.chat-nav { border: 1px solid rgba(15, 23, 42, .07); box-shadow: 0 8px 26px -6px rgba(15, 23, 42, .28); }
+.chat-nav-item { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 11px; line-height: 15px; font-weight: 500; white-space: nowrap; }
+.chat-nav-icon { position: relative; width: 48px; height: 28px; border-radius: 999px; display: flex; align-items: center; justify-content: center; }
+.chat-nav-on { font-weight: 700; color: var(--g-accent, #7f00ff); }
+.chat-nav-on .chat-nav-icon { background: rgba(15, 23, 42, .08); background: color-mix(in srgb, var(--g-accent, #7f00ff) 15%, white); }
+html[data-dark] .chat-nav { border-color: rgba(255, 255, 255, .12); box-shadow: 0 8px 26px -6px rgba(0, 0, 0, .6); }
+html[data-dark] .chat-nav-on { color: #fff; }
+html[data-dark] .chat-nav-on .chat-nav-icon { background: color-mix(in srgb, var(--g-accent, #7f00ff) 45%, transparent); }
+.chat-list-fade { -webkit-mask-image: linear-gradient(to top, transparent 34px, #000 104px); mask-image: linear-gradient(to top, transparent 34px, #000 104px); }
+html.kb-open .chat-nav-wrap { display: none; }
+html.kb-open .chat-list-fade { -webkit-mask-image: none; mask-image: none; }
 input.chat-list-search::placeholder { color: #64748b !important; opacity: 1; }
 html[data-dark] input.chat-list-search::placeholder { color: #a8b0bc !important; }
 html[data-lglass] [data-testid="chat-chips"] > button:not(.chat-chip-on) { border-color: rgba(15, 23, 42, .16) !important; }

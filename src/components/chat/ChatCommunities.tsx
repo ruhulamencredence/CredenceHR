@@ -93,7 +93,7 @@ export const ChatCommunities: React.FC<{
           <Plus className="w-5 h-5" />
         </button>
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto pb-28 md:pb-4">
+      <div className="flex-1 min-h-0 overflow-y-auto pb-44 md:pb-4">
         {communities.length === 0 && (
           <div className="p-8 text-center text-sm text-slate-500">
             <Shield className="w-8 h-8 mx-auto mb-2 text-slate-300" />

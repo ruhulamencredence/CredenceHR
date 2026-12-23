@@ -18,6 +18,7 @@ import { UserAvatar } from './UserAvatar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Users, ScreenShare, ScreenShareOff } from 'lucide-react';
+import { STATUS_LAYER, StatusIconsFor } from '../lib/statusBarIcons';
 import { Capacitor } from '@capacitor/core';
 import { keepSharp, takeTrack } from '../lib/callMesh';
 import { canCaptureScreen, captureScreen } from '../lib/phoneScreen';
@@ -769,6 +770,7 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
 
   return createPortal(
     <div className="fixed inset-0 z-[9999] call-bg text-white flex flex-col" role="dialog" aria-label="Group call">
+      <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
       <div className="px-4 pb-2 flex items-center justify-between gap-3" style={{ paddingTop: 'max(1rem, calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 0.5rem))' }}>
         <div className="min-w-0">
           <div className="font-semibold truncate">{call?.title || 'Group call'}</div>

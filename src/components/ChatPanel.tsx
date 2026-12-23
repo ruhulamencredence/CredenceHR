@@ -25,7 +25,7 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft } from 'lucide-react';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
@@ -38,6 +38,9 @@ import { clearChatNotification } from '../lib/chatNotify';
 import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, ChatSoundRow, ChatBubbleRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
+import { useDarkMode } from '../lib/colorMode';
+import { STATUS_LAYER, useStatusIcons } from '../lib/statusBarIcons';
+import { useIsPhone } from '../lib/useScrolling';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { getDraft, setDraft, useDraftsChanged } from '../lib/chatDrafts';
@@ -98,20 +101,25 @@ interface ChatPanelProps {
 }
 
 // The last message under a chat's name: a plain icon and words (never an emoji, which each device draws its own way).
-function roomPreview(room: ChatRoom): [React.ComponentType<{ className?: string }> | null, string] {
+// A photo's caption and a file's name stand for it; a video / voice message says how long it is. Third = a missed call (red).
+function roomPreview(room: ChatRoom, meId: number): [React.ComponentType<{ className?: string }> | null, string, boolean?] {
   const text = room.last_message_content || '';
+  const name = room.last_message_filename || '';
+  const long = (n: number | null | undefined) => (n ? ` (${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')})` : '');
+  if (room.last_message_unsent) return [Ban, room.last_message_sender_id === meId ? 'You deleted this message' : 'This message was deleted'];
   switch (room.last_message_type) {
     case 'poll': return [BarChart3, text || 'Poll'];
     case 'location': return [MapPin, 'Location'];
     case 'contact': return [UserRound, text.replace(/^👤\s*/u, '') || 'Contact'];
-    case 'image': return [ImageIcon, 'Photo'];
-    case 'video': return [Video, 'Video'];
-    case 'audio': return [Mic, 'Voice message'];
-    case 'file': return [FileText, 'File'];
+    case 'image': return [ImageIcon, text || 'Photo'];
+    case 'video': return [Video, text || `Video${long(room.last_message_seconds)}`];
+    case 'audio': return [Mic, `Voice message${long(Number(/-(\d{1,5})s\.\w+$/.exec(name)?.[1]))}`];
+    case 'file': return [FileText, text || name || 'File'];
   }
   // A call's record (CallRoutes.ts logCall).
   const call = /^📞\s*(.+)$/su.exec(text);
-  if (call) return [/^Missed/.test(call[1]) ? PhoneMissed : Phone, call[1]];
+  // Red only for the person who missed it, not for the one who called.
+  if (call) return [/^Missed/.test(call[1]) ? PhoneMissed : Phone, call[1], /^Missed/.test(call[1]) && room.last_message_sender_id !== meId];
   return [null, text || 'No messages yet'];
 }
 // In search results: what came with the message — photo, video, voice, PDF / Word, Excel, zip… (like WhatsApp). Nothing for plain text.
@@ -475,6 +483,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   jumpToMessageRef.current = jumpToMessage;
   const [showInfoPanel, setShowInfoPanel] = useChatState(false);
   const usualWallpaper = useDefaultWallpaper();
+  const recordStartRef = useRef(0);
+  const roomsRef = useRef(rooms);
+  roomsRef.current = rooms;
+  const isPhone = useIsPhone();
+  const phoneList = isPhone && variant === 'fullscreen';
+  const darkMode = useDarkMode();
+  useStatusIcons(STATUS_LAYER.chat, variant === 'fullscreen' ? (darkMode ? 'white' : 'dark') : null);
+  const listChips = listTab !== 'calls' && !showArchived && (
+    <ChatListChips chip={chip} setChip={setChip} rooms={rooms} lists={chatLists.lists} onCreate={chatLists.create} onRemove={chatLists.remove} showGroups={canGroupsFilter} />
+  );
   // For the bar on the left and the welcome card (computer).
   const [filesToSend, setFilesToSend] = useState<File[] | null>(null);
   const { unreadChats, unreadMessages, missedCalls } = useMemo(() => {
@@ -994,6 +1012,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           last_message_type: msg.message_type,
           last_message_sender_id: msg.sender_id,
           last_message_at: msg.created_at,
+          last_message_filename: msg.attachment_filename,
+          last_message_seconds: null,
+          last_message_unsent: false,
+          last_message_state: msg.sender_id === user.id && !next[idx].is_self && msg.message_type !== 'system' ? 'sent' : null,
           unread_count: isActive || msg.sender_id === user.id || msg.message_type === 'system' ? next[idx].unread_count : next[idx].unread_count + 1
         };
         const [room] = next.splice(idx, 1);
@@ -1015,7 +1037,43 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const onTyping = ({ roomId, userId, isTyping }: { roomId: number; userId: number; isTyping: boolean }) => {
       setTyping(roomId, userId, isTyping); // lib/chatLive.ts — wakes only the "typing..." line
     };
+    // The ticks in the list. One to one: at once. A group: only when everyone has it, so its receipts are asked for — at most
+    // once in 2 seconds, as a big group reads in a burst.
+    const asking = new Map<number, ReturnType<typeof setTimeout>>();
+    const listTick = (roomId: number, userId: number, messageId: number, state: 'read' | 'delivered') => {
+      if (userId === user.id) return;
+      const room = roomsRef.current.find((r) => r.id === roomId);
+      if (!room || !room.last_message_state || room.last_message_state === 'read' || messageId < (room.last_message_id || 0)) return;
+      if (room.type === 'direct') {
+        setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_state && r.last_message_state !== 'read' && messageId >= (r.last_message_id || 0) ? { ...r, last_message_state: state } : r)));
+        return;
+      }
+      if (asking.has(roomId)) return;
+      asking.set(
+        roomId,
+        setTimeout(async () => {
+          asking.delete(roomId);
+          try {
+            const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/receipts`), { headers: { Authorization: `Bearer ${token}` } });
+            const others: { read: number; delivered: number }[] = res.ok ? (await res.json()).others || [] : [];
+            if (!others.length) return;
+            const read = Math.min(...others.map((o) => o.read));
+            const reached = Math.min(...others.map((o) => o.delivered));
+            setRooms((prev) =>
+              prev.map((r) => {
+                if (r.id !== roomId || !r.last_message_state) return r;
+                const last = r.last_message_id || 0;
+                return { ...r, last_message_state: read >= last ? 'read' : reached >= last ? 'delivered' : 'sent' };
+              })
+            );
+          } catch {
+            // the ticks stay as they were
+          }
+        }, 2000)
+      );
+    };
     const onRead = ({ roomId, userId, messageId }: { roomId: number; userId: number; messageId: number }) => {
+      listTick(roomId, userId, messageId, 'read');
       if (roomId !== activeRoomIdRef.current) return;
       if (userId !== user.id) {
         setReceipts((prev) => prev.map((r) => (r.id === userId ? { ...r, read: Math.max(r.read, messageId), delivered: Math.max(r.delivered, messageId) } : r)));
@@ -1026,6 +1084,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setSeenByRefreshTick((v) => v + 1);
     };
     const onDelivered = ({ roomId, userId, messageId }: { roomId: number; userId: number; messageId: number }) => {
+      listTick(roomId, userId, messageId, 'delivered');
       if (roomId !== activeRoomIdRef.current || userId === user.id) return;
       setReceipts((prev) => prev.map((r) => (r.id === userId ? { ...r, delivered: Math.max(r.delivered, messageId) } : r)));
     };
@@ -1078,7 +1137,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     const onUnsent = ({ roomId, messageId }: { roomId: number; messageId: number }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { unsent_at: new Date().toISOString(), content: null, has_attachment: false, attachment_filename: null, reactions: [] });
-      setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: 'This message was deleted', last_message_type: 'text' } : r)));
+      setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: 'This message was deleted', last_message_type: 'text', last_message_unsent: true, last_message_filename: null, last_message_state: null } : r)));
     };
     socket.on('receive_message', onReceive);
     const onEdited = ({ roomId, messageId, content, edited_at }: { roomId: number; messageId: number; content: string; edited_at: string }) => {
@@ -1156,6 +1215,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       socket.off('user_typing', onTyping);
       socket.off('message_read', onRead);
       socket.off('message_delivered', onDelivered);
+      asking.forEach((t) => clearTimeout(t));
       socket.off('room_deleted', onRoomDeleted);
       socket.off('presence_change', onPresence);
       socket.off('members_changed', onMembersChanged);
@@ -1841,7 +1901,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   );
 
   const sendAudioMessage = useCallback(
-    (blob: Blob) => {
+    (blob: Blob, seconds = 0) => {
       // Native recordings come back as audio/aac; web recordings as
       // audio/webm — match the filename extension to whichever this is so
       // it at least previews sensibly if ever downloaded/opened directly.
@@ -1849,7 +1909,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       return uploadAttachmentMessage({
         blob,
         messageType: 'audio',
-        filename: `voice-message.${ext}`,
+        // Its length in the name: the chat list says "Voice message (0:06)" without opening the file.
+        filename: `voice-message${seconds > 0 ? `-${seconds}s` : ''}.${ext}`,
         mimetype: blob.type || 'audio/webm'
       });
     },
@@ -1879,6 +1940,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         await VoiceRecorder.startRecording();
         setIsRecording(true);
         setRecordingSeconds(0);
+        recordStartRef.current = Date.now();
         recordingTimerRef.current = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
       } catch {
         alert('Could not access the microphone — check that this app has microphone permission.');
@@ -1917,6 +1979,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       }
       setIsRecording(true);
       setRecordingSeconds(0);
+      recordStartRef.current = Date.now();
       recordingTimerRef.current = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
     } catch {
       alert('Could not access the microphone — check that this app has microphone permission.');
@@ -1927,6 +1990,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const stopRecording = useCallback(
     (send: boolean) => {
       stopLevels();
+      const recordedFor = Math.round((Date.now() - recordStartRef.current) / 1000);
       if (Capacitor.isNativePlatform()) {
         if (recordingTimerRef.current) {
           clearInterval(recordingTimerRef.current);
@@ -1938,7 +2002,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             const result = await VoiceRecorder.stopRecording();
             if (send && result.value?.recordDataBase64) {
               const blob = base64ToBlob(result.value.recordDataBase64, result.value.mimeType || 'audio/aac');
-              void sendAudioMessage(blob);
+              void sendAudioMessage(blob, recordedFor);
             }
           } catch {
             // Discarded (send=false) or nothing was actually recorded —
@@ -1960,7 +2024,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         setIsRecording(false);
         if (send && recordedChunksRef.current.length > 0) {
           const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-          void sendAudioMessage(blob);
+          void sendAudioMessage(blob, recordedFor);
         }
         recordedChunksRef.current = [];
       };
@@ -2857,7 +2921,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             <ArrowLeft className="w-5 h-5" />
           </button>
           )}
-          <h2 className="font-bold text-slate-900 text-[22px] leading-8 flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : 'Chats'}</h2>
+          <h2 className="font-bold text-slate-900 text-[22px] leading-8 flex-1">{listTab === 'groups' ? 'Groups' : listTab === 'calls' ? 'Calls' : phoneList ? 'Chatbox' : 'Chats'}</h2>
           {canApprovals && (
             <button type="button" onClick={() => setShowApprovals(true)} className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Approvals" aria-label={approvalCount ? `Approvals, ${approvalCount} waiting` : 'Approvals'} data-testid="chat-approvals-button">
               <ClipboardCheck className="w-5 h-5" />
@@ -3031,12 +3095,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </>
             );
           })()}
-          {listTab !== 'calls' && !showArchived && (
-            <ChatListChips chip={chip} setChip={setChip} rooms={rooms} lists={chatLists.lists} onCreate={chatLists.create} onRemove={chatLists.remove} showGroups={canGroupsFilter} />
-          )}
+          {!phoneList && listChips}
         </div>
         {autoReply.info?.active && <AutoReplyBar info={autoReply.info} onEdit={() => setShowAutoReply(true)} onOff={() => autoReply.save({ enabled: false })} />}
-        <div className={`chat-scroll flex-1 overflow-y-auto ${variant === 'fullscreen' ? 'max-md:pb-28' : ''}`}>
+        <div className={`chat-scroll flex-1 overflow-y-auto ${phoneList ? 'chat-list-fade pb-44' : ''}`}>
+          {/* A phone: the chips go up with the list, only the search stays. */}
+          {phoneList && listChips && <div className="px-3 pb-2.5 -mt-2.5">{listChips}</div>}
           {listTab === 'calls' && canCall && callSetupMissing(callSetup) && (
             <button
               type="button"
@@ -3104,8 +3168,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             const dotUserId = room.type === 'direct' ? room.other_participant?.id : null;
             const roomDraft = room.id === activeRoomId ? '' : getDraft(user.id, room.id);
             const roomFiles = room.id === activeRoomId ? 0 : attachDraftCount(user.id, room.id);
-            const previewPrefix = room.last_message_sender_id === user.id && room.last_message_type !== 'system' ? 'You: ' : '';
-            const [PreviewIcon, previewText] = roomPreview(room);
+            const [PreviewIcon, previewText, missed] = roomPreview(room, user.id);
+            const tick = room.last_message_state;
             return (
               <button
                 key={room.id}
@@ -3204,8 +3268,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         </>
                       ) : (
                         <>
-                          {previewPrefix}
-                          {PreviewIcon && <PreviewIcon className="inline w-4 h-4 mr-1 -mt-0.5" />}
+                          {tick && (
+                            <span role="img" aria-label={tick === 'read' ? 'Seen' : tick === 'delivered' ? 'Delivered' : 'Sent'} data-testid="chat-row-tick" data-state={tick}>
+                              {tick === 'sent' ? <Check className="inline w-4 h-4 mr-1 -mt-0.5" /> : <CheckCheck className={`inline w-4 h-4 mr-1 -mt-0.5 ${tick === 'read' ? 'text-sky-500' : ''}`} />}
+                            </span>
+                          )}
+                          {PreviewIcon && <PreviewIcon className={`inline w-4 h-4 mr-1 -mt-0.5 ${missed ? 'text-rose-500' : ''}`} />}
                           {previewText}
                         </>
                       )}
@@ -3397,46 +3465,42 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           />
         )}
 
-        {/* Phone bottom bar (full-screen Chat only): a floating glass pill
-            with Chats / Groups / Calls / your photo — the active one widens
-            into a labelled pill — and a round "+" beside it for a new chat,
-            group or community. */}
+        {/* Phone bottom bar (full-screen Chat only): a floating bar as wide as the screen — Chats / Groups / Calls / Community /
+            You, each with its name, unread chats and missed calls counted — and the new-chat button above it on the right.
+            Out of the way while the keyboard is up (.chat-nav-wrap, index.css). */}
         {variant === 'fullscreen' && (
-          <div className="md:hidden absolute z-20 left-0 right-0 bottom-0 px-4 pb-[calc(1rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] pt-2 flex items-center gap-3 pointer-events-none">
-            <div className="pointer-events-auto flex-1 flex items-center justify-between gap-1 p-1.5 rounded-full bg-white/75 backdrop-blur-xl border border-white shadow-[0_10px_30px_-10px_rgba(15,23,42,0.35),inset_0_1px_0_rgba(255,255,255,0.9)]">
+          <div className="chat-nav-wrap md:hidden absolute z-20 left-0 right-0 bottom-0 px-3 pb-[calc(0.75rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] flex flex-col-reverse items-end gap-3.5 pointer-events-none">
+            <div className="chat-nav solid-pop pointer-events-auto w-full flex items-center px-1.5 h-16 rounded-full bg-white" data-testid="chat-nav">
               {([
-                ['chats', 'Chats', MessageSquare],
-                ['groups', 'Groups', Users],
-                ...(canCall ? [['calls', 'Calls', Phone]] : []),
-                ...(canCommunities ? [['communities', 'Communities', Shield]] : [])
-              ] as [typeof listTab, string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon], _i, tabs) => {
+                ['chats', 'Chats', MessageSquare, unreadChats],
+                ['groups', 'Groups', Users, 0],
+                ...(canCall ? [['calls', 'Calls', Phone, missedCalls]] : []),
+                ...(canCommunities ? [['communities', 'Community', Shield, 0]] : [])
+              ] as [typeof listTab, string, React.ComponentType<{ className?: string }>, number][]).map(([k, label, Icon, n]) => {
                 const on = listTab === k;
-                // Four tabs: the active one is marked without its word, so the bar still fits a narrow phone.
-                const wide = on && tabs.length < 4;
                 return (
                   <button
                     key={k}
                     type="button"
                     onClick={() => setListTab(k)}
-                    aria-label={label}
+                    aria-label={n ? `${label}, ${n} ${k === 'calls' ? 'missed' : 'unread'}` : label}
                     aria-pressed={on}
-                    className={`flex items-center justify-center gap-2 h-11 rounded-full transition-all ${
-                      wide ? 'px-4 bg-slate-900/[0.06] text-slate-900 font-semibold text-sm' : on ? 'w-12 bg-slate-900/[0.06] text-slate-900' : 'w-12 text-slate-400'
-                    }`}
+                    className={`chat-nav-item ${on ? 'chat-nav-on' : 'text-slate-600'}`}
                   >
-                    <Icon className={`w-5 h-5 ${on ? 'text-slate-900' : ''}`} />
-                    {wide && <span>{label}</span>}
+                    <span className="chat-nav-icon">
+                      <Icon className="w-5 h-5" />
+                      {n > 0 && <span className="absolute -top-1 right-0 min-w-4 h-4 px-1 rounded-full bg-emerald-500 text-white text-[10px] font-semibold leading-4 text-center">{n > 99 ? '99+' : n}</span>}
+                    </span>
+                    {label}
                   </button>
                 );
               })}
               {onOpenProfile && (
-                <button
-                  type="button"
-                  onClick={onOpenProfile}
-                  aria-label="My profile"
-                  className="w-12 h-11 flex items-center justify-center rounded-full"
-                >
-                  <MyAvatar token={token} user={user} />
+                <button type="button" onClick={onOpenProfile} aria-label="My profile" className="chat-nav-item text-slate-600">
+                  <span className="chat-nav-icon">
+                    <UserAvatar userId={user.id} name={user.name} token={token} className="w-6 h-6 text-[9px]" />
+                  </span>
+                  You
                 </button>
               )}
             </div>
@@ -3485,7 +3549,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 aria-expanded={newMenuOpen}
                 className="liquid-glass-button w-14 h-14 rounded-full flex items-center justify-center"
               >
-                <Plus className={`w-6 h-6 transition-transform ${newMenuOpen ? 'rotate-45' : ''}`} />
+                {newMenuOpen ? <X className="w-6 h-6" /> : <MessageSquarePlus className="w-6 h-6" />}
               </button>
             </div>
           </div>

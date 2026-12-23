@@ -47,6 +47,7 @@ import { canCaptureScreen, captureScreen } from '../lib/phoneScreen';
 import { callAudioAvailable, callOverLockScreen, setCallSpeaker, startCallAudio, stopCallAudio, takePendingCall, onCallAction, onCallHangup, onPictureInPicture, cancelIncomingCallScreen, phoneRingFirst, onRingHandover } from '../lib/callAudio';
 import { Capacitor } from '@capacitor/core';
 import { apiUrl } from '../lib/api';
+import { STATUS_LAYER, StatusIconsFor } from '../lib/statusBarIcons';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { setAppBusy } from '../lib/appShell';
 import { CALL_REACTIONS, CallBackdrop, CallMessageBox, FlyingReactions, NetworkBars, SelfView, useCallNetwork, type FlyingReaction } from './CallScreenParts';
@@ -1265,6 +1266,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       }}
       {...miniHandlers}>
       {!pip && !videoShown && !many && <CallBackdrop userId={shownPeer?.id} token={token} />}
+      {!compact && <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />}
       <audio ref={remoteAudio} autoPlay playsInline />
       {party && mesh.current.peers().map((p) => <CallAudio key={p.id} stream={p.stream} />)}
       {showVideo && (!many || compact) && (

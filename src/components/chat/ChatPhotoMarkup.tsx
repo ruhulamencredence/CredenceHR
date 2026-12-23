@@ -23,6 +23,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Download, Highlighter, Minus, Pencil, Redo2, RotateCw, Send, Square, Type, Undo2, X } from 'lucide-react';
+import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
@@ -425,6 +426,7 @@ export const ChatPhotoMarkup: React.FC<{
   const iconBtn = 'w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0 disabled:opacity-40';
   return createPortal(
     <div className="fixed inset-0 z-[96] flex flex-col bg-black text-white select-none" role="dialog" aria-modal="true" aria-label="Mark on photo" data-testid="chat-photo-markup">
+      <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
       <div className="flex items-center gap-2 px-3 shrink-0" style={{ paddingTop: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 0.6rem)', paddingBottom: '0.6rem' }}>
         <button type="button" onClick={() => void close()} aria-label="Close" className={iconBtn}>
           <X className="w-5 h-5" />
