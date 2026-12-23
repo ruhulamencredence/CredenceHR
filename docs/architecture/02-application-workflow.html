@@ -1620,6 +1620,14 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <li><strong>চওড়া:</strong> বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।</li>
 <li>কোনো অনুমতি বা API বদলায়নি।</li>
 </ul>
+<h2 id="chat-computer-card-bar-icon">Chat — computer-এর নতুন চেহারা: স্বাগত card, বাঁ bar, একরঙা icon (২৩ ডিসেম্বর)</h2>
+<ul>
+<li><strong>কোনো chat খোলা না থাকলে</strong> ডান দিকে <code>ChatWelcome.tsx</code>: কত message না-দেখা, <strong>Show unread chats</strong> (তালিকার Unread chip চালু করে), আর New chat, New group, Send document, New call। New call শুধু Calls-এর অনুমতি থাকলে।</li>
+<li><strong>Send document:</strong> আগে ফাইল, পরে কাকে। <code>ShareToChat.tsx</code>-এর একই "Send to…" পর্দা popup হয়ে খোলে (<code>SendFilesTo</code>), তারপর caption। এটা chat-এর সাধারণ ফাইল পাঠানো, তাই <code>?via=share</code> যায় না আর "Chat: share from phone" সুইচ লাগে না।</li>
+<li><strong>বাঁ bar</strong> এখন সবার computer-এ: Chats (না-দেখা chat-এর সংখ্যা), Calls (অনুমতি থাকলে; না-দেখা missed call), Communities, Mail, আর নিচে Chat settings (About, privacy) ও নিজের ছবি। সংখ্যাগুলো সবুজ, তালিকার মতোই।</li>
+<li><strong>তালিকার শেষ message-এ</strong> emoji-র বদলে একরঙা icon (<code>roomPreview</code>, <code>ChatPanel.tsx</code>); call-এর লেখা ডাটাবেসে আগের মতোই <code>📞 …</code>। ফোনেও একই।</li>
+<li>Light Glass-এ computer-এর chat তালিকা সাদা (<code>.chat-list</code>, <code>index.css</code>)।</li>
+</ul>
 <h2 id="chat-background-hexagram">Chat — নিজে কিছু না বাছলে background Hexagram (২৩ ডিসেম্বর)</h2>
 <p>যে chat-এর wallpaper কেউ নিজে বাছেননি, সেটায় Orange, Classic, Apple Glow আর Minimal Mono theme-এ <strong>Hexagram</strong> দেখায়; Stone &amp; Olive-এ আগের নিজস্ব doodle-ই থাকে (<code>useDefaultWallpaper</code>, <code>ChatExtras.tsx</code>)। ডাটাবেসে কিছু লেখা হয় না। নিজের বাছা wallpaper (একটা chat বা "Use for all my chats") আগের মতোই থাকে। Dark mode-এ chat-এর গাঢ় রঙ অপরিবর্তিত।</p>
 <h2 id="chat-viewer-click-mouse-wheel-zoom">Chat — ছবি viewer: বাইরে click করলে বন্ধ, mouse wheel-এ zoom (৮ ডিসেম্বর)</h2>
