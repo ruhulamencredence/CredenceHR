@@ -1832,6 +1832,10 @@ html[data-lglass][data-lglass] .solid-pop.solid-pop.solid-pop.solid-pop {
 .chat-info-sections > * + * { border-top: 8px solid var(--g-surface-muted, #f0f4f9); }
 /* Chat: the Communities section lies over the chat list (ChatPanel.tsx) —
    fully solid, or the names of the chats underneath show through it. */
+/* The chat list on a computer is plain white in Light Glass too: names read better on it than on the glows. */
+@media (min-width: 768px) {
+  html[data-lglass] .chat-list { background: #fff; }
+}
 html[data-lglass][data-lglass] .chat-cover.chat-cover.chat-cover.chat-cover { background: #fbfcfe !important; }
 html[data-dark][data-dark][data-glass][data-glass] .chat-cover.chat-cover.chat-cover.chat-cover { background: #1c1e23 !important; }
 html[data-lglass] .chat-popup {

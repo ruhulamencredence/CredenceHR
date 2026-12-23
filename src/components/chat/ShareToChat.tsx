@@ -10,7 +10,7 @@ import { apiUrl } from '../../lib/api';
 import { sendFile } from '../../lib/chatOutbox';
 import { getDraft, setDraft } from '../../lib/chatDrafts';
 import { compressChatPhoto } from '../../lib/imageCompress';
-import { clearShareIn, sharedProblem, sharedWhat, useShareIn } from '../../lib/shareIn';
+import { clearShareIn, type SharedIn, sharedProblem, sharedWhat, useShareIn } from '../../lib/shareIn';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { UserAvatar } from '../UserAvatar';
 import { AttachDraft, ChatAttachPreview, MAX_ATTACH_FILES, toDrafts } from './ChatAttachPreview';
@@ -42,11 +42,33 @@ const personSub = (p: ChatDirectoryUser | null | undefined) => (p ? [p.employee_
 export const ShareToChat: React.FC<Props> = (props) => {
   const shared = useShareIn();
   // A new share starts afresh.
-  return shared ? <ShareSheet key={shared.id} {...props} /> : null;
+  return shared ? <ShareSheet key={shared.id} {...props} shared={shared} onDone={clearShareIn} /> : null;
 };
 
-const ShareSheet: React.FC<Props> = ({ token, user, rooms, directory, accept, canSendVideo, onNeedPeople, onRoomsChanged, onSent, onTextReady }) => {
-  const shared = useShareIn()!;
+const MAX_FILE = 50 * 1024 * 1024;
+/** Files picked on this computer before the chat (the welcome card's "Send document"): the same "Send to…" as a popup. */
+export const SendFilesTo: React.FC<Props & { files: File[]; onClose: () => void }> = ({ files, onClose, ...props }) => {
+  const [shared] = useState<SharedIn>(() => ({
+    id: 'here',
+    ready: true,
+    text: '',
+    total: files.length,
+    files: files.filter((f) => f.size <= MAX_FILE).slice(0, MAX_ATTACH_FILES),
+    tooBig: files.filter((f) => f.size > MAX_FILE).map((f) => ({ name: f.name, mime: f.type, size: f.size })),
+    unreadable: 0
+  }));
+  return <ShareSheet {...props} shared={shared} onDone={onClose} popup />;
+};
+
+interface SheetProps extends Props {
+  shared: SharedIn;
+  /** Sent or cancelled. */
+  onDone: () => void;
+  /** On a computer: a card over the page, not the whole screen. */
+  popup?: boolean;
+}
+
+const ShareSheet: React.FC<SheetProps> = ({ shared, onDone, popup, token, user, rooms, directory, accept, canSendVideo, onNeedPeople, onRoomsChanged, onSent, onTextReady }) => {
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<string[]>([]); // "r:<roomId>" / "u:<userId>"
   const [drafts, setDrafts] = useState<AttachDraft[] | null>(null);
@@ -83,11 +105,17 @@ const ShareSheet: React.FC<Props> = ({ token, user, rooms, directory, accept, ca
   const close = () => {
     if (busy) return;
     if (step === 'caption') return setStep('pick');
-    clearShareIn();
+    onDone();
   };
   const closeRef = useRef(close);
   closeRef.current = close;
   useBackButtonClose(true, () => closeRef.current());
+  useEffect(() => {
+    if (!popup || step !== 'pick') return;
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [popup, step]);
 
   // A chat's other person comes without their work details: those are in the directory.
   const work = useMemo(() => new Map(directory.map((d) => [d.id, d])), [directory]);
@@ -166,7 +194,7 @@ const ShareSheet: React.FC<Props> = ({ token, user, rooms, directory, accept, ca
         // Something half-written there stays; the shared text goes under it.
         const had = getDraft(user.id, id);
         setDraft(user.id, id, had ? `${had}\n${shared.text}` : shared.text);
-        clearShareIn();
+        onDone();
         onTextReady(id);
       });
     }
@@ -188,10 +216,10 @@ const ShareSheet: React.FC<Props> = ({ token, user, rooms, directory, accept, ca
         const small = messageType === 'image' ? await compressChatPhoto(file, file.name).catch(() => null) : null;
         for (const id of ids) {
           // Into the outbox (lib/chatOutbox.ts): shown at once with a clock, sent when there is a connection.
-          sendFile(id, { blob: small?.blob || file, messageType, filename: small?.filename || file.name, mimetype: small?.mimetype || file.type || 'application/octet-stream', caption, shared: true });
+          sendFile(id, { blob: small?.blob || file, messageType, filename: small?.filename || file.name, mimetype: small?.mimetype || file.type || 'application/octet-stream', caption, shared: !popup });
         }
       }
-      clearShareIn();
+      onDone();
       onSent(ids);
     });
 
@@ -206,22 +234,29 @@ const ShareSheet: React.FC<Props> = ({ token, user, rooms, directory, accept, ca
         aria-pressed={on}
         disabled={off || full || nothing}
         onClick={() => toggle(key)}
-        className={`w-full flex items-center gap-3 px-4 py-2 text-left ${on ? 'bg-orange-50' : 'active:bg-slate-50'} disabled:opacity-40`}
+        className={`w-full flex items-center gap-3 px-4 py-2 text-left ${on ? 'bg-orange-50' : popup ? 'hover:bg-slate-500/10' : 'active:bg-slate-50'} disabled:opacity-40`}
       >
         {avatar}
         <span className="flex-1 min-w-0">
           <span className="block text-base leading-[22px] text-slate-900 truncate">{title}</span>
           {sub && <span className="block text-[13px] text-slate-500 truncate">{sub}</span>}
         </span>
-        <span className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 ${on ? 'bg-orange-500 border-orange-500 text-white' : 'border-slate-300'}`}>
+        <span className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 ${on ? 'bg-orange-500 border-orange-500 text-white' : popup ? 'border-slate-400' : 'border-slate-300'}`}>
           {on && <Check className="w-3.5 h-3.5" strokeWidth={3.5} />}
         </span>
       </button>
     );
   };
 
-  return (
-    <>
+  const frame = (inside: React.ReactNode) =>
+    popup ? (
+      // The captions open beside the chat list; the card steps aside for them.
+      <div className={`fixed inset-0 z-[79] liquid-glass-backdrop items-center justify-center p-4 ${step === 'pick' ? 'flex' : 'hidden'}`} onMouseDown={(e) => e.target === e.currentTarget && close()}>
+        <div role="dialog" aria-label="Send to" data-testid="share-sheet" className="chat-font liquid-glass liquid-glass-in rounded-[32px] w-full max-w-[460px] h-[min(680px,88vh)] flex flex-col overflow-hidden pt-3 text-slate-900">
+          {inside}
+        </div>
+      </div>
+    ) : (
       <div
         role="dialog"
         aria-label="Send to"
@@ -229,6 +264,13 @@ const ShareSheet: React.FC<Props> = ({ token, user, rooms, directory, accept, ca
         className="chat-font fixed inset-x-0 z-[79] flex flex-col bg-white text-slate-900"
         style={{ ...(viewport ? { top: viewport.top, height: viewport.height } : { top: 0, bottom: 0 }), paddingTop: 'var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px))' }}
       >
+        {inside}
+      </div>
+    );
+
+  return (
+    <>
+      {frame(<>
         <div className="shrink-0 flex items-center gap-3 px-3 py-2 min-h-[56px]">
           <button type="button" onClick={close} aria-label="Cancel" className="w-10 h-10 rounded-full flex items-center justify-center text-slate-700 active:bg-slate-100">
             <X className="w-6 h-6" />
@@ -282,7 +324,7 @@ const ShareSheet: React.FC<Props> = ({ token, user, rooms, directory, accept, ca
             </button>
           </div>
         )}
-      </div>
+      </>)}
       {step === 'caption' && drafts && drafts.length > 0 && (
         <>
           <ChatAttachPreview
