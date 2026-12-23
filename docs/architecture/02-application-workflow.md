@@ -2001,6 +2001,15 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 - **চওড়া:** বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।
 - কোনো অনুমতি বা API বদলায়নি।
 
+## Chat — ফোন থেকে screen share (২৩ ডিসেম্বর)
+
+- **বোতাম:** Share screen এখন call-এর নিচের সারিতে (আগে ⋯ মেনুতে), চলার সময় কমলা। একই switch, **Chat: screen sharing**। ফোনে নতুন APK লাগে; পুরনো APK-তে বোতামটা আসে না (`canCaptureScreen`, `src/lib/phoneScreen.ts`)।
+- **ফোনের পর্দা ধরা:** WebView-এ `getDisplayMedia` নেই। তাই `ScreenSharePlugin.java` Android-এর নিজের অনুমতি চায় (প্রতিবার), তারপর `ScreenShareService.java` (foreground service, `mediaProjection`) পর্দা ধরে ফোনের ভেতরের একটা WebRTC সংযোগে নিজের পাতাকে দেয় (কোনো ICE server নেই)। পাতা সেই track call-এ পাঠায়; ১-১, লোক যোগ করা call, group আর LiveKit সব একই পথে।
+- **মাপ:** বড় দিক ১২৮০ px, সেকেন্ডে সর্বোচ্চ ১৫টা ছবি। পর্দা স্থির থাকলে শেষ ছবিটা আধা সেকেন্ড পরপর আবার যায়, যাতে পরে যোগ দেওয়া মানুষও দেখে। Network ধীর হলে ছবি ছোট না করে কম পাঠায় (`keepSharp`), যাতে লেখা পড়া যায়।
+- **বন্ধ করা:** call-এর বোতাম, notification-এর Stop sharing, অন্য app-এর উপরে ভাসমান "Sharing … Stop" ("Display over other apps" দেওয়া থাকলে), Android-এর নিজের chip, বা call শেষ। Share চলার সময় video call-এর picture-in-picture জানালা খোলে না।
+- **দর্শকের পর্দা:** চওড়া জানালায় নাম আর "is sharing their screen" বাঁ পাশে, যাতে ফোনের লম্বা ছবি না ঢাকে।
+- **ঠিক করা:** একই audio call-এ দ্বিতীয়বার share করলে অন্যজন ছবি পেত না (আগের থেমে যাওয়া track থেকে যেত); এখন নতুনটা এলে পুরনোটা সরে (`takeTrack`)।
+
 ## Chat — video-র preview ছবি (২৩ ডিসেম্বর)
 
 - **তৈরি হয় পাঠানো device-এ** (`src/lib/videoThumb.ts`): video থেকে একটা frame (বড় দিক ৭২০ px, ৩০০ KB-র নিচে), শুরুটা কালো হলে পরের কোনো মুহূর্ত, আর video কত লম্বা। PDF-এর মতোই message যাওয়ার পর `POST /api/chat/messages/:id/thumb?seconds=&bytes=`-এ জমা হয় (`chat_attachment_thumbs.seconds`), তারপর `message_thumb` event-এ বাকিদের bubble-এ আসে।
