@@ -414,7 +414,8 @@ export const MessageMenu: React.FC<{
   );
   const errorBox = error && <div className={`text-xs px-3 py-2 rounded-xl bg-rose-50 text-rose-700 ${anchored ? 'mx-2 mb-2' : ''}`}>{error}</div>;
 
-  // Placed beside the pointer, kept inside the window (moved left / up when there is no room).
+  // Placed beside the pointer, kept inside the window: with no room below it opens upwards (so the message
+  // box stays free); with no room either way it is moved up just enough, and scrolls if the window is shorter.
   const boxRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
@@ -424,7 +425,9 @@ export const MessageMenu: React.FC<{
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const left = at.x + W + 8 > vw ? Math.max(8, at.x - W) : at.x;
-    const top = Math.max(8, Math.min(at.y, vh - H - 8));
+    const typing = document.querySelector('[data-chat-pane] textarea')?.getBoundingClientRect();
+    const floor = typing && typing.top > at.y ? typing.top : vh;
+    const top = at.y + H + 8 <= floor ? at.y : at.y - H >= 8 ? at.y - H : Math.max(8, vh - H - 8);
     setPos({ left, top });
   }, [anchored, at, moreReactions, error]);
   // Esc, or the window being resized / the chat scrolled, closes it (like WhatsApp).
@@ -459,13 +462,13 @@ export const MessageMenu: React.FC<{
           if (e.target === e.currentTarget && !busy) onClose();
         }}
       >
-        <div ref={boxRef} className="fixed w-[268px] flex flex-col gap-2" style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
+        <div ref={boxRef} className="fixed w-[268px] max-h-[calc(100dvh-16px)] flex flex-col gap-2" style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
           {reactionBar}
           {moreBox}
           {reactOnly ? (
             errorBox
           ) : (
-            <div className="liquid-glass liquid-glass-in rounded-2xl overflow-hidden py-1.5" role="menu" aria-label="Message actions">
+            <div className="liquid-glass liquid-glass-in rounded-2xl min-h-0 overflow-x-hidden overflow-y-auto py-1.5" role="menu" aria-label="Message actions">
               {main}
               {main.length > 0 && <div className="my-1 mx-3 border-t border-slate-200/70" />}
               {last}

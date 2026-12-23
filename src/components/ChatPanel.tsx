@@ -2687,8 +2687,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {/* Sidebar: room list */}
       <div
         // Full screen: its right edge can be dragged (ChatListResizer); the open chat always keeps room for itself.
+        // A tablet has no room for three columns: the list steps aside while the info / search panel is open.
         style={variant === 'fullscreen' ? listWidth : undefined}
-        className={`relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''}`}
+        className={`relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''} ${activeRoomId && (showInfoPanel || msgSearchOpen) ? 'max-lg:!hidden' : ''}`}
       >
         {variant === 'fullscreen' && <ChatListResizer />}
         <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
@@ -3357,7 +3358,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           <>
             {/* In the docked popup (variant 'modal') its own close button sits
                 over the top-right corner, so the header keeps clear of it. */}
-            <div className={`p-3 bg-white/85 border-b border-violet-100/70 flex items-center gap-3 ${variant === 'modal' ? 'pr-12' : ''}`}>
+            <div className={`p-3 bg-white/85 border-b border-violet-100/70 flex items-center gap-3 max-md:gap-1 ${variant === 'modal' ? 'pr-12' : ''}`}>
               <button type="button" onClick={() => setActiveRoomId(null)} className="p-1.5 -ml-1 text-slate-500 hover:bg-slate-100 rounded-lg md:hidden">
                 <ArrowLeft className="w-5 h-5" />
               </button>
@@ -3398,7 +3399,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <button
                 type="button"
                 onClick={() => (msgSearchOpen ? setMsgSearchOpen(false) : openChatSearch())}
-                className="p-2 rounded-full text-slate-500 hover:bg-slate-100 shrink-0"
+                // A phone: the room goes to the name; Search is in the ⋮ menu (WhatsApp's way).
+                className="p-2 rounded-full text-slate-500 hover:bg-slate-100 shrink-0 max-md:hidden"
                 aria-label="Search in this chat"
                 title="Search in this chat"
               >
@@ -3408,7 +3410,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   accounts with Calls access. */}
               {/* Group call (GroupCallLayer.tsx) — groups / communities, same Calls access. */}
               {activeRoom.type !== 'direct' && canCall && !cannotSend && (
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1 max-md:gap-0 shrink-0">
                   {(['audio', 'video'] as const).map((k) => (
                     <button
                       key={k}
@@ -3424,7 +3426,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 </div>
               )}
               {activeRoom.type === 'direct' && activeRoom.other_participant && canCall && (
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1 max-md:gap-0 shrink-0">
                   {(['audio', 'video'] as const).map((k) => (
                     <button
                       key={k}
@@ -3882,9 +3884,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       e.preventDefault();
                       sendTextMessage();
                     }}
-                    placeholder={activeRoom.type !== 'direct' ? 'Type a message, @ to mention' : 'Type a message'}
+                    placeholder={activeRoom.type !== 'direct' && window.innerWidth >= 768 ? 'Type a message, @ to mention' : 'Type a message'}
                     rows={1}
-                    className="w-full py-2.5 px-4 bg-white/90 border border-violet-100 rounded-2xl resize-none leading-5 max-h-32 overflow-y-auto focus:outline-none focus:border-violet-300 text-[15px]"
+                    className="w-full py-2.5 px-4 bg-white/90 border border-violet-100 rounded-2xl resize-none leading-5 max-h-32 overflow-y-auto focus:outline-none focus:border-violet-300 text-[15px] placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
                   />
                   {boxNames && <MentionOverlay ref={boxNamesRef}>{boxNames}</MentionOverlay>}
                   </div>
