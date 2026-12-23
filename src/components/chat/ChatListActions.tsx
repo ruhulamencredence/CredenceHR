@@ -97,10 +97,9 @@ export const ChatListChips: React.FC<{
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const unread = rooms.filter((r) => !r.archived && isUnread(r)).length;
   const unreadGroups = rooms.filter((r) => !r.archived && r.type !== 'direct' && isUnread(r)).length;
-  const base = 'shrink-0 px-3 py-1 rounded-full text-[13px] font-medium border transition-colors';
-  const on = (x: boolean) => (x ? 'border-transparent text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50');
-  const accent = (x: boolean) => (x ? { background: 'var(--g-accent, #7f00ff)' } : undefined);
-  const count = (n: number, x: boolean) => (n ? <span className={`ml-1 ${x ? '' : 'text-violet-600'}`}>{n}</span> : null);
+  const base = 'shrink-0 px-3 h-8 rounded-full text-sm font-medium border transition-colors';
+  const on = (x: boolean) => (x ? 'chat-chip-on' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50');
+  const count = (n: number) => (n ? <span className="ml-1.5 text-[13px] opacity-80">{n > 99 ? '99+' : n}</span> : null);
   useBackButtonClose(!!menuAt, () => setMenuAt(null));
   useEffect(() => {
     if (!menuAt) return;
@@ -126,16 +125,16 @@ export const ChatListChips: React.FC<{
   };
   const chosenList = chip.startsWith('list:') ? lists.find((l) => `list:${l.id}` === chip) : undefined;
   return (
-    <div className="mt-2">
-      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-3 px-3" data-testid="chat-chips">
+    <div className="mt-3">
+      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar -mx-3 px-3" data-testid="chat-chips">
         {([['all', 'All', 0], ['unread', 'Unread', unread], ['favorites', 'Favorites', 0], ...(showGroups ? [['groups', 'Groups', unreadGroups]] : [])] as [ChatChip, string, number][]).map(([k, label, n]) => (
-          <button key={k} type="button" onClick={() => setChip(k)} aria-pressed={chip === k} className={`${base} ${on(chip === k)}`} style={accent(chip === k)}>
+          <button key={k} type="button" onClick={() => setChip(k)} aria-pressed={chip === k} className={`${base} ${on(chip === k)}`}>
             {label}
-            {count(n, chip === k)}
+            {count(n)}
           </button>
         ))}
         {chosenList && (
-          <span className={`${base} ${on(true)} inline-flex items-center gap-1`} style={accent(true)}>
+          <span className={`${base} ${on(true)} inline-flex items-center gap-1`}>
             <span>{chosenList.name}</span>
             <button
               type="button"
@@ -145,7 +144,7 @@ export const ChatListChips: React.FC<{
                 await onRemove(chosenList.id).catch(() => {});
                 setChip('all');
               }}
-              className="-mr-1 p-0.5 rounded-full hover:bg-white/20"
+              className="-mr-1 p-0.5 rounded-full hover:opacity-70"
             >
               <X className="w-3 h-3" />
             </button>
