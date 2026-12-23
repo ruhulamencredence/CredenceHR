@@ -58,6 +58,7 @@ import crypto from "crypto";
 import { runsBackgroundJobs } from "./jobRunner";
 import { currentAppMask } from "./AppAccess";
 import { loadBranchIndex, placeOf } from "./EmployeeFilters";
+import { autoReplyFor, ensureAutoReplySchema, registerAutoReplyRoutes } from "./ChatAutoReply";
 
 interface ChatRouteDeps {
   authenticateToken: any;
@@ -526,6 +527,7 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
       ) DEFAULT CHARSET=utf8mb4
     `);
+    await ensureAutoReplySchema(dbPool);
     // What a pasted link looked like when last read (LinkPreviewService.ts): kept
     // a week (a link with nothing to show, a day) so a link is opened once, not
     // once per person who sees it.
@@ -1241,6 +1243,24 @@ export const CHAT_ON_SQL = (alias: string) => `(${alias}.role = 'superadmin' OR 
 export const CHAT_PERSON_SQL = (alias: string) =>
   `(${alias}.role = 'superadmin' OR (COALESCE(${alias}.is_blocked, 0) = 0 AND (NOT EXISTS (SELECT 1 FROM all_employees ce WHERE ce.user_id = ${alias}.id) OR EXISTS (SELECT 1 FROM all_employees ce WHERE ce.user_id = ${alias}.id AND ce.is_active = 1))))`;
 
+// Chat -> Auto reply (ChatAutoReply.ts): called after a message a person sent, never after an auto reply itself, so two away
+// messages can't answer each other.
+async function answerIfAway(io: SocketIOServer, queryDB: ChatRouteDeps["queryDB"], sent: any): Promise<void> {
+  try {
+    const r = await autoReplyFor(queryDB, sent, `${CHAT_ON_SQL("u")} AND ${CHAT_PERSON_SQL("u")}`);
+    if (!r) return;
+    // A breath, so it lands after the message it answers on every screen.
+    await new Promise((done) => setTimeout(done, 600));
+    const message = await insertChatMessage(queryDB, { roomId: r.roomId, senderId: r.fromId, messageType: "text", content: r.text, payload: '{"auto":1}' });
+    io.to(`room:${r.roomId}`).emit("receive_message", message);
+    io.to(`user:${r.fromId}`).emit("auto_reply_changed");
+    void notifyNewMessage(queryDB, message);
+    void deliverToOnline(io, queryDB, message);
+  } catch (err: any) {
+    console.warn("⚠️ Chat auto reply: " + err?.message);
+  }
+}
+
 export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatRouteDeps) {
   const { authenticateToken, queryDB } = deps;
 
@@ -1250,6 +1270,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     if (await canUseChat(queryDB, Number(req.user?.id))) return next();
     res.status(403).json({ error: "Chatbox is not turned on for your account. Ask your Superadmin.", code: "CHAT_OFF" });
   };
+  registerAutoReplyRoutes(app, io, { authenticateToken, requireChat, queryDB, personSql: `${CHAT_ON_SQL("u")} AND ${CHAT_PERSON_SQL("u")}` });
   // Of these accounts, the ones that have Chat.
   const withChat = async (ids: number[]): Promise<number[]> => {
     if (ids.length === 0) return [];
@@ -1908,6 +1929,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           io.to(`room:${roomId}`).emit("receive_message", out);
           void notifyNewMessage(queryDB, out);
           void deliverToOnline(io, queryDB, out);
+          void answerIfAway(io, queryDB, out);
         }
         return res.json(out);
       }
@@ -1959,6 +1981,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         io.to(`room:${roomId}`).emit("receive_message", message);
         void notifyNewMessage(queryDB, message);
         void deliverToOnline(io, queryDB, message);
+        void answerIfAway(io, queryDB, message);
       }
       res.json(message);
     } catch (err: any) {
@@ -2234,6 +2257,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     io.to(`room:${roomId}`).emit("receive_message", message);
     void notifyNewMessage(queryDB, message);
     void deliverToOnline(io, queryDB, message);
+    void answerIfAway(io, queryDB, message);
     return true;
   };
   const FORWARD_COLUMNS = "id, room_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, attachment_data, unsent_at";
@@ -3312,6 +3336,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         io.to(`room:${row.room_id}`).emit("receive_message", message);
         void notifyNewMessage(queryDB, message);
         void deliverToOnline(io, queryDB, message);
+        void answerIfAway(io, queryDB, message);
       }
       // The text now lives in the message itself (where Unsend can wipe it); the waiting copy is emptied.
       await queryDB("UPDATE chat_scheduled SET status = 'sent', message_id = ?, error = NULL, content = '' WHERE id = ?", [message.id, id]);
@@ -3986,6 +4011,7 @@ export function setupChatSocket(io: SocketIOServer, deps: ChatSocketDeps) {
             io.to(`room:${roomId}`).emit("receive_message", message);
             void notifyNewMessage(queryDB, message);
             void deliverToOnline(io, queryDB, message);
+            void answerIfAway(io, queryDB, message);
           }
           if (ack) ack({ ok: true, message });
         } catch (err: any) {

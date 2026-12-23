@@ -25,8 +25,8 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive
-} from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft } from 'lucide-react';
+import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
 import { useFileDrop, useNoStrayDrop, DropHere } from './chat/ChatDrop';
@@ -924,6 +924,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useEffect(() => {
     if (token) connectChatSocket(token);
   }, [token]);
+
+  // Chat -> auto reply (Module Access -> Chat: auto reply): my own, and whether the person of this chat is away. After the
+  // socket effect above, so both can listen on it.
+  const canAutoReply = user.role === 'superadmin' || !!user.can_use_chat_auto_reply;
+  const autoReply = useAutoReply(token, canAutoReply);
+  const [showAutoReply, setShowAutoReply] = useState(false);
+  const away = useAway(token, activeRoom?.is_self ? null : otherId);
+  useBackButtonClose(showAutoReply, () => setShowAutoReply(false));
 
   // The chat list first; the people list (New chat, add members, filters) a moment later, so it doesn't hold up
   // opening Chat (7 Dec 2026). Opening New chat before then just shows it loading.
@@ -2332,7 +2340,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const runPrev = !dayText && !divider && joins(prevShown, msg);
                 const runNext = joins(msg, nextShown) && !(unreadMark && unreadMark.roomId === activeRoomId && nextShown?.id === unreadFirstId);
                 // One to three emoji and nothing else: shown big, without a bubble.
-                const jumbo = !unsent && !album && msg.message_type === 'text' && !msg.reply_to_id && !msg.is_forwarded ? emojiOnlyCount(msg.content) : 0;
+                const jumbo = !unsent && !album && msg.message_type === 'text' && !msg.reply_to_id && !msg.is_forwarded && !isAutoReply(msg) ? emojiOnlyCount(msg.content) : 0;
                 // Plain text: the time and ticks sit at the end of the last line
                 // (a gap is kept for them) instead of on a line of their own.
                 const inlineMeta = !unsent && !jumbo && !album && msg.message_type === 'text' && !msg.has_attachment && !!stat.content && !(canLinkPreview && !msg._pending && firstLink(msg.content));
@@ -2517,6 +2525,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           </p>
                         ) : (
                           <>
+                            {isAutoReply(msg) && <AutoReplyTag />}
                             {!!msg.is_forwarded && (
                               <div className="flex items-center gap-1 text-[11px] italic text-slate-400 mb-0.5">
                                 <ForwardIcon className="w-3 h-3" /> Forwarded
@@ -2885,6 +2894,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <button type="button" onClick={() => { setListMenuOpen(false); setJoinCode(''); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
                     <LinkIcon className="w-4 h-4 text-slate-500" /> Join with a link
                   </button>
+                  {autoReply.info && (
+                    <button type="button" onClick={() => { setListMenuOpen(false); setShowAutoReply(true); }} data-testid="chat-auto-reply" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
+                      <CornerUpLeft className="w-4 h-4 text-slate-500" /> <span className="flex-1">Auto reply</span>
+                      <span className="text-xs text-slate-500">{autoReply.info.enabled ? 'On' : 'Off'}</span>
+                    </button>
+                  )}
                   {canInstallChat && (
                     <button type="button" onClick={() => { setListMenuOpen(false); setShowChatInstall(true); }} data-testid="chat-install" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
                       <Download className="w-4 h-4 text-slate-500" /> Install Credence Chat
@@ -3013,6 +3028,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             <ChatListChips chip={chip} setChip={setChip} rooms={rooms} lists={chatLists.lists} onCreate={chatLists.create} onRemove={chatLists.remove} showGroups={canGroupsFilter} />
           )}
         </div>
+        {autoReply.info?.active && <AutoReplyBar info={autoReply.info} onEdit={() => setShowAutoReply(true)} onOff={() => autoReply.save({ enabled: false })} />}
         <div className={`chat-scroll flex-1 overflow-y-auto ${variant === 'fullscreen' ? 'max-md:pb-28' : ''}`}>
           {listTab === 'calls' && canCall && callSetupMissing(callSetup) && (
             <button
@@ -3529,6 +3545,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     otherId={activeRoom.other_participant?.id}
                     lastSeenText={lastSeenText}
                     memberNames={memberNames}
+                    away={away}
                   />
                 </div>
               </button>
@@ -4793,6 +4810,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[100] px-4 py-2 rounded-full bg-slate-900/85 text-white text-xs shadow-lg">{toast}</div>
       )}
+      {showAutoReply && autoReply.info && <AutoReplySheet info={autoReply.info} onSave={autoReply.save} onClose={() => setShowAutoReply(false)} />}
       {showChatInstall && canInstallChat && <ChatInstallSheet onClose={() => setShowChatInstall(false)} />}
       {showMyAbout && <MyAboutPopup token={token} onClose={() => setShowMyAbout(false)} privacyEnabled={canPrivacy} onPrivacyChanged={reloadPrivacy} />}
 

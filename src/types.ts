@@ -1055,6 +1055,8 @@ export interface User {
   can_use_chat_privacy?: boolean;
   // Chat -> message yourself ("My notes", ChatRoutes.ts /api/chat/self).
   can_use_chat_notes?: boolean;
+  // Chat -> auto reply (ChatAutoReply.ts; off until given).
+  can_use_chat_auto_reply?: boolean;
   // Chat -> edit photos before sending (draw, text, box, blur, crop).
   can_edit_chat_photos?: boolean;
   can_message_group_members?: boolean;

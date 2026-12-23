@@ -7,6 +7,7 @@
 // re-renders on its own when someone starts typing or comes online, so the
 // rest of the chat screen is not redrawn.
 
+import { AwayPill } from './ChatAutoReply';
 import type { ReactNode } from 'react';
 import { useIsOnline, useRoomTyping } from '../../lib/chatLive';
 
@@ -26,6 +27,7 @@ export function HeadStatus({
   otherId,
   lastSeenText,
   memberNames,
+  away,
 }: {
   roomId: number;
   isSelf: boolean;
@@ -33,9 +35,12 @@ export function HeadStatus({
   otherId: number | null | undefined;
   lastSeenText: string | null | undefined;
   memberNames: string;
+  // Their auto reply is answering (ChatAutoReply.tsx).
+  away?: { until: string | null } | null;
 }) {
   const typing = useRoomTyping(roomId);
   const online = useIsOnline(isDirect ? otherId : null);
+  if (away && isDirect && !isSelf && !typing) return <AwayPill until={away.until} />;
   return (
     <span className="block text-[13px] leading-[18px] text-slate-500 truncate" title={!typing && !isDirect ? memberNames : undefined}>
       {isSelf
