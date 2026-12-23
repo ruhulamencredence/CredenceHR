@@ -50,7 +50,7 @@ type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 // A mesh call (one connection to everyone) stays small; with the media server (SfuService.ts) it can be big.
 export const MAX_PARTICIPANTS = 8;
 const maxPeople = () => (sfuConfig() ? sfuMaxParticipants() : MAX_PARTICIPANTS);
-// Everyone left: the call waits this long (a dropped phone may come back).
+// The last connection dropped (not "Leave"): the call waits this long, the phone may come back.
 const EMPTY_END_MS = 20 * 1000;
 
 interface GroupCall {
@@ -146,6 +146,7 @@ export function setupGroupCallSocket(io: SocketIOServer, deps: { queryDB: QueryD
     if (type === "join") {
       const member = ((await queryDB("SELECT 1 FROM chat_room_members WHERE room_id = ? AND user_id = ?", [c.roomId, me])) || []).length > 0;
       if (!member) return { ok: false, error: "You're not in this group." };
+      if (!calls.has(callId)) return null; // ended meanwhile
       const users = new Set(Array.from(c.participants.values()).map((p) => p.userId));
       // The same account on a new connection replaces its old one.
       for (const [sid, p] of Array.from(c.participants.entries())) if (p.userId === me && sid !== socketId) removeSocket(c, sid);
@@ -170,6 +171,8 @@ export function setupGroupCallSocket(io: SocketIOServer, deps: { queryDB: QueryD
     }
     if (type === "leave") {
       removeSocket(c, socketId);
+      // The last one out ends it, at once: no "0 joined" call left behind to be joined again.
+      if (c.participants.size === 0) finish(c);
       return { ok: true };
     }
     return null;

@@ -365,21 +365,37 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
     for (const t of local?.getVideoTracks() || []) sfuCamPub.current = await room.localParticipant.publishTrack(t, { source: Track.Source.Camera });
   };
 
+  const attempt = useRef(0);
   const join = useCallback(
     async (d: { callId: string; roomId: number; title: string; kind: Kind }) => {
       if (callRef.current || joining) return;
       stopRinging();
+      setNotice('');
       setJoining(true);
+      const mine = ++attempt.current;
       try {
-        localRef.current = await getMedia(d.kind);
+        const media = await getMedia(d.kind);
+        if (mine !== attempt.current) {
+          // Left while the phone was still opening the camera / microphone.
+          media.getTracks().forEach((t) => t.stop());
+          (getChatSocket() || connectChatSocket(token)).emit('gcall:leave', { callId: d.callId });
+          return;
+        }
+        localRef.current = media;
         if (d.kind === 'video' && !localRef.current.getVideoTracks().length) setCameraOff(true);
         if (await startCallAudio(true)) setSpeaker(true);
       } catch (e: any) {
+        if (mine !== attempt.current) return;
         setJoining(false);
         return flash(e.message);
       }
       const socket = getChatSocket() || connectChatSocket(token);
       socket.emit('gcall:join', { callId: d.callId }, async (r: any) => {
+        // Left while joining: not back into the call when the answer comes.
+        if (mine !== attempt.current) {
+          if (r?.ok) socket.emit('gcall:leave', { callId: d.callId });
+          return;
+        }
         if (!r?.ok) return cleanup(r?.error || 'This call has ended.');
         setCall({ callId: d.callId, roomId: r.roomId ?? d.roomId, title: r.title || d.title, kind: r.kind || d.kind, startedAt: r.startedAt || Date.now() });
         setJoining(false);
@@ -403,6 +419,7 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
   joinRef.current = join;
 
   const leave = useCallback(() => {
+    attempt.current++;
     const c = callRef.current;
     if (c) getChatSocket()?.emit('gcall:leave', { callId: c.callId });
     cleanup('You left the call');
@@ -785,7 +802,8 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
         {video && control(cameraOff ? 'Camera on' : 'Camera off', cameraOff, toggleCamera, cameraOff ? <VideoOff className="w-6 h-6" /> : <Video className="w-6 h-6" />)}
         {canShare && shareSupported && control(sharing ? 'Stop sharing' : 'Share screen', sharing, () => void (sharing ? stopShare() : startShare()), sharing ? <ScreenShareOff className="w-6 h-6" /> : <ScreenShare className="w-6 h-6" />)}
         {video && !cameraOff && control('Flip', false, () => void switchCamera(), <SwitchCamera className="w-6 h-6" />)}
-        {control('Leave', false, leave, <PhoneOff className="w-6 h-6" />, 'bg-rose-600 hover:bg-rose-500')}
+        {/* Alone in it, leaving ends the call for the group. */}
+        {control(people === 1 ? 'End call' : 'Leave', false, leave, <PhoneOff className="w-6 h-6" />, 'bg-rose-600 hover:bg-rose-500')}
       </div>
     </div>,
     document.body
