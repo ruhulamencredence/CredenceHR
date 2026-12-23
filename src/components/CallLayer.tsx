@@ -49,7 +49,7 @@ import { Capacitor } from '@capacitor/core';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { setAppBusy } from '../lib/appShell';
-import { CALL_REACTIONS, CallMessageBox, FlyingReactions, NetworkBars, SelfView, useCallNetwork, type FlyingReaction } from './CallScreenParts';
+import { CALL_REACTIONS, CallBackdrop, CallMessageBox, FlyingReactions, NetworkBars, SelfView, useCallNetwork, type FlyingReaction } from './CallScreenParts';
 import { AddPeopleSheet, CallAudio, CallTiles, firstName, type CallTile, type Party } from './CallPeople';
 import { CallMesh, fitVideo, keepSharp, takeTrack } from '../lib/callMesh';
 
@@ -1246,8 +1246,8 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
   const rootClass = pip
     ? 'fixed inset-0 z-[9999] bg-black text-white overflow-hidden'
     : mini
-    ? 'fixed z-[9999] rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/25 bg-gradient-to-b from-violet-950 to-slate-900 text-white touch-none select-none cursor-pointer'
-    : 'fixed inset-0 z-[9999] bg-gradient-to-b from-violet-950 via-slate-900 to-slate-950 text-white flex flex-col';
+    ? 'fixed z-[9999] rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/25 call-bg text-white touch-none select-none cursor-pointer'
+    : 'fixed inset-0 z-[9999] call-bg text-white flex flex-col';
   const rootStyle: React.CSSProperties | undefined = mini && !pip ? { left: pos.x, top: pos.y, width: miniW, height: miniH } : undefined;
   const compact = pip || mini;
   const wakeIfShown = () => {
@@ -1264,6 +1264,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
         wake();
       }}
       {...miniHandlers}>
+      {!pip && !videoShown && !many && <CallBackdrop userId={shownPeer?.id} token={token} />}
       <audio ref={remoteAudio} autoPlay playsInline />
       {party && mesh.current.peers().map((p) => <CallAudio key={p.id} stream={p.stream} />)}
       {showVideo && (!many || compact) && (

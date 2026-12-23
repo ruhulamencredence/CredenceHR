@@ -57,7 +57,7 @@ const pill = 'absolute left-2 bottom-2 max-w-[calc(100%-16px)] truncate rounded-
 const Tile: React.FC<{ t: CallTile; token: string; cls: string; clearOfSelf: boolean; canAdd: boolean; raised: boolean; small?: boolean; onRing: (id: number) => void; onDrop: (id: number) => void }> = ({ t, token, cls, clearOfSelf, canAdd, raised, small, onRing, onDrop }) => {
   const showing = t.state === 'in' && t.video && !!t.stream;
   return (
-    <div data-testid="call-tile" data-user={t.id} data-state={t.state} className={`relative overflow-hidden min-h-0 min-w-0 ${cls} ${t.state === 'in' ? 'bg-[#2b211b]' : 'bg-gradient-to-b from-violet-950 to-slate-900'}`}>
+    <div data-testid="call-tile" data-user={t.id} data-state={t.state} className={`relative overflow-hidden min-h-0 min-w-0 ${cls} ${t.state === 'in' ? 'bg-[#2b211b]' : 'call-bg'}`}>
       {showing ? (
         <StreamVideo stream={t.stream!} className={`absolute inset-0 w-full h-full ${t.sharing ? 'object-contain bg-black' : 'object-cover'}`} />
       ) : (
