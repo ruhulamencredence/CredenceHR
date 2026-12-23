@@ -426,6 +426,8 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE users ADD COLUMN chat_last_seen DATETIME NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN chat_hide_last_seen TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE users ADD COLUMN chat_receipts_off TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
+      // The person's own Off for chat heads over other apps (needs "Chat: bubbles"); 0 = on, as before the switch (23 Dec 2026).
+      ["ALTER TABLE users ADD COLUMN chat_heads_off TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // A phone whose app draws chat notifications itself (Reply / Mark read, one per chat) — PushNotificationService.ts.
       ["ALTER TABLE chat_push_tokens ADD COLUMN native_chat TINYINT(1) NOT NULL DEFAULT 0", "ER_DUP_FIELDNAME"],
       // A location / contact card keeps its details here as JSON (content holds the readable label).
@@ -3310,6 +3312,29 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       else if (req.body?.hideLastSeen === false && (await io.in(`user:${req.user.id}`).fetchSockets()).length > 0) io.emit("presence_change", { userId: Number(req.user.id), online: true });
       const row: any = ((await queryDB("SELECT chat_hide_last_seen, chat_receipts_off FROM users WHERE id = ?", [req.user.id])) || [])[0];
       res.json({ enabled: true, hideLastSeen: !!Number(row?.chat_hide_last_seen), receiptsOff: !!Number(row?.chat_receipts_off) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  // Chat heads over other apps, the person's own On / Off (Chat -> ⋮, Android app) — only with "Chat: bubbles".
+  const chatHeadsOf = async (userId: number) => {
+    const row: any = ((await queryDB("SELECT role, can_use_chat_bubbles, chat_heads_off FROM users WHERE id = ?", [userId])) || [])[0];
+    const allowed = !!row && (row.role === "superadmin" || !!Number(row.can_use_chat_bubbles));
+    return { allowed, on: allowed && !Number(row.chat_heads_off) };
+  };
+  app.get("/api/chat/me/chat-heads", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      res.json(await chatHeadsOf(Number(req.user.id)));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.put("/api/chat/me/chat-heads", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      if (!(await chatHeadsOf(Number(req.user.id))).allowed) return res.status(403).json({ error: "Chat bubbles are not turned on for your account.", code: "CHAT_HEADS_NOT_ALLOWED" });
+      if (typeof req.body?.on !== "boolean") return res.status(400).json({ error: "on must be true or false." });
+      await queryDB("UPDATE users SET chat_heads_off = ? WHERE id = ?", [req.body.on ? 0 : 1, req.user.id]);
+      res.json(await chatHeadsOf(Number(req.user.id)));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

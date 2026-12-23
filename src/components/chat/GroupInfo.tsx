@@ -16,7 +16,8 @@ import { PhotoCropSheet } from '../PhotoCropSheet';
 import { apiUrl } from '../../lib/api';
 import { SearchSelect } from '../Combobox';
 import { formatDate } from '../../lib/formatDate';
-import { chatBubbleInfo, chatHeadsInfo, openChatHeadsSettings, chatSoundInfo, hasNativeChatNotify, openChatBubbleSettings, openChatSoundSettings, resetChatSound } from '../../lib/chatNotify';
+import { ChatHeadsRow, useChatHeads } from './ChatHeadsSwitch';
+import { chatBubbleInfo, chatSoundInfo, hasNativeChatNotify, openChatBubbleSettings, openChatSoundSettings, resetChatSound } from '../../lib/chatNotify';
 import type { ChatMessage, ChatRoom } from '../../types';
 import { isMuted } from '../../lib/chatMute';
 
@@ -414,16 +415,15 @@ export const ChatSoundRow: React.FC<{ room: ChatRoom; title: string; allowed: bo
 // "Chat: bubbles" (Android app, Android 11+): this chat's messages can float as
 // a bubble over other apps. The phone decides whether the app may show
 // bubbles; this row says what it allows and opens that page.
-export const ChatBubbleRow: React.FC<{ allowed: boolean }> = ({ allowed }) => {
+export const ChatBubbleRow: React.FC<{ token: string; allowed: boolean }> = ({ token, allowed }) => {
   const [pref, setPref] = useState<number | null>(null);
-  const [heads, setHeads] = useState<boolean | null>(null);
+  const heads = useChatHeads(token, allowed);
   const native = hasNativeChatNotify();
   useEffect(() => {
     if (!native || !allowed) return;
     let gone = false;
     const load = () => {
       void chatBubbleInfo().then((p) => !gone && setPref(p));
-      void chatHeadsInfo().then((h) => !gone && setHeads(h));
     };
     load();
     const onVis = () => document.visibilityState === 'visible' && load();
@@ -435,19 +435,7 @@ export const ChatBubbleRow: React.FC<{ allowed: boolean }> = ({ allowed }) => {
   }, [native, allowed]);
   if (!native || !allowed) return null;
   // An APK with our own chat heads: they need "Display over other apps".
-  if (heads !== null) {
-    return (
-      <div className="w-full px-4 py-3 flex items-center gap-3 text-sm text-slate-800">
-        <MessageCircle className="w-4 h-4 text-slate-500" />
-        <button type="button" data-testid="chat-heads" onClick={() => void openChatHeadsSettings()} className="flex-1 text-left">
-          Chat heads over other apps
-          <span className="block text-[11px] text-slate-400">
-            {heads ? 'On — a new message pops up as a round photo; drag it to ✕ to close' : 'Off — tap, then allow "Display over other apps"'}
-          </span>
-        </button>
-      </div>
-    );
-  }
+  if (heads) return <ChatHeadsRow heads={heads} look="info" />;
   if (pref === null) return null;
   const said = pref === 1 ? 'On for all chats' : pref === 2 ? 'On for chats you pick (tap the bubble icon on a chat\'s notification)' : 'Off on this phone — tap to allow';
   return (
