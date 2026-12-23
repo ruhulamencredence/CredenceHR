@@ -21,7 +21,7 @@ import { UserAvatar } from './UserAvatar';
 import { MemberSheet } from './chat/MemberSheet';
 import { ForwardIcon } from './chat/ForwardIcon';
 import { MultiSelectFilter } from './MultiSelectFilter';
-import { wallpaperCss, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
+import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
@@ -420,6 +420,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const jumpToMessageRef = useRef(jumpToMessage);
   jumpToMessageRef.current = jumpToMessage;
   const [showInfoPanel, setShowInfoPanel] = useChatState(false);
+  const usualWallpaper = useDefaultWallpaper();
   const [members, setMembers] = useChatState<ChatRoomMember[]>([]);
   // Which room `members` belongs to — the header's member names wait for the right list.
   const [membersRoomId, setMembersRoomId] = useChatState<number | null>(null);
@@ -3569,8 +3570,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               }}
             />
             {/* The account's wallpaper for this chat (Contact / Group info ->
-                Chat wallpaper); "Soft" — a soft lavender wash — when none is
-                picked. */}
+                Chat wallpaper); when none is picked, the theme's own
+                (useDefaultWallpaper): Hexagram, or Stone & Olive's doodle. */}
             <div className="relative flex-1 min-h-0 flex flex-col">
             <div
               ref={messagesContainerRef}
@@ -3581,8 +3582,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 showFloatDay(t);
               }}
               className="chat-thread flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
-              data-wallpaper={activeRoom.wallpaper || 'soft'}
-              style={{ background: wallpaperCss(activeRoom.wallpaper) }}
+              data-wallpaper={activeRoom.wallpaper || usualWallpaper}
+              style={{ background: wallpaperCss(activeRoom.wallpaper || usualWallpaper) }}
               onClick={(e) => {
                 // A phone (Messenger's way): a tap in the conversation that is
                 // not on a button, link or field puts the keyboard away. A

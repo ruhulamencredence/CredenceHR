@@ -2001,6 +2001,10 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 - **চওড়া:** বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।
 - কোনো অনুমতি বা API বদলায়নি।
 
+## Chat — নিজে কিছু না বাছলে background Hexagram (২৩ ডিসেম্বর)
+
+যে chat-এর wallpaper কেউ নিজে বাছেননি, সেটায় Orange, Classic, Apple Glow আর Minimal Mono theme-এ **Hexagram** দেখায়; Stone & Olive-এ আগের নিজস্ব doodle-ই থাকে (`useDefaultWallpaper`, `ChatExtras.tsx`)। ডাটাবেসে কিছু লেখা হয় না। নিজের বাছা wallpaper (একটা chat বা "Use for all my chats") আগের মতোই থাকে। Dark mode-এ chat-এর গাঢ় রঙ অপরিবর্তিত।
+
 ## Chat — ছবি viewer: বাইরে click করলে বন্ধ, mouse wheel-এ zoom (৮ ডিসেম্বর)
 
 WhatsApp-এর মতো (`ChatImageViewer.tsx`):

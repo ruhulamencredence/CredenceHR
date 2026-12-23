@@ -14,6 +14,7 @@
 //   - Chat profile sections: About, work details, shared media, common
 //     groups, the wallpaper picker; and editing one's own About.
 
+import { THEME_CHANGE_EVENT } from '../../lib/stoneTheme';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, MessageSquareText, UserRound } from 'lucide-react';
@@ -83,8 +84,8 @@ function geoPetals(c: string, bg: string) {
 // would only show a blurry corner there.
 export const CHAT_WALLPAPERS: { id: string; label: string; css: string; swatch: string; thumb?: string }[] = [
   // Flat colours (9 Dec 2026): one solid shade each — no glow, no gradient —
-  // so the thread is light to draw and the bubbles stand out. "soft" stays the
-  // default id (a chat saved as "frosted" or an unknown id shows it too).
+  // so the thread is light to draw and the bubbles stand out. A chat saved as
+  // "frosted" or an unknown id shows "soft".
   { id: 'soft', label: 'Soft', swatch: '#f5f2fb', css: '#f5f2fb' },
   { id: 'doodle', label: 'Doodle', swatch: '#ece6dc', css: veiled(`${DOODLE} 0 0 / 140px 140px repeat, #efeae2`, '#ece6dc', 0.65) },
   { id: 'plain', label: 'Plain', swatch: '#f4f4f5', css: '#f4f4f5' },
@@ -122,6 +123,21 @@ export const CHAT_WALLPAPERS: { id: string; label: string; css: string; swatch: 
 ];
 export const wallpaperCss = (id?: string | null) => (CHAT_WALLPAPERS.find((w) => w.id === id) || CHAT_WALLPAPERS[0]).css;
 
+/**
+ * The wallpaper of a chat that has none picked: Hexagram, in every Appearance theme but
+ * Stone & Olive, which has its own doodle ("soft" there, stoneOlive.css).
+ */
+const defaultWallpaper = () => (document.documentElement.dataset.bg === 'stone' ? 'soft' : 'hexagram');
+export function useDefaultWallpaper(): string {
+  const [id, setId] = useState(defaultWallpaper);
+  useEffect(() => {
+    const read = () => setId(defaultWallpaper());
+    window.addEventListener(THEME_CHANGE_EVENT, read);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, read);
+  }, []);
+  return id;
+}
+
 export const WallpaperPicker: React.FC<{ token: string; roomId: number; current?: string | null; onChanged: () => void }> = ({ token, roomId, current, onChanged }) => {
   const [forAll, setForAll] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -138,7 +154,9 @@ export const WallpaperPicker: React.FC<{ token: string; roomId: number; current?
       setBusy(false);
     }
   };
-  const on = CHAT_WALLPAPERS.some((w) => w.id === current) ? current : CHAT_WALLPAPERS[0].id;
+  const usual = useDefaultWallpaper();
+  const shown = current || usual;
+  const on = CHAT_WALLPAPERS.some((w) => w.id === shown) ? shown : CHAT_WALLPAPERS[0].id;
   return (
     <div className="px-4 py-3">
       <div className="text-xs font-semibold uppercase text-slate-400 mb-2 flex items-center gap-2">
