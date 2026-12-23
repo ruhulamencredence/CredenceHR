@@ -18,9 +18,11 @@
 // what is sent. Without the switch only Rotate is there, as before.
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply } from 'lucide-react';
+import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply, Users } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, applyOp, editedFile, loadBitmap, renderEdits } from '../../lib/chatPhotoEdit';
 import { loadPdfjs } from '../../lib/pdfjs';
+import { useFileDrop, DropHere } from './ChatDrop';
+import { UserAvatar } from '../UserAvatar';
 import { useVideoThumb } from '../../lib/videoThumb';
 
 export interface AttachDraft {
@@ -340,12 +342,13 @@ export const ChatAttachPreview: React.FC<{
   /** The message being replied to (the first file goes as the reply). */
   replyTo?: { name: string; text: string } | null;
   /** A group's other members, for @ in a caption (empty in a one-to-one chat). */
+  token?: string;
   mentionMembers?: { id: number; name: string; sub: string }[];
   /** Say who it goes to under the tools too — on a phone they take that line's room (shared from another app). */
   sayTo?: boolean;
   /** "@all" may be offered (Chat: @all in groups). */
   canMentionAll?: boolean;
-}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, mentionMembers = [], canMentionAll = false, sayTo = false }) => {
+}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, token = '', mentionMembers = [], canMentionAll = false, sayTo = false }) => {
   const [activeKey, setActiveKey] = useState(drafts[0]?.key);
   const active = drafts.find((d) => d.key === activeKey) || drafts[0];
   const urls = useImageUrls(drafts);
@@ -626,6 +629,7 @@ export const ChatAttachPreview: React.FC<{
     onChange([...drafts, ...more]);
     setActiveKey(more[0].key);
   };
+  const drop = useFileDrop(add);
   const remove = (key: string) => {
     const i = drafts.findIndex((d) => d.key === key);
     const next = drafts.filter((d) => d.key !== key);
@@ -735,12 +739,9 @@ export const ChatAttachPreview: React.FC<{
           add(e.clipboardData.files);
         }
       }}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        add(e.dataTransfer?.files);
-      }}
+      {...drop.bind}
     >
+      {drop.over && <DropHere note="Added to what you are sending" />}
       {/* Top: close, undo / redo, the tools, copy / download */}
       <div className={`shrink-0 flex items-center gap-1 px-3 py-2 ${dark ? '' : 'bg-white/80 border-b border-slate-200'}`}>
         <button type="button" onClick={onCancel} className={btn()} aria-label="Close — the files stay as a draft" title="Close — the files stay as a draft">
@@ -930,16 +931,20 @@ export const ChatAttachPreview: React.FC<{
         )}
         <div className="relative">
         {mentionOpen && (
-          <div data-testid="caption-mention-list" className="absolute bottom-full left-0 right-0 mb-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-56 overflow-y-auto z-10 text-slate-900">
+          <div data-testid="caption-mention-list" className="chat-mention-list chat-scroll absolute bottom-full left-0 mb-2 bg-white solid-pop z-10 text-slate-900">
             {offerAll && (
-              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => insertMention('all')} className="w-full text-left px-3 py-2 text-sm hover:bg-amber-50 border-b border-slate-100">
-                <b>@all</b> <span className="text-slate-500">— notify everyone</span>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => insertMention('all')} className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-[15px] hover:bg-slate-100">
+                <span className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><Users className="w-5 h-5" /></span>
+                <span><b>@all</b> <span className="text-slate-500">— notify everyone</span></span>
               </button>
             )}
             {mentionList.map((m) => (
-              <button key={m.id} type="button" data-testid="caption-mention-option" onMouseDown={(e) => e.preventDefault()} onClick={() => insertMention(m.name, m.id)} className="w-full text-left px-3 py-2 hover:bg-slate-50">
-                <span className="block text-sm truncate">{m.name}</span>
-                {m.sub && <span className="block text-[11px] text-slate-500 truncate">{m.sub}</span>}
+              <button key={m.id} type="button" data-testid="caption-mention-option" onMouseDown={(e) => e.preventDefault()} onClick={() => insertMention(m.name, m.id)} className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-[15px] hover:bg-slate-100">
+                <UserAvatar userId={m.id} name={m.name} token={token} className="w-10 h-10 text-sm shrink-0" />
+                <span className="min-w-0">
+                  <span className="block truncate">{m.name}</span>
+                  {m.sub && <span className="block text-xs text-slate-500 truncate">{m.sub}</span>}
+                </span>
               </button>
             ))}
           </div>

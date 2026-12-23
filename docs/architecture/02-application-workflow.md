@@ -2006,6 +2006,9 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 
 - **HR-এর chat popup-এ file পাঠানোর পর্দা:** glass theme-এ (Apple Glow, Dark Glass) popup-এর blur-এর কারণে `fixed` মাপ popup-এর কোনা থেকে শুরু হয়; পর্দাটা ডানে বেরিয়ে যেত আর পুরো popup সরে যেত। এখন আসল শুরুটা মেপে বাদ দেওয়া হয় (`usePaneRect`, `ChatAttachPreview.tsx`)।
 - **Search-এর ফলে ধরন:** এক chat-এর Search messages আর সব chat-এর search, দুটোতেই লেখার আগে photo / video / voice / PDF / Excel / zip-এর icon; খোঁজা শব্দ শুধু file-এর নামে থাকলে নামটাই দেখায় (`HitIcon`, `hitText`)।
+- **File টেনে এনে ছাড়া** (`chat/ChatDrop.tsx`): computer বা browser-এর download list থেকে file টেনে conversation-এর উপর আনলে "Drop files here" দেখায়; ছাড়লে পাঠানোর পর্দা খোলে, নিজে থেকে কিছু যায় না। কোনো chat খোলা না থাকলে আগে কাকে পাঠাবেন বাছতে হয়, পাঠানোর পর্দায় ছাড়লে সেখানে যোগ হয়। শুধু admin লিখতে পারেন এমন group-এ সাধারণ সদস্যকে দেখায় না। Conversation-এর বাইরে ছাড়লে কিছু হয় না (আগে browser file-টাই খুলে ফেলত)।
+- **লেখার অংশ copy (computer):** message-এর কিছু শব্দ select করে right-click করলে browser-এর নিজের menu আসে, তার Copy শুধু ওই অংশ নেয়; কিছু select করা না থাকলে আগের মতো message-এর menu (সেখানে Copy পুরো message)।
+- **`@` দিলে নামের তালিকা:** লেখার ঘরের উপরে ছোট গোল card, বড় ছবি, একবারে ৬০ জন পর্যন্ত (scroll করে); file-এর caption-এও একই।
 
 ## Profile photo: 1:1 crop (২৩ ডিসেম্বর)
 
