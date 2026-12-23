@@ -73,6 +73,7 @@ import { currentAppMask } from "./AppAccess";
 import { sendSilentPushToUserIds } from "./PushNotificationService";
 import { webRing, type WebRing } from "./WebPushService";
 import { inGroupCall, MAX_PARTICIPANTS as MAX_PEOPLE } from "./GroupCallRoutes";
+import { parseCallLine } from "./src/lib/callHistory";
 
 // Set by setupCallSocket: this account is in a one-to-one call on this worker
 // (group calls, GroupCallRoutes.ts, refuse a join then).
@@ -107,6 +108,8 @@ let busyNow: () => Promise<Set<number>> = async () => new Set();
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 
 const RING_MS = 45 * 1000;
+// Lines of the Calls list asked for at a time.
+const HISTORY_PAGE = 100;
 // How long a side may be gone (socket dropped) before the call ends.
 const RECONNECT_MS = 30 * 1000;
 const STUN = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
@@ -205,6 +208,69 @@ export function registerCallRoutes(app: Express, deps: { authenticateToken: any;
             info: [e?.employee_id, e?.designation, e?.department].filter(Boolean).join(" · "),
             unavailable: !Number(r.calls_on) ? "Calls not turned on" : busy.has(id) || inGroupCall(id) ? "On another call" : null
           };
+        })
+      );
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
+  // Chat -> Calls: this account's own recent calls, newest first, read from the lines calls leave in its chats
+  // (src/lib/callHistory.ts). A line it deleted or cleared, or that has disappeared, is not in it.
+  // ?before=<id>: the ones older than that line.
+  app.get("/api/calls/history", authenticateToken, async (req: any, res) => {
+    try {
+      const me = Number(req.user.id);
+      if (!(await callAccess(queryDB, me)).ok) return res.status(403).json({ error: "Calls aren't turned on for your account." });
+      const before = Math.max(0, Math.floor(Number(req.query.before) || 0));
+      const rows: any[] =
+        (await queryDB(
+          // client_id: a line someone typed themselves has one, the server's own call lines don't.
+          // The first LIKE uses the index on content; the second is exact (some collations hold all emoji equal).
+          `SELECT cm.id, cm.room_id, cm.sender_id, cm.content, cm.created_at
+             FROM chat_messages cm
+             JOIN chat_room_members rm ON rm.room_id = cm.room_id AND rm.user_id = ?
+            WHERE cm.content LIKE '📞 %' AND BINARY cm.content LIKE BINARY '📞 %' AND cm.message_type = 'text' AND cm.client_id IS NULL
+              AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+              ${before ? "AND cm.id < ?" : ""}
+              AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)
+            ORDER BY cm.id DESC LIMIT ${HISTORY_PAGE + 1}`,
+          before ? [me, before, me] : [me, me]
+        )) || [];
+      const page = rows.slice(0, HISTORY_PAGE);
+      const lines = page.filter((r) => parseCallLine(r.content));
+      const roomIds = [...new Set(lines.map((r) => Number(r.room_id)))];
+      const rooms: any[] = roomIds.length
+        ? (await queryDB(
+            `SELECT r.id, r.type, r.title, (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version, u.id AS other_id, u.name AS other_name
+               FROM chat_rooms r
+               LEFT JOIN chat_room_members om ON r.type = 'direct' AND om.room_id = r.id AND om.user_id <> ?
+               LEFT JOIN users u ON u.id = om.user_id
+              WHERE r.id IN (${roomIds.map(() => "?").join(",")})`,
+            [me, ...roomIds]
+          )) || []
+        : [];
+      res.json({ lines, rooms, next: rows.length > HISTORY_PAGE ? Number(page[page.length - 1].id) : null });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
+  // Chat -> Calls -> New call: everyone who can be called (Chat and Calls both on).
+  app.get("/api/calls/contacts", authenticateToken, async (req: any, res) => {
+    try {
+      const me = Number(req.user.id);
+      if (!(await callAccess(queryDB, me)).ok) return res.status(403).json({ error: "Calls aren't turned on for your account." });
+      const [rows, emps] = await Promise.all([
+        queryDB(`SELECT u.id, u.name FROM users u WHERE u.id <> ? AND (u.role = 'superadmin' OR u.can_use_calls = 1) AND ${CHAT_ON_SQL("u")} AND ${CHAT_PERSON_SQL("u")} ORDER BY u.name`, [me]),
+        queryDB("SELECT user_id, employee_id, designation, department FROM all_employees WHERE user_id IS NOT NULL ORDER BY id").catch(() => [])
+      ]);
+      const work = new Map<number, any>();
+      for (const e of (emps as any[]) || []) if (!work.has(Number(e.user_id))) work.set(Number(e.user_id), e);
+      res.json(
+        ((rows as any[]) || []).map((r) => {
+          const e = work.get(Number(r.id));
+          return { id: Number(r.id), name: r.name, employee_id: e?.employee_id || "", designation: e?.designation || "", department: e?.department || "" };
         })
       );
     } catch (err: any) {

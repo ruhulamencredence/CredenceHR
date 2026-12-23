@@ -435,7 +435,9 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ["ALTER TABLE chat_messages ADD COLUMN client_id VARCHAR(40) NULL", "ER_DUP_FIELDNAME"],
       ["ALTER TABLE chat_messages ADD UNIQUE KEY uniq_chat_client (sender_id, client_id)", "ER_DUP_KEYNAME"],
       // "Reply privately": a one-to-one message quoting a group's message keeps that group's id here (insertChatMessage).
-      ["ALTER TABLE chat_messages ADD COLUMN reply_room_id INT NULL", "ER_DUP_FIELDNAME"]
+      ["ALTER TABLE chat_messages ADD COLUMN reply_room_id INT NULL", "ER_DUP_FIELDNAME"],
+      // Chat -> Calls finds the lines calls leave ("📞 …") by how they start (GET /api/calls/history).
+      ["ALTER TABLE chat_messages ADD INDEX idx_chat_messages_start (content(8))", "ER_DUP_KEYNAME"]
     ] as [string, string][]) {
       await dbPool.query(sql).catch((err: any) => {
         if (err?.code !== ignore) console.warn("⚠️ Chat: " + err.message);
