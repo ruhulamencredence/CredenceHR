@@ -33,8 +33,6 @@ on:
     paths:
       - "ios/**"
       - "capacitor.config.ts"
-      - "package.json"
-      - "package-lock.json"
       - ".github/workflows/ios.yml"
 
 env:
@@ -43,6 +41,9 @@ env:
 
 jobs:
   simulator:
+    # Saves Actions minutes (a private repo has a monthly limit, and Mac minutes cost far more): a push runs this only when its last commit
+    # message has [ios]. A skipped job uses no minutes. Actions -> Run workflow always runs it.
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[ios]')
     runs-on: macos-15
     timeout-minutes: 45
     steps:

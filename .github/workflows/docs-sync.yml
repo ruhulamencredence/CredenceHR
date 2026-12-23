@@ -1,5 +1,5 @@
-# Keeps docs/architecture in step with the code. On every push that touches
-# code, schema, packages or the docs it: builds an empty MariaDB by starting
+# Keeps docs/architecture in step with the code. On a push whose last
+# commit message has [docs] and that touches code, schema, packages or the docs it: builds an empty MariaDB by starting
 # the server once (schema.sql + every ensure*Schema), regenerates the database
 # README / data dictionary / all ER images / draw.io file, the Access Matrix
 # (src/types.ts), the SBOM (package-lock.json) and every HTML page, then
@@ -24,10 +24,6 @@ on:
       - "docs/architecture/**"
       - ".github/workflows/docs-sync.yml"
 
-concurrency:
-  group: docs-sync-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: write
 
@@ -35,7 +31,13 @@ jobs:
   sync:
     # Only here. The office copy (CredenceMIS/CredenceHR, filled by "Office mirror") has this file too; run there it
     # committed regenerated docs onto the office branch, so the next mirror push was refused ("fetch first").
-    if: github.repository == 'ruhulamencredence/CredenceHR'
+    # Saves Actions minutes (a private repo has a monthly limit): a push runs this only when its last commit
+    # message has [docs]. A skipped job uses no minutes. Actions -> Run workflow always runs it.
+    if: github.repository == 'ruhulamencredence/CredenceHR' && (github.event_name != 'push' || contains(github.event.head_commit.message, '[docs]'))
+    # On the job, not the workflow: a later push that skips this job must not cancel a run in progress.
+    concurrency:
+      group: docs-sync-${{ github.ref }}
+      cancel-in-progress: true
     # Pinned: ubuntu-latest moved to 26.04, where Playwright 1.56 can't
     # install Chromium ("does not support chromium on ubuntu26.04-x64").
     runs-on: ubuntu-24.04
