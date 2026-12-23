@@ -16,6 +16,7 @@
 // box, arrow, blur (pixelate), emoji, crop and rotate, with undo / redo, copy
 // and download (lib/chatPhotoEdit.ts). All on the device; the edited photo is
 // what is sent. Without the switch only Rotate is there, as before.
+import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, applyOp, editedFile, loadBitmap, renderEdits } from '../../lib/chatPhotoEdit';
@@ -310,6 +311,12 @@ export const ChatAttachPreview: React.FC<{
   const tooBig = drafts.filter((d) => d.file.size > MAX_BYTES);
   const pane = usePaneRect();
   const dark = !pane;
+  // A phone: this covers the whole screen, so it keeps clear of the status bar and the keyboard itself
+  // (beside the chat list it follows the chat's own box, which already does).
+  const kb = useKeyboardGap(true);
+  const [inCaption, setInCaption] = useState(false);
+  // While the caption is typed on a small phone, the file's card gives its room to the photo.
+  const tight = !pane && kb.open && inCaption && window.innerHeight - kb.gap < 430;
 
   // ---- editor state ----
   const [tool, setTool] = useState<Tool>(null);
@@ -327,7 +334,7 @@ export const ChatAttachPreview: React.FC<{
   const [baseSize, setBaseSize] = useState({ w: 0, h: 0 });
   const drag = useRef<{ x: number; y: number; pts: number[] } | null>(null);
   const [cropRect, setCropRect] = useState<[number, number, number, number] | null>(null);
-  const [textAt, setTextAt] = useState<{ x: number; y: number; left: number; top: number } | null>(null);
+  const [textAt, setTextAt] = useState<{ x: number; y: number } | null>(null);
   const [textVal, setTextVal] = useState('');
   // @ in the caption: what is typed after "@", and who was picked (draft -> name -> id).
   const [mentionQ, setMentionQ] = useState<string | null>(null);
@@ -482,8 +489,7 @@ export const ChatAttachPreview: React.FC<{
     e.preventDefault();
     const p = at(e);
     if (tool === 'text') {
-      const sr = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
-      setTextAt({ x: p.x, y: p.y, left: e.clientX - sr.left, top: e.clientY - sr.top });
+      setTextAt({ x: p.x, y: p.y });
       setTextVal('');
       return;
     }
@@ -672,7 +678,11 @@ export const ChatAttachPreview: React.FC<{
       role="dialog"
       aria-label={`Send files to ${roomName}`}
       className={`fixed z-[80] flex flex-col select-none ${dark ? 'bg-black text-white' : 'bg-[#F4F5F8] text-slate-900 border-l border-slate-200'}`}
-      style={pane ? { top: pane.top, left: pane.left, width: pane.width, height: pane.height } : { inset: 0 }}
+      style={pane ? { top: pane.top, left: pane.left, width: pane.width, height: pane.height } : {
+              inset: 0,
+              paddingTop: 'var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+              paddingBottom: kb.open ? kb.gap : 'var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))'
+            }}
       onPaste={(e) => {
         if (e.clipboardData?.files?.length) {
           e.preventDefault();
@@ -748,7 +758,7 @@ export const ChatAttachPreview: React.FC<{
 
       {/* The tool's options: colours and widths, emoji, crop */}
       {/* Always the same height, so picking a tool never moves the photo. */}
-      {editable && (
+      {editable && !(!pane && kb.open && !tool && !sayTo) && (
         <div className={`shrink-0 h-11 flex items-center justify-center gap-2 px-3 overflow-x-auto ${dark ? '' : 'bg-white/60'}`}>
           {!tool && sayTo && <span className={`text-sm truncate ${dark ? 'text-white/80' : 'text-slate-600'}`}>Send to <b className="font-semibold">{roomName}</b></span>}
           {!tool && !sayTo && <span className={`text-xs ${dark ? 'text-white/60' : 'text-slate-400'}`}>Pick a tool above to draw, write, box, blur or crop</span>}
@@ -788,7 +798,7 @@ export const ChatAttachPreview: React.FC<{
 
       {/* The file */}
       <div className="flex-1 min-h-0 flex flex-col px-3 sm:px-6 pt-2">
-        <div ref={wellRef} className="relative flex-1 min-h-[80px] flex items-center justify-center overflow-hidden">
+        <div ref={wellRef} className="relative flex-1 min-h-[48px] flex items-center justify-center overflow-hidden">
           {url && editable ? (
             <div
               className="relative flex"
@@ -819,7 +829,8 @@ export const ChatAttachPreview: React.FC<{
                   }}
                   placeholder="Type…"
                   className="absolute select-text -translate-x-1/2 -translate-y-1/2 min-w-[120px] px-2 py-1 rounded-lg border-2 bg-white/90 text-slate-900 text-sm font-bold outline-none"
-                  style={{ left: textAt.left, top: textAt.top, borderColor: color }}
+                  // In parts of the photo: the keyboard opening makes the photo smaller.
+                  style={{ left: `${textAt.x * 100}%`, top: `${textAt.y * 100}%`, borderColor: color }}
                 />
               )}
             </div>
@@ -847,7 +858,7 @@ export const ChatAttachPreview: React.FC<{
             </div>
           )}
         </div>
-        <FileCard
+        {!tight && <FileCard
           file={active.file}
           dark={dark}
           index={drafts.length > 1 ? drafts.findIndex((d) => d.key === active.key) + 1 : 0}
@@ -855,7 +866,7 @@ export const ChatAttachPreview: React.FC<{
           pages={pdfOf(active.key)?.pages}
           onRename={renameActive}
           onAddToCaption={addNameToCaption}
-        />
+        />}
         {active.file.size > MAX_BYTES && <p className="shrink-0 text-xs text-red-500 text-center">This file is over 50 MB — remove it to send the rest.</p>}
       </div>
 
@@ -888,6 +899,8 @@ export const ChatAttachPreview: React.FC<{
         <textarea
           ref={captionRef}
           rows={1}
+          onFocus={() => setInCaption(true)}
+          onBlur={() => setInCaption(false)}
           value={active.caption}
           maxLength={4000}
           onChange={(e) => {
@@ -917,7 +930,7 @@ export const ChatAttachPreview: React.FC<{
 
       {/* Every file in this batch, + to add more, Send */}
       <div className="shrink-0 flex items-center gap-3 px-3 sm:px-6 pt-2 pb-4">
-        <div className="flex-1 min-w-0 flex gap-2 overflow-x-auto py-1 sm:justify-center">
+        <div className="flex-1 min-w-0 flex gap-2 overflow-x-auto px-1.5 py-2 -my-1 sm:justify-center">
           {drafts.map((d) => {
             const u = urls.get(d.key);
             const on = d.key === active.key;

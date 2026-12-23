@@ -11,6 +11,7 @@
 // phone's own photo camera. Nothing is uploaded until Send (the normal chat
 // upload, which shrinks photos first).
 
+import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X, Zap, ZapOff, RefreshCcw, Image as ImageIcon, Send, RotateCw, Crop, Pencil, Undo2, Check } from 'lucide-react';
 
@@ -253,10 +254,10 @@ export const ChatCamera: React.FC<{
       />
     ) : (
       <div className="fixed inset-0 z-[220] bg-black flex flex-col" data-testid="chat-camera-preview">
-        <div className="flex-1 min-h-0 pt-[max(4.5rem,env(safe-area-inset-top))] pb-36 flex">
+        <div className="flex-1 min-h-0 pt-[max(4.5rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-36 flex">
           <video src={shot.url} className="w-full h-full object-contain" controls autoPlay playsInline />
         </div>
-        <div className="absolute top-0 inset-x-0 p-4 pt-[max(1rem,env(safe-area-inset-top))]">
+        <div className="absolute top-0 inset-x-0 p-4 pt-[max(1rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))]">
           <button type="button" aria-label="Retake" onClick={retake} className={chip}>
             <X className="w-5 h-5" />
           </button>
@@ -269,7 +270,7 @@ export const ChatCamera: React.FC<{
   return (
     <div className="fixed inset-0 z-[220] bg-black select-none touch-none" data-testid="chat-camera">
       <video ref={videoRef} playsInline muted className={`absolute inset-0 w-full h-full object-cover ${facing === 'user' ? '-scale-x-100' : ''}`} />
-      <div className="absolute top-0 inset-x-0 p-4 pt-[max(1rem,env(safe-area-inset-top))] flex justify-between items-center">
+      <div className="absolute top-0 inset-x-0 p-4 pt-[max(1rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))] flex justify-between items-center">
         <button type="button" aria-label="Close camera" onClick={onClose} className={chip}>
           <X className="w-5 h-5" />
         </button>
@@ -289,7 +290,7 @@ export const ChatCamera: React.FC<{
           <span className="w-10" />
         )}
       </div>
-      <div className="absolute bottom-0 inset-x-0 pb-[max(2rem,env(safe-area-inset-bottom))] pt-6 bg-gradient-to-t from-black/60 to-transparent">
+      <div className="absolute bottom-0 inset-x-0 pb-[max(2rem,var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] pt-6 bg-gradient-to-t from-black/60 to-transparent">
         {recording && !locked && <p className="text-center text-white/80 text-[11px] mb-2">↑ slide up to keep recording</p>}
         <div className="flex items-center justify-around">
           <button type="button" aria-label="Gallery" onClick={onGallery} disabled={recording} className={`${chip} disabled:opacity-30`}>
@@ -327,8 +328,11 @@ export const ChatCamera: React.FC<{
   );
 };
 
-const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: string) => void; onSend: () => void }> = ({ roomName, caption, setCaption, onSend }) => (
-  <div className="absolute bottom-0 inset-x-0 p-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/75 to-transparent space-y-2">
+const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: string) => void; onSend: () => void }> = ({ roomName, caption, setCaption, onSend }) => {
+  // The keyboard covers the bottom of the screen: the caption sits right above it.
+  const kb = useKeyboardGap();
+  return (
+  <div className="absolute bottom-0 inset-x-0 p-3 pb-[max(1.5rem,var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] bg-gradient-to-t from-black/75 to-transparent space-y-2" style={kb.open ? { bottom: kb.gap, paddingBottom: 12 } : undefined}>
     <div className="text-white/80 text-[11px] px-1">
       To: <b className="text-white">{roomName}</b>
     </div>
@@ -345,7 +349,8 @@ const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: str
       </button>
     </div>
   </div>
-);
+  );
+};
 
 // Photo preview: rotate, crop, draw — each works on a canvas copy.
 const PhotoEditor: React.FC<{
@@ -504,7 +509,7 @@ const PhotoEditor: React.FC<{
           </div>
         )}
       </div>
-      <div className="absolute top-0 inset-x-0 p-4 pt-[max(1rem,env(safe-area-inset-top))] flex justify-between">
+      <div className="absolute top-0 inset-x-0 p-4 pt-[max(1rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))] flex justify-between">
         {mode === 'view' ? (
           <>
             <button type="button" aria-label="Retake" onClick={onBack} className={chip}>
