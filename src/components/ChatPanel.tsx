@@ -3584,7 +3584,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </button>
             </div>
 
-            {groupCall?.callId && activeRoom.type !== 'direct' && canCall && (
+            {!!groupCall?.count && activeRoom.type !== 'direct' && canCall && (
               <div className="px-3 py-2 bg-emerald-50 border-b border-emerald-100 flex items-center gap-2 text-sm">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                 <span className="flex-1 min-w-0 truncate text-emerald-800">
