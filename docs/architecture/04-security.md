@@ -626,6 +626,7 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 - এডিট পুরোটাই ব্যবহারকারীর device-এ (canvas); server আগের মতোই একটা ছবি পায় আর আগের সব যাচাই (room-এর সদস্য, admin-only group, ৫০ MB) করে — তাই switch-টা UI-র; server-এ কোনো নতুন পথ বা ফাইল-ধরন খোলে না।
 - Blur হলো pixelate (ছবির সেই অংশ ছোট করে আবার বড় করা) — পাঠানো ছবিতে আসল লেখা থাকে না; তবে মূল (এডিটের আগের) ফাইল draft-এ device-এর IndexedDB-তে থাকে, যতক্ষণ না পাঠানো বা বাদ দেওয়া হয় (আগের draft-নিয়মের মতো)।
 - PDF-এর প্রথম পাতা (২০ ডিসেম্বর): `POST /api/chat/messages/:id/thumb` এখন PDF ফাইলেও নেয় — শুধু সেই message-এর পাঠানো মানুষ, আসল JPEG (FF D8 FF, ≤300 KB), ফাইলপ্রতি একবার; `pages` / `bytes` সংখ্যা হিসেবে সীমার মধ্যে নেওয়া। দেখা আগের attachment নিয়মে (room-এর সদস্য)। ফাইলের caption-এ বাছা @mention text message-এর একই যাচাই পায় (room-এর সদস্য, নাম caption-এ আছে, @all-এর অনুমতি ও সীমা)। ফাইলের ভেতরের path client-এ পাঠানো হয় না।
+- Video-র একটা frame (২৩ ডিসেম্বর): একই `POST /api/chat/messages/:id/thumb` এখন `video` message-ও নেয়। নিয়ম একই: শুধু message-এর sender, শুধু সত্যিকারের JPEG, সর্বোচ্চ ৩০০ KB, ফাইলপ্রতি একবার। দেখতে পায় শুধু ওই chat-এর সদস্য, আর video মুছলে ছবিও মোছে।
 
 
 ## Chat — reply শুধু একই chat-এর মেসেজে (২০ ডিসেম্বর)

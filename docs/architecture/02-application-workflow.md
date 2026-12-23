@@ -1999,6 +1999,13 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 - **চওড়া:** বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।
 - কোনো অনুমতি বা API বদলায়নি।
 
+## Chat — video-র preview ছবি (২৩ ডিসেম্বর)
+
+- **তৈরি হয় পাঠানো device-এ** (`src/lib/videoThumb.ts`): video থেকে একটা frame (বড় দিক ৭২০ px, ৩০০ KB-র নিচে), শুরুটা কালো হলে পরের কোনো মুহূর্ত, আর video কত লম্বা। PDF-এর মতোই message যাওয়ার পর `POST /api/chat/messages/:id/thumb?seconds=&bytes=`-এ জমা হয় (`chat_attachment_thumbs.seconds`), তারপর `message_thumb` event-এ বাকিদের bubble-এ আসে।
+- **Bubble-এ** (`VideoAttachment`): ছবির উপর ▶, নিচে সময় আর size। পুরো video আগের মতো চাপলে তবেই নামে। Upload চলার সময়ও ছবিটা দেখা যায় (`PendingVideo`), আর পাঠানোর আগের পর্দায় video চালিয়ে দেখা যায়।
+- **আগের video:** ছবি নেই, কালো card থাকে। যে পাঠিয়েছিল সে একবার চালালে ছবি তৈরি হয়ে সবার কাছে আসে।
+- যে device video-টা চালাতে পারে না, সেখানে ছবি তৈরি হয় না; কালো card থাকে, পাঠানো আটকায় না।
+
 ## Chat — computer-এর নতুন চেহারা: স্বাগত card, বাঁ bar, একরঙা icon (২৩ ডিসেম্বর)
 
 - **কোনো chat খোলা না থাকলে** ডান দিকে `ChatWelcome.tsx`: কত message না-দেখা, **Show unread chats** (তালিকার Unread chip চালু করে), আর New chat, New group, Send document, New call। New call শুধু Calls-এর অনুমতি থাকলে।

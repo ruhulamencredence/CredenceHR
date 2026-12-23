@@ -2593,6 +2593,8 @@ export interface ChatMessage {
   has_thumb?: boolean | number;
   file_pages?: number | null;
   file_bytes?: number | null;
+  // A video's length, in seconds.
+  file_seconds?: number | null;
   // Disappearing messages: when this one goes.
   expires_at?: string | null;
   reply_to_id: number | null;
@@ -2624,6 +2626,7 @@ export interface ChatMessage {
   poll?: ChatPoll;
   // Only on a message still waiting to go (chatOutbox.ts outboxAsMessage).
   _pending?: 'sending' | 'failed';
+  _video?: Blob;
   _error?: string;
   _retryable?: boolean;
   // 0-100 while a file is going up (chatOutbox.ts).

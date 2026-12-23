@@ -23,6 +23,7 @@ import { useSyncExternalStore } from 'react';
 import { apiUrl } from './api';
 import { getChatSocket } from './chatSocket';
 import type { ChatMessage } from '../types';
+import type { VideoThumb } from './videoThumb';
 
 export interface OutboxItem {
   clientId: string;
@@ -338,6 +339,22 @@ export function onPdfThumb(w: (messageId: number, pages: number, bytes: number) 
   return () => pdfThumbWatchers.delete(w);
 }
 
+// A video: one frame of it, its length and size, for the bubble. The sender's own bubble shows the frame at once
+// (sentVideos), the others when the server has it ('message_thumb').
+const sentVideos = new Map<number, VideoThumb>();
+export const sentVideoThumb = (messageId: number): VideoThumb | null => sentVideos.get(messageId) || null;
+export async function sendVideoThumb(messageId: number, video: Blob) {
+  try {
+    const { videoThumb } = await import('./videoThumb');
+    const t = await videoThumb(video);
+    if (!t) return;
+    sentVideos.set(messageId, t);
+    await fetch(apiUrl(`/api/chat/messages/${messageId}/thumb?seconds=${Math.round(t.seconds || 0)}&bytes=${video.size}`), { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` }, body: t.jpeg });
+  } catch {
+    // no frame — the bubble shows its plain card
+  }
+}
+
 async function sendThumb(messageId: number, photo: Blob) {
   try {
     const { makeChatThumb } = await import('./imageCompress');
@@ -418,6 +435,7 @@ async function transmit(it: OutboxItem) {
     sentWatchers.forEach((w) => w(message));
     // A photo: send its small copy for the bubbles (best effort — without it the full photo is shown).
     if (it.kind === 'file' && it.messageType === 'image' && it.blob && message?.id) void sendThumb(message.id, it.blob);
+    if (it.kind === 'file' && it.messageType === 'video' && it.blob && message?.id) void sendVideoThumb(message.id, it.blob);
     // A PDF: its first page and page count, for the bubble's card (best effort).
     if (it.kind === 'file' && it.messageType === 'file' && it.blob && message?.id && (it.mimetype === 'application/pdf' || /\.pdf$/i.test(it.filename || ''))) void sendPdfThumb(message.id, it.blob);
   } catch (e: any) {
@@ -530,7 +548,8 @@ export function outboxAsMessage(it: OutboxItem): ChatMessage & { _pending: 'send
     reply_to_content: it.replyPreview?.content ?? null, reply_to_sender_name: it.replyPreview?.sender ?? null,
     reply_room_id: it.replyPreview?.roomId ?? null, reply_room_title: it.replyPreview?.roomTitle ?? null,
     created_at: it.createdAt, client_id: it.clientId,
-    _pending: it.state, _error: it.error, _retryable: it.retryable, _progress: it.progress
+    _pending: it.state, _error: it.error, _retryable: it.retryable, _progress: it.progress,
+    _video: it.messageType === 'video' ? it.blob : undefined
   } as any;
 }
 
