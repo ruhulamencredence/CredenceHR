@@ -1983,7 +1983,16 @@ input.chat-list-search.chat-list-search.chat-list-search:focus { background: #ff
 .chat-new { background: var(--g-accent, #7f00ff); color: #fff; }
 .chat-new:hover { filter: brightness(1.08); }
 .chat-chip-on { background: rgba(15, 23, 42, .08); background: color-mix(in srgb, var(--g-accent, #7f00ff) 13%, white); border-color: var(--g-accent, #7f00ff); color: #0f172a; }
-.chat-mention-list { width: 26rem; max-width: 100%; max-height: min(23rem, 42dvh); overflow-y: auto; padding: .5rem; border-radius: 22px; border: 1px solid rgba(15, 23, 42, .06); box-shadow: 0 10px 34px -6px rgba(15, 23, 42, .28); }
+.chat-mention-list { width: 24rem; max-width: 100%; max-height: min(23rem, 42dvh); overflow-y: auto; padding: .5rem; border-radius: 22px; border: 1px solid rgba(15, 23, 42, .06); box-shadow: 0 10px 34px -6px rgba(15, 23, 42, .28); }
+/* The open chat: free space on both sides, as in WhatsApp — on a computer 5% of the pane (at most 64px). In a group the sender's photo
+   (28px) stands in the left one; where that is too narrow (a phone, a small pane), others' messages move in to make room for it.
+   5.5556% of what is left inside = 5% of the pane. */
+.chat-msgs { padding-inline: 12px; }
+.chat-msgs-group .chat-them { margin-left: 36px; }
+@media (min-width: 768px) {
+  .chat-msgs { padding-inline: clamp(12px, 5%, 64px); }
+  .chat-msgs-group .chat-them { margin-left: max(0px, 48px - clamp(12px, 5.5556%, 64px)); }
+}
 .chat-drop { background: #f3f1ee; color: #1f2937; }
 .chat-drop-box { border: 2px dashed currentColor; }
 /* A slim bar without arrows, not the thick Windows one. */
