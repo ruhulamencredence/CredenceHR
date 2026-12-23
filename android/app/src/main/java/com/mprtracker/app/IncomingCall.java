@@ -143,6 +143,7 @@ public final class IncomingCall {
             .putExtra(EXTRA_CALL_ID, callId)
             .putExtra(EXTRA_CALL_ACTION, action)
             // For the phone's own call engine (CallAnswerActivity -> NativeCallActivity).
+            .putExtra("fromId", d.getString("fromId"))
             .putExtra("fromName", d.getString("fromName"))
             .putExtra("people", d.getString("people"))
             .putExtra("kind", d.getString("kind"));

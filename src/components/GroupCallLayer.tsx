@@ -768,7 +768,7 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
   );
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] bg-gradient-to-b from-violet-950 via-slate-900 to-slate-950 text-white flex flex-col" role="dialog" aria-label="Group call">
+    <div className="fixed inset-0 z-[9999] call-bg text-white flex flex-col" role="dialog" aria-label="Group call">
       <div className="px-4 pb-2 flex items-center justify-between gap-3" style={{ paddingTop: 'max(1rem, calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 0.5rem))' }}>
         <div className="min-w-0">
           <div className="font-semibold truncate">{call?.title || 'Group call'}</div>

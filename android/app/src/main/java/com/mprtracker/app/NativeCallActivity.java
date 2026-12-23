@@ -35,6 +35,7 @@ import org.webrtc.SurfaceViewRenderer;
 public class NativeCallActivity extends Activity implements NativeCallEngine.Listener {
 
     static final String EXTRA_CALL_ID = "callId";
+    static final String EXTRA_PEER_ID = "fromId";
     static final String EXTRA_NAME = "fromName";
     static final String EXTRA_VIDEO = "video";
 
@@ -67,6 +68,7 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_CALL_ID, callId)
             .putExtra(EXTRA_NAME, name == null || name.isEmpty() ? "Someone" : name)
+            .putExtra(EXTRA_PEER_ID, d.getString("fromId"))
             .putExtra(EXTRA_VIDEO, video);
         try {
             c.startActivity(i);
@@ -86,7 +88,10 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
         if (callId != null && (engine == null || engine.isOver())) {
             engine = NativeCallEngine.start(this, callId, in.getStringExtra(EXTRA_NAME), in.getBooleanExtra(EXTRA_VIDEO, false));
             // Started from this screen (on screen), so Android lets it use the microphone in the background too.
-            if (engine != null) NativeCallService.start(this);
+            if (engine != null) {
+                if (engine.peerId == null) engine.peerId = in.getStringExtra(EXTRA_PEER_ID);
+                NativeCallService.start(this);
+            }
         }
         if (engine == null || engine.isOver()) {
             finish();
@@ -135,8 +140,8 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
             w.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
         w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        w.setStatusBarColor(Color.parseColor("#2E1065"));
-        w.setNavigationBarColor(Color.parseColor("#0F172A"));
+        w.setStatusBarColor(CallFace.DARK);
+        w.setNavigationBarColor(CallFace.DARK);
     }
 
     // An audio call held to the ear turns the screen off (no cheek taps).
@@ -248,14 +253,14 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
         bg.setShape(GradientDrawable.OVAL);
         bg.setColor(on ? Color.WHITE : Color.parseColor("#33FFFFFF"));
         b.setBackground(bg);
-        b.setColorFilter(on ? Color.parseColor("#2E1065") : Color.WHITE);
+        b.setColorFilter(on ? CallFace.DARK : Color.WHITE);
         b.setContentDescription(label);
         if (b.getTag() instanceof TextView) ((TextView) b.getTag()).setText(label);
     }
 
     private View build() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { Color.parseColor("#2E1065"), Color.parseColor("#0F172A") }));
+        CallFace.backdrop(root, engine.peerId);
 
         if (engine.video && engine.egl() != null) {
             remoteView = new SurfaceViewRenderer(this);
@@ -281,14 +286,15 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
         TextView avatar = text(initials(engine.peerName), 40, Color.WHITE, true);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(Color.parseColor("#7C3AED"));
+        circle.setColor(Color.parseColor("#33FFFFFF"));
         circle.setStroke(dp(4), Color.parseColor("#33FFFFFF"));
         avatar.setBackground(circle);
+        CallFace.into(avatar, engine.peerId);
         faceBox.addView(avatar, new LinearLayout.LayoutParams(dp(120), dp(120)));
         TextView who = text(engine.peerName, 28, Color.WHITE, true);
         who.setPadding(0, dp(24), 0, dp(6));
         faceBox.addView(who);
-        faceBox.addView(text(engine.video ? "Video call · CredenceHR" : "Audio call · CredenceHR", 15, Color.parseColor("#C4B5FD"), false));
+        faceBox.addView(text(engine.video ? "Video call · CredenceHR" : "Audio call · CredenceHR", 15, Color.parseColor("#DDD5CF"), false));
         if (engine.hasRemoteVideo()) faceBox.setVisibility(View.GONE);
         root.addView(faceBox, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 

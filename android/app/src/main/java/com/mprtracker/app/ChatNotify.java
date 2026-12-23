@@ -365,7 +365,7 @@ final class ChatNotify {
     private static final long FACE_FRESH_MS = 24L * 60 * 60 * 1000;
     // "No photo" is asked again after an hour, so a photo uploaded today shows today.
     private static final long NO_FACE_MS = 60L * 60 * 1000;
-    private static final int FACE_PX = 192;
+    private static final int FACE_PX = 256;
 
     // The photo, else null (no photo / offline / signed out). From this phone's
     // cache if under a day old, else from the server with the app's sign-in.
@@ -385,7 +385,7 @@ final class ChatNotify {
         if (base == null || token == null) return null;
         HttpURLConnection con = null;
         try {
-            con = (HttpURLConnection) new URL(base.replaceAll("/+$", "") + path).openConnection();
+            con = (HttpURLConnection) new URL(base.replaceAll("/+$", "") + small(path)).openConnection();
             con.setConnectTimeout(4000);
             con.setReadTimeout(5000);
             con.setRequestProperty("Authorization", "Bearer " + token);
@@ -422,9 +422,12 @@ final class ChatNotify {
                 return null;
             }
             Bitmap sq = squareCrop(raw, FACE_PX);
-            try (FileOutputStream out = new FileOutputStream(f)) {
+            // Written aside first: a call screen may be reading the kept one now.
+            File tmp = File.createTempFile("face", ".tmp", dir);
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
                 sq.compress(Bitmap.CompressFormat.PNG, 100, out);
             }
+            if (!tmp.renameTo(f)) tmp.delete();
             none.delete();
             return sq;
         } catch (Throwable e) {
@@ -436,6 +439,28 @@ final class ChatNotify {
         }
     }
 
+    // A person's photo: the server's small copy (a few KB), not the upload of up to 5 MB.
+    private static String small(String path) {
+        return path.startsWith("/api/profile/photo/") ? path + "?size=thumb" : path;
+    }
+
+    // ---- For the call screens (CallFace). Off the main thread.
+    static Bitmap userFace(Context c, String userId) {
+        return fetchFace(c, "/api/profile/photo/" + userId, "user_" + userId);
+    }
+
+    // The copy on this phone, however old, or null.
+    static Bitmap keptUserFace(Context c, String userId) {
+        File f = new File(new File(c.getCacheDir(), "chat_faces"), "user_" + userId + ".png");
+        return f.exists() ? BitmapFactory.decodeFile(f.getAbsolutePath()) : null;
+    }
+
+    // The server said this person has no photo, less than an hour ago.
+    static boolean userHasNoFace(Context c, String userId) {
+        File none = new File(new File(c.getCacheDir(), "chat_faces"), "user_" + userId + ".none");
+        return none.exists() && System.currentTimeMillis() - none.lastModified() < NO_FACE_MS;
+    }
+
     private static Bitmap squareCrop(Bitmap src, int px) {
         int side = Math.min(src.getWidth(), src.getHeight());
         int x = (src.getWidth() - side) / 2;
@@ -445,7 +470,7 @@ final class ChatNotify {
         return out;
     }
 
-    private static Bitmap circle(Bitmap sq) {
+    static Bitmap circle(Bitmap sq) {
         int px = sq.getWidth();
         Bitmap out = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);

@@ -33,6 +33,15 @@ export function initialsFor(name: string): string {
 const urlCache = new Map<number, string | null>();
 const inflight = new Map<number, Promise<string | null>>();
 const listeners = new Set<() => void>();
+// "No photo" is asked again after an hour, so a photo uploaded later shows without restarting the app.
+const missingAt = new Map<number, number>();
+const MISSING_MS = 60 * 60 * 1000;
+const known = (userId: number) => {
+  if (!urlCache.has(userId)) return false;
+  return urlCache.get(userId) !== null || Date.now() - (missingAt.get(userId) || 0) < MISSING_MS;
+};
+// A download that failed (a call coming in while the phone's network wakes up) is tried again after these waits.
+const RETRY_MS = [1500, 4000, 10000];
 
 // The small avatar copy (GET /api/profile/photo/:id?size=thumb — 256 px WebP,
 // a few KB, made on the server; was the full uploaded photo of up to 5 MB) is
@@ -65,6 +74,7 @@ function setPhoto(userId: number, blob: Blob | null) {
   const old = urlCache.get(userId);
   if (old) URL.revokeObjectURL(old);
   urlCache.set(userId, blob ? URL.createObjectURL(blob) : null);
+  if (!blob) missingAt.set(userId, Date.now());
 }
 
 // Is the kept copy still the person's photo? Quietly, a moment after start.
@@ -91,7 +101,7 @@ function recheck(userId: number, token: string, etag: string) {
 }
 
 export function fetchPhoto(userId: number, token: string): Promise<string | null> {
-  if (urlCache.has(userId)) return Promise.resolve(urlCache.get(userId)!);
+  if (known(userId)) return Promise.resolve(urlCache.get(userId)!);
   const running = inflight.get(userId);
   if (running) return running;
   const p = (async () => {
@@ -111,8 +121,8 @@ export function fetchPhoto(userId: number, token: string): Promise<string | null
       }
       const res = await fetch(thumbUrl(userId), { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
       if (!res.ok || res.status === 204) {
-        // 204 (404 on older servers) = no photo yet. Other errors (offline, 5xx) aren't cached so the next render retries.
-        if (res.status === 204 || res.status === 404) urlCache.set(userId, null);
+        // 204 (404 on older servers) = no photo yet. Other errors (offline, 5xx) aren't cached: useUserPhoto tries again.
+        if (res.status === 204 || res.status === 404) setPhoto(userId, null);
         return null;
       }
       const blob = await res.blob();
@@ -160,14 +170,21 @@ export function useUserPhoto(userId: number | null | undefined, token: string | 
     };
   }, []);
   useEffect(() => {
-    if (!userId || !token || urlCache.has(userId)) return;
+    if (!userId || !token || known(userId)) return;
     let cancelled = false;
-    fetchPhoto(userId, token).then(() => {
-      // Only re-render when something was cached (a failed fetch must not loop).
-      if (!cancelled && urlCache.has(userId)) bump((n) => n + 1);
-    });
+    let timer = 0;
+    const load = (attempt: number) => {
+      fetchPhoto(userId, token).then(() => {
+        if (cancelled) return;
+        // Only re-render when something was cached (a failed fetch must not loop).
+        if (known(userId)) bump((n) => n + 1);
+        else if (attempt < RETRY_MS.length) timer = window.setTimeout(() => load(attempt + 1), RETRY_MS[attempt]);
+      });
+    };
+    load(0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [userId, token, version]);
   return userId ? urlCache.get(userId) ?? null : null;

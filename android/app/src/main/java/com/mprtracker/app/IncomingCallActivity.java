@@ -22,7 +22,7 @@ import java.lang.ref.WeakReference;
 
 // The full-screen incoming-call screen (IncomingCallService): over the lock
 // screen, waking the screen, like the phone's own call screen — the caller's
-// initials, name, "Audio call · CredenceHR", and Decline / Accept.
+// photo (or initials), name, "Audio call · CredenceHR", and Decline / Accept.
 //   Accept  -> the app opens and answers (AppActivity -> CallAudioPlugin
 //              pending call -> CallLayer / GroupCallLayer).
 //   Decline -> IncomingCall.DeclineReceiver (one-to-one: tells the server).
@@ -88,8 +88,8 @@ public class IncomingCallActivity extends Activity {
             w.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
         w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        w.setStatusBarColor(Color.parseColor("#2E1065"));
-        w.setNavigationBarColor(Color.parseColor("#0F172A"));
+        w.setStatusBarColor(CallFace.DARK);
+        w.setNavigationBarColor(CallFace.DARK);
     }
 
     private int dp(float v) {
@@ -140,8 +140,7 @@ public class IncomingCallActivity extends Activity {
 
     private View build(Bundle d) {
         FrameLayout root = new FrameLayout(this);
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { Color.parseColor("#2E1065"), Color.parseColor("#0F172A") });
-        root.setBackground(bg);
+        CallFace.backdrop(root, d.getString("fromId"));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.VERTICAL);
@@ -152,16 +151,17 @@ public class IncomingCallActivity extends Activity {
         TextView avatar = text(initials(name), 40, Color.WHITE, true);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(Color.parseColor("#7C3AED"));
+        circle.setColor(Color.parseColor("#33FFFFFF"));
         circle.setStroke(dp(4), Color.parseColor("#33FFFFFF"));
         avatar.setBackground(circle);
+        CallFace.into(avatar, d.getString("fromId"));
         top.addView(avatar, new LinearLayout.LayoutParams(dp(120), dp(120)));
 
         TextView who = text(name, 28, Color.WHITE, true);
         who.setPadding(0, dp(24), 0, dp(6));
         top.addView(who);
-        top.addView(text(IncomingCallService.subtitle(d), 15, Color.parseColor("#C4B5FD"), false));
-        TextView ringing = text("Ringing…", 14, Color.parseColor("#94A3B8"), false);
+        top.addView(text(IncomingCallService.subtitle(d), 15, Color.parseColor("#DDD5CF"), false));
+        TextView ringing = text("Ringing…", 14, Color.parseColor("#B8ADA5"), false);
         ringing.setPadding(0, dp(10), 0, 0);
         top.addView(ringing);
         root.addView(top, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));

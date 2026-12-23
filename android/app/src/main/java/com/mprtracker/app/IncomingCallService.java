@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,6 +20,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.Person;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.drawable.IconCompat;
 import java.util.Map;
 
 // An incoming chat call (one-to-one or group) while the app is closed or in
@@ -41,7 +43,7 @@ public class IncomingCallService extends Service {
     static final String CHANNEL_ID = "incoming_call_screen";
     static final int NOTIFICATION_ID = 0x43A13000;
     static final long RING_MS = 45 * 1000;
-    static final String[] KEYS = { "callId", "fromName", "kind", "declineKey", "group", "roomId", "title", "people" };
+    static final String[] KEYS = { "callId", "fromId", "fromName", "kind", "declineKey", "group", "roomId", "title", "people" };
 
     private static volatile Bundle current;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -97,7 +99,7 @@ public class IncomingCallService extends Service {
             return START_NOT_STICKY;
         }
         try {
-            Notification n = build(this, data);
+            Notification n = build(this, data, null);
             int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL : 0;
             ServiceCompat.startForeground(this, NOTIFICATION_ID, n, type);
         } catch (Exception e) {
@@ -113,6 +115,16 @@ public class IncomingCallService extends Service {
         CallRinger.start(this);
         handler.removeCallbacksAndMessages(null);
         handler.postDelayed(() -> stopFor(this, callId), RING_MS);
+        // The caller's photo in the notification, once it is here and only while this call still rings.
+        CallFace.load(this, data.getString("fromId"), face -> {
+            if (current != data) return;
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            try {
+                if (nm != null) nm.notify(NOTIFICATION_ID, build(this, data, face));
+            } catch (Exception ignored) {
+                // it stays with the initials
+            }
+        });
         // Phone in use and "Display over other apps" allowed: open the call
         // screen straight away (otherwise Android shows the call notification
         // at the top, and the call screen when the phone is locked / asleep).
@@ -150,7 +162,7 @@ public class IncomingCallService extends Service {
         return video ? "Video call · CredenceHR" : "Audio call · CredenceHR";
     }
 
-    private static Notification build(Context ctx, Bundle d) {
+    private static Notification build(Context ctx, Bundle d, Bitmap face) {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
             // No sound / vibration on the channel: CallRinger rings (the
@@ -166,7 +178,9 @@ public class IncomingCallService extends Service {
         PendingIntent screen = PendingIntent.getActivity(ctx, NOTIFICATION_ID, IncomingCallActivity.intent(ctx), piFlags);
         PendingIntent accept = PendingIntent.getActivity(ctx, NOTIFICATION_ID + 1, IncomingCall.openIntent(ctx, d, "accept"), piFlags);
         PendingIntent decline = PendingIntent.getBroadcast(ctx, NOTIFICATION_ID + 2, IncomingCall.declineIntent(ctx, d), piFlags);
-        Person caller = new Person.Builder().setName(title(d)).setImportant(true).build();
+        Person.Builder who = new Person.Builder().setName(title(d)).setImportant(true);
+        if (face != null) who.setIcon(IconCompat.createWithBitmap(ChatNotify.circle(face)));
+        Person caller = who.build();
         return new NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
             .setContentTitle(title(d))

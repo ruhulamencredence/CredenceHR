@@ -9,6 +9,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Send, SwitchCamera } from 'lucide-react';
 import { apiUrl } from '../lib/api';
+import { useUserPhoto } from './UserAvatar';
 
 // The same six the server passes on (CALL_REACTIONS, CallRoutes.ts).
 export const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '👏', '🙏'];
@@ -244,5 +245,18 @@ export const CallMessageBox: React.FC<{ token: string; roomId: number; name: str
       </div>
       {error && <div role="alert" className="px-3 pt-1.5 pb-0.5 text-xs text-amber-300">{error}</div>}
     </form>
+  );
+};
+
+// Behind an audio call / a ringing call: the other person's photo, blurred and
+// darkened so the white text stays readable. No photo: the plain .call-bg.
+export const CallBackdrop: React.FC<{ userId?: number | null; token?: string | null }> = ({ userId, token }) => {
+  const photo = useUserPhoto(userId, token);
+  if (!photo) return null;
+  return (
+    <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none" aria-hidden="true" data-testid="call-backdrop">
+      <img src={photo} alt="" className="absolute inset-0 w-full h-full object-cover scale-150 blur-[40px] saturate-125" />
+      <div className="absolute inset-0 bg-gradient-to-b from-[#17120f]/55 via-[#17120f]/60 to-[#17120f]/85" />
+    </div>
   );
 };

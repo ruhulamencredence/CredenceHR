@@ -2009,3 +2009,9 @@ html[data-dark] [data-testid="chat-composer"] textarea { background-color: trans
 .chat-away { background: #ffedd5; color: #9a3412; }
 html[data-dark] .chat-away-bar { background: rgba(251, 146, 60, .14); border-color: rgba(251, 146, 60, .35); }
 html[data-dark] .chat-away { background: rgba(251, 146, 60, .22); color: #fdba74; }
+
+/* The call screens' background (CallLayer, GroupCallLayer): warm charcoal with
+   a soft orange light at the top; CallBackdrop lays the person's blurred photo over it. */
+.call-bg {
+  background: radial-gradient(120% 60% at 50% 0%, rgba(244, 121, 32, 0.28), rgba(244, 121, 32, 0) 70%), #1b1512;
+}
