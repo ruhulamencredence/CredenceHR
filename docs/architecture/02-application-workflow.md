@@ -1999,6 +1999,14 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 - **চওড়া:** বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।
 - কোনো অনুমতি বা API বদলায়নি।
 
+## Chat — message লেখার ঘর (২৩ ডিসেম্বর)
+
+- WhatsApp-এর মতো: পুরো চওড়া সাদা পট্টির বদলে গোল কোনার একটা card, chat-এর background-এর উপরে ভাসে; attach, emoji, লেখা আর mic তার ভেতরে। Reply / edit / পাঠানো বাকি file-এর সারি card-এর ভেতরেই, লেখার উপরে (`ChatPanel.tsx`, `chat-composer`)। Background তাই এখন তালিকা আর লেখার ঘর দুটোর পেছনে (`.chat-thread`)।
+- Scrollbar আসে শুধু লেখা ৬ লাইনের বেশি হলে; আগে Windows-এ খালি ঘরেও আসত। নিচে থাকা অবস্থায় শেষ message-গুলোয় reaction পড়লে তালিকা সাথে নামে, message আর ঘরের নিচে চাপা পড়ে না।
+
+- **HR-এর chat popup-এ file পাঠানোর পর্দা:** glass theme-এ (Apple Glow, Dark Glass) popup-এর blur-এর কারণে `fixed` মাপ popup-এর কোনা থেকে শুরু হয়; পর্দাটা ডানে বেরিয়ে যেত আর পুরো popup সরে যেত। এখন আসল শুরুটা মেপে বাদ দেওয়া হয় (`usePaneRect`, `ChatAttachPreview.tsx`)।
+- **Search-এর ফলে ধরন:** এক chat-এর Search messages আর সব chat-এর search, দুটোতেই লেখার আগে photo / video / voice / PDF / Excel / zip-এর icon; খোঁজা শব্দ শুধু file-এর নামে থাকলে নামটাই দেখায় (`HitIcon`, `hitText`)।
+
 ## Profile photo: 1:1 crop (২৩ ডিসেম্বর)
 
 - **কেন:** লম্বা ছবি যেমন আছে তেমনই upload হতো, আর গোল ঘরে browser মাঝখান থেকে কেটে দিত, তাই মাথা বা মুখ বাদ পড়ত।

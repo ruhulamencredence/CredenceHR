@@ -25,7 +25,8 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive
+} from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
 import { ChatListResizer, savedListWidth } from './chat/ChatListResizer';
@@ -112,6 +113,35 @@ function roomPreview(room: ChatRoom): [React.ComponentType<{ className?: string 
   if (call) return [/^Missed/.test(call[1]) ? PhoneMissed : Phone, call[1]];
   return [null, text || 'No messages yet'];
 }
+// In search results: what came with the message — photo, video, voice, PDF / Word, Excel, zip… (like WhatsApp). Nothing for plain text.
+const HitIcon: React.FC<{ m: ChatMessage }> = ({ m }) => {
+  const n = (m.attachment_filename || '').toLowerCase();
+  const by: Partial<Record<ChatMessage['message_type'], [React.ComponentType<{ className?: string }>, string]>> = {
+    image: [ImageIcon, 'Photo'],
+    video: [Video, 'Video'],
+    audio: [Mic, 'Voice message'],
+    poll: [BarChart3, 'Poll'],
+    location: [MapPin, 'Location'],
+    contact: [UserRound, 'Contact'],
+    file: /\.(xlsx?|xlsm|csv)$/.test(n) ? [FileSpreadsheet, 'Excel file'] : /\.(zip|rar|7z)$/.test(n) ? [FileArchive, 'Zip file'] : [FileText, /\.pdf$/.test(n) ? 'PDF file' : 'File']
+  };
+  const it = by[m.message_type];
+  if (!it) return null;
+  const Icon = it[0];
+  return (
+    <span role="img" aria-label={it[1]} title={it[1]} data-testid="chat-hit-icon" data-kind={it[1]} className="inline-block align-[-3px] mr-1 text-slate-500">
+      <Icon className="w-4 h-4" />
+    </span>
+  );
+};
+// What to show of a found message: the part with the searched words — its text, or else the file's name.
+const hitText = (m: ChatMessage, q: string, nameFirst = false): string => {
+  const words = m.content || '';
+  const name = m.attachment_filename || '';
+  const cand = (nameFirst ? [name, words] : [words, name]).filter(Boolean);
+  const kinds: Record<string, string> = { image: 'Photo', video: 'Video', audio: 'Voice message' };
+  return cand.find((c) => c.toLowerCase().includes(q.toLowerCase())) || cand[0] || kinds[m.message_type] || 'File';
+};
 // Green, like the count on a chat in the list.
 const RailCount: React.FC<{ n: number }> = ({ n }) =>
   n > 0 ? <span className="absolute top-1 right-0.5 min-w-4 h-4 px-1 rounded-full bg-emerald-500 text-white text-[10px] font-semibold leading-4 text-center">{n > 99 ? '99+' : n}</span> : null;
@@ -1395,7 +1425,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     el.addEventListener('load', onMediaLoad, true);
     el.addEventListener('loadedmetadata', onMediaLoad, true);
     ro.observe(el);
+    // A reaction or a link's preview under one of the last messages makes the list a little taller; the newest
+    // message then went under the message box (23 Dec 2026).
+    let lastFull = el.scrollHeight;
+    const grown = new MutationObserver(() => {
+      const more = el.scrollHeight - lastFull;
+      lastFull = el.scrollHeight;
+      if (atBottom && more > 0 && more < 120) el.scrollTop = el.scrollHeight;
+    });
+    grown.observe(el, { childList: true, subtree: true });
     return () => {
+      grown.disconnect();
       el.removeEventListener('wheel', handScroll);
       el.removeEventListener('touchstart', handScroll);
       el.removeEventListener('scroll', onScroll);
@@ -1712,7 +1752,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const el = messageInputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+    // Scrolls only when the text is taller than the box may be: Windows drew a scrollbar beside an empty box.
+    const full = el.scrollHeight;
+    el.style.height = `${Math.min(full, 128)}px`;
+    el.style.overflowY = full > 128 ? 'auto' : 'hidden';
   }, [messageInput]);
 
   // Shared by sendAttachment (image/file picker) and sendAudioMessage
@@ -3188,8 +3231,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               {globalHits !== null && globalHits.length === 0 && !globalErr && <div className="px-4 py-3 text-xs text-slate-400">{filteredRooms.length ? `No ${globalKind === 'messages' ? 'messages' : globalKind} found.` : 'Nothing found.'}</div>}
               {globalHits?.map((h) => {
                 const q = roomSearch.trim();
-                const cand = (globalKind === 'files' ? [h.attachment_filename, h.content] : [h.content, h.attachment_filename]).filter(Boolean) as string[];
-                const text = cand.find((c) => c.toLowerCase().includes(q.toLowerCase())) || cand[0] || '';
+                const text = hitText(h, q, globalKind === 'files');
                 const at = text.toLowerCase().indexOf(q.toLowerCase());
                 const from = at > 30 ? at - 30 : 0;
                 const before = text.slice(from, Math.max(at, 0));
@@ -3215,7 +3257,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     </div>
                     <div className="text-sm text-slate-500 truncate">
                       <span className="text-slate-400">{h.sender_id === user.id ? 'You' : h.sender_name.split(' ')[0]}: </span>
-                      {globalKind === 'files' && <Paperclip className="inline w-3 h-3 mr-1 -mt-0.5" />}
+                      <HitIcon m={h} />
                       {from > 0 && '…'}
                       {before}
                       <mark className="bg-amber-200/80 text-slate-900 rounded px-0.5">{hit}</mark>
@@ -3647,8 +3689,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             />
             {/* The account's wallpaper for this chat (Contact / Group info ->
                 Chat wallpaper); when none is picked, the theme's own
-                (useDefaultWallpaper): Hexagram, or Stone & Olive's doodle. */}
-            <div className="relative flex-1 min-h-0 flex flex-col">
+                (useDefaultWallpaper): Hexagram, or Stone & Olive's doodle.
+                It goes on behind the message box, which floats on it. */}
+            <div className="chat-thread flex-1 min-h-0 flex flex-col" data-wallpaper={activeRoom.wallpaper || usualWallpaper} style={{ background: wallpaperCss(activeRoom.wallpaper || usualWallpaper) }}>
+            {/* isolate: a message's reactions have a z-index of their own; in the glass themes they showed on top of the attach menu and the emoji box. */}
+            <div className="relative isolate flex-1 min-h-0 flex flex-col">
             <div
               ref={messagesContainerRef}
               onScroll={(e) => {
@@ -3657,9 +3702,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 setScrolledUp((v) => (v === far ? v : far));
                 showFloatDay(t);
               }}
-              className="chat-thread flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
-              data-wallpaper={activeRoom.wallpaper || usualWallpaper}
-              style={{ background: wallpaperCss(activeRoom.wallpaper || usualWallpaper) }}
+              data-testid="chat-messages"
+              className="flex-1 min-h-0 overflow-y-auto p-4 pb-3 space-y-2"
               onClick={(e) => {
                 // A phone (Messenger's way): a tap in the conversation that is
                 // not on a button, link or field puts the keyboard away. A
@@ -3711,8 +3755,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               )}
             </div>
 
+            {/* The message box: a card on the wallpaper, like WhatsApp's (23 Dec 2026). What is being answered / edited sits in it, above the text. */}
+            <div className="shrink-0 px-2 pb-2 md:px-3 md:pb-3">
+            <div className="bg-white border border-slate-200/70 rounded-[26px] shadow-sm" data-testid="chat-composer">
             {editing && (
-              <div className="px-4 py-2 bg-amber-50 border-t border-amber-200 flex items-center justify-between gap-2">
+              <div className="mx-1.5 mt-1.5 rounded-[20px] px-4 py-2 bg-amber-50 flex items-center justify-between gap-2">
                 <div className="text-xs text-slate-600 min-w-0">
                   <span className="font-semibold text-amber-800">Editing message</span>
                   <span className="block truncate">{editing.content}</span>
@@ -3733,7 +3780,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </div>
             )}
             {attachDrafts && attachDrafts.length > 0 && !attachOpen && !cannotSend && (
-              <div data-testid="chat-attach-draft-bar" className="px-4 py-2 bg-emerald-50 border-t border-emerald-100 flex items-center gap-2 min-w-0">
+              <div data-testid="chat-attach-draft-bar" className="mx-1.5 mt-1.5 rounded-[20px] px-4 py-2 bg-emerald-50 flex items-center gap-2 min-w-0">
                 <Paperclip className="w-4 h-4 text-emerald-700 shrink-0" />
                 <button type="button" onClick={() => setAttachOpen(true)} className="text-xs text-emerald-900 text-left min-w-0 flex-1 truncate">
                   <span className="font-semibold">
@@ -3759,7 +3806,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </div>
             )}
             {replyTo && !editing && (
-              <div className="px-4 py-2 bg-slate-100 border-t border-slate-200 flex items-center justify-between gap-2 min-w-0">
+              <div className="mx-1.5 mt-1.5 rounded-[20px] px-4 py-2 bg-slate-100 flex items-center justify-between gap-2 min-w-0">
                 <div className="text-xs text-slate-600 line-clamp-2 break-words min-w-0 flex-1">
                   {replyTo.private_from && (
                     <span data-testid="chat-reply-private-from" className="flex items-center gap-1 text-[11px] text-slate-500">
@@ -3776,11 +3823,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             )}
 
             {cannotSend && (
-              <div className="p-3 bg-white/85 border-t border-violet-100/70 text-center text-xs text-slate-500">
+              <div className="p-3.5 text-center text-xs text-slate-500">
                 Only <span className="font-semibold">group admins</span> can send messages.
               </div>
             )}
-            <div className={`relative p-3 bg-white/85 border-t border-violet-100/70 items-center gap-2 ${cannotSend ? 'hidden' : 'flex'}`}>
+            <div className={`relative p-1.5 items-end md:gap-0.5 ${cannotSend ? 'hidden' : 'flex'}`}>
               {mentionQuery !== null && activeRoom.type !== 'direct' && (mentionCandidates.length > 0 || allOption) && (
                 <div ref={mentionListRef} className="absolute bottom-full left-3 right-3 mb-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-10">
                   {allOption && (
@@ -3818,7 +3865,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <button
                     type="button"
                     onClick={() => stopRecording(false)}
-                    className="p-2 text-rose-500 hover:bg-rose-50 rounded-full shrink-0"
+                    className="p-2.5 text-rose-500 hover:bg-rose-50 rounded-full shrink-0"
                     title="Discard recording"
                   >
                     <Trash2 className="w-5 h-5" />
@@ -3843,7 +3890,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <button
                     type="button"
                     onClick={() => stopRecording(true)}
-                    className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 shrink-0"
+                    className="w-10 h-10 flex items-center justify-center bg-violet-600 text-white rounded-full hover:bg-violet-700 shrink-0"
                     title="Send voice message"
                   >
                     <Send className="w-4 h-4" />
@@ -3880,7 +3927,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     aria-label="Attach"
                     aria-expanded={anyRich ? attachMenuOpen : undefined}
                     onClick={() => (anyRich ? setAttachMenuOpen((v) => !v) : fileInputRef.current?.click())}
-                    className="p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0"
+                    className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0"
                   >
                     <Paperclip className="w-5 h-5" />
                   </button>
@@ -3899,14 +3946,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       e.target.value = '';
                     }}
                   />
-                  <button type="button" onClick={() => (navigator.mediaDevices?.getUserMedia ? setCameraOpen(true) : cameraInputRef.current?.click())} data-testid="chat-camera-button" className="md:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
+                  <button type="button" onClick={() => (navigator.mediaDevices?.getUserMedia ? setCameraOpen(true) : cameraInputRef.current?.click())} data-testid="chat-camera-button" className="md:hidden p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
                     <Camera className="w-5 h-5" />
                   </button>
                   <button
                     type="button"
                     data-emoji-toggle
                     onClick={() => setEmojiOpen((v) => !v)}
-                    className={`p-2 rounded-full shrink-0 ${emojiOpen ? 'bg-slate-100 text-slate-800' : 'text-slate-500 hover:bg-slate-100'}`}
+                    className={`p-2.5 rounded-full shrink-0 ${emojiOpen ? 'bg-slate-100 text-slate-800' : 'text-slate-600 hover:bg-slate-100'}`}
                     aria-label="Emoji"
                     aria-expanded={emojiOpen}
                     title="Emoji"
@@ -3963,7 +4010,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     }}
                     placeholder={activeRoom.type !== 'direct' && window.innerWidth >= 768 ? 'Type a message, @ to mention' : 'Type a message'}
                     rows={1}
-                    className="w-full py-2.5 px-4 bg-white/90 border border-violet-100 rounded-2xl resize-none leading-5 max-h-32 overflow-y-auto focus:outline-none focus:border-violet-300 text-[15px] placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
+                    className="chat-box w-full py-2.5 px-2 bg-transparent border-0 resize-none leading-5 max-h-32 overflow-y-hidden focus:outline-none focus:ring-0 text-[15px] placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
                   />
                   {boxNames && <MentionOverlay ref={boxNamesRef}>{boxNames}</MentionOverlay>}
                   </div>
@@ -3982,7 +4029,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         if (keep) messageInputRef.current?.focus({ preventScroll: true });
                       }}
                       disabled={sending}
-                      className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 disabled:opacity-40 shrink-0"
+                      className="w-10 h-10 flex items-center justify-center bg-violet-600 text-white rounded-full hover:bg-violet-700 disabled:opacity-40 shrink-0"
                       aria-label={editing ? 'Save edit' : 'Send'}
                     >
                       {editing ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
@@ -3995,16 +4042,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         if (e.detail === 0) void startRecording(); // the keyboard (Enter / Space)
                       }}
                       onContextMenu={(e) => e.preventDefault()}
-                      className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 shrink-0 touch-none select-none"
+                      className="w-10 h-10 flex items-center justify-center rounded-full shrink-0 touch-none select-none max-md:bg-[rgb(var(--g-accent-rgb,127,0,255))] max-md:text-white md:text-slate-600 md:hover:bg-slate-100"
                       title="Record a voice message"
                       aria-label="Record a voice message"
                       data-testid="chat-mic"
                     >
-                      <Mic className="w-4 h-4" />
+                      <Mic className="w-5 h-5" />
                     </button>
                   )}
                 </>
               )}
+            </div>
+            </div>
+            </div>
             </div>
           </>
         )}
@@ -4089,8 +4139,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <p className={`px-6 pt-8 text-center text-sm ${msgSearchErr ? 'text-rose-600' : 'text-slate-500'}`}>{msgSearchErr || 'No messages found.'}</p>
             ) : (
               msgResults.map((m) => {
-                const text = m.content || `📎 ${m.attachment_filename || 'File'}`;
                 const q = msgSearch.trim();
+                const text = hitText(m, q);
                 const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
                 // Show the words around the match, with the match itself in green.
                 const start = i > 40 ? i - 30 : 0;
@@ -4118,6 +4168,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     <div className="text-xs text-slate-500">{formatDate(m.created_at)}</div>
                     <div className="mt-0.5 text-sm text-slate-700 line-clamp-2 break-words">
                       {activeRoom.type !== 'direct' || m.sender_id === user.id ? <span className="text-slate-500">{m.sender_id === user.id ? 'You' : m.sender_name}: </span> : null}
+                      <HitIcon m={m} />
                       {shown}
                     </div>
                   </button>

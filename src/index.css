@@ -1357,6 +1357,8 @@ html[data-dark] [class*="shadow"] { --tw-shadow-color: rgba(0,0,0,.5); }
 /* Chat (ChatPanel.tsx): the open conversation's pane is a fixed light grey
    (bg-[#F7F8FA]) — a dark well in Dark. */
 html[data-dark] [class*="bg-[#F7F8FA]"] { background-color: #26292e !important; }
+/* The send-files screen (ChatAttachPreview.tsx): its page stayed light behind light words. */
+html[data-dark] [class*="bg-[#F4F5F8]"] { background-color: #26292e !important; }
 /* …the messages: the chosen wallpaper is a light wash, so Dark has its own
    dark one; own bubbles are the accent over dark (their inline style is a
    light tint), the other person's a raised dark grey. */

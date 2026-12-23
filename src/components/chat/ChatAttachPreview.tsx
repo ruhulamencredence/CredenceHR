@@ -17,7 +17,7 @@
 // and download (lib/chatPhotoEdit.ts). All on the device; the edited photo is
 // what is sent. Without the switch only Rotate is there, as before.
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, applyOp, editedFile, loadBitmap, renderEdits } from '../../lib/chatPhotoEdit';
 import { loadPdfjs } from '../../lib/pdfjs';
@@ -242,13 +242,31 @@ type Tool = 'pen' | 'text' | 'box' | 'arrow' | 'blur' | 'crop' | 'emoji' | null;
 const EMOJIS = ['😀', '😂', '😍', '👍', '👏', '🙏', '🔥', '❤️', '✅', '❌', '⚠️', '⭐', '📌', '👉', '❓', '💯'];
 const rotOps = (deg?: number): EditOp[] => Array.from({ length: (((deg || 0) % 360) + 360) % 360 / 90 }, () => ({ t: 'rotate' as const }));
 
-/** The part of the page the editor covers: Chat's conversation side on a computer, the whole screen on a phone. */
-function usePaneRect() {
-  const [rect, setRect] = useState<DOMRect | null>(null);
-  useEffect(() => {
+/**
+ * The part of the page the editor covers: Chat's conversation side on a computer, the whole screen on a phone.
+ * `fixed` is measured from the window — except inside HR's chat popup in the glass themes, whose blur makes the
+ * popup itself the starting point. There the editor stuck out at the right and the browser scrolled the whole
+ * popup sideways to show the caption (23 Dec 2026). So where `fixed` really starts is measured, and taken off.
+ */
+function usePaneRect(self: React.RefObject<HTMLDivElement | null>) {
+  const [rect, setRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const zero = () => {
+      const parent = self.current?.parentElement;
+      if (!parent) return { top: 0, left: 0 };
+      const dot = document.createElement('div');
+      dot.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden';
+      parent.appendChild(dot);
+      const { top, left } = dot.getBoundingClientRect();
+      dot.remove();
+      return { top, left };
+    };
     const read = () => {
       const el = document.querySelector('[data-chat-pane]') as HTMLElement | null;
-      setRect(el && window.innerWidth >= 768 && el.offsetWidth > 360 ? el.getBoundingClientRect() : null);
+      if (!el || window.innerWidth < 768 || el.offsetWidth <= 360) return setRect(null);
+      const r = el.getBoundingClientRect();
+      const z = zero();
+      setRect({ top: r.top - z.top, left: r.left - z.left, width: r.width, height: r.height });
     };
     read();
     window.addEventListener('resize', read);
@@ -259,7 +277,7 @@ function usePaneRect() {
       window.removeEventListener('resize', read);
       ro?.disconnect();
     };
-  }, []);
+  }, [self]);
   return rect;
 }
 
@@ -335,7 +353,8 @@ export const ChatAttachPreview: React.FC<{
   const addRef = useRef<HTMLInputElement>(null);
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const tooBig = drafts.filter((d) => d.file.size > MAX_BYTES);
-  const pane = usePaneRect();
+  const selfRef = useRef<HTMLDivElement | null>(null);
+  const pane = usePaneRect(selfRef);
   const dark = !pane;
   // A phone: this covers the whole screen, so it keeps clear of the status bar and the keyboard itself
   // (beside the chat list it follows the chat's own box, which already does).
@@ -701,6 +720,7 @@ export const ChatAttachPreview: React.FC<{
 
   return (
     <div
+      ref={selfRef}
       role="dialog"
       aria-label={`Send files to ${roomName}`}
       className={`fixed z-[80] flex flex-col select-none ${dark ? 'bg-black text-white' : 'bg-[#F4F5F8] text-slate-900 border-l border-slate-200'}`}
