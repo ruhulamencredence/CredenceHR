@@ -153,6 +153,13 @@ export function richChatData(
 const RICH_OK_SQL = "(u.role = 'superadmin' OR COALESCE(u.can_use_chat_notify_options, 0) = 1)";
 const BUBBLE_OK_SQL = "(u.role = 'superadmin' OR COALESCE(u.can_use_chat_bubbles, 0) = 1)";
 
+// Which Android notification channel a plain push goes to. The number on the app's icon counts chat only
+// (IconCount.java): "hr_alerts" is left out of it, "chat_messages" is counted. An older app has no "hr_alerts"
+// channel and keeps showing the push as it did. Exported for the test.
+export function pushChannel(data: Record<string, string>): "chat_messages" | "hr_alerts" {
+  return data && data.roomId ? "chat_messages" : "hr_alerts";
+}
+
 async function sendSplit(
   app: App,
   queryDB: (sql: string, params?: any[]) => Promise<any>,
@@ -171,7 +178,7 @@ async function sendSplit(
   if (plain.length) {
     collect(
       plain,
-      await getMessaging(app).sendEachForMulticast({ tokens: plain, notification: { title, body }, data, android: { priority: "high" } })
+      await getMessaging(app).sendEachForMulticast({ tokens: plain, notification: { title, body }, data, android: { priority: "high", notification: { channelId: pushChannel(data) } } })
     );
   }
   if (rich.length) {

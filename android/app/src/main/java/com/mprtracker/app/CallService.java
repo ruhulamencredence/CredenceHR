@@ -2,8 +2,6 @@ package com.mprtracker.app;
 
 import android.Manifest;
 import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.BroadcastReceiver;
@@ -29,7 +27,7 @@ import androidx.core.content.ContextCompat;
 // calls. Its notification returns to the call when tapped and has Hang up.
 public class CallService extends Service {
 
-    static final String CHANNEL_ID = "ongoing_calls";
+    static final String CHANNEL_ID = "ongoing_calls_quiet";
     private static final int NOTIFICATION_ID = 0x43A12000;
     private static final String EXTRA_VIDEO = "video";
     private static final String ACTION_HANGUP = "credence.call.hangup";
@@ -62,14 +60,7 @@ public class CallService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         boolean video = intent != null && intent.getBooleanExtra(EXTRA_VIDEO, false);
-        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Ongoing calls", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Shown while a chat call is on, so it keeps going outside the app");
-            ch.setSound(null, null);
-            ch.enableVibration(false);
-            nm.createNotificationChannel(ch);
-        }
+        IconCount.ongoingChannel(this, CHANNEL_ID, "ongoing_calls", "Ongoing calls", "Shown while a chat call is on, so it keeps going outside the app");
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
         Intent back = new Intent(this, AppActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this, NOTIFICATION_ID, back, piFlags);

@@ -2,7 +2,6 @@ package com.mprtracker.app;
 
 import android.Manifest;
 import android.app.Notification;
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
@@ -56,14 +55,7 @@ public class NativeCallService extends Service {
     }
 
     private static Notification build(Context ctx, NativeCallEngine e) {
-        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null && nm.getNotificationChannel(CallService.CHANNEL_ID) == null) {
-            NotificationChannel ch = new NotificationChannel(CallService.CHANNEL_ID, "Ongoing calls", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Shown while a chat call is on, so it keeps going outside the app");
-            ch.setSound(null, null);
-            ch.enableVibration(false);
-            nm.createNotificationChannel(ch);
-        }
+        IconCount.ongoingChannel(ctx, CallService.CHANNEL_ID, "ongoing_calls", "Ongoing calls", "Shown while a chat call is on, so it keeps going outside the app");
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
         Intent back = new Intent(ctx, NativeCallActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(ctx, NOTIFICATION_ID, back, piFlags);
