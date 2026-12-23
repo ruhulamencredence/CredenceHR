@@ -60,6 +60,7 @@ import { NoticesPopup, useChatNotices, unreadNotices } from './chat/ChatNotices'
 import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { useEmojiDock } from '../lib/useEmojiDock';
+import { useTapOutsideClose } from '../lib/useTapOutsideClose';
 import { confirmDialog } from '../lib/confirmDialog';
 import { CallSetupSheet, callSetupMissing, useCallSetup } from './CallSetupCard';
 import { enableWebPush, webPushPermission } from '../lib/webPush';
@@ -313,10 +314,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean; x: number; y: number }>({ timer: null, fired: false, x: 0, y: 0 });
   useBackButtonClose(showArchived && !rowMenu, () => setShowArchived(false));
   const [newMenuOpen, setNewMenuOpen] = useChatState(false);
+  const newMenuRef = useRef<HTMLDivElement>(null);
+  useTapOutsideClose(newMenuOpen, newMenuRef, () => setNewMenuOpen(false));
   // The list header's "+" menu (new chat / group / community / join).
   const [headMenuOpen, setHeadMenuOpen] = useChatState(false);
+  const headMenuRef = useRef<HTMLDivElement>(null);
+  useTapOutsideClose(headMenuOpen, headMenuRef, () => setHeadMenuOpen(false));
   // The chat list's ⋮ (Starred messages, My chat profile, …) and its folded filters (Head Office / Project, Department).
   const [listMenuOpen, setListMenuOpen] = useChatState(false);
+  const listMenuRef = useRef<HTMLDivElement>(null);
+  useTapOutsideClose(listMenuOpen, listMenuRef, () => setListMenuOpen(false));
   // ⋮ -> Install Credence Chat (a browser only; /chat?install=1 opens it straight away).
   const [showChatInstall, setShowChatInstall] = useChatState(() => !inBubble && !Capacitor.isNativePlatform() && takeInstallParam());
   const canInstallChat = !inBubble && !Capacitor.isNativePlatform() && !isChatAppWindow();
@@ -2992,8 +2999,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             </button>
           )}
           {/* ⋮ — the less used things, so the header stays as light as WhatsApp's. */}
-          <div className="relative">
-            {listMenuOpen && <div className="fixed inset-0 z-10" onClick={() => setListMenuOpen(false)} />}
+          <div ref={listMenuRef} className="relative">
             <button
               type="button"
               onClick={() => setListMenuOpen((v) => !v)}
@@ -3056,11 +3062,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             )}
           </div>
           {/* New chat: last and filled, where WhatsApp has it. */}
-          <div className={`relative group ${variant === 'fullscreen' ? 'max-md:hidden' : ''}`}>
+          <div ref={headMenuRef} className={`relative group ${variant === 'fullscreen' ? 'max-md:hidden' : ''}`}>
             {/* Opens on hover / focus on a computer, and on a tap too: Safari on
                 iPhone doesn't focus a tapped button, so focus-within alone
                 never opened it there (the Dashboard chat head's window). */}
-            {headMenuOpen && <div className="fixed inset-0 z-10" onClick={() => setHeadMenuOpen(false)} />}
             <button type="button" onClick={() => setHeadMenuOpen((v) => !v)} aria-label="New chat" aria-expanded={headMenuOpen} className="chat-new relative z-20 ml-1 w-10 h-10 flex items-center justify-center rounded-full">
               <Plus className="w-5 h-5" />
             </button>
@@ -3558,10 +3563,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 </button>
               )}
             </div>
-            <div className="pointer-events-auto relative shrink-0">
+            <div ref={newMenuRef} className="pointer-events-auto relative shrink-0">
               {newMenuOpen && (
                 <>
-                  <div className="fixed inset-0" onClick={() => setNewMenuOpen(false)} />
                   {/* .liquid-glass sets position: relative, so a wrapper places it. */}
                   <div className="absolute right-0 bottom-full mb-3 w-48">
                   <div className="liquid-glass liquid-glass-in rounded-3xl p-1.5">

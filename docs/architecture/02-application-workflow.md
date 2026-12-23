@@ -2034,6 +2034,10 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 
 - **ফোনে emoji keyboard-এর জায়গায় বসে** (`src/lib/useEmojiDock.ts`): message box নড়ে না, 😊 বোতাম ⌨ হয়ে যায়, cursor লেখার ঘরেই থাকে (`inputMode="none"`)। জায়গাটা শেষবার দেখা keyboard-এর সমান উঁচু, এই device-এ মনে রাখা (`chr_kb_room`)। এক সারিতে ৯টা, ভাগগুলো নিচে, 🔍 চাপলে তবেই search, ⌫ চেপে ধরে রাখলে পরপর মোছে। Back চাপলে আগে search, তারপর emoji, তারপর chat বন্ধ হয়। Computer, tablet, dashboard-এর ছোট chat জানালা আর reaction-এর "+"-এ আগের বাক্সই।
 
+## Chat — ছোট মেনু বাইরে চাপলে বন্ধ (২৩ ডিসেম্বর)
+
+- Chat list-এর ⋮ মেনু আর New chat মেনু বাইরে যেকোনো জায়গায় চাপলে বা ফোনের Back চাপলে বন্ধ হয় (`src/lib/useTapOutsideClose.ts`)। আগে অদৃশ্য একটা পর্দা চাপ ধরত, নিচের bar ও New chat বোতাম তার উপরে থাকায় সেখানে কাজ করত না। বন্ধ করার চাপটা আর কিছু করে না, আঙুলের নিচের chat খোলে না।
+
 ## Chat — ফোন থেকে screen share (২৩ ডিসেম্বর)
 
 - **বোতাম:** Share screen এখন call-এর নিচের সারিতে (আগে ⋯ মেনুতে), চলার সময় কমলা। একই switch, **Chat: screen sharing**। ফোনে নতুন APK লাগে; পুরনো APK-তে বোতামটা আসে না (`canCaptureScreen`, `src/lib/phoneScreen.ts`)।
