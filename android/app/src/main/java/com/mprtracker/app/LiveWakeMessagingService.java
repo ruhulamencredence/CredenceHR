@@ -13,6 +13,12 @@ import java.util.Map;
 public class LiveWakeMessagingService extends MessagingService {
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        IconCount.ensureChannels(getApplicationContext());
+    }
+
+    @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
         Map<String, String> data = remoteMessage.getData();
         if ("tracking_live".equals(data.get("type"))) {

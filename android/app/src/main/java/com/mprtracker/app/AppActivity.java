@@ -277,6 +277,7 @@ public class AppActivity extends BridgeActivity {
         registerPlugin(ShareInPlugin.class);
         registerPlugin(ScreenSharePlugin.class);
         super.onCreate(savedInstanceState);
+        IconCount.ensureChannels(getApplicationContext());
         // Over the lock screen for a call: Back leaves to the lock screen (the
         // call goes on) instead of going back into the rest of the app.
         // Added after the bridge's own, so it is asked first.

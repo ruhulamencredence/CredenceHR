@@ -3,8 +3,6 @@ package com.mprtracker.app;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.app.Service;
@@ -87,7 +85,7 @@ public class DutyTrackingService extends Service {
     static final String ACTION_TICK = "com.mprtracker.app.DUTY_TICK";
     private static final long ALARM_MS = 10 * 60 * 1000;
     private static volatile boolean alive = false;
-    private static final String CHANNEL_ID = "duty_tracking";
+    private static final String CHANNEL_ID = "duty_tracking_quiet";
     private static final int NOTIFICATION_ID = 7343;
 
     private static final long ACTIVE_FIX_MS = 60 * 1000;
@@ -670,12 +668,7 @@ public class DutyTrackingService extends Service {
     }
 
     private Notification notification() {
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Employee Tracking", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Shown while your location is reported for Employee Tracking.");
-            nm.createNotificationChannel(ch);
-        }
+        IconCount.ongoingChannel(this, CHANNEL_ID, "duty_tracking", "Employee Tracking", "Shown while your location is reported for Employee Tracking.");
         Intent open = new Intent(this, AppActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new NotificationCompat.Builder(this, CHANNEL_ID)

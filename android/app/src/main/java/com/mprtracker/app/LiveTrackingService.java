@@ -2,8 +2,6 @@ package com.mprtracker.app;
 
 import android.annotation.SuppressLint;
 import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
@@ -57,7 +55,7 @@ public class LiveTrackingService extends Service {
     static final String KEY_TOKEN = "token";
     static final String KEY_BASE = "base_url";
     private static final String EXTRA_UNTIL = "until";
-    private static final String CHANNEL_ID = "live_tracking";
+    private static final String CHANNEL_ID = "live_tracking_quiet";
     private static final int NOTIFICATION_ID = 7342;
     private static final long FIX_INTERVAL_MS = 5000;
     // Standing still: a "still here" heartbeat at most this often.
@@ -236,12 +234,7 @@ public class LiveTrackingService extends Service {
     }
 
     private Notification notification() {
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Live location", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Shown while your location is being shared live for Employee Tracking.");
-            nm.createNotificationChannel(ch);
-        }
+        IconCount.ongoingChannel(this, CHANNEL_ID, "live_tracking", "Live location", "Shown while your location is being shared live for Employee Tracking.");
         Intent open = new Intent(this, AppActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new NotificationCompat.Builder(this, CHANNEL_ID)

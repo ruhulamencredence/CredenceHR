@@ -2,8 +2,6 @@ package com.mprtracker.app;
 
 import android.app.Activity;
 import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
@@ -73,7 +71,7 @@ public class ScreenShareService extends Service {
     }
 
     private static final String TAG = "ScreenShare";
-    private static final String CHANNEL_ID = "screen_share";
+    private static final String CHANNEL_ID = "screen_share_quiet";
     private static final int NOTIFICATION_ID = 0x43A13000;
     private static final String ACTION_STOP = "credence.screen.stop";
     // Text must stay readable, but a full 1440 x 3200 picture is too much for the call.
@@ -184,13 +182,7 @@ public class ScreenShareService extends Service {
     }
 
     private Notification notification(String with) {
-        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Screen sharing", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Shown while your screen is shared in a chat call");
-            ch.setSound(null, null);
-            nm.createNotificationChannel(ch);
-        }
+        IconCount.ongoingChannel(this, CHANNEL_ID, "screen_share", "Screen sharing", "Shown while your screen is shared in a chat call");
         int pf = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         Intent back = new Intent(this, AppActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this, NOTIFICATION_ID, back, pf);
