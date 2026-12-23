@@ -139,6 +139,7 @@ import { installKeyboardInsetVar } from './lib/keyboardInsetVar';
 import { clearScreenCache } from './lib/screenCache';
 import { clearAllDrafts } from './lib/formDraft';
 import { usePullToRefresh } from './lib/usePullToRefresh';
+import { applyStatusIcons } from './lib/statusBarIcons';
 import { apiUrl } from './lib/api';
 import { startBackgroundTracking, stopBackgroundTracking } from './lib/backgroundTracking';
 import { ensureLocationConsent } from './lib/locationDisclosure';
@@ -506,16 +507,15 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
   useEffect(() => {
     (async () => {
       try {
-        const [{ StatusBar, Style }, { Capacitor }] = await Promise.all([
+        const [{ StatusBar }, { Capacitor }] = await Promise.all([
           import('@capacitor/status-bar'),
           import('@capacitor/core')
         ]);
         if (!Capacitor.isNativePlatform()) return;
 
         await StatusBar.setOverlaysWebView({ overlay: true });
-        // Light (white) status bar icons/clock read correctly against the
-        // dark purple header showing through from underneath.
-        await StatusBar.setStyle({ style: Style.Dark });
+        // White clock / battery on the coloured header, dark on a light page — whatever the open screen asked for.
+        applyStatusIcons();
       } catch {
         // @capacitor/status-bar isn't installed/loadable (e.g. a plain web
         // checkout that hasn't run `npm install`) — nothing to wire up, safe

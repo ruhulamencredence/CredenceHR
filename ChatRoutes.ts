@@ -1359,8 +1359,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
                 COALESCE(st.favorite, 0) AS favorite, st.hidden_after_id, COALESCE(st.notify_mode, 'all') AS notify_mode,
                 m.role AS my_role,
                 lm.id AS last_message_id, IF(lm.unsent_at IS NULL, lm.content, 'This message was deleted') AS last_message_content,
-                lm.message_type AS last_message_type, lm.sender_id AS last_message_sender_id,
-                lm.created_at AS last_message_at
+                IF(lm.unsent_at IS NULL, lm.message_type, 'text') AS last_message_type, lm.sender_id AS last_message_sender_id,
+                lm.created_at AS last_message_at, (lm.unsent_at IS NOT NULL) AS last_message_unsent,
+                IF(lm.unsent_at IS NULL, lm.attachment_filename, NULL) AS last_message_filename,
+                IF(lm.unsent_at IS NULL AND lm.message_type = 'video', lm.attachment_path, NULL) AS _last_path
          FROM chat_room_members m
          JOIN chat_rooms r ON r.id = m.room_id
          LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id
@@ -1417,12 +1419,43 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         for (const o of others) otherParticipantByRoom.set(o.room_id, o);
       }
 
+      // Ticks on the chats whose last message is this account's own — the same rule as inside the chat (receiptsData):
+      // read / reached by everyone who is still here; read receipts off (theirs or yours) = never "read".
+      const mine = rooms.filter((r: any) => Number(r.last_message_sender_id) === Number(userId) && !Number(r.is_self) && r.last_message_type !== "system" && !Number(r.last_message_unsent));
+      const stateOf = new Map<number, string>(mine.map((r: any) => [Number(r.id), "sent"]));
+      if (mine.length) {
+        const iHide = !!(await privacyOf(queryDB, [Number(userId)])).get(Number(userId))?.receiptsOff;
+        const far: any[] =
+          (await queryDB(
+            `SELECT m.room_id,
+                    MIN(IF((pu.role = 'superadmin' OR pu.can_use_chat_privacy = 1) AND pu.chat_receipts_off = 1, 0, COALESCE(rr.last_read_message_id, 0))) AS seen,
+                    MIN(GREATEST(COALESCE(rr.delivered_up_to, 0), COALESCE(rr.last_read_message_id, 0))) AS reached
+             FROM chat_room_members m JOIN users pu ON pu.id = m.user_id LEFT JOIN chat_room_reads rr ON rr.room_id = m.room_id AND rr.user_id = m.user_id
+             WHERE m.room_id IN (${mine.map(() => "?").join(",")}) AND m.user_id <> ? AND ${CHAT_PERSON_SQL("pu")}
+             GROUP BY m.room_id`,
+            [...mine.map((r: any) => r.id), userId]
+          ).catch(() => [])) || [];
+        const farOf = new Map<number, any>(far.map((f) => [Number(f.room_id), f]));
+        for (const r of mine) {
+          const f = farOf.get(Number(r.id));
+          if (f && !iHide && Number(f.seen) >= Number(r.last_message_id)) stateOf.set(Number(r.id), "read");
+          else if (f && Number(f.reached) >= Number(r.last_message_id)) stateOf.set(Number(r.id), "delivered");
+        }
+      }
+      // A video's length (by the file's path as a value, not joined: the two tables' text collation can differ).
+      const paths = rooms.map((r: any) => r._last_path).filter(Boolean);
+      const lengths: any[] = paths.length ? (await queryDB(`SELECT attachment_path, seconds FROM chat_attachment_thumbs WHERE attachment_path IN (${paths.map(() => "?").join(",")})`, paths).catch(() => [])) || [] : [];
+      const lengthOf = new Map<string, number | null>(lengths.map((t) => [String(t.attachment_path), t.seconds ?? null]));
+
       // This account's conversation backgrounds (room 0 = its default).
       const wp: any[] = (await queryDB("SELECT room_id, wallpaper FROM chat_wallpapers WHERE user_id = ?", [userId]).catch(() => [])) || [];
       const wallpaperOf = new Map<number, string>(wp.map((w: any) => [Number(w.room_id), String(w.wallpaper)]));
       res.json(
-        rooms.map((r: any) => ({
+        rooms.map(({ _last_path, ...r }: any) => ({
           ...r,
+          last_message_unsent: !!Number(r.last_message_unsent),
+          last_message_seconds: _last_path ? lengthOf.get(String(_last_path)) ?? null : null,
+          last_message_state: stateOf.get(Number(r.id)) || null,
           wallpaper: wallpaperOf.get(Number(r.id)) || wallpaperOf.get(0) || null,
           unread_count: unreadByRoom.get(r.id) || 0,
           archived: !!Number(r.archived),

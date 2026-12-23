@@ -14,6 +14,7 @@
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X, Zap, ZapOff, RefreshCcw, Image as ImageIcon, Send, RotateCw, Crop, Pencil, Undo2, Check } from 'lucide-react';
+import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 
 const MAX_VIDEO_SECONDS = 60;
 const HOLD_MS = 280;
@@ -254,6 +255,7 @@ export const ChatCamera: React.FC<{
       />
     ) : (
       <div className="fixed inset-0 z-[220] bg-black flex flex-col" data-testid="chat-camera-preview">
+        <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
         <div className="flex-1 min-h-0 pt-[max(4.5rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-36 flex">
           <video src={shot.url} className="w-full h-full object-contain" controls autoPlay playsInline />
         </div>
@@ -269,6 +271,7 @@ export const ChatCamera: React.FC<{
 
   return (
     <div className="fixed inset-0 z-[220] bg-black select-none touch-none" data-testid="chat-camera">
+      <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
       <video ref={videoRef} playsInline muted className={`absolute inset-0 w-full h-full object-cover ${facing === 'user' ? '-scale-x-100' : ''}`} />
       <div className="absolute top-0 inset-x-0 p-4 pt-[max(1rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))] flex justify-between items-center">
         <button type="button" aria-label="Close camera" onClick={onClose} className={chip}>
@@ -472,6 +475,7 @@ const PhotoEditor: React.FC<{
 
   return (
     <div className="fixed inset-0 z-[220] bg-black flex items-center justify-center" data-testid="chat-camera-preview">
+      <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
       <div ref={boxRef} className="relative max-w-full max-h-full" style={{ aspectRatio: aspect, width: `min(100vw, calc(100vh * ${canvas.width / canvas.height}))` }}>
         <canvas
           ref={viewRef}

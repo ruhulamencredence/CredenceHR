@@ -2531,6 +2531,12 @@ export interface ChatRoom {
   last_message_type: 'text' | 'image' | 'file' | 'audio' | 'video' | 'poll' | 'location' | 'contact' | 'system' | null;
   last_message_sender_id: number | null;
   last_message_at: string | null;
+  // Its file's name, a video's length, whether it was deleted for everyone, and for this account's own message how far it got
+  // (null = someone else's, or "My notes").
+  last_message_filename?: string | null;
+  last_message_seconds?: number | null;
+  last_message_unsent?: boolean;
+  last_message_state?: 'sent' | 'delivered' | 'read' | null;
   unread_count: number;
   // Only set for type === 'direct' — the other participant, so the room list
   // can show their name/avatar instead of a room title (direct chats have none).
