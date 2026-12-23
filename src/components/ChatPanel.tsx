@@ -1728,6 +1728,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     // In braces: newer browsers return a promise here, which React would take for a clean-up function.
     mentionListRef.current?.querySelector('[data-at="1"]')?.scrollIntoView({ block: 'nearest' });
   }, [mentionAt]);
+  // A press anywhere but the list and the message box closes it (and the phone's Back); typing the name on opens it again.
+  const mentionOpen = mentionQuery !== null && !!activeRoom && activeRoom.type !== 'direct' && (mentionCandidates.length > 0 || allOption);
+  useBackButtonClose(mentionOpen, () => setMentionQuery(null));
+  useEffect(() => {
+    if (!mentionOpen) return;
+    const away = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!mentionListRef.current?.contains(t) && !messageInputRef.current?.contains(t)) setMentionQuery(null);
+    };
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  }, [mentionOpen]);
   const mentionKey = (e: React.KeyboardEvent): boolean => {
     const n = mentionCandidates.length + (allOption ? 1 : 0);
     if (mentionQuery === null || activeRoom?.type === 'direct' || !n || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
@@ -2465,7 +2477,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     data-msg-id={msg.id}
                     // space-y-2 (Tailwind v4) puts the gap under each row, so a run tightens from the row above.
                     style={runNext ? { marginBottom: 2 } : undefined}
-                    className={`group/row flex items-center gap-1 ${isMe ? 'justify-end' : 'justify-start'} rounded-2xl transition-colors ${picked ? 'bg-violet-200/40' : ''} ${selecting ? 'cursor-pointer' : ''}`}
+                    className={`group/row relative flex items-center gap-1 ${isMe ? 'justify-end' : 'chat-them justify-start'} rounded-2xl transition-colors ${picked ? 'bg-violet-200/40' : ''} ${selecting ? 'cursor-pointer' : ''}`}
                     data-selected={picked ? '1' : undefined}
                     // Selecting: a tap anywhere on the row ticks it (links, players and menus are not triggered).
                     onClickCapture={(e) => {
@@ -2507,6 +2519,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       }
                     }}
                   >
+                    {/* A group: whose message it is, in the space on the left — once for a run, like the name. */}
+                    {!isMe && activeRoom.type !== 'direct' && !runPrev && (
+                      <span className="absolute top-0 -left-9" aria-hidden="true" data-testid="chat-row-avatar">
+                        <UserAvatar userId={msg.sender_id} name={msg.sender_name} token={token} className="w-7 h-7 text-[10px]" />
+                      </span>
+                    )}
                     {selecting && (
                       <span
                         data-testid="chat-select-box"
@@ -2526,7 +2544,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         </button>
                       </span>
                     )}
-                    <div data-swipe className={`max-w-[75%] md:max-w-md flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
+                    <div data-swipe className={`max-w-[82%] md:max-w-md flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                       {!isMe && activeRoom.type !== 'direct' && !runPrev && (
                         <div className="text-xs font-medium text-slate-500 ml-1 mb-0.5">{msg.sender_name}</div>
                       )}
@@ -3809,7 +3827,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 showFloatDay(t);
               }}
               data-testid="chat-messages"
-              className="chat-scroll flex-1 min-h-0 overflow-y-auto p-4 pb-3 space-y-2"
+              className={`chat-scroll chat-msgs flex-1 min-h-0 overflow-y-auto pt-4 pb-3 space-y-2 ${activeRoom.type !== 'direct' ? 'chat-msgs-group' : ''}`}
               onClick={(e) => {
                 // A phone (Messenger's way): a tap in the conversation that is
                 // not on a button, link or field puts the keyboard away. A
@@ -3926,17 +3944,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </div>
             )}
             <div className={`relative p-1.5 items-end md:gap-0.5 ${cannotSend ? 'hidden' : 'flex'}`}>
-              {mentionQuery !== null && activeRoom.type !== 'direct' && (mentionCandidates.length > 0 || allOption) && (
-                <div ref={mentionListRef} className="chat-mention-list chat-scroll absolute bottom-full left-0 md:left-12 mb-2 bg-white solid-pop z-10" data-testid="mention-list">
+              {mentionOpen && (
+                <div ref={mentionListRef} className="chat-mention-list chat-scroll absolute bottom-full left-0 md:left-[92px] mb-2 bg-white solid-pop z-10" data-testid="mention-list">
                   {allOption && (
                     <button
                       type="button"
                       data-testid="mention-all-option"
                       onClick={() => insertMention('all')}
                       data-at={mentionAt === 0 ? '1' : undefined}
-                      className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-100 text-left text-[15px] ${mentionAt === 0 ? 'md:bg-slate-100' : ''}`}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-100 text-left text-[15px] md:text-sm ${mentionAt === 0 ? 'md:bg-slate-100' : ''}`}
                     >
-                      <span className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><Users className="w-5 h-5" /></span>
+                      <span className="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><Users className="w-4 h-4" /></span>
                       <span><b>@all</b> <span className="text-slate-500">— notify everyone ({members.length - 1})</span></span>
                     </button>
                   )}
@@ -3947,12 +3965,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       data-testid="mention-option"
                       onClick={() => insertMention(m.name, m.user_id)}
                       data-at={mentionAt === i + (allOption ? 1 : 0) ? '1' : undefined}
-                      className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-100 text-left text-[15px] ${mentionAt === i + (allOption ? 1 : 0) ? 'md:bg-slate-100' : ''}`}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-100 text-left text-[15px] md:text-sm ${mentionAt === i + (allOption ? 1 : 0) ? 'md:bg-slate-100' : ''}`}
                     >
-                      <UserAvatar userId={m.user_id} name={m.name} token={token} className="w-10 h-10 text-sm shrink-0" />
+                      <UserAvatar userId={m.user_id} name={m.name} token={token} className="w-8 h-8 text-xs shrink-0" />
                       <span className="min-w-0">
                         <span className="block truncate">{m.name}</span>
-                        {memberSub(m) && <span className="block truncate text-xs text-slate-500">{memberSub(m)}</span>}
+                        {/* Just the name, so more people fit; who is who only when two share one. */}
+                        {mentionCandidates.some((o) => o !== m && o.name.trim().toLowerCase() === m.name.trim().toLowerCase()) && memberSub(m) && <span className="block truncate text-xs text-slate-500">{memberSub(m)}</span>}
                       </span>
                     </button>
                   ))}
