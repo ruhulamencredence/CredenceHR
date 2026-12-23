@@ -18,6 +18,9 @@ import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 
 const MAX_VIDEO_SECONDS = 60;
 const HOLD_MS = 280;
+// Android's web view draws its own grey ▶ picture on a <video> that has no
+// poster and no frame yet; an empty poster keeps the screen black instead.
+const NO_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 type Shot = { kind: 'photo'; canvas: HTMLCanvasElement } | { kind: 'video'; blob: Blob; url: string };
 
@@ -257,7 +260,7 @@ export const ChatCamera: React.FC<{
       <div className="fixed inset-0 z-[220] bg-black flex flex-col" data-testid="chat-camera-preview">
         <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
         <div className="flex-1 min-h-0 pt-[max(4.5rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-36 flex">
-          <video src={shot.url} className="w-full h-full object-contain" controls autoPlay playsInline />
+          <video src={shot.url} poster={NO_POSTER} className="w-full h-full object-contain" controls autoPlay playsInline />
         </div>
         <div className="absolute top-0 inset-x-0 p-4 pt-[max(1rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))]">
           <button type="button" aria-label="Retake" onClick={retake} className={chip}>
@@ -272,7 +275,7 @@ export const ChatCamera: React.FC<{
   return (
     <div className="fixed inset-0 z-[220] bg-black select-none touch-none" data-testid="chat-camera">
       <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
-      <video ref={videoRef} playsInline muted className={`absolute inset-0 w-full h-full object-cover ${facing === 'user' ? '-scale-x-100' : ''}`} />
+      <video ref={videoRef} poster={NO_POSTER} playsInline muted data-testid="chat-camera-view" className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ${ready ? 'opacity-100' : 'opacity-0'} ${facing === 'user' ? '-scale-x-100' : ''}`} />
       <div className="absolute top-0 inset-x-0 p-4 pt-[max(1rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))] flex justify-between items-center">
         <button type="button" aria-label="Close camera" onClick={onClose} className={chip}>
           <X className="w-5 h-5" />
