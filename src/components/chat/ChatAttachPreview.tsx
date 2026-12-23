@@ -158,9 +158,9 @@ function FileCard({ file, dark, index, total, pages, onRename, onAddToCaption }:
     onRename(val);
     setEditing(false);
   };
-  const chip = `inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${dark ? 'bg-white/10 text-white/85 hover:bg-white/20' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
+  const chip = `inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${dark ? 'bg-[#33353b] text-white/90 hover:bg-[#43464d]' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
   return (
-    <div data-testid="attach-file-card" className={`shrink-0 mt-2 mx-auto w-full max-w-md flex items-center gap-3 rounded-2xl px-3 py-2 ${dark ? 'bg-white/[0.07]' : 'bg-white border border-slate-200'}`}>
+    <div data-testid="attach-file-card" className={`shrink-0 mt-2 mx-auto w-full max-w-md flex items-center gap-3 rounded-2xl px-3 py-2 ${dark ? 'bg-[#1f2024] border border-[#34363c]' : 'bg-white border border-slate-200'}`}>
       <div className={`shrink-0 w-10 h-10 rounded-xl ${tile} text-white flex items-center justify-center text-[10px] font-extrabold tracking-wide`}>
         {(e || 'FILE').slice(0, 4).toUpperCase()}
       </div>
@@ -187,7 +187,7 @@ function FileCard({ file, dark, index, total, pages, onRename, onAddToCaption }:
                 }
               }}
               onBlur={done}
-              className={`min-w-0 flex-1 select-text rounded-lg border px-2 py-1 text-[15px] font-bold outline-none focus:border-orange-400 ${dark ? 'bg-white/10 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'}`}
+              className={`min-w-0 flex-1 select-text rounded-lg border px-2 py-1 text-[15px] font-bold outline-none ${dark ? 'bg-[#111215] !border-orange-500 ring-1 ring-orange-500 text-white' : 'bg-white border-slate-300 text-slate-900 focus:border-orange-400'}`}
             />
             <span className={`shrink-0 text-sm font-semibold ${dark ? 'text-white/60' : 'text-slate-500'}`}>{ext}</span>
           </div>
@@ -358,6 +358,8 @@ export const ChatAttachPreview: React.FC<{
   const tooBig = drafts.filter((d) => d.file.size > MAX_BYTES);
   const selfRef = useRef<HTMLDivElement | null>(null);
   const pane = usePaneRect(selfRef);
+  // Its colours are plain hex, never bg-white/10: the glass themes (index.css) turn every bg-white/… into white
+  // frosted glass, which put white letters on white here (Light Glass, 23 Dec 2026).
   const dark = !pane;
   // A phone: this covers the whole screen, so it keeps clear of the status bar and the keyboard itself
   // (beside the chat list it follows the chat's own box, which already does).
@@ -714,7 +716,7 @@ export const ChatAttachPreview: React.FC<{
   if (!active) return null;
   const url = urls.get(active.key);
   const btn = (on = false) =>
-    `w-9 h-9 rounded-xl flex items-center justify-center transition-colors disabled:opacity-30 ${on ? (dark ? 'bg-white/20 text-white' : 'bg-orange-100 text-orange-700') : dark ? 'text-white/85 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-100'}`;
+    `shrink-0 w-9 h-9 rounded-xl flex items-center justify-center transition-colors disabled:opacity-30 ${on ? (dark ? 'bg-[#4b4e56] text-white' : 'bg-orange-100 text-orange-700') : dark ? 'text-white/90 hover:bg-[#2b2d33]' : 'text-slate-600 hover:bg-slate-100'}`;
   const pick = (t: Tool) => {
     setCropRect(null);
     setTextAt(null);
@@ -763,8 +765,8 @@ export const ChatAttachPreview: React.FC<{
           <p className="text-sm font-semibold truncate">{roomName}</p>
         </div>
         {url && canRotate(active.file) && (
-          <div className="flex items-center gap-0.5 overflow-x-auto max-sm:flex-1 max-sm:justify-end">
-            <button type="button" onClick={rotate} className={btn()} aria-label="Rotate photo" title="Rotate photo (90°)">
+          <div className="flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] max-sm:flex-1">
+            <button type="button" onClick={rotate} className={`${btn()} max-sm:ml-auto`} aria-label="Rotate photo" title="Rotate photo (90°)">
               <RotateCw className="w-[18px] h-[18px]" />
             </button>
             {editable && (
@@ -790,7 +792,7 @@ export const ChatAttachPreview: React.FC<{
                 <button type="button" onClick={() => pick('emoji')} className={btn(tool === 'emoji')} aria-label="Emoji" title="Emoji">
                   <Smile className="w-[18px] h-[18px]" />
                 </button>
-                <span className={`mx-1 w-px h-6 ${dark ? 'bg-white/20' : 'bg-slate-200'}`} />
+                <span className={`mx-1 w-px h-6 ${dark ? 'bg-[#43464d]' : 'bg-slate-200'}`} />
                 <button type="button" onClick={() => void copy()} className={btn()} aria-label="Copy" title="Copy the photo">
                   <Copy className="w-[18px] h-[18px]" />
                 </button>
@@ -824,7 +826,7 @@ export const ChatAttachPreview: React.FC<{
           )}
           {tool === 'emoji' &&
             EMOJIS.map((em) => (
-              <button key={em} type="button" onClick={() => setEmoji(em)} className={`shrink-0 text-xl w-9 h-9 rounded-xl ${emoji === em ? (dark ? 'bg-white/20' : 'bg-orange-100') : ''}`}>
+              <button key={em} type="button" onClick={() => setEmoji(em)} className={`shrink-0 text-xl w-9 h-9 rounded-xl ${emoji === em ? (dark ? 'bg-[#43464d]' : 'bg-orange-100') : ''}`}>
                 {em}
               </button>
             ))}
@@ -834,7 +836,7 @@ export const ChatAttachPreview: React.FC<{
               <button type="button" onClick={applyCrop} disabled={!cropRect} className="flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-orange-500 text-white disabled:opacity-40">
                 <Check className="w-3.5 h-3.5" /> Crop
               </button>
-              <button type="button" onClick={() => pick(null)} className={`text-xs font-semibold px-3 py-1.5 rounded-lg ${dark ? 'bg-white/10' : 'bg-slate-100'}`}>
+              <button type="button" onClick={() => pick(null)} className={`text-xs font-semibold px-3 py-1.5 rounded-lg ${dark ? 'bg-[#33353b]' : 'bg-slate-100'}`}>
                 Cancel
               </button>
             </>
@@ -922,7 +924,7 @@ export const ChatAttachPreview: React.FC<{
       {/* The message being replied to, then the caption */}
       <div className="shrink-0 w-full max-w-2xl mx-auto px-3 pt-2 space-y-1.5">
         {replyTo && (
-          <div className={`flex items-start gap-2 rounded-xl border-l-4 border-orange-500 px-3 py-1.5 text-xs ${dark ? 'bg-white/10 text-white/80' : 'bg-white text-slate-600'}`}>
+          <div className={`flex items-start gap-2 rounded-xl border-l-4 border-orange-500 px-3 py-1.5 text-xs ${dark ? 'bg-[#1f2024] text-white/80' : 'bg-white text-slate-600'}`}>
             <Reply className="w-3.5 h-3.5 mt-0.5 shrink-0" />
             <span className="min-w-0 truncate">
               Replying to <b>{replyTo.name}</b>: {replyTo.text}
@@ -976,7 +978,7 @@ export const ChatAttachPreview: React.FC<{
             }
           }}
           placeholder={drafts.length > 1 ? 'Add a caption for this file…' : 'Add a caption…'}
-          className={`w-full select-text resize-none rounded-2xl border px-4 py-2.5 text-sm outline-none focus:border-orange-400 max-h-28 ${dark ? 'bg-white/10 border-white/15 text-white placeholder:text-white/40' : 'bg-white border-slate-200'}`}
+          className={`w-full select-text resize-none rounded-2xl border px-4 py-2.5 text-sm outline-none focus:border-orange-400 max-h-28 ${dark ? 'bg-[#1f2024] border-[#3d3f46] text-white placeholder:text-white/50' : 'bg-white border-slate-200'}`}
         />
         </div>
       </div>
@@ -996,7 +998,7 @@ export const ChatAttachPreview: React.FC<{
                   aria-current={on ? 'true' : undefined}
                   // The file being shown: lifted, with a thick ring in the app's
                   // colour; the others are dimmed.
-                  className={`w-14 h-14 rounded-xl overflow-hidden flex items-center justify-center border-2 transition-all ${dark ? 'bg-white/10' : 'bg-white'} ${
+                  className={`w-14 h-14 rounded-xl overflow-hidden flex items-center justify-center border-2 transition-all ${dark ? 'bg-[#1f2024]' : 'bg-white'} ${
                     on ? '-translate-y-1 scale-105 border-transparent ring-[3px] ring-[var(--g-accent,#f97316)] ring-offset-2 shadow-lg' : `opacity-60 hover:opacity-100 ${dark ? 'border-white/15 ring-offset-black' : 'border-slate-200'}`
                   } ${on && dark ? 'ring-offset-black' : ''} ${d.file.size > MAX_BYTES ? '!border-red-500' : ''}`}
                 >
