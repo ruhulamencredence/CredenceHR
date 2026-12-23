@@ -215,8 +215,8 @@ const videoTime = (s: number) => `${s >= 3600 ? `${Math.floor(s / 3600)}:${Strin
 const VideoFrame: React.FC<{ src: string | null; seconds?: number | null; bytes?: number | null; children: React.ReactNode }> = ({ src, seconds, bytes, children }) => {
   const info = [seconds ? videoTime(seconds) : '', bytes ? (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} kB`) : ''].filter(Boolean).join(' · ');
   return (
-    <span className="relative block w-fit max-w-full rounded-lg overflow-hidden bg-slate-800">
-      {src ? <img src={src} alt="" data-testid="chat-video-frame" className="block min-w-[150px] min-h-[96px] max-w-[min(260px,70vw)] max-h-[300px] object-cover" /> : <span className="block w-[260px] max-w-full h-[146px] animate-pulse bg-slate-300" />}
+    <span className="relative block w-fit max-w-full rounded-[13px] overflow-hidden bg-slate-800">
+      {src ? <img src={src} alt="" data-testid="chat-video-frame" className="block min-w-[150px] min-h-[96px] max-w-[min(340px,70vw)] max-h-[380px] object-cover" /> : <span className="block w-[340px] max-w-full h-[191px] animate-pulse bg-slate-300" />}
       <span className="absolute inset-0 flex items-center justify-center">
         <span className="w-12 h-12 rounded-full bg-black/55 text-white flex items-center justify-center">{children}</span>
       </span>
@@ -280,7 +280,7 @@ export const VideoAttachment: React.FC<{ token: string; messageId: number; filen
     }
   };
   if (state.phase === 'ready' && state.url) {
-    return <video src={state.url} poster={frame || undefined} controls autoPlay playsInline data-testid="chat-video" className="max-w-[min(260px,70vw)] max-h-[300px] rounded-lg bg-black" />;
+    return <video src={state.url} poster={frame || undefined} controls autoPlay playsInline data-testid="chat-video" className="max-w-[min(340px,70vw)] max-h-[380px] rounded-[13px] bg-black" />;
   }
   if (framed)
     return (
@@ -322,13 +322,13 @@ export const AttachmentImage: React.FC<{ token: string; messageId: number; onOpe
   }, [near]);
   const url = useChatThumbUrl(token, messageId, near);
   // tile: one square of a photo album (the grid sets the size).
-  if (!url) return <div ref={holder} className={tile ? 'w-full h-full bg-slate-200 animate-pulse' : 'w-64 h-44 max-w-full bg-slate-200 rounded-lg animate-pulse'} />;
+  if (!url) return <div ref={holder} className={tile ? 'w-full h-full bg-slate-200 animate-pulse' : 'w-64 h-44 max-w-full bg-slate-200 rounded-[13px] animate-pulse'} />;
   return (
     <img
       src={url}
       alt="attachment"
       data-testid="chat-photo"
-      className={tile ? 'w-full h-full object-cover cursor-pointer' : 'max-w-[min(340px,70vw)] max-h-[380px] rounded-lg object-cover cursor-pointer'}
+      className={tile ? 'w-full h-full object-cover cursor-pointer' : 'max-w-[min(340px,70vw)] max-h-[380px] rounded-[13px] object-cover cursor-pointer'}
       onClick={onOpen}
     />
   );

@@ -25,8 +25,8 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive
-} from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft } from 'lucide-react';
+import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
 import { useFileDrop, useNoStrayDrop, DropHere } from './chat/ChatDrop';
@@ -924,6 +924,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useEffect(() => {
     if (token) connectChatSocket(token);
   }, [token]);
+
+  // Chat -> auto reply (Module Access -> Chat: auto reply): my own, and whether the person of this chat is away. After the
+  // socket effect above, so both can listen on it.
+  const canAutoReply = user.role === 'superadmin' || !!user.can_use_chat_auto_reply;
+  const autoReply = useAutoReply(token, canAutoReply);
+  const [showAutoReply, setShowAutoReply] = useState(false);
+  const away = useAway(token, activeRoom?.is_self ? null : otherId);
+  useBackButtonClose(showAutoReply, () => setShowAutoReply(false));
 
   // The chat list first; the people list (New chat, add members, filters) a moment later, so it doesn't hold up
   // opening Chat (7 Dec 2026). Opening New chat before then just shows it loading.
@@ -2332,10 +2340,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const runPrev = !dayText && !divider && joins(prevShown, msg);
                 const runNext = joins(msg, nextShown) && !(unreadMark && unreadMark.roomId === activeRoomId && nextShown?.id === unreadFirstId);
                 // One to three emoji and nothing else: shown big, without a bubble.
-                const jumbo = !unsent && !album && msg.message_type === 'text' && !msg.reply_to_id && !msg.is_forwarded ? emojiOnlyCount(msg.content) : 0;
+                const jumbo = !unsent && !album && msg.message_type === 'text' && !msg.reply_to_id && !msg.is_forwarded && !isAutoReply(msg) ? emojiOnlyCount(msg.content) : 0;
                 // Plain text: the time and ticks sit at the end of the last line
                 // (a gap is kept for them) instead of on a line of their own.
-                const inlineMeta = !unsent && !jumbo && !album && msg.message_type === 'text' && !msg.has_attachment && !!stat.content && !(canLinkPreview && !msg._pending && firstLink(msg.content));
+                // The words under a photo, video or file do the same, a little below it (WhatsApp's way), and wrap at its width.
+                const media = !unsent && (!!album || !!msg._video || (!!msg.has_attachment && ['image', 'video', 'file'].includes(msg.message_type)));
+                const mediaText = media && !!stat.content;
+                const inlineMeta = mediaText || (!unsent && !jumbo && !album && msg.message_type === 'text' && !msg.has_attachment && !!stat.content && !(canLinkPreview && !msg._pending && firstLink(msg.content)));
                 const bubbleCorners = isMe
                   ? `${runPrev ? 'rounded-tr-[6px]' : ''} ${runNext ? 'rounded-br-[6px]' : 'rounded-br-[4px]'}`
                   : `${runPrev ? 'rounded-tl-[6px]' : ''} ${runNext ? 'rounded-bl-[6px]' : 'rounded-bl-[4px]'}`;
@@ -2484,7 +2495,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         className={`group relative text-[15px] leading-[1.38] md:text-[14.2px] md:leading-5 text-slate-900 select-none md:select-text ${
                           jumbo
                             ? 'px-1 py-0.5 border border-transparent'
-                            : `px-3 py-1.5 rounded-[18px] border ${bubbleCorners} ${
+                            : `${media ? `p-1.5 ${mediaText ? 'min-w-[220px]' : ''}` : 'px-3 py-1.5'} rounded-[18px] border ${bubbleCorners} ${
                                 isMe
                                   ? 'chat-bubble-me border-[rgba(var(--g-accent-rgb,127,0,255),0.14)] shadow-[0_1px_1px_rgba(15,23,42,0.06)]'
                                   : 'chat-bubble-them bg-white border-white shadow-[0_1px_1px_rgba(15,23,42,0.06)]'
@@ -2517,8 +2528,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           </p>
                         ) : (
                           <>
+                            {isAutoReply(msg) && <AutoReplyTag />}
                             {!!msg.is_forwarded && (
-                              <div className="flex items-center gap-1 text-[11px] italic text-slate-400 mb-0.5">
+                              <div className={`flex items-center gap-1 text-[11px] italic text-slate-400 ${media ? 'px-1.5 mb-1' : 'mb-0.5'}`}>
                                 <ForwardIcon className="w-3 h-3" /> Forwarded
                               </div>
                             )}
@@ -2545,7 +2557,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             {album && (
                               <div
                                 data-testid="chat-album"
-                                className={`grid gap-0.5 w-[300px] max-w-full rounded-lg overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
+                                className={`grid gap-0.5 w-[300px] max-w-full rounded-[13px] overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
                               >
                                 {album.slice(0, 4).map((m, i) => (
                                   <div
@@ -2618,7 +2630,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               jumbo ? (
                                 <p data-testid="chat-jumbo-emoji" className={`chat-emoji leading-tight ${jumbo === 1 ? 'text-[48px]' : jumbo === 2 ? 'text-[40px]' : 'text-[34px]'}`}>{stat.content.trim()}</p>
                               ) : (
-                                <p className="whitespace-pre-wrap break-words">
+                                <p
+                                  data-testid={mediaText ? 'chat-caption' : undefined}
+                                  // w-0 min-w-full: takes the attachment's width instead of widening the bubble past it.
+                                  className={`whitespace-pre-wrap break-words ${mediaText ? 'w-0 min-w-full px-1.5 pt-1.5 pb-0.5' : ''}`}
+                                >
                                   {renderMessageContent(stat.content, members, messageMentionsAll(stat))}
                                   {inlineMeta && <span aria-hidden className="inline-block" style={{ width: (isMe ? 76 : 57) + (stat.edited_at ? 40 : 0) + (msg.starred ? 16 : 0) + (msg.expires_at ? 16 : 0) }} />}
                                 </p>
@@ -2632,8 +2648,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             jumbo
                               ? 'mt-0.5 text-slate-500 bg-white/80 rounded-full px-1.5 py-px w-fit ml-auto'
                               : inlineMeta
-                                ? 'absolute right-3 bottom-1.5 text-slate-500'
-                                : 'mt-1 text-slate-500'
+                                ? `absolute right-3 ${mediaText ? 'bottom-2' : 'bottom-1.5'} text-slate-500`
+                                : `mt-1 text-slate-500 ${media ? 'px-1.5' : ''}`
                           }`}
                         >
                           {msg.expires_at && !unsent && <Timer className="w-3 h-3" aria-label="Disappearing message" />}
@@ -2885,6 +2901,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <button type="button" onClick={() => { setListMenuOpen(false); setJoinCode(''); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
                     <LinkIcon className="w-4 h-4 text-slate-500" /> Join with a link
                   </button>
+                  {autoReply.info && (
+                    <button type="button" onClick={() => { setListMenuOpen(false); setShowAutoReply(true); }} data-testid="chat-auto-reply" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
+                      <CornerUpLeft className="w-4 h-4 text-slate-500" /> <span className="flex-1">Auto reply</span>
+                      <span className="text-xs text-slate-500">{autoReply.info.enabled ? 'On' : 'Off'}</span>
+                    </button>
+                  )}
                   {canInstallChat && (
                     <button type="button" onClick={() => { setListMenuOpen(false); setShowChatInstall(true); }} data-testid="chat-install" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
                       <Download className="w-4 h-4 text-slate-500" /> Install Credence Chat
@@ -3013,6 +3035,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             <ChatListChips chip={chip} setChip={setChip} rooms={rooms} lists={chatLists.lists} onCreate={chatLists.create} onRemove={chatLists.remove} showGroups={canGroupsFilter} />
           )}
         </div>
+        {autoReply.info?.active && <AutoReplyBar info={autoReply.info} onEdit={() => setShowAutoReply(true)} onOff={() => autoReply.save({ enabled: false })} />}
         <div className={`chat-scroll flex-1 overflow-y-auto ${variant === 'fullscreen' ? 'max-md:pb-28' : ''}`}>
           {listTab === 'calls' && canCall && callSetupMissing(callSetup) && (
             <button
@@ -3529,6 +3552,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     otherId={activeRoom.other_participant?.id}
                     lastSeenText={lastSeenText}
                     memberNames={memberNames}
+                    away={away}
                   />
                 </div>
               </button>
@@ -4793,6 +4817,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[100] px-4 py-2 rounded-full bg-slate-900/85 text-white text-xs shadow-lg">{toast}</div>
       )}
+      {showAutoReply && autoReply.info && <AutoReplySheet info={autoReply.info} onSave={autoReply.save} onClose={() => setShowAutoReply(false)} />}
       {showChatInstall && canInstallChat && <ChatInstallSheet onClose={() => setShowChatInstall(false)} />}
       {showMyAbout && <MyAboutPopup token={token} onClose={() => setShowMyAbout(false)} privacyEnabled={canPrivacy} onPrivacyChanged={reloadPrivacy} />}
 

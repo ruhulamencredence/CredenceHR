@@ -5,6 +5,8 @@
   "assistant_question_log",
   "assistant_support_messages",
   "assistant_support_sessions",
+  "chat_auto_reply",
+  "chat_auto_reply_sent",
   "chat_attachment_thumbs",
   "chat_audit",
   "chat_join_requests",

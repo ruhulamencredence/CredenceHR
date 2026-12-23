@@ -2002,3 +2002,10 @@ input.chat-list-search::placeholder { color: #64748b !important; opacity: 1; }
 html[data-dark] input.chat-list-search::placeholder { color: #a8b0bc !important; }
 html[data-lglass] [data-testid="chat-chips"] > button:not(.chat-chip-on) { border-color: rgba(15, 23, 42, .16) !important; }
 html[data-dark] [data-testid="chat-composer"] textarea { background-color: transparent !important; }
+
+/* Chat's auto reply (ChatAutoReply.tsx): the line above the list, and "Away till …" under a name. */
+.chat-away-bar { background: #fff3e0; border: 1px solid #ffd9a6; }
+.chat-auto-knob { background: #fff !important; }
+.chat-away { background: #ffedd5; color: #9a3412; }
+html[data-dark] .chat-away-bar { background: rgba(251, 146, 60, .14); border-color: rgba(251, 146, 60, .35); }
+html[data-dark] .chat-away { background: rgba(251, 146, 60, .22); color: #fdba74; }
