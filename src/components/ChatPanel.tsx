@@ -59,7 +59,7 @@ import { enableWebPush, webPushPermission } from '../lib/webPush';
 import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
 import { loadCachedRooms, saveCachedRooms, cachedMessages, cacheMessages, forgetCachedMessages } from '../lib/chatCache';
-import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, mentionName, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
+import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, mentionName, renderMessageContent, LinkPreviewCard, VideoAttachment, PendingVideo, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
 import { ShareToChat, SendFilesTo } from './chat/ShareToChat';
 import { ChatWelcome } from './chat/ChatWelcome';
 import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
@@ -1046,8 +1046,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: content } : r)));
     };
     // A photo's small copy / a PDF's first page, drawn by the sender after the message went out.
-    const onThumb = ({ roomId, messageId, pages, bytes }: { roomId: number; messageId: number; pages: number | null; bytes: number | null }) => {
-      if (roomId === activeRoomIdRef.current) patchMessage(messageId, { has_thumb: 1, ...(pages ? { file_pages: pages } : {}), ...(bytes ? { file_bytes: bytes } : {}) });
+    const onThumb = ({ roomId, messageId, pages, bytes, seconds }: { roomId: number; messageId: number; pages: number | null; bytes: number | null; seconds?: number | null }) => {
+      if (roomId === activeRoomIdRef.current) patchMessage(messageId, { has_thumb: 1, ...(pages ? { file_pages: pages } : {}), ...(bytes ? { file_bytes: bytes } : {}), ...(seconds ? { file_seconds: seconds } : {}) });
     };
     const onPins = ({ roomId }: { roomId: number }) => {
       if (roomId === activeRoomIdRef.current) void fetchPins(roomId);
@@ -2518,7 +2518,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             )}
                             {msg.message_type === 'location' && <LocationCard msg={msg} />}
                             {msg.message_type === 'contact' && <ContactCard msg={msg} token={token} meId={user.id} onMessage={(uid) => void openDirectWith(uid)} />}
-                            {msg.message_type === 'video' && msg.has_attachment && <VideoAttachment token={token} messageId={msg.id} filename={msg.attachment_filename} />}
+                            {msg.message_type === 'video' && msg.has_attachment && <VideoAttachment token={token} messageId={msg.id} filename={msg.attachment_filename} hasThumb={msg.has_thumb} seconds={msg.file_seconds} bytes={msg.file_bytes} mine={isMe} />}
                             {msg.message_type === 'audio' && msg.has_attachment && <VoiceNote token={token} messageId={msg.id} mine={isMe} />}
                             {msg.message_type === 'file' && msg.has_attachment && (
                               // WhatsApp-style card; a PDF shows its first page (chat/ChatFileCard.tsx).
@@ -2536,9 +2536,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             )}
                             {msg._pending && msg.attachment_filename && (
                               <div className="min-w-[10rem]">
-                                <div className="flex items-center gap-2 text-slate-600">
-                                  <Paperclip className="w-4 h-4 shrink-0" /> <span className="truncate">{msg.attachment_filename}</span>
-                                </div>
+                                {msg._video ? (
+                                  <PendingVideo file={msg._video} filename={msg.attachment_filename} />
+                                ) : (
+                                  <div className="flex items-center gap-2 text-slate-600">
+                                    <Paperclip className="w-4 h-4 shrink-0" /> <span className="truncate">{msg.attachment_filename}</span>
+                                  </div>
+                                )}
                                 {msg._pending === 'sending' && msg._progress !== undefined && (
                                   <div className="mt-1.5 flex items-center gap-2" data-testid="chat-upload-progress">
                                     <div className="h-1.5 flex-1 rounded-full bg-black/10 overflow-hidden">

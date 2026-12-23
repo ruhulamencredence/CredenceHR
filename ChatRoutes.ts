@@ -552,7 +552,8 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ) DEFAULT CHARSET=utf8mb4
     `);
     // A PDF's first page as its small copy (20 Dec 2026), with its page count and size for the bubble's card.
-    for (const col of ["pages INT NULL", "bytes INT NULL"]) {
+    // A video's frame with its length (23 Dec 2026).
+    for (const col of ["pages INT NULL", "bytes INT NULL", "seconds INT NULL"]) {
       await dbPool.query(`ALTER TABLE chat_attachment_thumbs ADD COLUMN ${col}`).catch((e: any) => {
         if (e?.code !== "ER_DUP_FIELDNAME") throw e;
       });
@@ -990,13 +991,14 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
   // as a value, not joined (the two tables' text collation can differ). The path itself never leaves the server.
   {
     const paths = [...new Set(rows.map((r) => r._attachment_path).filter(Boolean))];
-    const th: any[] = paths.length ? (await queryDB(`SELECT attachment_path, pages, bytes FROM chat_attachment_thumbs WHERE attachment_path IN (${paths.map(() => "?").join(",")})`, paths).catch(() => [])) || [] : [];
+    const th: any[] = paths.length ? (await queryDB(`SELECT attachment_path, pages, bytes, seconds FROM chat_attachment_thumbs WHERE attachment_path IN (${paths.map(() => "?").join(",")})`, paths).catch(() => [])) || [] : [];
     const byPath = new Map<string, any>(th.map((t) => [String(t.attachment_path), t]));
     for (const r of rows) {
       const t = r._attachment_path ? byPath.get(String(r._attachment_path)) : undefined;
       r.has_thumb = t ? 1 : 0;
       r.file_pages = t?.pages ?? null;
       r.file_bytes = t?.bytes ?? null;
+      r.file_seconds = t?.seconds ?? null;
       delete r._attachment_path;
     }
   }
@@ -2011,6 +2013,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
 
   // POST /api/chat/messages/:id/thumb — the sender's browser sends the small copy of a photo it just sent
   // (JPEG, at most 300 KB — 200 KB until 15 Dec 2026, when the copy grew to 720 px). Only the sender, only a photo kept as a file, once per file.
+  // A video (23 Dec 2026): one frame of it, with ?seconds= and ?bytes=.
   // A PDF (20 Dec 2026): its first page drawn on the sender's device, with ?pages= and ?bytes= for the bubble's card.
   app.post(
     "/api/chat/messages/:id/thumb",
@@ -2025,18 +2028,20 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         const row: any = (((await queryDB("SELECT room_id, sender_id, message_type, attachment_path, attachment_filename, attachment_mimetype FROM chat_messages WHERE id = ? AND unsent_at IS NULL AND deleted_at IS NULL", [Number(req.params.id)])) as any[]) || [])[0];
         if (!row || Number(row.sender_id) !== Number(req.user.id)) return res.status(404).json({ error: "Message not found." });
         const pdf = row.message_type === "file" && (/\.pdf$/i.test(String(row.attachment_filename || "")) || row.attachment_mimetype === "application/pdf");
-        if ((row.message_type !== "image" && !pdf) || !row.attachment_path) return res.status(400).json({ error: "Not a photo or PDF." });
+        const video = row.message_type === "video";
+        if ((row.message_type !== "image" && !pdf && !video) || !row.attachment_path) return res.status(400).json({ error: "Not a photo, video or PDF." });
         const int = (v: any, max: number) => {
           const n = Math.floor(Number(v));
           return Number.isFinite(n) && n > 0 && n <= max ? n : null;
         };
         const pages = pdf ? int(req.query?.pages, 100000) : null;
-        const bytes = pdf ? int(req.query?.bytes, 60 * 1024 * 1024) : null;
+        const seconds = video ? int(req.query?.seconds, 24 * 60 * 60) : null;
+        const bytes = pdf || video ? int(req.query?.bytes, 60 * 1024 * 1024) : null;
         const have: any[] = (await queryDB("SELECT 1 FROM chat_attachment_thumbs WHERE attachment_path = ?", [row.attachment_path])) || [];
         if (have.length) return res.json({ success: true, existed: true });
         const thumb = await saveChatFile(buf, "image/jpeg", "thumb.jpg", "image");
         try {
-          await queryDB("INSERT INTO chat_attachment_thumbs (attachment_path, thumb_path, pages, bytes) VALUES (?, ?, ?, ?)", [row.attachment_path, thumb, pages, bytes]);
+          await queryDB("INSERT INTO chat_attachment_thumbs (attachment_path, thumb_path, pages, bytes, seconds) VALUES (?, ?, ?, ?, ?)", [row.attachment_path, thumb, pages, bytes, seconds]);
         } catch {
           // Two at once: the other one won; drop this copy.
           const f = resolveChatPath(thumb);
@@ -2044,7 +2049,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         }
         // The others already have the message (it went out before its small copy
         // was drawn): tell the room, so their bubble shows the first page / photo now.
-        io.to(`room:${row.room_id}`).emit("message_thumb", { roomId: Number(row.room_id), messageId: Number(req.params.id), pages, bytes });
+        io.to(`room:${row.room_id}`).emit("message_thumb", { roomId: Number(row.room_id), messageId: Number(req.params.id), pages, bytes, seconds });
         res.json({ success: true });
       } catch (err: any) {
         res.status(500).json({ error: err.message });

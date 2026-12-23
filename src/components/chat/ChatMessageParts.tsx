@@ -12,6 +12,8 @@ import { Video, Play } from 'lucide-react';
 import { ChatRoom, ChatMessage, ChatRoomMember } from '../../types';
 import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
+import { useVideoThumb } from '../../lib/videoThumb';
+import { sendVideoThumb, sentVideoThumb } from '../../lib/chatOutbox';
 
 export function timeOnly(iso: string): string {
   const d = new Date(iso);
@@ -208,10 +210,43 @@ export const LinkPreviewCard: React.FC<{ token: string; url: string }> = ({ toke
   );
 };
 
-// A video in a bubble: a card first (it can be up to 50 MB, so it is not
+// A frame of the video with a play sign, its length and size: in a bubble, and while the video is going up.
+const videoTime = (s: number) => `${s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}` : Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const VideoFrame: React.FC<{ src: string | null; seconds?: number | null; bytes?: number | null; children: React.ReactNode }> = ({ src, seconds, bytes, children }) => {
+  const info = [seconds ? videoTime(seconds) : '', bytes ? (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} kB`) : ''].filter(Boolean).join(' · ');
+  return (
+    <span className="relative block w-fit max-w-full rounded-lg overflow-hidden bg-slate-800">
+      {src ? <img src={src} alt="" data-testid="chat-video-frame" className="block min-w-[150px] min-h-[96px] max-w-[min(260px,70vw)] max-h-[300px] object-cover" /> : <span className="block w-[260px] max-w-full h-[146px] animate-pulse bg-slate-300" />}
+      <span className="absolute inset-0 flex items-center justify-center">
+        <span className="w-12 h-12 rounded-full bg-black/55 text-white flex items-center justify-center">{children}</span>
+      </span>
+      {info && (
+        <span className="absolute inset-x-0 bottom-0 flex items-center gap-1 px-2 pt-5 pb-1 text-[11px] text-white bg-gradient-to-t from-black/60 to-transparent">
+          <Video className="w-3.5 h-3.5" /> {info}
+        </span>
+      )}
+    </span>
+  );
+};
+// Going up: the frame straight from the file; the name with a clip when this device can't draw it.
+export const PendingVideo: React.FC<{ file: Blob; filename: string | null }> = ({ file, filename }) => {
+  const t = useVideoThumb(file);
+  return t ? (
+    <VideoFrame src={t.url} seconds={t.seconds} bytes={file.size}><Play className="w-6 h-6 ml-0.5" /></VideoFrame>
+  ) : (
+    <span className="flex items-center gap-2 text-slate-600"><Video className="w-4 h-4 shrink-0" /> <span className="truncate">{filename || 'Video'}</span></span>
+  );
+};
+
+// A video in a bubble: its frame first, or a plain card when it has none (it can be up to 50 MB, so it is not
 // fetched until asked); tapping it downloads with a percentage and then plays
 // right there. Same auth'd-fetch-to-object-URL idea as the photo and voice bubbles.
-export const VideoAttachment: React.FC<{ token: string; messageId: number; filename: string | null }> = ({ token, messageId, filename }) => {
+export const VideoAttachment: React.FC<{ token: string; messageId: number; filename: string | null; hasThumb?: boolean | number; seconds?: number | null; bytes?: number | null; mine?: boolean }> = ({ token, messageId, filename, hasThumb, seconds, bytes, mine }) => {
+  // The sender's own bubble has the frame at once; asked from the server only when it has one (it would answer with the whole video).
+  const own = sentVideoThumb(messageId);
+  const saved = useChatThumbUrl(token, !own && Number(hasThumb) ? messageId : null);
+  const framed = !!own || !!Number(hasThumb);
+  const frame = own?.url || saved;
   const [state, setState] = useState<{ phase: 'idle' | 'loading' | 'ready' | 'failed'; pct: number; url: string | null }>({ phase: 'idle', pct: 0, url: null });
   const urlRef = useRef<string | null>(null);
   useEffect(() => () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current); }, []);
@@ -234,7 +269,10 @@ export const VideoAttachment: React.FC<{ token: string; messageId: number; filen
           setState((s) => ({ ...s, pct: Math.min(99, Math.floor((got / total) * 100)) }));
         }
       } else chunks.push(await res.blob());
-      const url = URL.createObjectURL(new Blob(chunks, { type }));
+      const video = new Blob(chunks, { type });
+      const url = URL.createObjectURL(video);
+      // A video sent before frames were made: the sender playing it once gives it one, for everybody.
+      if (mine && !framed) void sendVideoThumb(messageId, video);
       urlRef.current = url;
       setState({ phase: 'ready', pct: 100, url });
     } catch {
@@ -242,8 +280,17 @@ export const VideoAttachment: React.FC<{ token: string; messageId: number; filen
     }
   };
   if (state.phase === 'ready' && state.url) {
-    return <video src={state.url} controls autoPlay playsInline data-testid="chat-video" className="max-w-[260px] max-h-[300px] rounded-lg bg-black" />;
+    return <video src={state.url} poster={frame || undefined} controls autoPlay playsInline data-testid="chat-video" className="max-w-[min(260px,70vw)] max-h-[300px] rounded-lg bg-black" />;
   }
+  if (framed)
+    return (
+      <button type="button" onClick={load} disabled={state.phase === 'loading'} data-testid="chat-video-card" title={filename || 'Video'} aria-label={`Play video ${filename || ''}`.trim()} className="block max-w-full text-left">
+        <VideoFrame src={frame} seconds={own?.seconds ?? seconds} bytes={bytes}>
+          {state.phase === 'loading' ? <span className="text-xs font-semibold">{state.pct}%</span> : <Play className="w-6 h-6 ml-0.5" />}
+        </VideoFrame>
+        {state.phase === 'failed' && <span className="block mt-1 text-[11px] text-red-600">Could not load — tap to try again</span>}
+      </button>
+    );
   return (
     <button type="button" onClick={load} disabled={state.phase === 'loading'} data-testid="chat-video-card" className="w-56 max-w-full rounded-xl bg-slate-800/90 text-white text-left p-3 flex items-center gap-3">
       <span className="w-10 h-10 rounded-full bg-white/15 flex items-center justify-center shrink-0">

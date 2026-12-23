@@ -21,6 +21,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, applyOp, editedFile, loadBitmap, renderEdits } from '../../lib/chatPhotoEdit';
 import { loadPdfjs } from '../../lib/pdfjs';
+import { useVideoThumb } from '../../lib/videoThumb';
 
 export interface AttachDraft {
   key: string;
@@ -88,6 +89,31 @@ function KindIcon({ file, className }: { file: File; className?: string }) {
   if (/\.(zip|rar|7z)$/.test(n)) return <FileArchive className={className} />;
   if (/\.(pdf|docx?|txt|pptx?)$/.test(n)) return <FileText className={className} />;
   return <FileIcon className={className} />;
+}
+
+// The picked video, playable before it is sent; its icon and name when this device can't play it.
+function VideoPreview({ file }: { file: File }) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  const frame = useVideoThumb(file);
+  useEffect(() => {
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  if (failed)
+    return (
+      <div className="flex flex-col items-center text-center px-6">
+        <Film className="w-16 h-16 opacity-50" />
+        <p className="mt-3 font-medium break-all line-clamp-2">{file.name}</p>
+      </div>
+    );
+  return url ? <video src={url} poster={frame?.url} controls playsInline preload="metadata" onError={() => setFailed(true)} data-testid="attach-preview-video" className="max-w-full max-h-full bg-black" /> : null;
+}
+// The small square in the strip.
+function VideoTile({ file }: { file: File }) {
+  const frame = useVideoThumb(file.type.startsWith('video/') ? file : null);
+  return frame ? <img src={frame.url} alt="" className="w-full h-full object-cover" /> : <KindIcon file={file} className="w-6 h-6 text-slate-500" />;
 }
 
 /** "report.final.pdf" -> base "report.final", ext ".pdf" (no extension -> ""). */
@@ -847,6 +873,8 @@ export const ChatAttachPreview: React.FC<{
             />
           ) : pdfOf(active.key) ? (
             <img src={pdfOf(active.key)!.url} alt={active.file.name} data-testid="attach-pdf-page" className="max-w-full max-h-full object-contain bg-white shadow-[0_6px_24px_rgba(0,0,0,0.18)]" />
+          ) : active.file.type.startsWith('video/') ? (
+            <VideoPreview key={active.key} file={active.file} />
           ) : (
             <div className="flex flex-col items-center text-center px-6">
               <KindIcon file={active.file} className={`w-16 h-16 ${dark ? 'text-white/60' : 'text-slate-400'}`} />
@@ -952,7 +980,7 @@ export const ChatAttachPreview: React.FC<{
                   ) : pdfOf(d.key) ? (
                     <img src={pdfOf(d.key)!.url} alt="" className="w-full h-full object-cover object-top bg-white" />
                   ) : (
-                    <KindIcon file={d.file} className="w-6 h-6 text-slate-500" />
+                    <VideoTile file={d.file} />
                   )}
                 </button>
                 {d.caption && <span className="absolute bottom-0.5 left-0.5 w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white" aria-label="Has a caption" />}
