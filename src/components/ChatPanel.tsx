@@ -2343,7 +2343,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const jumbo = !unsent && !album && msg.message_type === 'text' && !msg.reply_to_id && !msg.is_forwarded && !isAutoReply(msg) ? emojiOnlyCount(msg.content) : 0;
                 // Plain text: the time and ticks sit at the end of the last line
                 // (a gap is kept for them) instead of on a line of their own.
-                const inlineMeta = !unsent && !jumbo && !album && msg.message_type === 'text' && !msg.has_attachment && !!stat.content && !(canLinkPreview && !msg._pending && firstLink(msg.content));
+                // The words under a photo, video or file do the same, a little below it (WhatsApp's way), and wrap at its width.
+                const media = !unsent && (!!album || !!msg._video || (!!msg.has_attachment && ['image', 'video', 'file'].includes(msg.message_type)));
+                const mediaText = media && !!stat.content;
+                const inlineMeta = mediaText || (!unsent && !jumbo && !album && msg.message_type === 'text' && !msg.has_attachment && !!stat.content && !(canLinkPreview && !msg._pending && firstLink(msg.content)));
                 const bubbleCorners = isMe
                   ? `${runPrev ? 'rounded-tr-[6px]' : ''} ${runNext ? 'rounded-br-[6px]' : 'rounded-br-[4px]'}`
                   : `${runPrev ? 'rounded-tl-[6px]' : ''} ${runNext ? 'rounded-bl-[6px]' : 'rounded-bl-[4px]'}`;
@@ -2492,7 +2495,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         className={`group relative text-[15px] leading-[1.38] md:text-[14.2px] md:leading-5 text-slate-900 select-none md:select-text ${
                           jumbo
                             ? 'px-1 py-0.5 border border-transparent'
-                            : `px-3 py-1.5 rounded-[18px] border ${bubbleCorners} ${
+                            : `${media ? `p-1.5 ${mediaText ? 'min-w-[220px]' : ''}` : 'px-3 py-1.5'} rounded-[18px] border ${bubbleCorners} ${
                                 isMe
                                   ? 'chat-bubble-me border-[rgba(var(--g-accent-rgb,127,0,255),0.14)] shadow-[0_1px_1px_rgba(15,23,42,0.06)]'
                                   : 'chat-bubble-them bg-white border-white shadow-[0_1px_1px_rgba(15,23,42,0.06)]'
@@ -2527,7 +2530,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           <>
                             {isAutoReply(msg) && <AutoReplyTag />}
                             {!!msg.is_forwarded && (
-                              <div className="flex items-center gap-1 text-[11px] italic text-slate-400 mb-0.5">
+                              <div className={`flex items-center gap-1 text-[11px] italic text-slate-400 ${media ? 'px-1.5 mb-1' : 'mb-0.5'}`}>
                                 <ForwardIcon className="w-3 h-3" /> Forwarded
                               </div>
                             )}
@@ -2554,7 +2557,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             {album && (
                               <div
                                 data-testid="chat-album"
-                                className={`grid gap-0.5 w-[300px] max-w-full rounded-lg overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
+                                className={`grid gap-0.5 w-[300px] max-w-full rounded-[13px] overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
                               >
                                 {album.slice(0, 4).map((m, i) => (
                                   <div
@@ -2627,7 +2630,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               jumbo ? (
                                 <p data-testid="chat-jumbo-emoji" className={`chat-emoji leading-tight ${jumbo === 1 ? 'text-[48px]' : jumbo === 2 ? 'text-[40px]' : 'text-[34px]'}`}>{stat.content.trim()}</p>
                               ) : (
-                                <p className="whitespace-pre-wrap break-words">
+                                <p
+                                  data-testid={mediaText ? 'chat-caption' : undefined}
+                                  // w-0 min-w-full: takes the attachment's width instead of widening the bubble past it.
+                                  className={`whitespace-pre-wrap break-words ${mediaText ? 'w-0 min-w-full px-1.5 pt-1.5 pb-0.5' : ''}`}
+                                >
                                   {renderMessageContent(stat.content, members, messageMentionsAll(stat))}
                                   {inlineMeta && <span aria-hidden className="inline-block" style={{ width: (isMe ? 76 : 57) + (stat.edited_at ? 40 : 0) + (msg.starred ? 16 : 0) + (msg.expires_at ? 16 : 0) }} />}
                                 </p>
@@ -2641,8 +2648,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             jumbo
                               ? 'mt-0.5 text-slate-500 bg-white/80 rounded-full px-1.5 py-px w-fit ml-auto'
                               : inlineMeta
-                                ? 'absolute right-3 bottom-1.5 text-slate-500'
-                                : 'mt-1 text-slate-500'
+                                ? `absolute right-3 ${mediaText ? 'bottom-2' : 'bottom-1.5'} text-slate-500`
+                                : `mt-1 text-slate-500 ${media ? 'px-1.5' : ''}`
                           }`}
                         >
                           {msg.expires_at && !unsent && <Timer className="w-3 h-3" aria-label="Disappearing message" />}
