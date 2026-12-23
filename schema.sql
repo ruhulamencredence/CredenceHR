@@ -714,7 +714,8 @@ CREATE TABLE IF NOT EXISTS location_pings (
   recorded_at TIMESTAMP NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-  INDEX idx_location_pings_user_time (user_id, recorded_at)
+  INDEX idx_location_pings_user_time (user_id, recorded_at),
+  INDEX idx_location_pings_time (recorded_at)
 );
 
 -- Notices Table (Superadmin/Admin -> User Notice popup, shown to the User right

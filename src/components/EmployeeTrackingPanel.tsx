@@ -154,19 +154,12 @@ const liveMarkerIcon = (stale: boolean, name: string, photoUrl: string | null | 
     html: `<div style="position:relative;width:38px;height:38px;">
     ${stale ? '' : `<div style="position:absolute;inset:-4px;border-radius:9999px;background:#10b981;opacity:0.3;animation:pulse-tracking 1.8s ease-out infinite;"></div>`}
     <div style="position:absolute;inset:0;border-radius:9999px;overflow:hidden;border:2.5px solid ${ringColor};box-shadow:0 1px 4px rgba(0,0,0,0.4);background:#fff;">${avatarHtml}</div>
-  </div>
-  <style>@keyframes pulse-tracking{0%{transform:scale(0.8);opacity:0.5;}100%{transform:scale(1.5);opacity:0;}}</style>`,
+  </div>`,
     iconSize: [38, 38],
     iconAnchor: [19, 19]
   });
 };
 
-const pathPointIcon = L.divIcon({
-  className: '',
-  html: `<div style="width:10px;height:10px;border-radius:9999px;background:var(--g-accent,#7F00FF);border:2px solid white;box-shadow:0 1px 3px rgba(0,0,0,0.35);"></div>`,
-  iconSize: [10, 10],
-  iconAnchor: [5, 5]
-});
 // Left out of the route (lib/trackPath.ts): grey for a rough fix / jump,
 // red with a ! for a fake-GPS fix.
 const roughPointIcon = L.divIcon({
@@ -265,6 +258,115 @@ function agoLabel(iso: string): string {
   return `${d}d ago`;
 }
 
+// The time left on "Live all" (its own component, so the second-by-second
+// countdown doesn't redraw the whole page).
+const LiveAllClock: React.FC<{ until: number }> = ({ until }) => {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const left = Math.max(0, until - Date.now());
+  return <>{`Live · ${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}`}</>;
+};
+
+// One marker on the Live board: what it shows now, and its popup.
+interface LiveMarker {
+  marker: L.Marker;
+  p: LocationPing;
+  look: string;
+  popup: (e: LiveMarker) => HTMLElement;
+}
+
+// One person in "Reporting now". Redrawn only when their own data changes.
+const LivePersonRow = React.memo(function LivePersonRow({ p, photoUrl, canLive, onPath, onFollow, onShow }: {
+  p: LocationPing;
+  photoUrl: string | null | undefined;
+  canLive: boolean;
+  onPath: (u: { id: number; name: string }) => void;
+  onFollow: (u: { id: number; name: string }) => void;
+  onShow: (p: LocationPing) => void;
+}) {
+  const stale = minutesAgo(p.recorded_at) > STALE_AFTER_MIN;
+  const name = p.user_name || 'User';
+  const lowBattery = p.battery_pct != null && Number(p.battery_pct) < LOW_BATTERY;
+  return (
+    <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50">
+      <button onClick={() => onPath({ id: p.user_id, name })} className="flex items-center gap-2.5 min-w-0 flex-1 text-left" title={`Show ${name}'s path`}>
+        <span className="relative shrink-0 w-8 h-8 rounded-full overflow-hidden border border-white ring-1 ring-slate-200">
+          {photoUrl ? (
+            <img src={photoUrl} alt={name} className="w-full h-full object-cover" />
+          ) : (
+            <span className="w-full h-full flex items-center justify-center text-[11px] font-bold text-white" style={{ background: avatarColor(name) }}>
+              {getInitials(name)}
+            </span>
+          )}
+          <span className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-white ${stale ? 'bg-slate-300' : 'bg-emerald-500'}`} />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-sm font-medium text-slate-800 truncate">{name}</span>
+          {(p.designation || p.department) && (
+            <span className="block text-[11px] text-slate-500 truncate">{[p.designation, p.department].filter(Boolean).join(' · ')}</span>
+          )}
+          <span className="flex flex-wrap items-center gap-x-3 text-[11px] text-slate-400 whitespace-nowrap">
+            <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {agoLabel(p.recorded_at)}</span>
+            {p.battery_pct != null && (
+              <span className={`flex items-center gap-1 ${lowBattery ? 'text-rose-600 font-semibold' : ''}`}><BatteryMedium className="w-3 h-3" /> {p.battery_pct}%</span>
+            )}
+          </span>
+          <TrackingViaTags via={p.seen_via} />
+        </span>
+      </button>
+      {/* Nearest company project, and the distance from their own branch. */}
+      {!stale && (p.nearest_project || p.own_branch) && (
+        <span className="hidden md:grid grid-cols-2 gap-3 shrink-0 w-[46%] max-w-[420px] text-[11px]">
+          <span className="min-w-0">
+            <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400">Nearest project</span>
+            {p.nearest_project ? (
+              <>
+                <span className="block truncate font-medium text-slate-700">{p.nearest_project.name}</span>
+                <span className="flex items-center gap-1 text-slate-500 tabular-nums">
+                  {metres(p.nearest_project.distance_m)} <StateChip cls={PROJECT_CHIP[p.nearest_project.status]} label={PROJECT_LABEL[p.nearest_project.status]} />
+                </span>
+              </>
+            ) : (
+              <span className="block text-slate-400">No project location set</span>
+            )}
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400">Own branch</span>
+            {p.own_branch ? (
+              <>
+                <span className="block truncate font-medium text-slate-700">{p.own_branch.name}</span>
+                <span className="flex items-center gap-1 text-slate-500 tabular-nums">
+                  {p.own_branch.distance_m != null && metres(p.own_branch.distance_m)} <StateChip cls={BRANCH_CHIP[p.own_branch.status]} label={BRANCH_LABEL[p.own_branch.status]} />
+                </span>
+              </>
+            ) : (
+              <span className="block text-slate-400">No branch on record</span>
+            )}
+          </span>
+        </span>
+      )}
+      <button onClick={() => onShow(p)} className="hidden sm:flex shrink-0 w-8 h-8 rounded-full items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-emerald-700" title={`Show ${name} on the map`} aria-label={`Show ${name} on the map`}>
+        <MapPin className="w-4 h-4" />
+      </button>
+      <button onClick={() => onPath({ id: p.user_id, name })} className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-violet-700" title={`Show ${name}'s path`} aria-label={`Show ${name}'s path`}>
+        <Route className="w-4 h-4" />
+      </button>
+      {canLive && (
+        <button
+          onClick={() => onFollow({ id: p.user_id, name })}
+          title={`Follow ${name} live`}
+          className="shrink-0 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100"
+        >
+          <Radio className="w-3 h-3" /> Live
+        </button>
+      )}
+    </div>
+  );
+});
+
 // Admin Panel -> Employee Tracking. Two views sharing one map:
 //  - Live board (default): every user's SINGLE most recent ping, refreshed on
 //    an interval, green pulsing dot if seen within STALE_AFTER_MIN, grey if not.
@@ -279,7 +381,6 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
   // "Live all" — on until this time (ms), else null.
   const [liveAllUntil, setLiveAllUntil] = useState<number | null>(null);
   const [liveAllError, setLiveAllError] = useState<string | null>(null);
-  const [, setLiveAllTick] = useState(0);
   // Stay Report (TrackingStayReport.tsx) — the tracking module's "Stay Report" layer.
   const [showStay, setShowStay] = useState(false);
   // The map filling the whole screen (button on the map, Esc to leave).
@@ -328,6 +429,8 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
   // an initials avatar instead of retrying the fetch every redraw).
   const [photoUrls, setPhotoUrls] = useState<Record<number, string | null>>({});
   const photoUrlsRef = useRef<Record<number, string | null>>({});
+  const photoFlushRef = useRef<number | null>(null);
+  useEffect(() => () => window.clearTimeout(photoFlushRef.current ?? undefined), []);
 
   // Counts, reasons and the per-minute chart (GET /api/tracking/status).
   const status = useTrackingStatus(token);
@@ -365,6 +468,10 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
   const mapRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const lastFitRef = useRef<string | null>(null);
+  const canvasRef = useRef<L.Canvas | null>(null);
+  // The Live board's markers by account: a refresh moves / restyles the ones
+  // that changed instead of drawing hundreds again.
+  const liveMarkersRef = useRef<Map<number, LiveMarker>>(new Map());
 
   const fetchLive = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -406,7 +513,13 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
         if (url === null && !photoKnownMissing(userId)) return;
         if (photoUrlsRef.current[userId] === url) return;
         photoUrlsRef.current[userId] = url;
-        setPhotoUrls(prev => ({ ...prev, [userId]: url }));
+        // Shown together a few times a second: hundreds arrive at once, and
+        // one page redraw per photo froze the page.
+        if (photoFlushRef.current == null)
+          photoFlushRef.current = window.setTimeout(() => {
+            photoFlushRef.current = null;
+            setPhotoUrls({ ...photoUrlsRef.current });
+          }, 300);
       });
     }
   }, [live, token]);
@@ -465,16 +578,13 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
         })
       );
     }, LIVE_ALL_FLUSH_MS);
-    // Countdown on the button; off by itself when the time is up.
-    const tick = setInterval(() => {
-      setLiveAllTick((n) => n + 1);
-      if (Date.now() >= liveAllUntil) setLiveAllUntil(null);
-    }, 1000);
+    // Off by itself when the time is up (the button counts down: LiveAllClock).
+    const end = setTimeout(() => setLiveAllUntil(null), Math.max(0, liveAllUntil - Date.now()));
     return () => {
       stopped = true;
       clearInterval(renew);
       clearInterval(flush);
-      clearInterval(tick);
+      clearTimeout(end);
       socket?.off('tracking:location', onLoc);
       void fetch(apiUrl('/api/tracking/live/unwatch-many'), {
         method: 'POST',
@@ -490,8 +600,6 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
     setLiveAllError(null);
     setLiveAllUntil(Date.now() + LIVE_ALL_MS);
   };
-  const liveAllLeft = liveAllUntil ? Math.max(0, liveAllUntil - Date.now()) : 0;
-  const liveAllClock = `${Math.floor(liveAllLeft / 60000)}:${String(Math.floor((liveAllLeft % 60000) / 1000)).padStart(2, '0')}`;
 
   // Live board cards ------------------------------------------------------
   const employees = status?.employees || [];
@@ -541,6 +649,8 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
     map.fitBounds(L.latLngBounds(list.map((p) => [Number(p.lat), Number(p.lng)] as [number, number])), { padding: [60, 60], maxZoom: 17 });
     mapContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
+
+  const showOnMap = useCallback((p: LocationPing) => flyToPings([p]), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Phone problems, from the phone's own heartbeat (reason) and the battery
   // level in each person's latest location.
@@ -608,6 +718,8 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
   const reportPlaces = useMemo(() => {
     const centers: LocationPing[] = [];
     const of = new Map<LocationPing, number>();
+    // Only for the open report — a long history is a lot of comparing.
+    if (!showReport) return { centers, of };
     for (const p of reportRows) {
       let at = -1;
       for (let c = centers.length - 1; c >= 0; c--) {
@@ -623,7 +735,7 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
       of.set(p, at);
     }
     return { centers, of };
-  }, [reportRows]);
+  }, [reportRows, showReport]);
   // While the report is open, name every place (kept across openings).
   useEffect(() => {
     if (!showReport || !token) return;
@@ -664,7 +776,7 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
   };
   const placesTotal = reportPlaces.centers.length;
   const placesNamed = reportPlaces.centers.filter((c) => placeInfos[centerKey(c)] && !placeInfos[centerKey(c)].pending).length;
-  const placesDistinct = new Set(reportRows.map(placeLabelKey)).size;
+  const placesDistinct = showReport ? new Set(reportRows.map(placeLabelKey)).size : 0;
 
   // Exports whatever's currently loaded in `history` (already scoped to
   // selectedUser + the date/time filters above) as a printable PDF — oldest
@@ -785,9 +897,11 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
     const map = mapRef.current;
     const layer = markersLayerRef.current;
     if (!map || !layer) return;
-    layer.clearLayers();
+    const kept = liveMarkersRef.current;
 
     if (selectedUser) {
+      layer.clearLayers();
+      kept.clear();
       lastFitRef.current = null;
       // Path playback mode — connected trail, oldest -> newest.
       // The route: only fixes good enough to draw (lib/trackPath.ts).
@@ -795,14 +909,16 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
       const shownRough = cleaned.rough.filter((p) => p.rough === 'mock' || showRough);
       if (sorted.length === 0 && shownRough.length === 0) return;
       const latlngs = sorted.map(p => [Number(p.lat), Number(p.lng)] as [number, number]);
-      if (latlngs.length > 1) L.polyline(latlngs, { color: '#7F00FF', weight: 3, opacity: 0.7, dashArray: '6 6' }).addTo(layer);
+      // One canvas for the line, the points and the accuracy circle; only the points take taps.
+      const canvas = (canvasRef.current ||= L.canvas({ padding: 0.3, tolerance: 4 }));
+      if (latlngs.length > 1) L.polyline(latlngs, { renderer: canvas, interactive: false, color: '#7F00FF', weight: 3, opacity: 0.7, dashArray: '6 6' }).addTo(layer);
       // Tapping a point also shows how far off it may be (the phone's own
       // accuracy estimate) as a faint circle.
-      const withAccuracyCircle = (marker: L.Marker, p: LocationPing, color: string) => {
+      const withAccuracyCircle = (marker: L.Marker | L.CircleMarker, p: LocationPing, color: string) => {
         let circle: L.Circle | null = null;
         marker.on('popupopen', () => {
           if (p.accuracy_m != null && Number(p.accuracy_m) > 0)
-            circle = L.circle([Number(p.lat), Number(p.lng)], { radius: Number(p.accuracy_m), color, weight: 1, fillOpacity: 0.08 }).addTo(layer);
+            circle = L.circle([Number(p.lat), Number(p.lng)], { renderer: canvas, interactive: false, radius: Number(p.accuracy_m), color, weight: 1, fillOpacity: 0.08 }).addTo(layer);
         });
         marker.on('popupclose', () => {
           if (circle) layer.removeLayer(circle);
@@ -810,9 +926,11 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
         });
       };
       const acc = (p: LocationPing) => (p.accuracy_m != null ? `<br/>Accuracy: ± ${p.accuracy_m} m` : '');
+      const pointColor = getComputedStyle(document.documentElement).getPropertyValue('--g-accent').trim() || '#7F00FF';
       sorted.forEach((p, i) => {
-        const marker = L.marker([Number(p.lat), Number(p.lng)], { icon: pathPointIcon }).addTo(layer);
-        marker.bindPopup(
+        // Drawn on one canvas: a long period has thousands of points, too many for one page element each.
+        const marker = L.circleMarker([Number(p.lat), Number(p.lng)], { renderer: canvas, radius: 5, color: '#fff', weight: 2, fillColor: pointColor, fillOpacity: 1 }).addTo(layer);
+        marker.bindPopup(() =>
           `<div style="font-size:12px;"><b>${i === 0 ? 'Start' : i === sorted.length - 1 ? 'Latest' : 'Point ' + (i + 1)}</b><br/>${formatDate(p.recorded_at)}${acc(p)}${p.battery_pct != null ? `<br/>Battery: ${p.battery_pct}%` : ''}</div>`
         );
         withAccuracyCircle(marker, p, '#7F00FF');
@@ -830,16 +948,22 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
     } else {
       // Live board mode — one dot (now an avatar/photo) per user, latest
       // position only, restricted to whoever matches the employee filter.
+      // Coming back from a path: that drawing goes first.
+      if (kept.size === 0) layer.clearLayers();
+      const shown = new Set(filteredLive.map((p) => Number(p.user_id)));
+      kept.forEach((e, id) => {
+        if (shown.has(id)) return;
+        layer.removeLayer(e.marker);
+        kept.delete(id);
+      });
       if (filteredLive.length === 0) return;
-      const bounds: [number, number][] = [];
-      filteredLive.forEach(p => {
-        const stale = minutesAgo(p.recorded_at) > STALE_AFTER_MIN;
+      // Built as elements (a name is text, never HTML), with Live (opens
+      // Live Follow, needs the tracking "live" layer) and Path buttons.
+      // Only when a marker is tapped.
+      const popupOf = (entry: LiveMarker) => {
+        const p = entry.p;
         const name = p.user_name || 'User';
-        const mock = Number((p as any).is_mock) === 1;
-        const icon = liveMarkerIcon(stale, name, photoUrls[p.user_id], mock);
-        const marker = L.marker([Number(p.lat), Number(p.lng)], { icon }).addTo(layer);
-        // Built as elements (a name is text, never HTML), with Live (opens
-        // Live Follow, needs the tracking "live" layer) and Path buttons.
+        const mock = Number(p.is_mock) === 1;
         const box = document.createElement('div');
         box.style.fontSize = '12px';
         box.style.minWidth = '150px';
@@ -880,7 +1004,7 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
           el.style.cssText = `flex:1;padding:5px 10px;border-radius:999px;font-size:11.5px;font-weight:600;cursor:pointer;border:1px solid ${primary ? '#059669' : '#cbd5e1'};background:${primary ? '#059669' : '#fff'};color:${primary ? '#fff' : '#334155'}`;
           el.addEventListener('click', (e) => {
             e.stopPropagation();
-            marker.closePopup();
+            entry.marker.closePopup();
             onClick();
           });
           row.appendChild(el);
@@ -889,8 +1013,36 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
         if (canLive) btn('● Live', true, () => setFollowing(who));
         btn('Path', false, () => setSelectedUser(who));
         box.appendChild(row);
-        marker.bindPopup(box);
-        bounds.push([Number(p.lat), Number(p.lng)]);
+        return box;
+      };
+      const bounds: [number, number][] = [];
+      filteredLive.forEach(p => {
+        const id = Number(p.user_id);
+        const stale = minutesAgo(p.recorded_at) > STALE_AFTER_MIN;
+        const name = p.user_name || 'User';
+        const mock = Number(p.is_mock) === 1;
+        const at: [number, number] = [Number(p.lat), Number(p.lng)];
+        const photo = photoUrls[p.user_id];
+        const look = `${stale}|${mock}|${name}|${photo || ''}`;
+        bounds.push(at);
+        const had = kept.get(id);
+        if (!had) {
+          const entry: LiveMarker = { p, look, popup: popupOf, marker: L.marker(at, { icon: liveMarkerIcon(stale, name, photo, mock) }) };
+          entry.marker.bindPopup(() => entry.popup(entry));
+          kept.set(id, entry);
+          entry.marker.addTo(layer);
+          return;
+        }
+        had.popup = popupOf;
+        const changed = had.p !== p;
+        had.p = p;
+        if (had.look !== look) {
+          had.look = look;
+          had.marker.setIcon(liveMarkerIcon(stale, name, photo, mock));
+        }
+        const was = had.marker.getLatLng();
+        if (was.lat !== at[0] || was.lng !== at[1]) had.marker.setLatLng(at);
+        if (changed && had.marker.isPopupOpen()) had.marker.getPopup()?.update();
       });
       // Re-fit only when who is shown changes, so the minute refresh doesn't
       // throw away a zoom the Admin chose (or a place picked from the cards).
@@ -1127,7 +1279,7 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
                 aria-pressed={!!liveAllUntil}
               >
                 <Radio className={`w-3.5 h-3.5 ${liveAllUntil ? 'animate-pulse' : ''}`} />
-                {liveAllUntil ? `Live · ${liveAllClock}` : 'Live all'}
+                {liveAllUntil ? <LiveAllClock until={liveAllUntil} /> : 'Live all'}
               </button>
             )}
             {canSchedule && !selectedUser && (
@@ -1387,93 +1539,15 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
               ) : filteredLive.length === 0 ? (
                 <div className="p-4 text-sm text-slate-400">No employee matches "{searchQuery}".</div>
               ) : (
-                filteredLive.map(p => {
-                  const stale = minutesAgo(p.recorded_at) > STALE_AFTER_MIN;
-                  const name = p.user_name || 'User';
-                  const photoUrl = photoUrls[p.user_id];
-                  const lowBattery = p.battery_pct != null && Number(p.battery_pct) < LOW_BATTERY;
-                  return (
-                    <div key={p.user_id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50">
-                      <button onClick={() => setSelectedUser({ id: p.user_id, name })} className="flex items-center gap-2.5 min-w-0 flex-1 text-left" title={`Show ${name}'s path`}>
-                        <span className="relative shrink-0 w-8 h-8 rounded-full overflow-hidden border border-white ring-1 ring-slate-200">
-                          {photoUrl ? (
-                            <img src={photoUrl} alt={name} className="w-full h-full object-cover" />
-                          ) : (
-                            <span className="w-full h-full flex items-center justify-center text-[11px] font-bold text-white" style={{ background: avatarColor(name) }}>
-                              {getInitials(name)}
-                            </span>
-                          )}
-                          <span className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-white ${stale ? 'bg-slate-300' : 'bg-emerald-500'}`} />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block text-sm font-medium text-slate-800 truncate">{name}</span>
-                          {(p.designation || p.department) && (
-                            <span className="block text-[11px] text-slate-500 truncate">{[p.designation, p.department].filter(Boolean).join(' · ')}</span>
-                          )}
-                          <span className="flex flex-wrap items-center gap-x-3 text-[11px] text-slate-400 whitespace-nowrap">
-                            <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {agoLabel(p.recorded_at)}</span>
-                            {p.battery_pct != null && (
-                              <span className={`flex items-center gap-1 ${lowBattery ? 'text-rose-600 font-semibold' : ''}`}><BatteryMedium className="w-3 h-3" /> {p.battery_pct}%</span>
-                            )}
-                          </span>
-                          <TrackingViaTags via={p.seen_via} />
-                        </span>
-                      </button>
-                      {/* Nearest company project, and the distance from their own branch. */}
-                      {!stale && (p.nearest_project || p.own_branch) && (
-                        <span className="hidden md:grid grid-cols-2 gap-3 shrink-0 w-[46%] max-w-[420px] text-[11px]">
-                          <span className="min-w-0">
-                            <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400">Nearest project</span>
-                            {p.nearest_project ? (
-                              <>
-                                <span className="block truncate font-medium text-slate-700">{p.nearest_project.name}</span>
-                                <span className="flex items-center gap-1 text-slate-500 tabular-nums">
-                                  {metres(p.nearest_project.distance_m)} <StateChip cls={PROJECT_CHIP[p.nearest_project.status]} label={PROJECT_LABEL[p.nearest_project.status]} />
-                                </span>
-                              </>
-                            ) : (
-                              <span className="block text-slate-400">No project location set</span>
-                            )}
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400">Own branch</span>
-                            {p.own_branch ? (
-                              <>
-                                <span className="block truncate font-medium text-slate-700">{p.own_branch.name}</span>
-                                <span className="flex items-center gap-1 text-slate-500 tabular-nums">
-                                  {p.own_branch.distance_m != null && metres(p.own_branch.distance_m)} <StateChip cls={BRANCH_CHIP[p.own_branch.status]} label={BRANCH_LABEL[p.own_branch.status]} />
-                                </span>
-                              </>
-                            ) : (
-                              <span className="block text-slate-400">No branch on record</span>
-                            )}
-                          </span>
-                        </span>
-                      )}
-                      <button onClick={() => flyToPings([p])} className="hidden sm:flex shrink-0 w-8 h-8 rounded-full items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-emerald-700" title={`Show ${name} on the map`} aria-label={`Show ${name} on the map`}>
-                        <MapPin className="w-4 h-4" />
-                      </button>
-                      <button onClick={() => setSelectedUser({ id: p.user_id, name })} className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-violet-700" title={`Show ${name}'s path`} aria-label={`Show ${name}'s path`}>
-                        <Route className="w-4 h-4" />
-                      </button>
-                      {canLive && (
-                        <button
-                          onClick={() => setFollowing({ id: p.user_id, name })}
-                          title={`Follow ${name} live`}
-                          className="shrink-0 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100"
-                        >
-                          <Radio className="w-3 h-3" /> Live
-                        </button>
-                      )}
-                    </div>
-                  );
-                })
+                filteredLive.map((p) => (
+                  <LivePersonRow key={p.user_id} p={p} photoUrl={photoUrls[p.user_id]} canLive={canLive} onPath={setSelectedUser} onFollow={setFollowing} onShow={showOnMap} />
+                ))
               )}
             </div>
           </MiniCard>
 
           {/* The who-list / Send Notice / Notice Report popups. */}
-          <TrackingStatusCards token={token} variant="lists" external status={status} openRequest={listRequest} reportRequest={noticeReportRequest} onFullPath={(u) => setSelectedUser(u)} />
+          <TrackingStatusCards token={token} variant="lists" external status={status} openRequest={listRequest} reportRequest={noticeReportRequest} onFullPath={setSelectedUser} />
         </>
       )}
 

@@ -1349,7 +1349,8 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
         recorded_at TIMESTAMP NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-        INDEX idx_location_pings_user_time (user_id, recorded_at)
+        INDEX idx_location_pings_user_time (user_id, recorded_at),
+        INDEX idx_location_pings_time (recorded_at)
       )
     `);
   } catch (err: any) {
@@ -1361,6 +1362,12 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     await dbPool.query("ALTER TABLE location_pings ADD COLUMN is_mock TINYINT(1) NOT NULL DEFAULT 0");
   } catch (err: any) {
     if (err?.code !== "ER_DUP_FIELDNAME") console.warn("⚠️ Could not add location_pings.is_mock: " + err.message);
+  }
+  // "The last 30 minutes, everyone" (updates per minute on the Tracking page) without reading the whole table.
+  try {
+    await dbPool.query("ALTER TABLE location_pings ADD INDEX idx_location_pings_time (recorded_at)");
+  } catch (err: any) {
+    if (err?.code !== "ER_DUP_KEYNAME") console.warn("⚠️ Could not add idx_location_pings_time: " + err.message);
   }
   // Remote Attendance Check In / Out refused because the phone said the
   // position came from a mock-location ("fake GPS") app (AttendanceRoutes.ts

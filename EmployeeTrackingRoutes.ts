@@ -276,24 +276,34 @@ export function registerEmployeeTrackingRoutes(app: Express, deps: RegisterEmplo
     }
   });
 
+  // Each account's newest location, without reading the whole table: it keeps
+  // every location ever sent (tens of thousands a day), and loading all of it
+  // each minute for every open Tracking page held up the whole server. The
+  // newest row's id comes straight from the (user_id, recorded_at) index; the
+  // rows themselves are then read with the normal company scope.
+  const latestPings = async (): Promise<any[]> => {
+    const ids: any[] =
+      (await queryDB(
+        `/*unscoped*/ SELECT (SELECT lp.id FROM location_pings lp WHERE lp.user_id = u.id ORDER BY lp.recorded_at DESC, lp.id DESC LIMIT 1) AS ping_id FROM users u`,
+        []
+      )) || [];
+    const list = ids.map((r) => Math.trunc(Number(r.ping_id))).filter((n) => n > 0);
+    if (!list.length) return [];
+    // Written as numbers, not "id IN (?…)": that form means "one record" to companyScope.ts and could widen the scope.
+    return (await queryDB(`SELECT p.*, TIMESTAMPDIFF(MINUTE, p.recorded_at, NOW()) AS minutes_ago FROM location_pings p WHERE p.id IN (${list.join(",")})`, [])) || [];
+  };
+
   app.get("/api/tracking/live", authenticateToken, requireAdmin, requireModule("tracking"), requireModuleLayer("tracking", "read"), async (req: any, res) => {
     try {
       const scope = await getTrackingScope(queryDB, req.user);
-      const rows = (await queryDB("SELECT * FROM location_pings", [])).filter((r: any) => inTrackingScope(scope, r.user_id));
+      const latest = (await latestPings()).filter((r: any) => inTrackingScope(scope, r.user_id));
       const users = await queryDB("SELECT id, name, email, role FROM users", []);
       const userMap = new Map<number, any>(users.map((u: any) => [u.id, u]));
-      const latestByUser = new Map<number, any>();
-      for (const r of rows) {
-        const existing = latestByUser.get(r.user_id);
-        if (!existing || new Date(r.recorded_at).getTime() > new Date(existing.recorded_at).getTime()) {
-          latestByUser.set(r.user_id, r);
-        }
-      }
       // With the nearest company project and the distance from the person's
       // own branch (Employee record), and who they are on that record.
       const [sites, emps] = await Promise.all([loadSites(), employeeByUser()]);
-      const result = Array.from(latestByUser.values())
-        .map((r: any) => {
+      const result = latest
+        .map(({ minutes_ago: _ago, ...r }: any) => {
           const emp = emps.get(Number(r.user_id));
           return {
             ...r,
@@ -334,11 +344,7 @@ export function registerEmployeeTrackingRoutes(app: Express, deps: RegisterEmplo
       []
     )) || [];
     const employees = scope ? allEmployees.filter((e) => scope.employeePks.has(Number(e.id))) : allEmployees;
-    const pings: any[] = (await queryDB(
-      `SELECT user_id, MAX(recorded_at) AS last_ping, TIMESTAMPDIFF(MINUTE, MAX(recorded_at), NOW()) AS minutes_ago
-         FROM location_pings GROUP BY user_id`,
-      []
-    )) || [];
+    const pings: any[] = (await latestPings()).map((r) => ({ user_id: r.user_id, last_ping: r.recorded_at, minutes_ago: r.minutes_ago }));
     const byUser = new Map<number, any>(pings.map((p) => [Number(p.user_id), p]));
     const states: any[] =
       (await queryDB(
@@ -616,9 +622,13 @@ export function registerEmployeeTrackingRoutes(app: Express, deps: RegisterEmplo
       const user_id = req.query.user_id ? Number(req.query.user_id) : null;
       if (!user_id) return res.status(400).json({ error: "user_id is required" });
       if (!inTrackingScope(await getTrackingScope(queryDB, req.user), user_id)) return res.status(403).json({ error: TRACKING_SCOPE_DENIED });
-      const rows = await queryDB("SELECT * FROM location_pings WHERE user_id = ? ORDER BY recorded_at DESC", [user_id]);
       const from = req.query.from ? String(req.query.from) : null;
       const to = req.query.to ? String(req.query.to) : null;
+      // Only the days asked for, with a day to spare on each side: the exact
+      // cut (by the location's own wall-clock day) is made below.
+      const isDay = (d: string | null): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d);
+      const bounds = [isDay(from) ? " AND recorded_at >= DATE_SUB(?, INTERVAL 1 DAY)" : "", isDay(to) ? " AND recorded_at < DATE_ADD(?, INTERVAL 2 DAY)" : ""].join("");
+      const rows = await queryDB(`SELECT * FROM location_pings WHERE user_id = ?${bounds} ORDER BY recorded_at DESC`, [user_id, ...[from, to].filter(isDay)]);
       // Time-of-day window (HH:MM, 24h), independent of the from/to DATE filter
       // above — e.g. from=2026-09-01&to=2026-09-30&from_time=09:00&to_time=18:00
       // narrows a report to "office hours" across that whole month, for
