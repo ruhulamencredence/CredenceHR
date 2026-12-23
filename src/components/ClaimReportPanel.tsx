@@ -33,7 +33,7 @@ import {
 } from '../lib/claimReportExport';
 
 interface Options {
-  people: { user_id: number; name: string; code: string; designation: string; department: string }[];
+  people: { user_id: number; name: string; code: string; designation: string; department: string; active: boolean }[];
   branches: string[];
   departments: string[];
   categories: string[];
@@ -84,6 +84,8 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
   const [optError, setOptError] = useState('');
   const [tab, setTab] = useState<'all' | 'one'>('all');
   const [userId, setUserId] = useState('');
+  // Employees who left are only in the report when picked here.
+  const [empStatus, setEmpStatus] = useState<'active' | 'inactive'>('active');
   const [branch, setBranch] = useState('');
   const [department, setDepartment] = useState('');
   const [from, setFrom] = useState(monthStart());
@@ -122,7 +124,7 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
       setError('Pick a date range (From – To).');
       return;
     }
-    const q = new URLSearchParams({ from, to, date_by: dateBy });
+    const q = new URLSearchParams({ from, to, date_by: dateBy, employee_status: empStatus });
     if (one) q.set('user_id', userId);
     else {
       if (branch) q.set('branch', branch);
@@ -141,7 +143,7 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, [auth, one, userId, branch, department, from, to, dateBy, statuses, cats, effMode]);
+  }, [auth, one, userId, empStatus, branch, department, from, to, dateBy, statuses, cats, effMode]);
   useEffect(() => {
     const t = setTimeout(load, 250);
     return () => clearTimeout(t);
@@ -153,7 +155,13 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
     else n.add(v);
     fn(n);
   };
+  const pickEmpStatus = (v: 'active' | 'inactive') => {
+    setEmpStatus(v);
+    setUserId('');
+    setDepartment('');
+  };
   const reset = () => {
+    if (empStatus !== 'active') pickEmpStatus('active');
     setBranch('');
     setDepartment('');
     setStatuses(new Set());
@@ -165,6 +173,8 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
     setTo(today());
   };
 
+  const people = (opts?.people || []).filter((p) => p.active === (empStatus === 'active'));
+  const departments = [...new Set(people.map((p) => p.department.trim()).filter(Boolean))].sort();
   const person = opts?.people.find((p) => String(p.user_id) === userId);
   const meta: [string, string][] = [
     ...((one && person
@@ -178,6 +188,7 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
           ['Branch', branch || 'All'],
           ['Department', department || 'All']
         ]) as [string, string][]),
+    ['Employee Status', empStatus === 'active' ? 'Active' : 'Inactive'],
     ['Date range', `${dmy(from)} To ${dmy(to)} (${dateBy === 'claim' ? 'Claim Date' : 'Status change date'})`],
     ['Claim Category', cats.size ? [...cats].join(', ') : 'All Categories'],
     ['Claim Status', statuses.size ? [...statuses].map(statusLabel).join(', ') : 'All']
@@ -230,12 +241,19 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
             </button>
           ))}
         </div>
+        <label className="block text-xs font-semibold text-slate-700 mb-3">
+          Employee status
+          <select value={empStatus} onChange={(e) => pickEmpStatus(e.target.value as 'active' | 'inactive')} className={sel}>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+        </label>
         {one ? (
           <label className="block text-xs font-semibold text-slate-700">
             Employee <span className="text-rose-600">*</span>
             <SearchSelect value={userId} onChange={(e) => setUserId(e.target.value)} aria-label="Employee" className={sel}>
               <option value="">— Select employee —</option>
-              {opts.people.map((p) => (
+              {people.map((p) => (
                 <option key={p.user_id} value={p.user_id}>
                   {[p.name, p.code, p.designation, p.department].filter(Boolean).join(' · ')}
                 </option>
@@ -259,7 +277,7 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
               Department
               <SearchSelect value={department} onChange={(e) => setDepartment(e.target.value)} aria-label="Department" className={sel}>
                 <option value="">All departments</option>
-                {opts.departments.map((d) => (
+                {departments.map((d) => (
                   <option key={d} value={d}>
                     {d}
                   </option>

@@ -13,6 +13,8 @@
 //   Pending   waiting for approval        Returned  sent back to the employee
 //   Approved  approved, not on a bill     InBill    on a bill, not paid yet
 //   Disbursed the bill was paid           Rejected
+// Employees who left (inactive) are only in the report when it is asked for
+// them (?employee_status=inactive); otherwise it has the active ones.
 // Access: Bill Disbursement's "Claim Report" layer (explicit-only), and the
 // account's Bill Claim department scope like every other claim list.
 
@@ -43,6 +45,10 @@ export function registerBillClaimReportRoutes(app: Express, deps: Deps) {
   const { authenticateToken, requireAdmin, requireModuleLayer, queryDB, getBillClaimDeptScope } = deps;
   const gate = [authenticateToken, requireAdmin, requireModuleLayer("disbursement", "claim_report")];
 
+  // A person is inactive when no active Employee record is left for the account.
+  const ACTIVE = "COALESCE(e.is_active, 1) = 1";
+  const INACTIVE = "e.is_active = 0 AND NOT EXISTS (SELECT 1 FROM all_employees x WHERE x.user_id = uc.user_id AND COALESCE(x.is_active, 1) = 1)";
+
   // Filter choices: branches, departments, categories, and people with a claim.
   app.get("/api/claim-report/options", ...gate, async (req: any, res: any) => {
     try {
@@ -50,15 +56,15 @@ export function registerBillClaimReportRoutes(app: Express, deps: Deps) {
       const scopeSql = scope ? (scope.length ? ` AND e.department IN (${scope.map(() => "?").join(",")})` : " AND 1 = 0") : "";
       const people: any[] =
         (await queryDB(
-          `SELECT DISTINCT u.id AS user_id, COALESCE(e.name, u.name) AS name, e.employee_id AS code, e.designation, e.department
+          `SELECT DISTINCT u.id AS user_id, COALESCE(e.name, u.name) AS name, e.employee_id AS code, e.designation, e.department, CASE WHEN ${ACTIVE} THEN 1 ELSE 0 END AS active
              FROM bill_claims uc JOIN users u ON u.id = uc.user_id LEFT JOIN all_employees e ON e.user_id = u.id
-            WHERE 1 = 1${scopeSql} ORDER BY name`,
+            WHERE ((${ACTIVE}) OR (${INACTIVE}))${scopeSql} ORDER BY name`,
           scope || []
         )) || [];
       const branches: any[] = (await queryDB("SELECT branch_name FROM branches WHERE COALESCE(is_archived, 0) = 0 ORDER BY branch_name").catch(() => [])) || [];
       const cats: any[] = (await queryDB("SELECT name FROM bill_claim_categories WHERE deleted_at IS NULL ORDER BY name").catch(() => [])) || [];
       res.json({
-        people: people.map((p) => ({ user_id: Number(p.user_id), name: p.name || "", code: p.code || "", designation: p.designation || "", department: p.department || "" })),
+        people: people.map((p) => ({ user_id: Number(p.user_id), name: p.name || "", code: p.code || "", designation: p.designation || "", department: p.department || "", active: Number(p.active) === 1 })),
         branches: branches.map((b) => String(b.branch_name || "").trim()).filter(Boolean),
         departments: [...new Set(people.map((p) => String(p.department || "").trim()).filter(Boolean))].sort(),
         categories: cats.map((c) => String(c.name || "").trim()).filter(Boolean),
@@ -82,7 +88,7 @@ export function registerBillClaimReportRoutes(app: Express, deps: Deps) {
       const department = String(req.query.department || "").trim();
       const withDetails = req.query.details === "1";
 
-      const where: string[] = [];
+      const where: string[] = [req.query.employee_status === "inactive" ? `(${INACTIVE})` : ACTIVE];
       const params: any[] = [];
       if (userId) {
         where.push("uc.user_id = ?");
