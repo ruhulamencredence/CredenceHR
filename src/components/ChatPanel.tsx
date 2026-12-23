@@ -47,6 +47,7 @@ import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { getDraft, setDraft, useDraftsChanged } from '../lib/chatDrafts';
 import { setTyping, setOnline, setOnlineList, useIsOnline } from '../lib/chatLive';
 import { HeadStatus, OnlineDot, OnlineText } from './chat/LiveBits';
+import { CallsList, NewCall, PhonePlus } from './chat/ChatCalls';
 import { ChatInstallSheet } from './chat/ChatInstallSheet';
 import { isChatAppWindow, takeInstallParam } from '../lib/chatInstall';
 import { attachDraftCount, getAttachDrafts, loadAttachDraftIndex, saveAttachDrafts, useAttachDraftsVersion } from '../lib/chatAttachDrafts';
@@ -499,6 +500,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const phoneList = isPhone && variant === 'fullscreen';
   const darkMode = useDarkMode();
   useStatusIcons(STATUS_LAYER.chat, variant === 'fullscreen' ? (darkMode ? 'white' : 'dark') : null);
+  // Calls -> New call: the people who can be called, over the list.
+  const [newCallOpen, setNewCallOpen] = useState(false);
+  useEffect(() => {
+    if (listTab !== 'calls') setNewCallOpen(false);
+  }, [listTab]);
+  // A call has just left its line in a chat: the Calls list is asked for again.
+  const callsKey = useMemo(() => rooms.filter((r) => (r.last_message_content || '').startsWith('📞')).map((r) => `${r.id}:${r.last_message_at}`).join(','), [rooms]);
   const listChips = listTab !== 'calls' && !showArchived && (
     <ChatListChips chip={chip} setChip={setChip} rooms={rooms} lists={chatLists.lists} onCreate={chatLists.create} onRemove={chatLists.remove} showGroups={canGroupsFilter} />
   );
@@ -646,7 +654,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useEffect(() => {
     const q = roomSearch.trim();
     const run = ++globalRunRef.current;
-    if (q.length < 2) {
+    if (q.length < 2 || listTab === 'calls') {
       setGlobalHits(null);
       setGlobalErr('');
       return;
@@ -668,7 +676,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       }
     }, 350);
     return () => clearTimeout(t);
-  }, [roomSearch, globalKind, token]);
+  }, [roomSearch, listTab === 'calls', globalKind, token]);
   // A group call on in the open chat (GroupCallRoutes.ts gcall:room).
   const [groupCall, setGroupCall] = useChatState<{ callId: string; kind: 'audio' | 'video'; count: number } | null>(null);
   useEffect(() => {
@@ -2190,10 +2198,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
 
   const filteredRooms = useMemo(() => {
     const q = roomSearch.trim().toLowerCase();
-    // Groups: groups and communities; Calls: one-to-one chats (each with
-    // call buttons). Chats shows everything.
+    // Groups: groups and communities; Chats shows everything. Calls has its own list (ChatCalls.tsx).
     const byTab = rooms.filter((r) =>
-      listTab === 'groups' ? r.type !== 'direct' : listTab === 'calls' ? r.type === 'direct' && !!r.other_participant : true
+      listTab === 'groups' ? r.type !== 'direct' : listTab !== 'calls'
     );
     const personOf = new Map(directory.map((d) => [d.id, d]));
     const byDept =
@@ -2225,6 +2232,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         detail: { roomId: room.id, peer: { id: room.other_participant!.id, name: roomDisplayName(room, user.id) }, kind }
       })
     );
+
+  // Calls -> New call: someone there is no chat with yet gets one first (a call rings from a chat).
+  const callPerson = async (person: { id: number; name: string }, kind: 'audio' | 'video'): Promise<string> => {
+    try {
+      let roomId = rooms.find((r) => r.type === 'direct' && !r.is_self && r.other_participant?.id === person.id)?.id;
+      if (!roomId) {
+        const res = await fetch(apiUrl('/api/chat/rooms'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ type: 'direct', memberIds: [person.id] })
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body.id) return body?.error || 'Could not start the call.';
+        roomId = body.id as number;
+        void fetchRooms();
+      }
+      window.dispatchEvent(new CustomEvent('credence:start-call', { detail: { roomId, peer: person, kind } }));
+      setNewCallOpen(false);
+      return '';
+    } catch {
+      return 'Could not start the call. Check your connection and try again.';
+    }
+  };
 
   const isRoomAdmin = activeRoom?.my_role === 'admin';
   // "Only admins can send messages" (group setting) — the server refuses it too.
@@ -3066,6 +3096,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             {/* Opens on hover / focus on a computer, and on a tap too: Safari on
                 iPhone doesn't focus a tapped button, so focus-within alone
                 never opened it there (the Dashboard chat head's window). */}
+            {listTab === 'calls' ? (
+              <button type="button" onClick={() => setNewCallOpen(true)} aria-label="New call" title="New call" className="chat-new relative z-20 ml-1 w-10 h-10 flex items-center justify-center rounded-full">
+                <PhonePlus className="w-5 h-5" />
+              </button>
+            ) : (
+            <>
             <button type="button" onClick={() => setHeadMenuOpen((v) => !v)} aria-label="New chat" aria-expanded={headMenuOpen} className="chat-new relative z-20 ml-1 w-10 h-10 flex items-center justify-center rounded-full">
               <Plus className="w-5 h-5" />
             </button>
@@ -3083,12 +3119,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 <LinkIcon className="w-4 h-4 text-slate-400" /> Join with a link
               </button>
             </div>
+            </>
+            )}
           </div>
         </div>
         <div className="px-3 pt-2 pb-2.5" data-testid="chat-list-top">
           {(() => {
             // Head Office / Project and Department fold behind the ⧉ button in the search box (they took four rows).
-            const canFilter = listTab !== 'groups' && (directory.some((d) => d.place) || directory.some((d) => d.department));
+            const canFilter = listTab !== 'groups' && listTab !== 'calls' && (directory.some((d) => d.place) || directory.some((d) => d.department));
             const active = roomPlaces.length + roomDepts.length;
             const clear = () => {
               setRoomDepts([]);
@@ -3102,7 +3140,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     type="text"
                     value={roomSearch}
                     onChange={(e) => setRoomSearch(e.target.value)}
-                    placeholder="Search chats..."
+                    placeholder={listTab === 'calls' ? 'Search calls…' : 'Search chats...'}
                     className={`chat-list-search w-full h-10 pl-11 ${canFilter ? 'pr-12' : 'pr-4'} rounded-full text-[15px] focus:outline-none`}
                   />
                   {canFilter && (
@@ -3212,14 +3250,30 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               )}
             </button>
           )}
-          {filteredRooms.length === 0 && showArchived && <div className="p-8 text-center text-sm text-slate-400">No archived chats.</div>}
-          {filteredRooms.length === 0 && !showArchived && roomSearch.trim().length < 2 && (
+          {listTab === 'calls' && canCall && (
+            <CallsList
+              token={token}
+              meId={user.id}
+              search={roomSearch}
+              activeRoomId={activeRoomId}
+              unseenMissed={missedCalls}
+              reloadKey={callsKey}
+              onOpen={(id) => void openRoom(id)}
+              onCall={(room, kind) =>
+                room.type === 'direct'
+                  ? window.dispatchEvent(new CustomEvent('credence:start-call', { detail: { roomId: room.id, peer: { id: room.other_id, name: room.other_name || 'Unknown' }, kind } }))
+                  : window.dispatchEvent(new CustomEvent('credence:start-group-call', { detail: { roomId: room.id, title: room.title || 'Group', kind } }))
+              }
+            />
+          )}
+          {listTab !== 'calls' && filteredRooms.length === 0 && showArchived && <div className="p-8 text-center text-sm text-slate-400">No archived chats.</div>}
+          {listTab !== 'calls' && filteredRooms.length === 0 && !showArchived && roomSearch.trim().length < 2 && (
             <div className="p-8 text-center text-sm text-slate-400">
               {roomDepts.length > 0 || roomPlaces.length > 0
                 ? `No chat with anyone in ${roomDepts.length ? 'these departments' : roomPlaces.map((k) => PLACE_NAME[k]).join(' / ')} yet — tap + to start one.`
-                : chip !== 'all' && listTab !== 'calls'
+                : chip !== 'all'
                   ? chip === 'unread' ? 'No unread chats.' : chip === 'favorites' ? 'No favourites yet — open a chat\'s menu (⌄, or hold it on a phone) and Add to Favorites.' : chip === 'groups' ? 'You are not in any group yet.' : 'No chats in this list yet — open a chat\'s menu and Add to list.'
-                  : listTab === 'groups' ? 'No groups yet.' : listTab === 'calls' ? 'No one-to-one chats to call yet.' : 'No chats yet — tap + to start one.'}
+                  : listTab === 'groups' ? 'No groups yet.' : 'No chats yet — tap + to start one.'}
             </div>
           )}
           {filteredRooms.map((room) => {
@@ -3243,13 +3297,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 }}
                 // Computer: right-click opens the chat's menu.
                 onContextMenu={(e) => {
-                  if (listTab === 'calls') return;
                   e.preventDefault();
                   setRowMenu({ room, anchor: new DOMRect(e.clientX, e.clientY, 0, 0) });
                 }}
                 // Phone: hold the chat for half a second.
                 onTouchStart={(e) => {
-                  if (listTab === 'calls') return;
                   const t = e.touches[0];
                   longPress.current.fired = false;
                   longPress.current.x = t.clientX;
@@ -3288,29 +3340,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   )}
                   <OnlineDot userId={dotUserId} />
                 </div>
-                {listTab === 'calls' && canCall ? (
-                  <>
-                    <div className="flex-1 min-w-0">
-                      <span className="block text-base leading-[22px] text-slate-900 truncate">{name}</span>
-                      <span className="text-sm text-slate-500"><OnlineText userId={dotUserId} offline="Offline" /></span>
-                    </div>
-                    {(['audio', 'video'] as const).map((k) => (
-                      <span
-                        key={k}
-                        role="button"
-                        tabIndex={0}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          startCall(room, k);
-                        }}
-                        className="p-2 rounded-full text-violet-600 bg-violet-50 active:bg-violet-100"
-                        aria-label={k === 'audio' ? `Audio call ${name}` : `Video call ${name}`}
-                      >
-                        {k === 'audio' ? <Phone className="w-4 h-4" /> : <Video className="w-4 h-4" />}
-                      </span>
-                    ))}
-                  </>
-                ) : (
                 <div className="flex-1 min-w-0">
                   <div className="flex justify-between items-baseline gap-2">
                     <span className="text-base leading-[22px] text-slate-900 truncate">{name}</span>
@@ -3373,12 +3402,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     </span>
                   </div>
                 </div>
-                )}
               </button>
             );
           })}
 
-          {roomSearch.trim().length >= 2 && (
+          {listTab !== 'calls' && roomSearch.trim().length >= 2 && (
             <div className="border-t border-slate-100" data-testid="chat-global-search">
               <div className="px-4 pt-3 pb-1 flex items-center gap-1.5">
                 {(['messages', 'files', 'links'] as const).map((k) => (
@@ -3436,6 +3464,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           )}
         </div>
 
+        {listTab === 'calls' && canCall && newCallOpen && <NewCall token={token} onClose={() => setNewCallOpen(false)} onCall={callPerson} />}
         {/* The Communities section covers the chat list (the phone's bottom bar stays on top of it). */}
         {canCommunities && listTab === 'communities' && (
           <ChatCommunities
@@ -3602,12 +3631,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               )}
               <button
                 type="button"
-                onClick={() => setNewMenuOpen((v) => !v)}
-                aria-label="New chat"
+                onClick={() => (listTab === 'calls' ? setNewCallOpen(true) : setNewMenuOpen((v) => !v))}
+                aria-label={listTab === 'calls' ? 'New call' : 'New chat'}
                 aria-expanded={newMenuOpen}
                 className="liquid-glass-button w-14 h-14 rounded-full flex items-center justify-center"
               >
-                {newMenuOpen ? <X className="w-6 h-6" /> : <MessageSquarePlus className="w-6 h-6" />}
+                {newMenuOpen ? <X className="w-6 h-6" /> : listTab === 'calls' ? <PhonePlus className="w-6 h-6" /> : <MessageSquarePlus className="w-6 h-6" />}
               </button>
             </div>
           </div>
@@ -3633,7 +3662,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             onNewGroup={() => setShowNewChatModal('group')}
             onFiles={setFilesToSend}
             // The popup has no bar on the left to come back from Calls with.
-            onNewCall={canCall && variant === 'fullscreen' ? () => setListTab('calls') : undefined}
+            onNewCall={canCall && variant === 'fullscreen' ? () => { setListTab('calls'); setNewCallOpen(true); } : undefined}
           />
         ) : (
           <>
