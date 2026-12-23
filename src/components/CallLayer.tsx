@@ -43,6 +43,7 @@ import { UserAvatar } from './UserAvatar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2, ScreenShare, ScreenShareOff, Ellipsis, MessageSquareText, AudioLines, UserPlus } from 'lucide-react';
+import { canCaptureScreen, captureScreen } from '../lib/phoneScreen';
 import { callAudioAvailable, callOverLockScreen, setCallSpeaker, startCallAudio, stopCallAudio, takePendingCall, onCallAction, onCallHangup, onPictureInPicture, cancelIncomingCallScreen, phoneRingFirst, onRingHandover } from '../lib/callAudio';
 import { Capacitor } from '@capacitor/core';
 import { apiUrl } from '../lib/api';
@@ -50,7 +51,7 @@ import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { setAppBusy } from '../lib/appShell';
 import { CALL_REACTIONS, CallMessageBox, FlyingReactions, NetworkBars, SelfView, useCallNetwork, type FlyingReaction } from './CallScreenParts';
 import { AddPeopleSheet, CallAudio, CallTiles, firstName, type CallTile, type Party } from './CallPeople';
-import { CallMesh, fitVideo } from '../lib/callMesh';
+import { CallMesh, fitVideo, keepSharp, takeTrack } from '../lib/callMesh';
 
 type Kind = 'audio' | 'video';
 type Phase = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'active';
@@ -394,7 +395,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     };
     pc.ontrack = (e) => {
       const stream = remoteRef.current!;
-      if (!stream.getTracks().includes(e.track)) stream.addTrack(e.track);
+      takeTrack(stream, e.track);
       if (e.track.kind === 'video') setRemoteHasVideo(true);
       if (remoteVideo.current && remoteVideo.current.srcObject !== stream) remoteVideo.current.srcObject = stream;
       if (remoteAudio.current && remoteAudio.current.srcObject !== stream) remoteAudio.current.srcObject = stream;
@@ -975,7 +976,8 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
   // in an audio call it is added as a video track and the call is renegotiated.
   // Stopping puts the camera back / removes the track. The picture goes
   // straight to the other person, as the rest of the call does.
-  const shareSupported = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia;
+  const shareSupported = canCaptureScreen();
+  const askingRef = useRef(false);
   const renegotiate = async () => {
     const pc = pcRef.current;
     const callId = callIdRef.current;
@@ -1009,6 +1011,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       } else {
         const sender = pc.getSenders().find((x) => x.track === track || x.track?.kind === 'video');
         await sender?.replaceTrack(saved.camera).catch(() => undefined);
+        void keepSharp(sender, false);
       }
     }
     if (pc && callIdRef.current) getChatSocket()?.emit('call:signal', { callId: callIdRef.current, data: { screen: false } });
@@ -1016,14 +1019,12 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
   const startShare = async () => {
     const pc = pcRef.current;
     if ((!pc && !partyRef.current) || !callIdRef.current || screenTrackRef.current) return;
-    let display: MediaStream;
-    try {
-      display = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15 } }, audio: false });
-    } catch {
-      return; // the person closed the picker
-    }
-    const track = display.getVideoTracks()[0];
-    if (!track) return;
+    if (askingRef.current) return;
+    askingRef.current = true;
+    const track = await captureScreen(many ? '' : shownPeer?.name || '').finally(() => (askingRef.current = false));
+    if (!track) return; // the person closed the picker
+    // The call ended while the phone was asking.
+    if (!callIdRef.current) return track.stop();
     screenTrackRef.current = track;
     track.onended = () => void stopShare();
     setSharing(true);
@@ -1033,9 +1034,11 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     if (sender) {
       shareSavedRef.current = { camera: sender.track, added: null };
       await sender.replaceTrack(track);
+      void keepSharp(sender, true);
     } else {
-      shareSavedRef.current = { camera: null, added: pc.addTrack(track, localRef.current || display) };
+      shareSavedRef.current = { camera: null, added: pc.addTrack(track, localRef.current || new MediaStream([track])) };
       await renegotiate();
+      void keepSharp(shareSavedRef.current?.added || undefined, true);
     }
     getChatSocket()?.emit('call:signal', { callId: callIdRef.current, data: { screen: true } });
   };
@@ -1172,6 +1175,10 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
 
   const roundBtn = 'w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-transform active:scale-95';
 
+  const shareButton = canShare && shareSupported && phase === 'active' && !overLock;
+  // Six in the row (a video call on a phone): a little smaller, so they fit a narrow one.
+  const six = kind === 'video' && speakerChoice && shareButton;
+
   // A round button of the bottom row.
   const control = (label: string, on: boolean, onClick: () => void, icon: React.ReactNode, cls?: string) => (
     <button
@@ -1180,7 +1187,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       aria-pressed={on}
       aria-label={label}
       title={label}
-      className={`w-[50px] h-[50px] rounded-full flex items-center justify-center transition-transform active:scale-95 ${cls || (on ? 'bg-white text-[#17120f]' : 'bg-white/[0.12] hover:bg-white/20')}`}
+      className={`${six ? 'w-[46px] h-[46px]' : 'w-[50px] h-[50px]'} rounded-full flex items-center justify-center transition-transform active:scale-95 ${cls || (on ? 'bg-white text-[#17120f]' : 'bg-white/[0.12] hover:bg-white/20')}`}
     >
       {icon}
     </button>
@@ -1189,6 +1196,8 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
 
   // ---- minimized: the floating window ------------------------------------
   const videoShown = showVideo && phase === 'active' && leadHasVideo;
+  // Seeing the other one's screen on a wide window: the name and notes go to the left, off a phone's tall picture.
+  const aside = leadSharing && !many && videoShown;
   const miniW = showVideo ? 120 : 216;
   const miniH = showVideo ? 172 : 64;
   const clampMini = (x: number, y: number) => {
@@ -1299,7 +1308,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
           onFlip={() => void switchCamera()}
         />
       )}
-      {!compact && (many ? tiles.length <= 2 : videoShown) && <div className={`absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/60 to-transparent pointer-events-none transition-opacity ${shown ? '' : 'opacity-0'}`} />}
+      {!compact && (many ? tiles.length <= 2 : videoShown) && <div className={`absolute inset-x-0 top-0 h-36 ${aside ? 'md:hidden' : ''} bg-gradient-to-b from-black/60 to-transparent pointer-events-none transition-opacity ${shown ? '' : 'opacity-0'}`} />}
       {kind === 'video' && phase !== 'incoming' && (
         <SelfView
           videoRef={localVideo}
@@ -1396,9 +1405,9 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
                   <Minimize2 className="w-5 h-5" />
                 </button>
               )}
-              <div className="min-w-0 text-center drop-shadow">
+              <div className={`min-w-0 text-center drop-shadow ${aside ? 'md:text-left md:mr-auto' : ''}`}>
                 <div className="text-lg font-semibold leading-tight truncate" data-testid="call-title">{title}</div>
-                <div className={`text-sm flex items-center justify-center gap-1.5 ${trouble ? 'text-amber-300 animate-pulse' : 'text-white/85'}`}>
+                <div className={`text-sm flex items-center justify-center gap-1.5 ${aside ? 'md:justify-start' : ''} ${trouble ? 'text-amber-300 animate-pulse' : 'text-white/85'}`}>
                   {addButton && <NetworkBars small level={trouble ? 1 : net} />}
                   {status}
                   {many && <span>· {inCall} people</span>}
@@ -1425,7 +1434,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
               )}
             </div>
           )}
-          <div className="absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-4 pointer-events-none" style={{ top: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 78px)' }}>
+          <div className={`absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-4 pointer-events-none ${aside ? 'md:items-start md:pl-[70px]' : ''}`} style={{ top: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 78px)' }}>
             {(sharing || (many ? tiles.some((t) => t.sharing) : leadSharing)) && (
               <div className="flex items-center gap-2 rounded-full bg-black/60 text-white text-xs px-3 py-1.5 pointer-events-auto" data-testid="call-share-banner">
                 <ScreenShare className="w-3.5 h-3.5" />
@@ -1501,19 +1510,6 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
                         Send message
                       </button>
                     )}
-                    {canShare && shareSupported && phase === 'active' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPanel('');
-                          void (sharing ? stopShare() : startShare());
-                        }}
-                        className={menuRow}
-                      >
-                        {sharing ? <ScreenShareOff className="w-[22px] h-[22px]" /> : <ScreenShare className="w-[22px] h-[22px]" />}
-                        {sharing ? 'Stop sharing' : 'Share screen'}
-                      </button>
-                    )}
                     <button type="button" role="switch" aria-checked={noise} disabled={noiseBusy} onClick={() => void toggleNoise()} className={menuRow}>
                       <AudioLines className="w-[22px] h-[22px]" />
                       Noise cancellation
@@ -1538,10 +1534,11 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
                   />
                 </div>
               )}
-              <div className="pointer-events-auto rounded-full bg-[#17120f]/90 px-3 py-[9px] flex items-center gap-2.5">
+              <div className={`pointer-events-auto rounded-full bg-[#17120f]/90 py-[9px] flex items-center ${six ? 'px-[11px] gap-2 max-[355px]:gap-1' : 'px-3 gap-2.5'}`}>
                 {control('More', !!panel, () => setPanel(panel ? '' : 'menu'), <Ellipsis className="w-6 h-6" />)}
                 {speakerChoice && control(speaker ? 'Speaker' : 'Earpiece', speaker, toggleSpeaker, speaker ? <Volume2 className="w-6 h-6" /> : <Ear className="w-6 h-6" />)}
                 {kind === 'video' && control(cameraOff ? 'Camera on' : 'Camera off', cameraOff, toggleCamera, cameraOff ? <VideoOff className="w-6 h-6" /> : <Video className="w-6 h-6" />)}
+                {shareButton && control(sharing ? 'Stop sharing' : 'Share screen', sharing, () => void (sharing ? stopShare() : startShare()), sharing ? <ScreenShareOff className="w-6 h-6" /> : <ScreenShare className="w-6 h-6" />, sharing ? 'bg-[#F47920] text-white' : undefined)}
                 {control(muted ? 'Unmute' : 'Mute', muted, toggleMute, muted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />)}
                 {control('End', false, hangUp, <PhoneOff className="w-6 h-6" />, 'bg-rose-600 hover:bg-rose-500')}
               </div>
