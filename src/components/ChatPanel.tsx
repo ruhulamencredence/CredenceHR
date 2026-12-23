@@ -38,6 +38,7 @@ import { clearChatNotification } from '../lib/chatNotify';
 import { GroupAvatar, GroupHeader, GroupSettings, MuteRow, MentionsOnlyRow, ChatSoundRow, ChatBubbleRow, StarredPopup, isMuted, DisappearRow, InviteLinkRow, JoinRequestsRow, LinkedGroupRow, JoinInvitePopup } from './chat/GroupInfo';
 import { formatDate } from '../lib/formatDate';
 import { User, ChatRoom, ChatMessage, ChatRoomMember, ChatDirectoryUser, ChatReadReceipt, ChatReaction } from '../types';
+import { ChatHeadsRow, useChatHeads } from './chat/ChatHeadsSwitch';
 import { useDarkMode } from '../lib/colorMode';
 import { STATUS_LAYER, useStatusIcons } from '../lib/statusBarIcons';
 import { useIsPhone } from '../lib/useScrolling';
@@ -948,6 +949,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // socket effect above, so both can listen on it.
   const canAutoReply = user.role === 'superadmin' || !!user.can_use_chat_auto_reply;
   const autoReply = useAutoReply(token, canAutoReply);
+  const chatHeads = useChatHeads(token, !inBubble && (user.role === 'superadmin' || !!user.can_use_chat_bubbles));
   const [showAutoReply, setShowAutoReply] = useState(false);
   const away = useAway(token, activeRoom?.is_self ? null : otherId);
   useBackButtonClose(showAutoReply, () => setShowAutoReply(false));
@@ -3022,6 +3024,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       <span className="text-xs text-slate-500">{autoReply.info.enabled ? 'On' : 'Off'}</span>
                     </button>
                   )}
+                  {chatHeads && <ChatHeadsRow heads={chatHeads} look="menu" />}
                   {canInstallChat && (
                     <button type="button" onClick={() => { setListMenuOpen(false); setShowChatInstall(true); }} data-testid="chat-install" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
                       <Download className="w-4 h-4 text-slate-500" /> Install Credence Chat
@@ -4445,7 +4448,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <MuteRow token={token} room={activeRoom} onChanged={fetchRooms} />
               <MentionsOnlyRow token={token} room={activeRoom} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} onChanged={fetchRooms} />
               <ChatSoundRow room={activeRoom} title={activeRoom.type === 'direct' ? String(activeRoom.other_participant?.name || activeRoom.title || '') : String(activeRoom.title || '')} allowed={user.role === 'superadmin' || !!user.can_use_chat_notify_options} />
-              <ChatBubbleRow allowed={user.role === 'superadmin' || !!user.can_use_chat_bubbles} />
+              <ChatBubbleRow token={token} allowed={user.role === 'superadmin' || !!user.can_use_chat_bubbles} />
               <div data-info-row="disappear">
               <DisappearRow
                 token={token}

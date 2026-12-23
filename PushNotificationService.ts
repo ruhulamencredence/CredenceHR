@@ -150,8 +150,10 @@ export function richChatData(
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== null) out[k] = String(v).slice(0, 500);
   return out;
 }
-const RICH_OK_SQL = "(u.role = 'superadmin' OR COALESCE(u.can_use_chat_notify_options, 0) = 1)";
-const BUBBLE_OK_SQL = "(u.role = 'superadmin' OR COALESCE(u.can_use_chat_bubbles, 0) = 1)";
+// "Chat: bubbles" with the person's own chat heads switch off (users.chat_heads_off, Chat's ⋮ menu): no head, but the same
+// app-drawn notification as before (Reply, Mark read) — so that account counts as rich too.
+const RICH_OK_SQL = "(u.role = 'superadmin' OR COALESCE(u.can_use_chat_notify_options, 0) = 1 OR COALESCE(u.can_use_chat_bubbles, 0) = 1)";
+const BUBBLE_OK_SQL = "((u.role = 'superadmin' OR COALESCE(u.can_use_chat_bubbles, 0) = 1) AND COALESCE(u.chat_heads_off, 0) = 0)";
 
 // Which Android notification channel a plain push goes to. The number on the app's icon counts chat only
 // (IconCount.java): "hr_alerts" is left out of it, "chat_messages" is counted. An older app has no "hr_alerts"
