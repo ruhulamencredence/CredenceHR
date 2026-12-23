@@ -1395,7 +1395,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     el.addEventListener('load', onMediaLoad, true);
     el.addEventListener('loadedmetadata', onMediaLoad, true);
     ro.observe(el);
+    // A reaction or a link's preview under one of the last messages makes the list a little taller; the newest
+    // message then went under the message box (23 Dec 2026).
+    let lastFull = el.scrollHeight;
+    const grown = new MutationObserver(() => {
+      const more = el.scrollHeight - lastFull;
+      lastFull = el.scrollHeight;
+      if (atBottom && more > 0 && more < 120) el.scrollTop = el.scrollHeight;
+    });
+    grown.observe(el, { childList: true, subtree: true });
     return () => {
+      grown.disconnect();
       el.removeEventListener('wheel', handScroll);
       el.removeEventListener('touchstart', handScroll);
       el.removeEventListener('scroll', onScroll);
@@ -1712,7 +1722,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const el = messageInputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+    // Scrolls only when the text is taller than the box may be: Windows drew a scrollbar beside an empty box.
+    const full = el.scrollHeight;
+    el.style.height = `${Math.min(full, 128)}px`;
+    el.style.overflowY = full > 128 ? 'auto' : 'hidden';
   }, [messageInput]);
 
   // Shared by sendAttachment (image/file picker) and sendAudioMessage
@@ -3647,7 +3660,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             />
             {/* The account's wallpaper for this chat (Contact / Group info ->
                 Chat wallpaper); when none is picked, the theme's own
-                (useDefaultWallpaper): Hexagram, or Stone & Olive's doodle. */}
+                (useDefaultWallpaper): Hexagram, or Stone & Olive's doodle.
+                It goes on behind the message box, which floats on it. */}
+            <div className="chat-thread flex-1 min-h-0 flex flex-col" data-wallpaper={activeRoom.wallpaper || usualWallpaper} style={{ background: wallpaperCss(activeRoom.wallpaper || usualWallpaper) }}>
             <div className="relative flex-1 min-h-0 flex flex-col">
             <div
               ref={messagesContainerRef}
@@ -3657,9 +3672,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 setScrolledUp((v) => (v === far ? v : far));
                 showFloatDay(t);
               }}
-              className="chat-thread flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
-              data-wallpaper={activeRoom.wallpaper || usualWallpaper}
-              style={{ background: wallpaperCss(activeRoom.wallpaper || usualWallpaper) }}
+              data-testid="chat-messages"
+              className="flex-1 min-h-0 overflow-y-auto p-4 pb-3 space-y-2"
               onClick={(e) => {
                 // A phone (Messenger's way): a tap in the conversation that is
                 // not on a button, link or field puts the keyboard away. A
@@ -3711,8 +3725,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               )}
             </div>
 
+            {/* The message box: a card on the wallpaper, like WhatsApp's (23 Dec 2026). What is being answered / edited sits in it, above the text. */}
+            <div className="shrink-0 px-2 pb-2 md:px-3 md:pb-3">
+            <div className="bg-white border border-slate-200/70 rounded-[26px] shadow-sm" data-testid="chat-composer">
             {editing && (
-              <div className="px-4 py-2 bg-amber-50 border-t border-amber-200 flex items-center justify-between gap-2">
+              <div className="mx-1.5 mt-1.5 rounded-[20px] px-4 py-2 bg-amber-50 flex items-center justify-between gap-2">
                 <div className="text-xs text-slate-600 min-w-0">
                   <span className="font-semibold text-amber-800">Editing message</span>
                   <span className="block truncate">{editing.content}</span>
@@ -3733,7 +3750,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </div>
             )}
             {attachDrafts && attachDrafts.length > 0 && !attachOpen && !cannotSend && (
-              <div data-testid="chat-attach-draft-bar" className="px-4 py-2 bg-emerald-50 border-t border-emerald-100 flex items-center gap-2 min-w-0">
+              <div data-testid="chat-attach-draft-bar" className="mx-1.5 mt-1.5 rounded-[20px] px-4 py-2 bg-emerald-50 flex items-center gap-2 min-w-0">
                 <Paperclip className="w-4 h-4 text-emerald-700 shrink-0" />
                 <button type="button" onClick={() => setAttachOpen(true)} className="text-xs text-emerald-900 text-left min-w-0 flex-1 truncate">
                   <span className="font-semibold">
@@ -3759,7 +3776,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </div>
             )}
             {replyTo && !editing && (
-              <div className="px-4 py-2 bg-slate-100 border-t border-slate-200 flex items-center justify-between gap-2 min-w-0">
+              <div className="mx-1.5 mt-1.5 rounded-[20px] px-4 py-2 bg-slate-100 flex items-center justify-between gap-2 min-w-0">
                 <div className="text-xs text-slate-600 line-clamp-2 break-words min-w-0 flex-1">
                   {replyTo.private_from && (
                     <span data-testid="chat-reply-private-from" className="flex items-center gap-1 text-[11px] text-slate-500">
@@ -3776,11 +3793,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             )}
 
             {cannotSend && (
-              <div className="p-3 bg-white/85 border-t border-violet-100/70 text-center text-xs text-slate-500">
+              <div className="p-3.5 text-center text-xs text-slate-500">
                 Only <span className="font-semibold">group admins</span> can send messages.
               </div>
             )}
-            <div className={`relative p-3 bg-white/85 border-t border-violet-100/70 items-center gap-2 ${cannotSend ? 'hidden' : 'flex'}`}>
+            <div className={`relative p-1.5 items-end md:gap-0.5 ${cannotSend ? 'hidden' : 'flex'}`}>
               {mentionQuery !== null && activeRoom.type !== 'direct' && (mentionCandidates.length > 0 || allOption) && (
                 <div ref={mentionListRef} className="absolute bottom-full left-3 right-3 mb-1 bg-white solid-pop border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-10">
                   {allOption && (
@@ -3818,7 +3835,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <button
                     type="button"
                     onClick={() => stopRecording(false)}
-                    className="p-2 text-rose-500 hover:bg-rose-50 rounded-full shrink-0"
+                    className="p-2.5 text-rose-500 hover:bg-rose-50 rounded-full shrink-0"
                     title="Discard recording"
                   >
                     <Trash2 className="w-5 h-5" />
@@ -3843,7 +3860,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <button
                     type="button"
                     onClick={() => stopRecording(true)}
-                    className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 shrink-0"
+                    className="w-10 h-10 flex items-center justify-center bg-violet-600 text-white rounded-full hover:bg-violet-700 shrink-0"
                     title="Send voice message"
                   >
                     <Send className="w-4 h-4" />
@@ -3880,7 +3897,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     aria-label="Attach"
                     aria-expanded={anyRich ? attachMenuOpen : undefined}
                     onClick={() => (anyRich ? setAttachMenuOpen((v) => !v) : fileInputRef.current?.click())}
-                    className="p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0"
+                    className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0"
                   >
                     <Paperclip className="w-5 h-5" />
                   </button>
@@ -3899,14 +3916,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       e.target.value = '';
                     }}
                   />
-                  <button type="button" onClick={() => (navigator.mediaDevices?.getUserMedia ? setCameraOpen(true) : cameraInputRef.current?.click())} data-testid="chat-camera-button" className="md:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
+                  <button type="button" onClick={() => (navigator.mediaDevices?.getUserMedia ? setCameraOpen(true) : cameraInputRef.current?.click())} data-testid="chat-camera-button" className="md:hidden p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
                     <Camera className="w-5 h-5" />
                   </button>
                   <button
                     type="button"
                     data-emoji-toggle
                     onClick={() => setEmojiOpen((v) => !v)}
-                    className={`p-2 rounded-full shrink-0 ${emojiOpen ? 'bg-slate-100 text-slate-800' : 'text-slate-500 hover:bg-slate-100'}`}
+                    className={`p-2.5 rounded-full shrink-0 ${emojiOpen ? 'bg-slate-100 text-slate-800' : 'text-slate-600 hover:bg-slate-100'}`}
                     aria-label="Emoji"
                     aria-expanded={emojiOpen}
                     title="Emoji"
@@ -3963,7 +3980,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     }}
                     placeholder={activeRoom.type !== 'direct' && window.innerWidth >= 768 ? 'Type a message, @ to mention' : 'Type a message'}
                     rows={1}
-                    className="w-full py-2.5 px-4 bg-white/90 border border-violet-100 rounded-2xl resize-none leading-5 max-h-32 overflow-y-auto focus:outline-none focus:border-violet-300 text-[15px] placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
+                    className="chat-box w-full py-2.5 px-2 bg-transparent border-0 resize-none leading-5 max-h-32 overflow-y-hidden focus:outline-none focus:ring-0 text-[15px] placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
                   />
                   {boxNames && <MentionOverlay ref={boxNamesRef}>{boxNames}</MentionOverlay>}
                   </div>
@@ -3982,7 +3999,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         if (keep) messageInputRef.current?.focus({ preventScroll: true });
                       }}
                       disabled={sending}
-                      className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 disabled:opacity-40 shrink-0"
+                      className="w-10 h-10 flex items-center justify-center bg-violet-600 text-white rounded-full hover:bg-violet-700 disabled:opacity-40 shrink-0"
                       aria-label={editing ? 'Save edit' : 'Send'}
                     >
                       {editing ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
@@ -3995,16 +4012,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         if (e.detail === 0) void startRecording(); // the keyboard (Enter / Space)
                       }}
                       onContextMenu={(e) => e.preventDefault()}
-                      className="p-2.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 shrink-0 touch-none select-none"
+                      className="w-10 h-10 flex items-center justify-center rounded-full shrink-0 touch-none select-none max-md:bg-[rgb(var(--g-accent-rgb,127,0,255))] max-md:text-white md:text-slate-600 md:hover:bg-slate-100"
                       title="Record a voice message"
                       aria-label="Record a voice message"
                       data-testid="chat-mic"
                     >
-                      <Mic className="w-4 h-4" />
+                      <Mic className="w-5 h-5" />
                     </button>
                   )}
                 </>
               )}
+            </div>
+            </div>
+            </div>
             </div>
           </>
         )}

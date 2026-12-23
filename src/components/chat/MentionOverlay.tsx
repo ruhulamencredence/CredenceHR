@@ -32,7 +32,7 @@ export function boxMentions(text: string, names: string[], all: boolean): React.
 
 // Same size, padding and line height as the message box (ChatPanel.tsx).
 export const MentionOverlay = React.forwardRef<HTMLDivElement, { children: React.ReactNode }>(({ children }, ref) => (
-  <div ref={ref} aria-hidden data-testid="chat-box-mentions" className="absolute inset-0 py-2.5 px-4 border border-transparent leading-5 text-[15px] whitespace-pre-wrap break-words overflow-hidden pointer-events-none" style={IOS ? { paddingLeft: 19, paddingRight: 19 } : undefined}>
+  <div ref={ref} aria-hidden data-testid="chat-box-mentions" className="absolute inset-0 py-2.5 px-2 leading-5 text-[15px] whitespace-pre-wrap break-words overflow-hidden pointer-events-none" style={IOS ? { paddingLeft: 11, paddingRight: 11 } : undefined}>
     {children}
   </div>
 ));
