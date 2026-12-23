@@ -18,9 +18,32 @@ import { Capacitor } from '@capacitor/core';
 // content in <KeyboardAvoided>; inside it this returns 0.
 const KeyboardAvoidedContext = createContext(false);
 export const KeyboardAvoided = KeyboardAvoidedContext.Provider;
-export function useKeyboardInset(): number {
+// The keyboard as it is right now, for a screen that opens while it is already up
+// (the focus moves to the new screen's box, and the app sends no new "shown" event).
+let openNow = 0;
+let fullHeight = typeof window !== 'undefined' ? window.innerHeight : 0;
+let fullWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+if (Capacitor.isNativePlatform()) {
+  window.addEventListener('resize', () => {
+    if (window.innerWidth !== fullWidth) {
+      fullWidth = window.innerWidth;
+      fullHeight = window.innerHeight;
+    } else if (!openNow) fullHeight = Math.max(fullHeight, window.innerHeight);
+  });
+  import('@capacitor/keyboard')
+    .then(({ Keyboard }) =>
+      Promise.all([
+        Keyboard.addListener('keyboardWillShow', (i) => { openNow = i.keyboardHeight; }),
+        Keyboard.addListener('keyboardWillHide', () => { openNow = 0; })
+      ])
+    )
+    .catch(() => { /* no plugin: as before */ });
+}
+
+/** `carry`: start from the keyboard that is already open (a screen that puts the cursor in its own box). */
+export function useKeyboardInset(carry = false): number {
   const avoided = useContext(KeyboardAvoidedContext);
-  const [height, setHeight] = useState(0);
+  const [height, setHeight] = useState(() => (carry ? openNow : 0));
   useEffect(() => {
     if (avoided || !Capacitor.isNativePlatform()) return;
     let show: { remove: () => void } | undefined;
@@ -46,11 +69,11 @@ export function useKeyboardInset(): number {
 // (a popup or full-screen view) doesn't already avoid. The app: the keyboard's height,
 // minus whatever the WebView shrank by itself (some Android WebViews shrink,
 // some don't). A phone browser: what the visual viewport lost at the bottom.
-export function useKeyboardGap(): { gap: number; open: boolean } {
+export function useKeyboardGap(carry = false): { gap: number; open: boolean } {
   const avoided = useContext(KeyboardAvoidedContext);
-  const kb = useKeyboardInset();
+  const kb = useKeyboardInset(carry);
   const [, redraw] = useState(0);
-  const base = useRef(typeof window !== 'undefined' ? window.innerHeight : 0);
+  const base = useRef(typeof window !== 'undefined' ? (carry && openNow ? fullHeight : window.innerHeight) : 0);
   useEffect(() => {
     const vv = window.visualViewport;
     const on = () => redraw((n) => n + 1);
