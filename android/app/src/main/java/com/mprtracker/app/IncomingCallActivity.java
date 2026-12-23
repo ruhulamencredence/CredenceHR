@@ -183,6 +183,13 @@ public class IncomingCallActivity extends Activity {
             finish();
             return;
         }
+        // One-to-one: answered by the phone's own call engine, no app opening
+        // (NativeCallActivity / NativeCallEngine). Otherwise the app opens and answers.
+        if (NativeCallActivity.answer(this, d)) {
+            IncomingCall.cancel(this, d.getString("callId"));
+            finish();
+            return;
+        }
         Intent open = IncomingCall.openIntent(this, d, "accept");
         IncomingCallService.stopFor(this, d.getString("callId"));
         // Locked phone: answered without unlocking, like WhatsApp — the app

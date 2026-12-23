@@ -41,7 +41,7 @@ public class IncomingCallService extends Service {
     static final String CHANNEL_ID = "incoming_call_screen";
     static final int NOTIFICATION_ID = 0x43A13000;
     static final long RING_MS = 45 * 1000;
-    static final String[] KEYS = { "callId", "fromName", "kind", "declineKey", "group", "roomId", "title" };
+    static final String[] KEYS = { "callId", "fromName", "kind", "declineKey", "group", "roomId", "title", "people" };
 
     private static volatile Bundle current;
     private final Handler handler = new Handler(Looper.getMainLooper());

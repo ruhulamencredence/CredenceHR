@@ -19,8 +19,8 @@ android {
         versionCode buildMinute
         versionName "1.0." + buildStamp
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        // Phones only (ARM): the x86 / x86_64 copies of WebRTC (~25 MB) are
-        // for computer emulators, not phones.
+        // Phones only (ARM): the WebRTC call engine's x86 / x86_64 copies
+        // (~25 MB) are for computer emulators, not phones.
         ndk {
             abiFilters 'arm64-v8a', 'armeabi-v7a'
         }
@@ -66,8 +66,11 @@ dependencies {
     // which they don't hand on to the app module themselves.
     implementation "com.google.android.gms:play-services-location:21.0.1"
     implementation "com.google.firebase:firebase-messaging:25.0.1"
-    // Screen sharing from the phone (ScreenShareService.java): WebRTC.
+    // The phone's own call engine (NativeCallEngine.java): WebRTC and a Socket.IO client.
     implementation "io.github.webrtc-sdk:android:125.6422.07"
+    implementation("io.socket:socket.io-client:2.1.2") {
+        exclude group: "org.json", module: "json"
+    }
 }
 
 apply from: 'capacitor.build.gradle'

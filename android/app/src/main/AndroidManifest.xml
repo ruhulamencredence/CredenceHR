@@ -157,6 +157,26 @@
             android:name=".IncomingCallService"
             android:exported="false"
             android:foregroundServiceType="phoneCall" />
+        <!-- A one-to-one call answered by the phone's own call engine, without
+             opening the app (NativeCallEngine.java): the call screen over the
+             lock screen, and the foreground service that keeps it going. -->
+        <activity
+            android:name=".NativeCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.mprtracker.app.nativecall"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <service
+            android:name=".NativeCallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|camera" />
+        <receiver
+            android:name=".NativeCallService$HangupReceiver"
+            android:exported="false" />
         <!-- Chat bubbles (Android 11+, "Chat: bubbles", ChatNotify.java): what a
              chat bubble shows when tapped. Bubbles need it embeddable,
              resizeable and a new document each time. -->
