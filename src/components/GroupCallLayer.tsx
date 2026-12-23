@@ -19,6 +19,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Users, ScreenShare, ScreenShareOff } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
+import { keepSharp, takeTrack } from '../lib/callMesh';
+import { canCaptureScreen, captureScreen } from '../lib/phoneScreen';
 import { callAudioAvailable, onCallHangup, setCallSpeaker, startCallAudio, stopCallAudio, phoneRingFirst, takePendingGroupCall, onGroupCallAction, cancelIncomingCallScreen, onRingHandover, type PendingGroupCall } from '../lib/callAudio';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
@@ -255,7 +257,7 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
         if (e.candidate) getChatSocket()?.emit('gcall:signal', { callId, to: other.socketId, data: { candidate: e.candidate.toJSON() } });
       };
       pc.ontrack = (e) => {
-        if (!stream.getTracks().includes(e.track)) stream.addTrack(e.track);
+        takeTrack(stream, e.track);
         if (e.track.kind === 'video') patchRemote(other.socketId, { hasVideo: true });
       };
       pc.onconnectionstatechange = () => {
@@ -566,7 +568,8 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
   // ---- screen sharing -------------------------------------------------------------
   // In a video call the screen takes the camera's place on each connection's video sender (replaceTrack);
   // in an audio call it is added as a video track and that connection renegotiated. Stopping reverses it.
-  const shareSupported = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia;
+  const shareSupported = canCaptureScreen();
+  const askingRef = useRef(false);
   const renegotiatePeer = async (id: string, pc: RTCPeerConnection) => {
     const c = callRef.current;
     if (!c || pc.signalingState !== 'stable') return;
@@ -582,9 +585,11 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
     if (sender) {
       shareSaved.current.set(id, { camera: sender.track, added: null });
       await sender.replaceTrack(track);
+      void keepSharp(sender, true);
     } else {
       shareSaved.current.set(id, { camera: null, added: pc.addTrack(track, localRef.current || new MediaStream([track])) });
       await renegotiatePeer(id, pc).catch(() => undefined);
+      void keepSharp(shareSaved.current.get(id)?.added || undefined, true);
     }
     getChatSocket()?.emit('gcall:signal', { callId: c.callId, to: id, data: { screen: true } });
   };
@@ -608,7 +613,9 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
         }
         await renegotiatePeer(id, pc).catch(() => undefined);
       } else {
-        await pc.getSenders().find((x) => x.track === track || x.track?.kind === 'video')?.replaceTrack(saved.camera).catch(() => undefined);
+        const sender = pc.getSenders().find((x) => x.track === track || x.track?.kind === 'video');
+        await sender?.replaceTrack(saved.camera).catch(() => undefined);
+        void keepSharp(sender, false);
       }
       if (c) getChatSocket()?.emit('gcall:signal', { callId: c.callId, to: id, data: { screen: false } });
     }
@@ -616,14 +623,12 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
   };
   const startShare = async () => {
     if (screenTrackRef.current || !callRef.current) return;
-    let display: MediaStream;
-    try {
-      display = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15 } }, audio: false });
-    } catch {
-      return; // the person closed the picker
-    }
-    const track = display.getVideoTracks()[0];
-    if (!track) return;
+    if (askingRef.current) return;
+    askingRef.current = true;
+    const track = await captureScreen('').finally(() => (askingRef.current = false));
+    if (!track) return; // the person closed the picker
+    // The call ended while the phone was asking.
+    if (!callRef.current) return track.stop();
     screenTrackRef.current = track;
     track.onended = () => void stopShare();
     setSharing(true);

@@ -66,6 +66,7 @@ public class AppActivity extends BridgeActivity {
         super.onResume();
         onScreen = true;
         ChatHeadService.appVisible(true);
+        ScreenShareService.appVisible(true);
         // Opened (e.g. from the launcher) while the call screen rings: the
         // page shows and rings the call itself.
         if (IncomingCallService.current() != null) {
@@ -78,6 +79,7 @@ public class AppActivity extends BridgeActivity {
     public void onPause() {
         onScreen = false;
         ChatHeadService.appVisible(false);
+        if (!ScreenSharePlugin.asking()) ScreenShareService.appVisible(false);
         super.onPause();
     }
 
@@ -87,6 +89,8 @@ public class AppActivity extends BridgeActivity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
+        // Sharing the screen: the window would cover what is being shown.
+        if (ScreenSharePlugin.busy()) return;
         if (!CallAudioPlugin.videoCallOn() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         try {
             enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(9, 16)).build());
@@ -271,6 +275,7 @@ public class AppActivity extends BridgeActivity {
         registerPlugin(GallerySaverPlugin.class);
         registerPlugin(ChatAppPlugin.class);
         registerPlugin(ShareInPlugin.class);
+        registerPlugin(ScreenSharePlugin.class);
         super.onCreate(savedInstanceState);
         // Over the lock screen for a call: Back leaves to the lock screen (the
         // call goes on) instead of going back into the rest of the app.

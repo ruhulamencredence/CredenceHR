@@ -107,6 +107,7 @@
 | `@capacitor/ios` | 8.5.2 | MIT | 0 | — (বিল্ড টুল) | iOS নেটিভ প্রজেক্ট (ios/) | iOS অ্যাপ বিল্ড (`.github/workflows/ios.yml`)। |
 | `@capacitor/cli` | 8.5.2 | MIT | 0 | — (বিল্ড টুল) | `npx cap sync` — ওয়েব বিল্ড নেটিভ প্রজেক্টে কপি | শুধু বিল্ডের সময় লাগে, অ্যাপের ভেতরে যায় না। |
 | `@capacitor/assets` | 3.0.5 | MIT | 0 | — (বিল্ড টুল) | অ্যাপ আইকন ও splash ছবি বানানো | একটা ছবি থেকে সব সাইজ নিজে বানায়। |
+| `io.github.webrtc-sdk:android` (Gradle) | 125.6422.07 | BSD-3-Clause | 1 | `ScreenShareService.java` | ফোনের পর্দা ধরে ফোনের ভেতরেই call-এর পাতায় দেওয়া (screen share) | Android WebView নিজে পর্দা ধরতে পারে না। |
 
 ### Build
 

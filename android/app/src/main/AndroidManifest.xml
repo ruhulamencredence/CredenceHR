@@ -144,6 +144,11 @@
         <receiver
             android:name=".CallService$HangupReceiver"
             android:exported="false" />
+        <!-- This phone's screen shared in a chat call (ScreenShareService.java). -->
+        <service
+            android:name=".ScreenShareService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <!-- Incoming chat call with the app closed (IncomingCallService.java):
              rings with the phone's ringtone, shows the call notification and
              the full-screen call screen over the lock screen
@@ -251,6 +256,7 @@
     <!-- The ongoing-call service (CallService.java), Android 14+. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Chat heads over other apps (ChatHeadService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Employee Tracking starts again after the phone restarts (BootReceiver). -->

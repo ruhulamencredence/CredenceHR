@@ -124,7 +124,10 @@ export class CallMesh {
           // already gone
         }
         this.run(c, () => this.offer(c));
-      } else await s.sender.replaceTrack(s.camera).catch(() => undefined);
+      } else {
+        await s.sender.replaceTrack(s.camera).catch(() => undefined);
+        void keepSharp(s.sender, false);
+      }
       this.o.send(c.id, { screen: false });
     }
   }
@@ -150,7 +153,7 @@ export class CallMesh {
       const pc = (c.pc = new RTCPeerConnection({ iceServers }));
       pc.onicecandidate = (e) => e.candidate && this.o.send(id, { candidate: e.candidate.toJSON() });
       pc.ontrack = (e) => {
-        if (!c.stream.getTracks().includes(e.track)) c.stream.addTrack(e.track);
+        takeTrack(c.stream, e.track);
         if (e.track.kind === 'video') c.hasVideo = true;
         this.o.onChange();
       };
@@ -235,11 +238,34 @@ export class CallMesh {
     if (sender) {
       c.share = { sender, camera: sender.track, added: false };
       await sender.replaceTrack(track).catch(() => undefined);
+      void keepSharp(sender, true);
     } else {
       c.share = { sender: pc.addTrack(track, this.o.local() || new MediaStream([track])), camera: null, added: true };
       this.run(c, () => this.offer(c));
+      this.run(c, () => keepSharp(c.share?.sender, true));
     }
     this.o.send(c.id, { screen: true });
+  }
+}
+
+// A picture that comes instead of an earlier one (a screen shared a second time in an audio call comes as a new
+// track): the old, ended one must go, as a <video> keeps showing the first picture of its stream.
+export function takeTrack(stream: MediaStream, track: MediaStreamTrack) {
+  if (stream.getTracks().includes(track)) return;
+  if (track.kind === 'video') for (const old of stream.getVideoTracks()) stream.removeTrack(old);
+  stream.addTrack(track);
+}
+
+// A shared screen: sharp letters matter more than smooth movement, so when the network is slow it sends fewer
+// pictures instead of smaller ones.
+export async function keepSharp(sender: RTCRtpSender | undefined, on: boolean) {
+  try {
+    const p = sender?.getParameters() as (RTCRtpSendParameters & { degradationPreference?: string }) | undefined;
+    if (!sender || !p?.encodings?.length) return;
+    p.degradationPreference = on ? 'maintain-resolution' : 'balanced';
+    await sender.setParameters(p);
+  } catch {
+    // an older browser decides by itself
   }
 }
 
