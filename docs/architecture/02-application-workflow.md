@@ -2001,6 +2001,14 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 - **চওড়া:** বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।
 - কোনো অনুমতি বা API বদলায়নি।
 
+## Chat — computer-এর নতুন চেহারা: স্বাগত card, বাঁ bar, একরঙা icon (২৩ ডিসেম্বর)
+
+- **কোনো chat খোলা না থাকলে** ডান দিকে `ChatWelcome.tsx`: কত message না-দেখা, **Show unread chats** (তালিকার Unread chip চালু করে), আর New chat, New group, Send document, New call। New call শুধু Calls-এর অনুমতি থাকলে।
+- **Send document:** আগে ফাইল, পরে কাকে। `ShareToChat.tsx`-এর একই "Send to…" পর্দা popup হয়ে খোলে (`SendFilesTo`), তারপর caption। এটা chat-এর সাধারণ ফাইল পাঠানো, তাই `?via=share` যায় না আর "Chat: share from phone" সুইচ লাগে না।
+- **বাঁ bar** এখন সবার computer-এ: Chats (না-দেখা chat-এর সংখ্যা), Calls (অনুমতি থাকলে; না-দেখা missed call), Communities, Mail, আর নিচে Chat settings (About, privacy) ও নিজের ছবি। সংখ্যাগুলো সবুজ, তালিকার মতোই।
+- **তালিকার শেষ message-এ** emoji-র বদলে একরঙা icon (`roomPreview`, `ChatPanel.tsx`); call-এর লেখা ডাটাবেসে আগের মতোই `📞 …`। ফোনেও একই।
+- Light Glass-এ computer-এর chat তালিকা সাদা (`.chat-list`, `index.css`)।
+
 ## Chat — নিজে কিছু না বাছলে background Hexagram (২৩ ডিসেম্বর)
 
 যে chat-এর wallpaper কেউ নিজে বাছেননি, সেটায় Orange, Classic, Apple Glow আর Minimal Mono theme-এ **Hexagram** দেখায়; Stone & Olive-এ আগের নিজস্ব doodle-ই থাকে (`useDefaultWallpaper`, `ChatExtras.tsx`)। ডাটাবেসে কিছু লেখা হয় না। নিজের বাছা wallpaper (একটা chat বা "Use for all my chats") আগের মতোই থাকে। Dark mode-এ chat-এর গাঢ় রঙ অপরিবর্তিত।

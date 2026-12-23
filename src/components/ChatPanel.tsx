@@ -25,7 +25,7 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings } from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
 import { ChatListResizer, savedListWidth } from './chat/ChatListResizer';
@@ -60,7 +60,8 @@ import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
 import { loadCachedRooms, saveCachedRooms, cachedMessages, cacheMessages, forgetCachedMessages } from '../lib/chatCache';
 import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, mentionName, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
-import { ShareToChat } from './chat/ShareToChat';
+import { ShareToChat, SendFilesTo } from './chat/ShareToChat';
+import { ChatWelcome } from './chat/ChatWelcome';
 import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
 export { firstLink, buildAlbums };
 
@@ -93,6 +94,27 @@ interface ChatPanelProps {
   // "Open CredenceHR" to go to the rest of the app.
   onOpenHr?: () => void;
 }
+
+// The last message under a chat's name: a plain icon and words (never an emoji, which each device draws its own way).
+function roomPreview(room: ChatRoom): [React.ComponentType<{ className?: string }> | null, string] {
+  const text = room.last_message_content || '';
+  switch (room.last_message_type) {
+    case 'poll': return [BarChart3, text || 'Poll'];
+    case 'location': return [MapPin, 'Location'];
+    case 'contact': return [UserRound, text.replace(/^👤\s*/u, '') || 'Contact'];
+    case 'image': return [ImageIcon, 'Photo'];
+    case 'video': return [Video, 'Video'];
+    case 'audio': return [Mic, 'Voice message'];
+    case 'file': return [FileText, 'File'];
+  }
+  // A call's record (CallRoutes.ts logCall).
+  const call = /^📞\s*(.+)$/su.exec(text);
+  if (call) return [/^Missed/.test(call[1]) ? PhoneMissed : Phone, call[1]];
+  return [null, text || 'No messages yet'];
+}
+// Green, like the count on a chat in the list.
+const RailCount: React.FC<{ n: number }> = ({ n }) =>
+  n > 0 ? <span className="absolute top-1 right-0.5 min-w-4 h-4 px-1 rounded-full bg-emerald-500 text-white text-[10px] font-semibold leading-4 text-center">{n > 99 ? '99+' : n}</span> : null;
 
 // Phone bottom bar: the signed-in account's own photo (initials until /
 // unless one loads).
@@ -421,6 +443,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   jumpToMessageRef.current = jumpToMessage;
   const [showInfoPanel, setShowInfoPanel] = useChatState(false);
   const usualWallpaper = useDefaultWallpaper();
+  // For the bar on the left and the welcome card (computer).
+  const [filesToSend, setFilesToSend] = useState<File[] | null>(null);
+  const { unreadChats, unreadMessages, missedCalls } = useMemo(() => {
+    const list = rooms.filter((r) => !r.archived && isUnread(r));
+    return {
+      unreadChats: list.length,
+      unreadMessages: list.reduce((n, r) => n + (r.unread_count || 0), 0),
+      missedCalls: list.filter((r) => r.unread_count > 0 && /^📞\s*Missed/u.test(r.last_message_content || '')).length
+    };
+  }, [rooms]);
   const [members, setMembers] = useChatState<ChatRoomMember[]>([]);
   // Which room `members` belongs to — the header's member names wait for the right list.
   const [membersRoomId, setMembersRoomId] = useChatState<number | null>(null);
@@ -2623,6 +2655,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     [...listDeps, token, user, variant, inBubble, onOpenProfile, chatNotices.notices, chatNotices.error, chatNotices.loaded, chatLists.lists, callSetup, scheduled, approvalCount, profile, outbox, otherOnline]
   );
 
+  // "Send to…" (ShareToChat.tsx): shared from another app, or picked with "Send document".
+  const sendToProps = {
+    token,
+    user,
+    rooms,
+    directory,
+    accept: attachAccept,
+    canSendVideo,
+    onNeedPeople: fetchDirectory,
+    onRoomsChanged: fetchRooms,
+    onSent: (ids: number[]) => {
+      if (ids.length === 1) return void openRoom(ids[0]);
+      setActiveRoomId(null);
+      setToast(navigator.onLine ? `Sent to ${ids.length} chats` : `Waiting for a connection: ${ids.length} chats`);
+      setTimeout(() => setToast(''), 3000);
+    },
+    onTextReady: (id: number) => {
+      // Already open: its box doesn't read the draft again by itself.
+      if (id === activeRoomId) setMessageInput(getDraft(user.id, id));
+      else void openRoom(id);
+    }
+  };
+
   return (
     <div
       className={variant === 'modal' ? 'chat-font flex bg-white w-full h-full min-h-0' : 'chat-shell chat-font flex bg-white'}
@@ -2636,25 +2691,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       }
     >
       {showCallSetup && <CallSetupSheet onClose={() => setShowCallSetup(false)} />}
-      {/* Computer: a thin bar on the left — Chats / Communities (Module Access -> Chat: Communities) / Mail (Credence Mail switch). */}
-      {(canCommunities || canMail) && variant === 'fullscreen' && (
+      {/* Computer: a thin bar on the left — Chats / Calls (Calls access) / Communities (Module Access -> Chat: Communities) /
+          Mail (Credence Mail switch), and below them the chat settings and one's own profile. */}
+      {variant === 'fullscreen' && (
         <nav className="hidden md:flex w-16 shrink-0 flex-col items-center gap-2 py-3 border-r border-slate-200 bg-slate-50" aria-label="Chat sections" data-testid="chat-rail">
           {([
             ['chats', 'Chats', MessageSquare],
+            ...(canCall ? [['calls', 'Calls', Phone]] : []),
             ...(canCommunities ? [['communities', 'Communities', Shield]] : [])
-          ] as ['chats' | 'communities', string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon]) => {
-            const on = !mailOpen && (k === 'communities' ? listTab === 'communities' : listTab !== 'communities');
+          ] as ['chats' | 'calls' | 'communities', string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon]) => {
+            const on = !mailOpen && (k === 'chats' ? listTab !== 'communities' && listTab !== 'calls' : listTab === k);
+            const n = k === 'chats' ? unreadChats : k === 'calls' ? missedCalls : 0;
             return (
               <button
                 key={k}
                 type="button"
                 onClick={() => { setMailOpen(false); setListTab(k); }}
-                aria-label={label}
+                aria-label={n ? `${label}, ${n} ${k === 'calls' ? 'missed' : 'unread'}` : label}
                 aria-pressed={on}
                 title={label}
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${on ? 'bg-violet-100 text-violet-700' : 'text-slate-500 hover:bg-slate-200/70'}`}
+                className={`relative w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${on ? 'bg-violet-100 text-violet-700' : 'text-slate-500 hover:bg-slate-200/70'}`}
               >
                 <Icon className="w-5 h-5" />
+                <RailCount n={n} />
               </button>
             );
           })}
@@ -2676,6 +2735,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               )}
             </button>
           )}
+          <span className="flex-1" />
+          <button
+            type="button"
+            onClick={() => setShowMyAbout(true)}
+            aria-label="Chat settings"
+            title="Chat settings"
+            className="w-11 h-11 rounded-2xl flex items-center justify-center text-slate-500 hover:bg-slate-200/70"
+          >
+            <Settings className="w-5 h-5" />
+          </button>
+          <button type="button" onClick={onOpenProfile || (() => setShowMyAbout(true))} aria-label="My profile" title="My profile" className="w-11 h-11 rounded-full flex items-center justify-center">
+            <MyAvatar token={token} user={user} />
+          </button>
         </nav>
       )}
       {mailOpen && canMail && variant === 'fullscreen' && (
@@ -2690,7 +2762,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         // Full screen: its right edge can be dragged (ChatListResizer); the open chat always keeps room for itself.
         // A tablet has no room for three columns: the list steps aside while the info / search panel is open.
         style={variant === 'fullscreen' ? listWidth : undefined}
-        className={`relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''} ${activeRoomId && (showInfoPanel || msgSearchOpen) ? 'max-lg:!hidden' : ''}`}
+        className={`chat-list relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''} ${activeRoomId && (showInfoPanel || msgSearchOpen) ? 'max-lg:!hidden' : ''}`}
       >
         {variant === 'fullscreen' && <ChatListResizer />}
         <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
@@ -2947,22 +3019,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             const roomDraft = room.id === activeRoomId ? '' : getDraft(user.id, room.id);
             const roomFiles = room.id === activeRoomId ? 0 : attachDraftCount(user.id, room.id);
             const previewPrefix = room.last_message_sender_id === user.id && room.last_message_type !== 'system' ? 'You: ' : '';
-            const previewText =
-              room.last_message_type === 'poll'
-                ? `📊 ${room.last_message_content || 'Poll'}`
-                : room.last_message_type === 'location'
-                ? '📍 Location'
-                : room.last_message_type === 'contact'
-                ? room.last_message_content || '👤 Contact'
-                : room.last_message_type === 'image'
-                ? '📷 Photo'
-                : room.last_message_type === 'video'
-                ? '🎥 Video'
-                : room.last_message_type === 'audio'
-                ? '🎤 Voice message'
-                : room.last_message_type === 'file'
-                ? '📎 File'
-                : room.last_message_content || 'No messages yet';
+            const [PreviewIcon, previewText] = roomPreview(room);
             return (
               <button
                 key={room.id}
@@ -3055,12 +3112,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       {roomDraft || roomFiles ? (
                         <>
                           <span className="text-emerald-600 font-semibold" data-testid="chat-draft-label">Draft: </span>
-                          {roomFiles ? `📎 ${roomFiles} ${roomFiles === 1 ? 'file' : 'files'}${roomDraft ? ' · ' : ''}` : ''}
+                          {roomFiles > 0 && <Paperclip className="inline w-4 h-4 mr-1 -mt-0.5" />}
+                          {roomFiles ? `${roomFiles} ${roomFiles === 1 ? 'file' : 'files'}${roomDraft ? ' · ' : ''}` : ''}
                           {roomDraft.replace(/\s+/g, ' ')}
                         </>
                       ) : (
                         <>
                           {previewPrefix}
+                          {PreviewIcon && <PreviewIcon className="inline w-4 h-4 mr-1 -mt-0.5" />}
                           {previewText}
                         </>
                       )}
@@ -3351,10 +3410,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {/* Main chat window */}
       <div data-chat-pane className={`flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
         {!activeRoom ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-2">
-            <MessageSquare className="w-12 h-12" />
-            <p className="text-sm">Select a chat to start messaging</p>
-          </div>
+          <ChatWelcome
+            name={user.name}
+            unreadChats={unreadChats}
+            unreadMessages={unreadMessages}
+            accept={attachAccept}
+            onShowUnread={() => {
+              setListTab('chats');
+              setShowArchived(false);
+              setRoomSearch('');
+              setChip('unread');
+            }}
+            onNewChat={() => setShowNewChatModal('direct')}
+            onNewGroup={() => setShowNewChatModal('group')}
+            onFiles={setFilesToSend}
+            // The popup has no bar on the left to come back from Calls with.
+            onNewCall={canCall && variant === 'fullscreen' ? () => setListTab('calls') : undefined}
+          />
         ) : (
           <>
             {/* In the docked popup (variant 'modal') its own close button sits
@@ -4598,27 +4670,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       )}
       {/* Photos / files / a link shared from another app on the phone (Chat: share from phone). */}
       {variant === 'fullscreen' && !inBubble && (user.role === 'superadmin' || !!user.can_share_to_chat) && (
-        <ShareToChat
-          token={token}
-          user={user}
-          rooms={rooms}
-          directory={directory}
-          accept={attachAccept}
-          canSendVideo={canSendVideo}
-          onNeedPeople={fetchDirectory}
-          onRoomsChanged={fetchRooms}
-          onSent={(ids) => {
-            if (ids.length === 1) return void openRoom(ids[0]);
-            setActiveRoomId(null);
-            setToast(navigator.onLine ? `Sent to ${ids.length} chats` : `Waiting for a connection: ${ids.length} chats`);
-            setTimeout(() => setToast(''), 3000);
-          }}
-          onTextReady={(id) => {
-            // Already open: its box doesn't read the draft again by itself.
-            if (id === activeRoomId) setMessageInput(getDraft(user.id, id));
-            else void openRoom(id);
-          }}
-        />
+        <ShareToChat {...sendToProps} />
+      )}
+      {/* "Send document" on the welcome card (computer): the files first, then who they are for. */}
+      {filesToSend && (
+        <SendFilesTo files={filesToSend} onClose={() => setFilesToSend(null)} {...sendToProps} />
       )}
       {reportMsg && (
         <ReportPopup
