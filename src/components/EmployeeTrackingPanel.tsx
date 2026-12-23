@@ -846,6 +846,16 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
         const b = document.createElement('b');
         b.textContent = name;
         box.appendChild(b);
+        // Who they are on the Employee record: position, then department and ID.
+        const post = p.designation?.trim();
+        const deptLine = [p.department?.trim(), p.employee_code ? `ID ${p.employee_code}` : ''].filter(Boolean).join(' · ');
+        [[post, 'color:#334155;font-weight:600;'], [deptLine, 'color:#64748b;']].forEach(([text, css]) => {
+          if (!text) return;
+          const line = document.createElement('div');
+          line.textContent = text;
+          line.style.cssText = `${css}margin-top:1px;overflow-wrap:anywhere;`;
+          box.appendChild(line);
+        });
         if (mock) {
           const w = document.createElement('div');
           w.textContent = '⚠ Fake GPS — this location came from a mock-location app';
@@ -854,6 +864,7 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
         }
         const info = document.createElement('div');
         info.textContent = agoLabel(p.recorded_at);
+        info.style.marginTop = '4px';
         box.appendChild(info);
         if (p.battery_pct != null) {
           const bat = document.createElement('div');
@@ -1396,6 +1407,9 @@ export const EmployeeTrackingPanel: React.FC<EmployeeTrackingPanelProps> = ({ to
                         </span>
                         <span className="min-w-0">
                           <span className="block text-sm font-medium text-slate-800 truncate">{name}</span>
+                          {(p.designation || p.department) && (
+                            <span className="block text-[11px] text-slate-500 truncate">{[p.designation, p.department].filter(Boolean).join(' · ')}</span>
+                          )}
                           <span className="flex flex-wrap items-center gap-x-3 text-[11px] text-slate-400 whitespace-nowrap">
                             <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {agoLabel(p.recorded_at)}</span>
                             {p.battery_pct != null && (

@@ -1619,6 +1619,13 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <li><strong>চওড়া:</strong> বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।</li>
 <li>কোনো অনুমতি বা API বদলায়নি।</li>
 </ul>
+<h2 id="chat-video-preview">Chat — video-র preview ছবি (২৩ ডিসেম্বর)</h2>
+<ul>
+<li><strong>তৈরি হয় পাঠানো device-এ</strong> (<code>src/lib/videoThumb.ts</code>): video থেকে একটা frame (বড় দিক ৭২০ px, ৩০০ KB-র নিচে), শুরুটা কালো হলে পরের কোনো মুহূর্ত, আর video কত লম্বা। PDF-এর মতোই message যাওয়ার পর <code>POST /api/chat/messages/:id/thumb?seconds=&amp;bytes=</code>-এ জমা হয় (<code>chat_attachment_thumbs.seconds</code>), তারপর <code>message_thumb</code> event-এ বাকিদের bubble-এ আসে।</li>
+<li><strong>Bubble-এ</strong> (<code>VideoAttachment</code>): ছবির উপর ▶, নিচে সময় আর size। পুরো video আগের মতো চাপলে তবেই নামে। Upload চলার সময়ও ছবিটা দেখা যায় (<code>PendingVideo</code>), আর পাঠানোর আগের পর্দায় video চালিয়ে দেখা যায়।</li>
+<li><strong>আগের video:</strong> ছবি নেই, কালো card থাকে। যে পাঠিয়েছিল সে একবার চালালে ছবি তৈরি হয়ে সবার কাছে আসে।</li>
+<li>যে device video-টা চালাতে পারে না, সেখানে ছবি তৈরি হয় না; কালো card থাকে, পাঠানো আটকায় না।</li>
+</ul>
 <h2 id="chat-computer-card-bar-icon">Chat — computer-এর নতুন চেহারা: স্বাগত card, বাঁ bar, একরঙা icon (২৩ ডিসেম্বর)</h2>
 <ul>
 <li><strong>কোনো chat খোলা না থাকলে</strong> ডান দিকে <code>ChatWelcome.tsx</code>: কত message না-দেখা, <strong>Show unread chats</strong> (তালিকার Unread chip চালু করে), আর New chat, New group, Send document, New call। New call শুধু Calls-এর অনুমতি থাকলে।</li>
