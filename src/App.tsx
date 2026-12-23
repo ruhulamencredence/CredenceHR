@@ -2245,7 +2245,8 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
         >
           <div
             className="chat-popup bg-white border border-slate-200 rounded-2xl max-w-6xl w-full overflow-hidden shadow-2xl flex flex-col relative"
-            style={{ height: '92vh', maxHeight: '920px' }}
+            // clip: nothing inside can scroll the popup itself out of place (a browser that doesn't know it keeps overflow-hidden).
+            style={{ height: '92vh', maxHeight: '920px', overflow: 'clip' }}
           >
             <button
               type="button"

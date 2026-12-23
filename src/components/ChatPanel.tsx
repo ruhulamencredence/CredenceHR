@@ -25,7 +25,8 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive
+} from 'lucide-react';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
 import { ChatListResizer, savedListWidth } from './chat/ChatListResizer';
@@ -112,6 +113,35 @@ function roomPreview(room: ChatRoom): [React.ComponentType<{ className?: string 
   if (call) return [/^Missed/.test(call[1]) ? PhoneMissed : Phone, call[1]];
   return [null, text || 'No messages yet'];
 }
+// In search results: what came with the message — photo, video, voice, PDF / Word, Excel, zip… (like WhatsApp). Nothing for plain text.
+const HitIcon: React.FC<{ m: ChatMessage }> = ({ m }) => {
+  const n = (m.attachment_filename || '').toLowerCase();
+  const by: Partial<Record<ChatMessage['message_type'], [React.ComponentType<{ className?: string }>, string]>> = {
+    image: [ImageIcon, 'Photo'],
+    video: [Video, 'Video'],
+    audio: [Mic, 'Voice message'],
+    poll: [BarChart3, 'Poll'],
+    location: [MapPin, 'Location'],
+    contact: [UserRound, 'Contact'],
+    file: /\.(xlsx?|xlsm|csv)$/.test(n) ? [FileSpreadsheet, 'Excel file'] : /\.(zip|rar|7z)$/.test(n) ? [FileArchive, 'Zip file'] : [FileText, /\.pdf$/.test(n) ? 'PDF file' : 'File']
+  };
+  const it = by[m.message_type];
+  if (!it) return null;
+  const Icon = it[0];
+  return (
+    <span role="img" aria-label={it[1]} title={it[1]} data-testid="chat-hit-icon" data-kind={it[1]} className="inline-block align-[-3px] mr-1 text-slate-500">
+      <Icon className="w-4 h-4" />
+    </span>
+  );
+};
+// What to show of a found message: the part with the searched words — its text, or else the file's name.
+const hitText = (m: ChatMessage, q: string, nameFirst = false): string => {
+  const words = m.content || '';
+  const name = m.attachment_filename || '';
+  const cand = (nameFirst ? [name, words] : [words, name]).filter(Boolean);
+  const kinds: Record<string, string> = { image: 'Photo', video: 'Video', audio: 'Voice message' };
+  return cand.find((c) => c.toLowerCase().includes(q.toLowerCase())) || cand[0] || kinds[m.message_type] || 'File';
+};
 // Green, like the count on a chat in the list.
 const RailCount: React.FC<{ n: number }> = ({ n }) =>
   n > 0 ? <span className="absolute top-1 right-0.5 min-w-4 h-4 px-1 rounded-full bg-emerald-500 text-white text-[10px] font-semibold leading-4 text-center">{n > 99 ? '99+' : n}</span> : null;
@@ -3201,8 +3231,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               {globalHits !== null && globalHits.length === 0 && !globalErr && <div className="px-4 py-3 text-xs text-slate-400">{filteredRooms.length ? `No ${globalKind === 'messages' ? 'messages' : globalKind} found.` : 'Nothing found.'}</div>}
               {globalHits?.map((h) => {
                 const q = roomSearch.trim();
-                const cand = (globalKind === 'files' ? [h.attachment_filename, h.content] : [h.content, h.attachment_filename]).filter(Boolean) as string[];
-                const text = cand.find((c) => c.toLowerCase().includes(q.toLowerCase())) || cand[0] || '';
+                const text = hitText(h, q, globalKind === 'files');
                 const at = text.toLowerCase().indexOf(q.toLowerCase());
                 const from = at > 30 ? at - 30 : 0;
                 const before = text.slice(from, Math.max(at, 0));
@@ -3228,7 +3257,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     </div>
                     <div className="text-sm text-slate-500 truncate">
                       <span className="text-slate-400">{h.sender_id === user.id ? 'You' : h.sender_name.split(' ')[0]}: </span>
-                      {globalKind === 'files' && <Paperclip className="inline w-3 h-3 mr-1 -mt-0.5" />}
+                      <HitIcon m={h} />
                       {from > 0 && '…'}
                       {before}
                       <mark className="bg-amber-200/80 text-slate-900 rounded px-0.5">{hit}</mark>
@@ -3663,7 +3692,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 (useDefaultWallpaper): Hexagram, or Stone & Olive's doodle.
                 It goes on behind the message box, which floats on it. */}
             <div className="chat-thread flex-1 min-h-0 flex flex-col" data-wallpaper={activeRoom.wallpaper || usualWallpaper} style={{ background: wallpaperCss(activeRoom.wallpaper || usualWallpaper) }}>
-            <div className="relative flex-1 min-h-0 flex flex-col">
+            {/* isolate: a message's reactions have a z-index of their own; in the glass themes they showed on top of the attach menu and the emoji box. */}
+            <div className="relative isolate flex-1 min-h-0 flex flex-col">
             <div
               ref={messagesContainerRef}
               onScroll={(e) => {
@@ -4109,8 +4139,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <p className={`px-6 pt-8 text-center text-sm ${msgSearchErr ? 'text-rose-600' : 'text-slate-500'}`}>{msgSearchErr || 'No messages found.'}</p>
             ) : (
               msgResults.map((m) => {
-                const text = m.content || `📎 ${m.attachment_filename || 'File'}`;
                 const q = msgSearch.trim();
+                const text = hitText(m, q);
                 const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
                 // Show the words around the match, with the match itself in green.
                 const start = i > 40 ? i - 30 : 0;
@@ -4138,6 +4168,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     <div className="text-xs text-slate-500">{formatDate(m.created_at)}</div>
                     <div className="mt-0.5 text-sm text-slate-700 line-clamp-2 break-words">
                       {activeRoom.type !== 'direct' || m.sender_id === user.id ? <span className="text-slate-500">{m.sender_id === user.id ? 'You' : m.sender_name}: </span> : null}
+                      <HitIcon m={m} />
                       {shown}
                     </div>
                   </button>
