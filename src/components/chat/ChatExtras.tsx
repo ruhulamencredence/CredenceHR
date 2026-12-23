@@ -310,8 +310,9 @@ export const MessageMenu: React.FC<{
     </div>
   );
   const moreBox = !unsent && moreReactions && (
-    <div className={`rounded-[20px] p-2 ${anchored ? 'liquid-glass liquid-glass-in' : 'liquid-glass-inset'}`}>
-      <EmojiPicker onPick={(e) => void reactWith(e)} />
+    <div className={anchored ? 'liquid-glass liquid-glass-in rounded-[24px]' : ''}>
+      {/* Whiter than the glass alone, so the emoji stand out from the chat behind. */}
+      <EmojiPicker label="reaction" className={anchored ? 'rounded-[23px] bg-white/80 p-3' : ''} onPick={(e) => void reactWith(e)} />
     </div>
   );
   // WhatsApp's order: everyday actions first, Report and Delete last, under a line.
@@ -480,10 +481,10 @@ export const MessageMenu: React.FC<{
           if (e.target === e.currentTarget && !busy) onClose();
         }}
       >
-        <div ref={boxRef} className="fixed w-[268px] max-h-[calc(100dvh-16px)] flex flex-col gap-2" style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
-          {reactionBar}
+        <div ref={boxRef} className={`fixed ${moreReactions ? 'w-[352px]' : 'w-[268px]'} max-h-[calc(100dvh-16px)] flex flex-col gap-2`} style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
+          <div className="w-[268px] self-center">{reactionBar}</div>
           {moreBox}
-          {reactOnly ? (
+          {reactOnly || moreReactions ? (
             errorBox
           ) : (
             <div className="liquid-glass liquid-glass-in rounded-2xl min-h-0 overflow-x-hidden overflow-y-auto py-1.5" role="menu" aria-label="Message actions">

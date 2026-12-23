@@ -1999,6 +1999,10 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 - **চওড়া:** বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।
 - কোনো অনুমতি বা API বদলায়নি।
 
+## Chat — emoji বাক্স (২৩ ডিসেম্বর)
+
+- Message box-এর emoji আর message-এর reaction-এর "+" একই বাক্স (`src/components/chat/EmojiPicker.tsx`), WhatsApp-এর মতো সাজানো: উপরে group-এর দাগ-আঁকা icon (যে group দেখা যাচ্ছে তার নিচে দাগ, scroll-এর সাথে সরে), তারপর search, এক সারিতে ৮টা বড় emoji। Recent এক সারি, এই device-এই মনে রাখা হয়। Computer-এ reaction-এর বাক্স খুললে message-এর কাজের মেনু সরে যায়, আবার "+" চাপলে ফেরে। Emoji-র ছবি device-এর নিজের, তাই Windows, Android ও iPhone-এ একটু আলাদা দেখায়।
+
 ## Chat — ফোন থেকে screen share (২৩ ডিসেম্বর)
 
 - **বোতাম:** Share screen এখন call-এর নিচের সারিতে (আগে ⋯ মেনুতে), চলার সময় কমলা। একই switch, **Chat: screen sharing**। ফোনে নতুন APK লাগে; পুরনো APK-তে বোতামটা আসে না (`canCaptureScreen`, `src/lib/phoneScreen.ts`)।

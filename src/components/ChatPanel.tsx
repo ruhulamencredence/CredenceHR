@@ -3914,9 +3914,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     <Smile className="w-5 h-5" />
                   </button>
                   {emojiOpen && (
-                    <div ref={emojiBoxRef} className="absolute bottom-full left-2 mb-2 z-20 w-[21rem] max-w-[calc(100%-1rem)]">
-                      <div className="liquid-glass liquid-glass-in rounded-[24px] p-3">
-                        <EmojiPicker onPick={insertEmoji} />
+                    <div ref={emojiBoxRef} className="absolute bottom-full left-2 mb-2 z-20 w-[23rem] max-w-[calc(100%-1rem)]">
+                      <div className="liquid-glass liquid-glass-in rounded-[24px]">
+                        <EmojiPicker className="rounded-[23px] bg-white/80 p-3" onPick={insertEmoji} />
                       </div>
                     </div>
                   )}
