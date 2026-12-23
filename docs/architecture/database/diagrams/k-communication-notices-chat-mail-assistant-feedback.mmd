@@ -55,6 +55,20 @@ erDiagram
     varchar action
     text detail
   }
+  chat_auto_reply {
+    int user_id PK,FK
+    tinyint enabled
+    varchar mode
+    varchar message
+    date start_date
+    date end_date
+    time hours_start
+  }
+  chat_auto_reply_sent {
+    int user_id PK,FK
+    int to_user_id PK,FK
+    datetime sent_at
+  }
   chat_join_requests {
     int id PK
     int room_id FK
@@ -421,6 +435,9 @@ erDiagram
   users ||..o{ assistant_question_log : "user_id"
   users ||..o{ assistant_support_sessions : "user_id"
   chat_rooms ||..o{ chat_audit : "room_id"
+  users ||--o{ chat_auto_reply : "user_id"
+  users ||--o{ chat_auto_reply_sent : "to_user_id"
+  users ||--o{ chat_auto_reply_sent : "user_id"
   chat_rooms ||--o{ chat_join_requests : "room_id"
   users ||--o{ chat_join_requests : "user_id"
   chat_rooms ||--o{ chat_legal_holds : "room_id"

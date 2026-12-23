@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০৬টি টেবিল, ৩৩১৬টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০৮টি টেবিল, ৩৩২৯টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -113,6 +113,28 @@ Unique: `uq_assistant_learned_q`(question)
 | `room_id` | int(11) | হ্যাঁ |  | logical → `chat_rooms` |
 | `detail` | text | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `chat_auto_reply`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `user_id` | int(11) | না | PK  | FK → `users.id` |
+| `enabled` | tinyint(1) | না | default 0 | |
+| `mode` | varchar(8) | না | default 'leave' | |
+| `message` | varchar(500) | না | default '' | |
+| `start_date` | date | হ্যাঁ |  | |
+| `end_date` | date | হ্যাঁ |  | |
+| `hours_start` | time | হ্যাঁ |  | |
+| `hours_end` | time | হ্যাঁ |  | |
+| `changed_at` | datetime | না | default current_timestamp() | |
+
+### `chat_auto_reply_sent`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `user_id` | int(11) | না | PK  | FK → `users.id` |
+| `to_user_id` | int(11) | না | PK  | FK → `users.id` |
+| `sent_at` | datetime | না |  | |
 
 ### `chat_join_requests`
 
@@ -2410,6 +2432,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_use_chat_approvals` | tinyint(1) | না | default 0 | |
 | `can_schedule_chat_message` | tinyint(1) | না | default 1 | |
 | `can_use_chat_privacy` | tinyint(1) | না | default 0 | |
+| `can_use_chat_auto_reply` | tinyint(1) | না | default 0 | |
 | `can_use_chat_notes` | tinyint(1) | না | default 0 | |
 | `can_edit_chat_photos` | tinyint(1) | না | default 0 | |
 | `can_message_group_members` | tinyint(1) | না | default 1 | |
