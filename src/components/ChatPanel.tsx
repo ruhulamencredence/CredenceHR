@@ -25,7 +25,7 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
@@ -58,6 +58,7 @@ import { ChatCommunities } from './chat/ChatCommunities';
 import { NoticesPopup, useChatNotices, unreadNotices } from './chat/ChatNotices';
 import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
+import { useEmojiDock } from '../lib/useEmojiDock';
 import { confirmDialog } from '../lib/confirmDialog';
 import { CallSetupSheet, callSetupMissing, useCallSetup } from './CallSetupCard';
 import { enableWebPush, webPushPermission } from '../lib/webPush';
@@ -1287,6 +1288,26 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     requestAnimationFrame(() => messageInputRef.current?.setSelectionRange(pos, pos));
   };
 
+  // ⌫ beside the emoji: the marked text, or the one letter / emoji before the cursor (an emoji can be several characters).
+  const deleteBeforeCaret = () => {
+    const el = messageInputRef.current;
+    if (!el || !el.value) return;
+    const text = el.value;
+    const focused = document.activeElement === el;
+    const end = focused ? el.selectionEnd : Math.min(caretRef.current ?? text.length, text.length);
+    let start = focused ? el.selectionStart : end;
+    if (start === end) {
+      if (!end) return;
+      const before = text.slice(0, end);
+      const Seg = (Intl as any).Segmenter;
+      const parts: string[] = Seg ? Array.from(new Seg(undefined, { granularity: 'grapheme' }).segment(before), (x: any) => x.segment) : Array.from(before);
+      start = end - parts[parts.length - 1].length;
+    }
+    caretRef.current = start;
+    handleTyping(text.slice(0, start) + text.slice(end), start);
+    requestAnimationFrame(() => messageInputRef.current?.setSelectionRange(start, start));
+  };
+
   // Drafts (lib/chatDrafts.ts): each chat keeps its own unsent text. Opening a
   // chat puts its draft in the box; typing saves it; sending or emptying clears it.
   const draftRoomRef = useRef<number | null>(null);
@@ -1672,6 +1693,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       willHideHandle?.remove();
     };
   }, [scrollMessagesToBottom]);
+
+  // A phone: emoji in the keyboard's place (lib/useEmojiDock.ts). A computer, a tablet and the dashboard's small
+  // chat window keep the card over the message box (emojiOpen).
+  const emojiDock = useEmojiDock({ box: messageInputRef, keyboardHeight, viewportHeight: viewportSize?.height ?? null });
+  const emojiInDock = variant === 'fullscreen' && window.innerWidth < 768 && (Capacitor.isNativePlatform() || !!window.matchMedia?.('(pointer: coarse)').matches);
+  const closeEmojiDock = () => {
+    if (emojiDock.shown) emojiDock.close();
+  };
+  useEffect(() => {
+    closeEmojiDock();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRoomId, showInfoPanel, msgSearchOpen]);
 
   const handleTyping = useCallback(
     (text: string, cursorPos: number) => {
@@ -2845,7 +2878,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         variant === 'fullscreen'
           ? {
               ...(viewportSize ? { top: viewportSize.top, height: viewportSize.height } : null),
-              ...(keyboardHeight > 0 ? { paddingBottom: keyboardHeight } : null)
+              ...(emojiDock.shown ? { paddingBottom: emojiDock.pad } : keyboardHeight > 0 ? { paddingBottom: keyboardHeight } : null)
             }
           : undefined
       }
@@ -3833,10 +3866,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 // not on a button, link or field puts the keyboard away. A
                 // scroll is not a click, so scrolling keeps it up.
                 const box = messageInputRef.current;
-                if (!box || document.activeElement !== box) return;
+                if (!emojiDock.shown && (!box || document.activeElement !== box)) return;
                 if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches)) return;
                 if ((e.target as HTMLElement).closest('button, a, input, textarea, select, video, audio, [role="button"], [contenteditable="true"]')) return;
-                box.blur();
+                if (emojiDock.shown) return emojiDock.close();
+                box?.blur();
               }}
             >
               {loadingMessages && <div className="text-center text-xs text-slate-400 py-4">Loading...</div>}
@@ -4043,7 +4077,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     data-attach-toggle
                     aria-label="Attach"
                     aria-expanded={anyRich ? attachMenuOpen : undefined}
-                    onClick={() => (anyRich ? setAttachMenuOpen((v) => !v) : fileInputRef.current?.click())}
+                    onClick={() => {
+                      closeEmojiDock();
+                      if (anyRich) setAttachMenuOpen((v) => !v);
+                      else fileInputRef.current?.click();
+                    }}
                     className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0"
                   >
                     <Paperclip className="w-5 h-5" />
@@ -4063,19 +4101,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       e.target.value = '';
                     }}
                   />
-                  <button type="button" onClick={() => (navigator.mediaDevices?.getUserMedia ? setCameraOpen(true) : cameraInputRef.current?.click())} data-testid="chat-camera-button" className="md:hidden p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
+                  <button type="button" onClick={() => { closeEmojiDock(); if (navigator.mediaDevices?.getUserMedia) setCameraOpen(true); else cameraInputRef.current?.click(); }} data-testid="chat-camera-button" className="md:hidden p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
                     <Camera className="w-5 h-5" />
                   </button>
                   <button
                     type="button"
                     data-emoji-toggle
-                    onClick={() => setEmojiOpen((v) => !v)}
+                    // The message box keeps the cursor.
+                    onMouseDown={(e) => emojiInDock && e.preventDefault()}
+                    onClick={() => (!emojiInDock ? setEmojiOpen((v) => !v) : emojiDock.on ? emojiDock.toKeyboard() : emojiDock.open())}
                     className={`p-2.5 rounded-full shrink-0 ${emojiOpen ? 'bg-slate-100 text-slate-800' : 'text-slate-600 hover:bg-slate-100'}`}
-                    aria-label="Emoji"
-                    aria-expanded={emojiOpen}
-                    title="Emoji"
+                    aria-label={emojiDock.on ? 'Keyboard' : 'Emoji'}
+                    aria-expanded={emojiOpen || emojiDock.on}
+                    title={emojiDock.on ? 'Keyboard' : 'Emoji'}
                   >
-                    <Smile className="w-5 h-5" />
+                    {emojiDock.on ? <KeyboardIcon className="w-5 h-5" /> : <Smile className="w-5 h-5" />}
                   </button>
                   {emojiOpen && (
                     <div ref={emojiBoxRef} className="absolute bottom-full left-2 mb-2 z-20 w-[23rem] max-w-[calc(100%-1rem)]">
@@ -4102,6 +4142,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     value={messageInput}
                     onBlur={(e) => (caretRef.current = e.currentTarget.selectionStart)}
                     onSelect={(e) => (caretRef.current = e.currentTarget.selectionStart)}
+                    onClick={() => emojiDock.on && emojiDock.toKeyboard()}
                     onChange={(e) => handleTyping(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing) return;
@@ -4955,6 +4996,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             fetchRooms();
           }}
         />
+      )}
+      {emojiDock.shown && activeRoom && (
+        <div
+          data-testid="emoji-dock"
+          data-keyboard-pinned=""
+          className="absolute inset-x-0 bottom-0 z-[5] bg-white border-t border-slate-200 rounded-t-2xl overflow-hidden"
+          style={{ height: emojiDock.pad, paddingBottom: emojiDock.covered || undefined }}
+        >
+          <EmojiPicker dock={{ searching: emojiDock.searching, setSearching: emojiDock.setSearch, onDelete: deleteBeforeCaret }} className="h-full" onPick={insertEmoji} />
+        </div>
       )}
       {docViewer && <ChatDocViewer token={token} item={docViewer} actions={viewerActions} onClose={() => setDocViewer(null)} />}
       {photoViewer && (

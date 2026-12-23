@@ -2031,6 +2031,8 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 
 - Message box-এর emoji আর message-এর reaction-এর "+" একই বাক্স (`src/components/chat/EmojiPicker.tsx`), WhatsApp-এর মতো সাজানো: উপরে group-এর দাগ-আঁকা icon (যে group দেখা যাচ্ছে তার নিচে দাগ, scroll-এর সাথে সরে), তারপর search, এক সারিতে ৮টা বড় emoji। Recent এক সারি, এই device-এই মনে রাখা হয়। Computer-এ reaction-এর বাক্স খুললে message-এর কাজের মেনু সরে যায়, আবার "+" চাপলে ফেরে। Emoji-র ছবি device-এর নিজের, তাই Windows, Android ও iPhone-এ একটু আলাদা দেখায়।
 
+- **ফোনে emoji keyboard-এর জায়গায় বসে** (`src/lib/useEmojiDock.ts`): message box নড়ে না, 😊 বোতাম ⌨ হয়ে যায়, cursor লেখার ঘরেই থাকে (`inputMode="none"`)। জায়গাটা শেষবার দেখা keyboard-এর সমান উঁচু, এই device-এ মনে রাখা (`chr_kb_room`)। এক সারিতে ৯টা, ভাগগুলো নিচে, 🔍 চাপলে তবেই search, ⌫ চেপে ধরে রাখলে পরপর মোছে। Back চাপলে আগে search, তারপর emoji, তারপর chat বন্ধ হয়। Computer, tablet, dashboard-এর ছোট chat জানালা আর reaction-এর "+"-এ আগের বাক্সই।
+
 ## Chat — ফোন থেকে screen share (২৩ ডিসেম্বর)
 
 - **বোতাম:** Share screen এখন call-এর নিচের সারিতে (আগে ⋯ মেনুতে), চলার সময় কমলা। একই switch, **Chat: screen sharing**। ফোনে নতুন APK লাগে; পুরনো APK-তে বোতামটা আসে না (`canCaptureScreen`, `src/lib/phoneScreen.ts`)।
