@@ -511,12 +511,15 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
     try {
       const EMP = (col: string) => `(SELECT e.${col} FROM all_employees e WHERE e.user_id = b.user_id ORDER BY e.id LIMIT 1)`;
       const BRANCH = `(SELECT COALESCE(NULLIF(TRIM(e.branch), ''), (SELECT bb.branch_name FROM branches bb WHERE bb.id = e.branch_id)) FROM all_employees e WHERE e.user_id = b.user_id ORDER BY e.id LIMIT 1)`;
-      // The Employee picker's people: everyone who has a bill, then every active employee (below), with what they are known by. From here, not
+      // The Employee picker's people: everyone who has a bill (not an inactive employee: their bills stay in the list and Search finds them), then every active employee (below), with what they are known by. From here, not
       // /api/users (that needs the Users module, so a Disbursement-only account got an empty list — 20 Dec 2026).
       const billPeople: any[] =
         (await queryDB(
           `SELECT u.id, u.name, u.role, ${EMP("employee_id")} AS employee_code, ${EMP("designation")} AS designation, ${EMP("department")} AS department, ${BRANCH} AS branch
-             FROM (SELECT DISTINCT user_id FROM conveyance_bills) b JOIN users u ON u.id = b.user_id ORDER BY u.name`
+             FROM (SELECT DISTINCT user_id FROM conveyance_bills) b JOIN users u ON u.id = b.user_id
+            WHERE NOT EXISTS (SELECT 1 FROM all_employees x WHERE x.user_id = b.user_id AND COALESCE(x.is_active, 1) = 0)
+               OR EXISTS (SELECT 1 FROM all_employees y WHERE y.user_id = b.user_id AND COALESCE(y.is_active, 1) = 1)
+            ORDER BY u.name`
         ).catch(() => [])) || [];
       // Every active employee too, bill or no bill (a Department's list matches the Employee Directory — 20 Dec 2026).
       // One with no login account gets a negative id: picking them simply finds no bills.
