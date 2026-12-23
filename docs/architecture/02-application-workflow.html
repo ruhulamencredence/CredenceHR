@@ -1619,6 +1619,15 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <li><strong>চওড়া:</strong> বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।</li>
 <li>কোনো অনুমতি বা API বদলায়নি।</li>
 </ul>
+<h2 id="chat-screen-share">Chat — ফোন থেকে screen share (২৩ ডিসেম্বর)</h2>
+<ul>
+<li><strong>বোতাম:</strong> Share screen এখন call-এর নিচের সারিতে (আগে ⋯ মেনুতে), চলার সময় কমলা। একই switch, <strong>Chat: screen sharing</strong>। ফোনে নতুন APK লাগে; পুরনো APK-তে বোতামটা আসে না (<code>canCaptureScreen</code>, <code>src/lib/phoneScreen.ts</code>)।</li>
+<li><strong>ফোনের পর্দা ধরা:</strong> WebView-এ <code>getDisplayMedia</code> নেই। তাই <code>ScreenSharePlugin.java</code> Android-এর নিজের অনুমতি চায় (প্রতিবার), তারপর <code>ScreenShareService.java</code> (foreground service, <code>mediaProjection</code>) পর্দা ধরে ফোনের ভেতরের একটা WebRTC সংযোগে নিজের পাতাকে দেয় (কোনো ICE server নেই)। পাতা সেই track call-এ পাঠায়; ১-১, লোক যোগ করা call, group আর LiveKit সব একই পথে।</li>
+<li><strong>মাপ:</strong> বড় দিক ১২৮০ px, সেকেন্ডে সর্বোচ্চ ১৫টা ছবি। পর্দা স্থির থাকলে শেষ ছবিটা আধা সেকেন্ড পরপর আবার যায়, যাতে পরে যোগ দেওয়া মানুষও দেখে। Network ধীর হলে ছবি ছোট না করে কম পাঠায় (<code>keepSharp</code>), যাতে লেখা পড়া যায়।</li>
+<li><strong>বন্ধ করা:</strong> call-এর বোতাম, notification-এর Stop sharing, অন্য app-এর উপরে ভাসমান "Sharing … Stop" ("Display over other apps" দেওয়া থাকলে), Android-এর নিজের chip, বা call শেষ। Share চলার সময় video call-এর picture-in-picture জানালা খোলে না।</li>
+<li><strong>দর্শকের পর্দা:</strong> চওড়া জানালায় নাম আর "is sharing their screen" বাঁ পাশে, যাতে ফোনের লম্বা ছবি না ঢাকে।</li>
+<li><strong>ঠিক করা:</strong> একই audio call-এ দ্বিতীয়বার share করলে অন্যজন ছবি পেত না (আগের থেমে যাওয়া track থেকে যেত); এখন নতুনটা এলে পুরনোটা সরে (<code>takeTrack</code>)।</li>
+</ul>
 <h2 id="chat-video-preview">Chat — video-র preview ছবি (২৩ ডিসেম্বর)</h2>
 <ul>
 <li><strong>তৈরি হয় পাঠানো device-এ</strong> (<code>src/lib/videoThumb.ts</code>): video থেকে একটা frame (বড় দিক ৭২০ px, ৩০০ KB-র নিচে), শুরুটা কালো হলে পরের কোনো মুহূর্ত, আর video কত লম্বা। PDF-এর মতোই message যাওয়ার পর <code>POST /api/chat/messages/:id/thumb?seconds=&amp;bytes=</code>-এ জমা হয় (<code>chat_attachment_thumbs.seconds</code>), তারপর <code>message_thumb</code> event-এ বাকিদের bubble-এ আসে।</li>

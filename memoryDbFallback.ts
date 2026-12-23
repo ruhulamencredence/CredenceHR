@@ -1532,6 +1532,21 @@ export function queryMemoryDb(sql: string, params: any[] = []): any {
     });
     return { insertId: newId };
   }
+  // EmployeeTrackingRoutes latestPings(): the newest location of each account.
+  if (lowerSql.includes("as ping_id from users u")) {
+    const newest = new Map<number, any>();
+    for (const p of memoryDb.location_pings) {
+      const e = newest.get(p.user_id);
+      if (!e || p.recorded_at >= e.recorded_at) newest.set(p.user_id, p);
+    }
+    return Array.from(newest.values()).map((p: any) => ({ ping_id: p.id }));
+  }
+  if (lowerSql.startsWith("select p.*, timestampdiff(minute, p.recorded_at, now()) as minutes_ago from location_pings p")) {
+    const ids = new Set((lowerSql.match(/in \(([\d,]+)\)/)?.[1] || "").split(",").map(Number));
+    return memoryDb.location_pings
+      .filter((p: any) => ids.has(p.id))
+      .map((p: any) => ({ ...p, minutes_ago: Math.floor((Date.now() - new Date(p.recorded_at).getTime()) / 60000) }));
+  }
   if (lowerSql.startsWith("select * from location_pings where user_id = ?")) {
     const user_id = params[0];
     return [...memoryDb.location_pings]

@@ -1675,6 +1675,7 @@ html[data-dark][data-glass] .att-card [class*="bg-white/"], html[data-dark][data
 .trk-map { --trk-on: #10b981; --trk-on-hi: #34d399; --trk-off: #94a3b8; --trk-fill: rgba(16,185,129,.16); --trk-shadow: rgba(15,23,42,.18); --trk-tree: #bfe3c6; --trk-lane: #e2e8f0; }
 html[data-dark] .trk-map { --trk-on: #10b981; --trk-on-hi: #6ee7b7; --trk-off: #64748b; --trk-fill: rgba(52,211,153,.14); --trk-shadow: rgba(0,0,0,.35); --trk-tree: #2b4a35; --trk-lane: #454c57; }
 .trk-pulse { transform-box: fill-box; transform-origin: center; animation: trk-pulse 2.6s ease-out infinite; }
+@keyframes pulse-tracking { from { transform: scale(.8); opacity: .5; } to { transform: scale(1.5); opacity: 0; } }
 @keyframes trk-pulse { from { transform: scale(1); opacity: .75; } to { transform: scale(2.4); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .trk-pulse { animation: none; opacity: 0; } }
 

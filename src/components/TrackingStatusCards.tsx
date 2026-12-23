@@ -219,7 +219,7 @@ interface Props {
 // Admin Panel -> Employee Tracking (the live map).
 const openTrackingMap = () => window.dispatchEvent(new CustomEvent('credence:open-admin-module', { detail: 'tracking' }));
 
-export const TrackingStatusCards: React.FC<Props> = ({ token, variant = 'panel', className = '', external = false, status, chooserOpen = false, onChooserClose, openRequest, reportRequest, onFullPath }) => {
+export const TrackingStatusCards = React.memo(function TrackingStatusCards({ token, variant = 'panel', className = '', external = false, status, chooserOpen = false, onChooserClose, openRequest, reportRequest, onFullPath }: Props) {
   // Tap a person in the list: their location on a map (TrackingPersonMap).
   const [person, setPerson] = useState<{ userId: number; name: string; detail?: string } | null>(null);
   const own = useTrackingStatus(token, !external);
@@ -683,4 +683,4 @@ export const TrackingStatusCards: React.FC<Props> = ({ token, variant = 'panel',
       )}
     </>
   );
-};
+});
