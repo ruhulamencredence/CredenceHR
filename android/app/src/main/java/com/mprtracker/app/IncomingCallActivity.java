@@ -22,7 +22,7 @@ import java.lang.ref.WeakReference;
 
 // The full-screen incoming-call screen (IncomingCallService): over the lock
 // screen, waking the screen, like the phone's own call screen — the caller's
-// initials, name, "Audio call · CredenceHR", and Decline / Accept.
+// photo (or initials), name, "Audio call · CredenceHR", and Decline / Accept.
 //   Accept  -> the app opens and answers (AppActivity -> CallAudioPlugin
 //              pending call -> CallLayer / GroupCallLayer).
 //   Decline -> IncomingCall.DeclineReceiver (one-to-one: tells the server).
@@ -155,6 +155,7 @@ public class IncomingCallActivity extends Activity {
         circle.setColor(Color.parseColor("#7C3AED"));
         circle.setStroke(dp(4), Color.parseColor("#33FFFFFF"));
         avatar.setBackground(circle);
+        CallFace.into(avatar, d.getString("fromId"));
         top.addView(avatar, new LinearLayout.LayoutParams(dp(120), dp(120)));
 
         TextView who = text(name, 28, Color.WHITE, true);

@@ -79,6 +79,7 @@ final class NativeCallEngine {
 
     final String callId;
     final String peerName;
+    String peerId;   // for the photo on the call screen (CallFace)
     final boolean video;
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());

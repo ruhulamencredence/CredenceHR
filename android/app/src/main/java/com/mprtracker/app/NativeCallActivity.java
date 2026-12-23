@@ -35,6 +35,7 @@ import org.webrtc.SurfaceViewRenderer;
 public class NativeCallActivity extends Activity implements NativeCallEngine.Listener {
 
     static final String EXTRA_CALL_ID = "callId";
+    static final String EXTRA_PEER_ID = "fromId";
     static final String EXTRA_NAME = "fromName";
     static final String EXTRA_VIDEO = "video";
 
@@ -67,6 +68,7 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_CALL_ID, callId)
             .putExtra(EXTRA_NAME, name == null || name.isEmpty() ? "Someone" : name)
+            .putExtra(EXTRA_PEER_ID, d.getString("fromId"))
             .putExtra(EXTRA_VIDEO, video);
         try {
             c.startActivity(i);
@@ -86,7 +88,10 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
         if (callId != null && (engine == null || engine.isOver())) {
             engine = NativeCallEngine.start(this, callId, in.getStringExtra(EXTRA_NAME), in.getBooleanExtra(EXTRA_VIDEO, false));
             // Started from this screen (on screen), so Android lets it use the microphone in the background too.
-            if (engine != null) NativeCallService.start(this);
+            if (engine != null) {
+                if (engine.peerId == null) engine.peerId = in.getStringExtra(EXTRA_PEER_ID);
+                NativeCallService.start(this);
+            }
         }
         if (engine == null || engine.isOver()) {
             finish();
@@ -284,6 +289,7 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
         circle.setColor(Color.parseColor("#7C3AED"));
         circle.setStroke(dp(4), Color.parseColor("#33FFFFFF"));
         avatar.setBackground(circle);
+        CallFace.into(avatar, engine.peerId);
         faceBox.addView(avatar, new LinearLayout.LayoutParams(dp(120), dp(120)));
         TextView who = text(engine.peerName, 28, Color.WHITE, true);
         who.setPadding(0, dp(24), 0, dp(6));

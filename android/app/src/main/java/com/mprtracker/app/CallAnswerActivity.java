@@ -23,6 +23,7 @@ public class CallAnswerActivity extends Activity {
             if (d == null || callId == null || !callId.equals(d.getString("callId"))) {
                 d = new Bundle();
                 d.putString("callId", callId);
+                d.putString("fromId", in.getStringExtra("fromId"));
                 d.putString("fromName", in.getStringExtra("fromName"));
                 d.putString("kind", in.getStringExtra("kind"));
                 d.putString("people", in.getStringExtra("people"));
