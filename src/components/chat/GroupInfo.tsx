@@ -12,6 +12,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Bell, BellOff, Music, Camera, Check, Eye, X, Copy, Link as LinkIcon, Loader2, MessageCircle, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
 import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn, Toggle } from '../mail/MailPopup';
+import { PhotoCropSheet } from '../PhotoCropSheet';
 import { apiUrl } from '../../lib/api';
 import { SearchSelect } from '../Combobox';
 import { formatDate } from '../../lib/formatDate';
@@ -62,26 +63,6 @@ export const GroupAvatar: React.FC<{ token: string; room: Pick<ChatRoom, 'id' | 
   );
 };
 
-// A picked picture, made square-ish and at most 640 px, as JPEG.
-async function shrinkPhoto(file: File): Promise<Blob> {
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const i = new Image();
-    i.onload = () => resolve(i);
-    i.onerror = () => reject(new Error('That file is not a picture.'));
-    i.src = URL.createObjectURL(file);
-  });
-  const side = Math.min(img.naturalWidth, img.naturalHeight);
-  const out = Math.min(640, side);
-  const canvas = document.createElement('canvas');
-  canvas.width = out;
-  canvas.height = out;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Could not read the picture.');
-  ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, out, out);
-  URL.revokeObjectURL(img.src);
-  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read the picture.'))), 'image/jpeg', 0.86));
-}
-
 const send = async (token: string, path: string, method: string, body?: any, raw?: Blob) => {
   const res = await fetch(apiUrl(path), {
     method,
@@ -116,6 +97,8 @@ export const GroupHeader: React.FC<{
   const [viewing, setViewing] = useState(false);
   const hasPhoto = !!Number(room.has_avatar);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  // The picked photo while its 1:1 part is chosen.
+  const [cropFile, setCropFile] = useState<File | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<'title' | 'description' | null>(null);
@@ -193,10 +176,22 @@ export const GroupHeader: React.FC<{
           onChange={(e) => {
             const f = e.target.files?.[0];
             e.target.value = '';
-            if (f) void run('photo', async () => send(token, `/api/chat/rooms/${room.id}/avatar`, 'PUT', undefined, await shrinkPhoto(f)));
+            if (f) setCropFile(f);
           }}
         />
       </div>
+      {cropFile && (
+        <PhotoCropSheet
+          file={cropFile}
+          title={`${kind} photo`}
+          maxSide={640}
+          onCancel={() => setCropFile(null)}
+          onDone={(photo) => {
+            setCropFile(null);
+            void run('photo', () => send(token, `/api/chat/rooms/${room.id}/avatar`, 'PUT', undefined, photo));
+          }}
+        />
+      )}
       {viewing &&
         createPortal(
           <div className="liquid-glass-backdrop fixed inset-0 z-[300] flex items-center justify-center p-4" onClick={() => setViewing(false)} role="presentation">

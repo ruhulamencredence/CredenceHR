@@ -10,7 +10,7 @@ import { Spinner } from './Spinner';
 import { confirmDialog } from '../lib/confirmDialog';
 import { PhotoRulesSheet } from './PhotoRulesSheet';
 import { LoadingBlock } from './LoadingBlock';
-import { compressProfilePhoto } from '../lib/imageCompress';
+import { PhotoCropSheet } from './PhotoCropSheet';
 
 interface PersonalDataFormProps {
   token: string;
@@ -43,8 +43,6 @@ interface PersonalData {
   photo_needs_approval?: boolean;
 }
 
-const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-
 // Converts a File to a base64 string (no "data:...;base64," prefix), the same
 // FileReader -> base64 approach already used for Bill Claim
 // attachments and Budget Excel imports elsewhere in this app.
@@ -75,6 +73,8 @@ export const PersonalDataForm: React.FC<PersonalDataFormProps> = ({ token, onBac
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
   // The photo rules (PhotoRulesSheet) come before picking a photo that needs approval.
   const [rulesOpen, setRulesOpen] = useState(false);
+  // The picked photo while its 1:1 part is chosen (PhotoCropSheet); nothing is sent before Use photo.
+  const [cropFile, setCropFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const objectUrlRef = useRef<string | null>(null);
 
@@ -138,46 +138,42 @@ export const PersonalDataForm: React.FC<PersonalDataFormProps> = ({ token, onBac
 
   const handlePhotoPick = () => (data.photo_needs_approval ? setRulesOpen(true) : fileInputRef.current?.click());
 
-  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (file) await handleFile(file);
+    if (file) pickFile(file);
   };
-  const handleFile = async (file: File) => {
+  const pickFile = (file: File) => {
     setError(null);
 
     if (!/^image\/(jpeg|jpg|png)$/i.test(file.type)) {
       setError('Photo must be a JPEG or PNG image.');
       return;
     }
+    setCropFile(file);
+  };
+  const uploadPhoto = async (photo: Blob) => {
+    setError(null);
     setUploadingPhoto(true);
     try {
-      // Made smaller on the device first (lib/imageCompress.ts), so a big
-      // phone photo is fine; only one that can't be made smaller must fit 5 MB.
-      const small = await compressProfilePhoto(file);
-      const upload: Blob = small ? small.blob : file;
-      if (upload.size > MAX_PHOTO_BYTES) {
-        setError('Photo must be less than 5MB.');
-        return;
-      }
-      const base64 = await fileToBase64(upload);
+      const base64 = await fileToBase64(photo);
       const res = await fetch(apiUrl('/api/profile/photo'), {
         method: 'POST',
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ photo_base64: base64, photo_mimetype: small ? small.mimetype : file.type })
+        body: JSON.stringify({ photo_base64: base64, photo_mimetype: photo.type })
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'Could not upload the photo.');
 
       if (json.pending) {
         // Waits for the Superadmin: the current photo stays, the new one is shown apart.
-        setPendingUrl(URL.createObjectURL(file));
+        setPendingUrl(URL.createObjectURL(photo));
         setData((prev) => ({ ...prev, photo_pending: { id: json.id, requested_at: new Date().toISOString() }, photo_rejected: null }));
         return;
       }
-      // Show the picked file immediately rather than waiting on a round-trip
+      // Show the new photo immediately rather than waiting on a round-trip
       // GET — same instant-preview approach as elsewhere in the app.
-      const localUrl = URL.createObjectURL(file);
+      const localUrl = URL.createObjectURL(photo);
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = localUrl;
       setPhotoUrl(localUrl);
@@ -316,7 +312,7 @@ export const PersonalDataForm: React.FC<PersonalDataFormProps> = ({ token, onBac
                 </div>
                 <p className="text-xs font-medium mt-2">Upload Photo</p>
                 <p className="text-[11px] text-center mt-0.5" style={{ color: 'var(--g-text-muted)' }}>
-                  JPEG or PNG, at least 800×800px and less than 5MB
+                  JPEG or PNG — you choose the part to show
                 </p>
                 {data.photo_needs_approval && (
                   <button
@@ -334,9 +330,19 @@ export const PersonalDataForm: React.FC<PersonalDataFormProps> = ({ token, onBac
                   onClose={() => setRulesOpen(false)}
                   onPick={(f) => {
                     setRulesOpen(false);
-                    void handleFile(f);
+                    pickFile(f);
                   }}
                 />
+                {cropFile && (
+                  <PhotoCropSheet
+                    file={cropFile}
+                    onCancel={() => setCropFile(null)}
+                    onDone={(photo) => {
+                      setCropFile(null);
+                      void uploadPhoto(photo);
+                    }}
+                  />
+                )}
                 {data.photo_pending && (
                   <div className="mt-3 w-full max-w-xs flex items-center gap-3 rounded-2xl px-3 py-2.5 bg-amber-50 border border-amber-200">
                     {pendingUrl && <img src={pendingUrl} alt="New photo waiting for approval" className="w-12 h-12 rounded-full object-cover shrink-0" />}

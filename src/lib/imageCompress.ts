@@ -68,37 +68,3 @@ export async function makeChatThumb(blob: Blob): Promise<Blob | null> {
     return null;
   }
 }
-
-
-// A new profile photo is made smaller on the device before it goes up (19 Dec 2026): at most 800 px on its
-// longer side, JPEG 88% — about 80–150 KB instead of a 2–5 MB phone photo; still sharp on the profile page.
-// The server makes the tiny avatar copy from it (profileRoutes.ts photoThumb). null when the browser can't
-// draw it or the result isn't smaller (the photo then goes as it is, as before).
-export const PROFILE_PHOTO_MAX_SIDE = 800;
-export async function compressProfilePhoto(file: Blob): Promise<{ blob: Blob; mimetype: string } | null> {
-  try {
-    const type = (file.type || '').toLowerCase();
-    if (!['image/jpeg', 'image/jpg', 'image/png'].includes(type)) return null;
-    if (typeof createImageBitmap !== 'function') return null;
-    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const scale = Math.min(1, PROFILE_PHOTO_MAX_SIDE / Math.max(bmp.width, bmp.height));
-    const w = Math.max(1, Math.round(bmp.width * scale));
-    const h = Math.max(1, Math.round(bmp.height * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(bmp, 0, 0, w, h);
-    bmp.close?.();
-    const out: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.88));
-    if (!out || out.size >= file.size) return null;
-    return { blob: out, mimetype: 'image/jpeg' };
-  } catch {
-    return null;
-  }
-}

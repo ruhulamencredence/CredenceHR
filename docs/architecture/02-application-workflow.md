@@ -1453,7 +1453,7 @@ Website-এ sign-in না করা অবস্থায় প্রথমে
 
 Chat list, header, picker — সব জায়গার avatar (`UserAvatar.tsx`) আগে মানুষটির আসল upload করা ছবি (৫ MB পর্যন্ত, ৪০০০ px) এনে ৪০–৯৬ px-এ নিজে ছোট করত: দানাদার দেখাত, list scroll আটকাত, আর প্রতিবার app খুললে সবার পুরো ছবি আবার নামত। এখন:
 
-1. **Upload:** Personal Data থেকে নতুন photo phone / browser-এই ৮০০ px-এ (JPEG ৮৮%, ~৮০–১৫০ KB) নামিয়ে পাঠানো হয় (`compressProfilePhoto`, `src/lib/imageCompress.ts`); বড় phone-এর ছবিও তাই চলে। অনুমোদনের নিয়ম আগের মতো।
+1. **Upload:** Personal Data থেকে নতুন photo phone / browser-এই ৮০০ px-এ (JPEG ৮৮%, ~৮০–১৫০ KB) নামিয়ে পাঠানো হয় (২৩ ডিসেম্বর থেকে crop পর্দায়, `PhotoCropSheet.tsx`); বড় phone-এর ছবিও তাই চলে। অনুমোদনের নিয়ম আগের মতো।
 2. **ছোট copy:** `GET /api/profile/photo/:userId?size=thumb` — server ছবি থেকে একবার ২৫৬ px বর্গ WebP (কয়েক KB) বানায় (`sharp`, উচ্চমানের resize, মুখের দিকে কেটে) আর `user_profile_details.photo_thumb`-এ রাখে; photo বদলালে মুছে আবার বানায়। ETag দেয়, একই ছবি থাকলে 304 (কোনো body নেই)। পুরোনো সব ছবিও এভাবে প্রথম চাওয়াতেই ছোট হয়। Image library না থাকলে আগের মতো আসল ছবি।
 3. **Phone-এ রাখা:** ছোট copy-টা Cache Storage-এ (`avatar-thumbs-v1`) থাকে, তাই প্রতিবার app খুললে network ছাড়াই সঙ্গে সঙ্গে দেখায়; প্রতি app চালুতে একবার পেছনে ETag দিয়ে যাচাই করে, নতুন photo হলে বদলে যায়। Sign-out বা নিজের photo বদলালে সব মুছে যায় (`refreshAvatars`)।
 
@@ -2000,6 +2000,12 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
   - বাকিরা ছবিতে চাপলে শুধু বড় করে দেখেন (liquid-glass card)।
 - **চওড়া:** বড় পর্দায় Chats তালিকা আর Group info পর্দার প্রায় ৩০% করে নেয় (কমপক্ষে 340 px, বেশি হলে 560 / 540 px), WhatsApp-এর মতো। ফোনে আগের মতোই।
 - কোনো অনুমতি বা API বদলায়নি।
+
+## Profile photo: 1:1 crop (২৩ ডিসেম্বর)
+
+- **কেন:** লম্বা ছবি যেমন আছে তেমনই upload হতো, আর গোল ঘরে browser মাঝখান থেকে কেটে দিত, তাই মাথা বা মুখ বাদ পড়ত।
+- **এখন:** ছবি বাছলেই (বা তুললেই) crop পর্দা খোলে (`src/components/PhotoCropSheet.tsx`): টেনে সরানো, দুই আঙুল / wheel / slider-এ zoom (৫ গুণ পর্যন্ত), ৯০° ঘোরানো, আর chat-এ যে মাপে দেখা যায় সেই মাপে গোল preview। **Use photo** চাপার আগে কিছুই server-এ যায় না। ওই চৌকো অংশটাই JPEG হয়ে যায় (profile ৮০০ px, group ৬৪০ px পর্যন্ত, বড় করে আঁকা হয় না)।
+- Personal Data-র ছবি আর Group / Community-র ছবি, দুটোতেই। ছবির নিয়ম (৩ ধাপ) আর Superadmin-এর অনুমোদন আগের মতো; Superadmin crop করা ছবিটাই দেখে। নতুন কোনো অনুমতি বা API নেই, এটা আগের upload-এরই একটা ধাপ।
 
 ## Chat — emoji বাক্স (২৩ ডিসেম্বর)
 
