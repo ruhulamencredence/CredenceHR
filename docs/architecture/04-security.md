@@ -679,3 +679,8 @@ CredenceHR / Credence Chat icon যেটা চাপা হয় সেটা
 
 - **Employees-এ Check-in project (২১ ডিসেম্বর):** Employees তালিকায় প্রতিটা login কোথায় Check In করতে পারে (project-এর নাম ও তারিখ) দেখায়। এর জন্য Employees module যথেষ্ট, কারণ project-এর নাম Employees-এর Branch তথ্যের মতোই প্রতিষ্ঠানের ভেতরের তথ্য। বদলানো যায় শুধু আগের API দিয়েই (`PUT /api/users/:id/attendance-projects`, `PUT /api/users/attendance-projects/bulk`), যা Users module + `edit_add` চায় এবং Admin অন্য Admin বা Superadmin-কে বদলাতে পারেন না (`guardTarget`)। UI-তে editor, টিক আর bulk বার একই অনুমতি ছাড়া দেখায় না। শুধু Employees আছে এমন account PUT করলে 403 পায় (পরীক্ষা করা হয়েছে)।
 
+## ছুটির medical file (২৪ ডিসেম্বর)
+
+- চিকিৎসার কাগজ ব্যক্তিগত। খুলতে পারেন শুধু আবেদনকারী (`GET /api/leave-applications/:id/medical-files/:fileId`, নিজের না হলে 404), ঐ আবেদনের approver, আর Superadmin / Approvals / Leave Applications module (`/api/approval-details/file`)। শুধু **Reliever** হিসেবে যিনি আবেদন দেখেন তিনি file দেখেন না (তালিকায়ও আসে না, সরাসরি চাইলে 403)।
+- File-এর ধরন server নিজে bytes দেখে ঠিক করে (JPG, PNG, WebP, PDF); পাঠানো নাম বা type বিশ্বাস করে না, তাই SVG / HTML ঢোকে না। ৫ MB ও ৩টার সীমা server-এও। আলাদা টেবিল `leave_application_files` (ON DELETE CASCADE); তালিকার API-তে শুধু নাম যায়।
+- নিয়ম (`medical_file_mode` ইত্যাদি) বদলাতে Leave Manage-এর `edit_policy` layer লাগে; শুরুতে বন্ধ। আবেদন জমার সময় server নিজে নিয়ম মেলায়।

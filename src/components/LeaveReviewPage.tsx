@@ -7,6 +7,7 @@ import { useLiveRefresh } from '../lib/liveRefresh';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarDays, CheckCircle2, XCircle, Clock, Inbox, Plus } from 'lucide-react';
+import { LeaveMedicalCard } from './LeaveMedicalFiles';
 import { LeaveApplication, LeaveBalance } from '../types';
 import { apiUrl } from '../lib/api';
 import { formatDate } from '../lib/formatDate';
@@ -591,6 +592,7 @@ useLiveRefresh(() => load(true));
           onWithdraw={() => withdraw(openApp)}
           onApplyAgain={() => applyAgain(openApp)}
           history={canSeeApprovalHistory ? <MyApprovalHistory token={token} type="leave_application" id={openApp.id} /> : undefined}
+          medical={<LeaveMedicalCard token={token} app={applications.find((x) => x.id === openApp.id) || openApp} onChanged={() => load(true)} />}
         />
       )}
       {showNewModal && (
