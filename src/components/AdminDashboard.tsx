@@ -41,6 +41,7 @@ import { User, EXPLICIT_ONLY_LAYERS } from '../types';
 import { apiUrl } from '../lib/api';
 import { RequestDetailsInline } from './RequestDetails';
 import { DashboardListSheet, type SheetRow } from './DashboardListSheet';
+import { PendingLeaveSheet } from './PendingLeaveSheet';
 import { useMyCompanies } from '../lib/company';
 
 interface AdminDashboardProps {
@@ -452,27 +453,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
     return out;
   }, [leaveApplications, tomorrow, deptByUserId]);
 
-  // Every 'pending' Leave Application (one entry per application, not
-  // deduped by user — a person can have more than one pending request), for
-  // "Pending Leave Application"'s own Department-wise breakdown.
-  const pendingLeaveEntries = useMemo(() => {
-    if (!leaveApplications) return null;
-    return leaveApplications
-      .filter((a) => a.status === 'pending')
-      .map((a) => ({
-        user_id: Number(a.user_id),
-        leave_id: Number(a.id),
-        name: a.user_name || `User #${a.user_id}`,
-        department: deptByUserId.get(Number(a.user_id)) || 'Unassigned'
-      }));
-  }, [leaveApplications, deptByUserId]);
-
   const onLeaveTodayCount = onLeaveTodayEntries?.length ?? null;
   const onLeaveTomorrowCount = onLeaveTomorrowEntries?.length ?? null;
-  const pendingLeaveCount = pendingLeaveEntries?.length ?? null;
+  // Every application still 'pending' (a person can have more than one); the
+  // tile opens PendingLeaveSheet, which loads its own list page by page.
+  const pendingLeaveCount = leaveApplications ? leaveApplications.filter((a) => a.status === 'pending').length : null;
+  const [pendingLeaveOpen, setPendingLeaveOpen] = useState(false);
 
   // Which stat tile's Department-wise breakdown is currently open (On Leave
-  // Today/Tomorrow, Pending Leave Application) — null when none is.
+  // Today/Tomorrow) — null when none is.
   const [openBreakdown, setOpenBreakdown] = useState<{ title: string; entries: BreakdownEntry[] } | null>(null);
 
   // --- Monthly Claim Amount / Monthly Disburse Amount + last-3-months chart ---
@@ -805,9 +794,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
     },
     {
       key: 'pending_leave', label: 'Pending Leave Application', icon: ListChecks, value: pendingLeaveCount != null ? String(pendingLeaveCount) : null,
-      onClick: pendingLeaveEntries && pendingLeaveEntries.length > 0
-        ? () => setOpenBreakdown({ title: 'Pending Leave Application', entries: pendingLeaveEntries })
-        : undefined
+      onClick: pendingLeaveCount ? () => setPendingLeaveOpen(true) : undefined
     },
     listTile('birthdays', 'Upcoming Birthdays', Gift, extras?.birthdays, (b) => ({
       key: `${b.employee_code}-${b.date}`,
@@ -1588,7 +1575,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
       })()}
 
       {/* Department-wise breakdown — opened by clicking On Leave Today/
-          Tomorrow or Pending Leave Application above. */}
+          Tomorrow above. */}
       {openList && (() => {
         const approvable = openList.rows.filter((r) => r.approve);
         const allPicked = approvable.length > 0 && approvable.every((r) => picked.has(r.key));
@@ -1682,6 +1669,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
           />
         );
       })()}
+
+      {pendingLeaveOpen && (
+        <PendingLeaveSheet
+          token={token}
+          onClose={(changed) => {
+            setPendingLeaveOpen(false);
+            // Something was decided: bring the leave tiles up to date.
+            if (changed)
+              void safeGet<any[]>(`/api/leave-applications/report?since=${new Date().getFullYear() - 1}-01-01&slim=1`, groupHeaders).then((v) => v && setLeaveApplications(v));
+          }}
+        />
+      )}
 
       {openBreakdown && (
         <DashboardListSheet

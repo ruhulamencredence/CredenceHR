@@ -28,6 +28,7 @@ import { leaveDaysFrom, refundableLeaveDays } from "./leaveYearSplit";
 import { JOINER_KEYS, isProbation, joinerRulesOn, joinerValue, loadJoinerRules, monthsLeftFrom, prorata, type JoinerKey } from "./LeaveJoiner";
 import { recordEmployeeEditHistory } from "./EmployeeTransferRoutes";
 import { registerLeaveReportRoutes } from "./LeaveReportRoutes";
+import { registerPendingLeaveRoutes } from "./PendingLeaveRoutes";
 
 type LeaveLayer = "edit_balance" | "bulk_set_balance" | "add_category" | "edit_policy" | "year_settings" | "workflow_manage" | "leave_rules" | "joiner_rules" | "report_balance" | "report_analysis" | "report_summary" | "report_approver" | "behalf_apply" | "behalf_approve";
 
@@ -60,6 +61,7 @@ interface LeaveRouteDeps {
   // layer per route.
   requireLeaveManagerLayer: (layer: LeaveLayer | readonly LeaveLayer[]) => any;
   hasLeaveManageAccess: (userId: number, role: string) => Promise<boolean>;
+  getApprovalChain: () => Promise<any[]>;
   getCurrentStepApprovers: (request: any) => Promise<{ user_id: number; user_name: string | null }[]>;
   createAlert: (...args: any[]) => Promise<any>;
   approveLeaveApplicationReliever: (leaveId: number, relieverUserId: number, remarks: string | null) => Promise<any>;
@@ -100,6 +102,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     requireLeaveManager,
     requireLeaveManagerLayer,
     hasLeaveManageAccess,
+    getApprovalChain,
     getCurrentStepApprovers,
     createAlert,
     approveLeaveApplicationReliever,
@@ -2889,6 +2892,8 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
   });
 
   // Leave Manage -> Reports (LeaveReportRoutes.ts).
+  // Admin Dashboard -> Pending Leave Application (PendingLeaveRoutes.ts).
+  registerPendingLeaveRoutes(app, { authenticateToken, requireAdmin, requireModule, queryDB, getLeaveApplicationDeptScope, getApprovalChain, buildLeaveTypeLabelResolver });
   registerLeaveReportRoutes(app, { authenticateToken, queryDB, requireLeaveManager, requireLeaveManagerLayer, getCurrentStepApprovers, currentLeaveYear, leaveYearStartMd, leaveYearWindow });
 
   return { ensureDefaultLeaveBalances };

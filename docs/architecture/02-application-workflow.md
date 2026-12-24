@@ -1459,6 +1459,15 @@ Admin Dashboard-এর **Pending Attendance Approval** (মাঠ থেকে C
 - Workflow-এর বাইরে হাজিরা সংশোধন: Attendance module থাকলে → `POST /api/attendance/corrections/:id/decision`।
 এই endpoint-গুলো প্রতিটা approve-এ আবার যাচাই করে, তাই tick box না থাকা সারি API দিয়েও approve হয় না (403)। কয়েক ধাপের workflow-এ এক ধাপ approve হলে বার্তায় আলাদা লেখা থাকে: "passed to the next approver"।
 
+## Admin Dashboard: Pending Leave Application — ২০টা করে, এখান থেকেই Approve
+
+Tile-এ চাপলে `PendingLeaveSheet.tsx` খোলে। আগে সব আবেদন একসাথে আসত আর প্রতিটা সারি আলাদা করে `/api/approval-details` চাইত (শত শত request); এখন `GET /api/leave-applications/pending` (`PendingLeaveRoutes.ts`) এক request-এ ২০টা সারি দেয়, সারির সব তথ্য সহ। Computer-এ পাতা (1 2 3 …), ফোনে নিচে নামলে পরের ২০টা।
+
+- **Search, Department, Leave type, সাজানো আর chip-এর সংখ্যা** (All / Waiting for you / Waiting on others; Today / 1–2 days / 3+ days) সব অপেক্ষমাণ আবেদনের উপর, সার্ভারে।
+- **কে দেখেন:** আগের মতোই `leave_applications` module, নিজের Department scope-এর মধ্যে। নতুন অনুমতি নেই। Mother company-তে group view থাকলে পুরো group; সিদ্ধান্ত যায় আবেদনকারীর নিজের company-তে।
+- **কে সিদ্ধান্ত দেন:** শুধু যাঁর পালা, তাঁর সারিতে টিক, Remarks, Reject, Approve থাকে; বাকিতে "Waiting on (নাম)"। পালার নিয়ম একটাই ফাইলে, `approvalTurn.ts` — Approve Application-ও (`GET /api/my-approvals`) সেটাই পড়ে। Superadmin-এর বোতাম থাকে তাঁর নিজের পালায়, আর যেগুলোয় approver নেই।
+- Decision যায় আগের endpoint-গুলোতেই, যেগুলো আবার যাচাই করে: Layer → `POST /api/my-approvals/:id/act`, Reliever → `/api/leave-applications/:id/reliever-decision`, পুরোনো সরাসরি Approver → `/api/leave-applications/:id/decision`। Reject করতে কারণ লাগে। টিক দিয়ে একসাথে Approve / Reject; যেটা হয়নি তার নাম ও কারণ দেখায়।
+
 ## Admin Dashboard ও PEPM: যা অনুমতি আছে শুধু তাই
 
 - **Admin Dashboard** (`AdminDashboard.tsx`, `AdminDashboardWatch.tsx`): প্রতিটা tile, card আর তার request নিজের module থাকলে তবেই — ছুটির tile / Leave Balance / Leave Calendar `leave_applications`, Quick View / Attendance Summary / Attendance Missed `attendance_reports`, Claim Amount `bill_claim`, Disburse ও Claim chart `bill_claim` বা `disbursement`, Advance `payroll`, Asset `asset_management`, Birthdays `employees`, Attendance Approval / Recon. `attendance`, Status / Document `hr_operations`; New Joiners, Offboarding, Loans & Mobile Bill, Recruitment-ও নিজের module-এ। Superadmin সব দেখেন। Task Status Overview-এর Bill Claim সারি এখন `bill_claim` module-এর (আগে ভুল করে "Check in/out" নামে Check In/Out module-এ ছিল)।

@@ -2900,7 +2900,7 @@ function pepmEnabled(groupId: number) {
 // companies (group view)" (users.can_view_group_dashboard, Module Access ->
 // under Admin Dashboard) that may open the Admin Dashboard. Each route still
 // applies its own module checks.
-const DASHBOARD_GROUP_SCOPE_PATHS = new Set(["/api/employee-directory", "/api/attendance/report/monthly", "/api/leave-applications/report"]);
+const DASHBOARD_GROUP_SCOPE_PATHS = new Set(["/api/employee-directory", "/api/attendance/report/monthly", "/api/leave-applications/report", "/api/leave-applications/pending"]);
 async function canViewGroupDashboard(userId: number, role: string): Promise<boolean> {
   try {
     const rows: any[] = (await queryDB("SELECT can_view_group_dashboard FROM users WHERE id = ?", [userId])) || [];
@@ -4084,6 +4084,7 @@ async function startServer() {
     requireLeaveManager,
     requireLeaveManagerLayer,
     hasLeaveManageAccess,
+    getApprovalChain,
     getCurrentStepApprovers,
     createAlert,
     approveLeaveApplicationReliever,
