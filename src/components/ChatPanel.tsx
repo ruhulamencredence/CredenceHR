@@ -58,7 +58,8 @@ import { AttachMenu, ScheduleComposer, useScheduled, PollComposer, LocationCompo
 import { ThreadSheet } from './chat/ChatThread';
 import { ChatCommunities } from './chat/ChatCommunities';
 import { NoticesPopup, useChatNotices, unreadNotices } from './chat/ChatNotices';
-import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage } from '../lib/chatOutbox';
+import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage, addPreparing } from '../lib/chatOutbox';
+import { PendingFile, UploadLine } from './chat/ChatUploads';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { useEmojiDock } from '../lib/useEmojiDock';
 import { useTapOutsideClose } from '../lib/useTapOutsideClose';
@@ -68,7 +69,7 @@ import { enableWebPush, webPushPermission } from '../lib/webPush';
 import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
 import { loadCachedRooms, saveCachedRooms, cachedMessages, cacheMessages, forgetCachedMessages } from '../lib/chatCache';
-import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, mentionName, renderMessageContent, LinkPreviewCard, VideoAttachment, PendingVideo, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
+import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, mentionName, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
 import { ShareToChat, SendFilesTo } from './chat/ShareToChat';
 import { ChatWelcome } from './chat/ChatWelcome';
 import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
@@ -1944,19 +1945,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setAttachDrafts(null);
       setAttachOpen(false);
       setReplyTo(null);
-      for (let i = 0; i < drafts.length; i++) {
-        const { file, caption, mentionIds } = drafts[i];
-        const ok = await uploadAttachmentMessage({
-          mentionIds,
-          blob: file,
-          messageType: file.type.startsWith('image/') ? 'image' : isVideoFile(file) ? 'video' : 'file',
-          filename: file.name,
-          mimetype: file.type,
-          caption,
-          replyToId: i === 0 ? reply : null,
-          roomId
-        });
-        if (!ok) break;
+      // Counted from the start in the "Sending 3 of 22" line, also the photos still being made smaller.
+      let left = drafts.length;
+      addPreparing(roomId, left);
+      try {
+        for (let i = 0; i < drafts.length; i++) {
+          const { file, caption, mentionIds } = drafts[i];
+          const ok = await uploadAttachmentMessage({
+            mentionIds,
+            blob: file,
+            messageType: file.type.startsWith('image/') ? 'image' : isVideoFile(file) ? 'video' : 'file',
+            filename: file.name,
+            mimetype: file.type,
+            caption,
+            replyToId: i === 0 ? reply : null,
+            roomId
+          });
+          if (!ok) break;
+          left -= 1;
+          addPreparing(roomId, -1);
+        }
+      } finally {
+        if (left) addPreparing(roomId, -left);
       }
     },
     [activeRoomId, replyTo, uploadAttachmentMessage]
@@ -2492,7 +2502,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 // Plain text: the time and ticks sit at the end of the last line
                 // (a gap is kept for them) instead of on a line of their own.
                 // The words under a photo, video or file do the same, a little below it (WhatsApp's way), and wrap at its width.
-                const media = !unsent && (!!album || !!msg._video || (!!msg.has_attachment && ['image', 'video', 'file'].includes(msg.message_type)));
+                const media = !unsent && (!!album || !!msg._video || !!msg._photo || (!!msg.has_attachment && ['image', 'video', 'file'].includes(msg.message_type)));
                 const mediaText = media && !!stat.content;
                 const inlineMeta = mediaText || (!unsent && !jumbo && !album && msg.message_type === 'text' && !msg.has_attachment && !!stat.content && !(canLinkPreview && !msg._pending && firstLink(msg.content)));
                 const bubbleCorners = isMe
@@ -2758,28 +2768,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                 onOpen={() => openChatAttachment(msg.id)}
                               />
                             )}
-                            {msg._pending && msg.attachment_filename && (
-                              <div className="min-w-[10rem]">
-                                {msg._video ? (
-                                  <PendingVideo file={msg._video} filename={msg.attachment_filename} />
-                                ) : (
-                                  <div className="flex items-center gap-2 text-slate-600">
-                                    <Paperclip className="w-4 h-4 shrink-0" /> <span className="truncate">{msg.attachment_filename}</span>
-                                  </div>
-                                )}
-                                {msg._pending === 'sending' && msg._progress !== undefined && (
-                                  <div className="mt-1.5 flex items-center gap-2" data-testid="chat-upload-progress">
-                                    <div className="h-1.5 flex-1 rounded-full bg-black/10 overflow-hidden">
-                                      <div className="h-full bg-[rgb(var(--g-accent-rgb,127,0,255))] transition-[width]" style={{ width: `${msg._progress}%` }} />
-                                    </div>
-                                    <span className="text-[10px] text-slate-500 tabular-nums w-8 text-right">{msg._progress}%</span>
-                                    <button type="button" onClick={() => cancelSend(msg.client_id!)} className="p-0.5 rounded-full text-slate-500 hover:text-slate-800 hover:bg-black/10" aria-label="Cancel upload" title="Cancel upload">
-                                      <X className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
+                            {msg._pending && msg.attachment_filename && <PendingFile msg={msg} onCancel={() => cancelSend(msg.client_id!)} />}
                             {stat.content && !['poll', 'location', 'contact'].includes(msg.message_type) && (
                               jumbo ? (
                                 <p data-testid="chat-jumbo-emoji" className={`chat-emoji leading-tight ${jumbo === 1 ? 'text-[48px]' : jumbo === 2 ? 'text-[40px]' : 'text-[34px]'}`}>{stat.content.trim()}</p>
@@ -3944,6 +3933,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             {/* The message box: a card on the wallpaper, like WhatsApp's (23 Dec 2026). What is being answered / edited sits in it, above the text. */}
             <div className="shrink-0 px-2 pb-2 md:px-3 md:pb-3">
             <div className="bg-white border border-slate-200/70 rounded-[26px] shadow-sm" data-testid="chat-composer">
+            {activeRoomId && <UploadLine roomId={activeRoomId} />}
             {editing && (
               <div className="mx-1.5 mt-1.5 rounded-[20px] px-4 py-2 bg-amber-50 flex items-center justify-between gap-2">
                 <div className="text-xs text-slate-600 min-w-0">

@@ -47,7 +47,7 @@ export interface OutboxItem {
   createdAt: string;
   // A poll / location / contact card: what to send, and the line shown while it waits.
   rich?: { messageType: 'poll' | 'location' | 'contact'; body: Record<string, unknown>; label: string };
-  // A file going up: 0-100, and how to stop it (not saved).
+  // A file going up: 0-100 (not set while it waits its turn), and how to stop it (not saved).
   progress?: number;
   abort?: () => void;
 }
@@ -202,7 +202,38 @@ async function restore() {
   changed();
   void flushOutbox();
 }
+// The line above the message box: how many of the files sent to a chat together have gone. "done" and "preparing"
+// (photos still being made smaller) are counted per chat until nothing is left to send there.
+const doneIn = new Map<number, number>();
+const preparingIn = new Map<number, number>();
+const goingUp = (roomId: number) => items.filter((i) => i.roomId === roomId && i.kind === 'file' && i.state === 'sending');
+export function addPreparing(roomId: number, n: number) {
+  const left = Math.max(0, (preparingIn.get(roomId) || 0) + n);
+  if (left) preparingIn.set(roomId, left);
+  else preparingIn.delete(roomId);
+  changed();
+}
+export interface UploadSummary {
+  done: number;
+  total: number;
+  percent: number;
+  // When the next file may go (the server's files-a-minute limit), 0 = one is going now.
+  waitUntil: number;
+}
+export function uploadSummary(roomId: number): UploadSummary | null {
+  const left = goingUp(roomId);
+  const preparing = preparingIn.get(roomId) || 0;
+  if (!left.length && !preparing) return null;
+  const done = doneIn.get(roomId) || 0;
+  const total = done + left.length + preparing;
+  const part = left.reduce((sum, i) => sum + (i.progress || 0) / 100, 0);
+  return { done, total, percent: Math.min(99, Math.floor(((done + part) / total) * 100)), waitUntil: left.some((i) => uploading.has(i)) ? 0 : uploadWaitUntil };
+}
+const countDone = (it: OutboxItem) => {
+  if (it.kind === 'file') doneIn.set(it.roomId, (doneIn.get(it.roomId) || 0) + 1);
+};
 function changed() {
+  for (const roomId of [...doneIn.keys()]) if (!preparingIn.has(roomId) && !goingUp(roomId).length) doneIn.delete(roomId);
   snapshot = [...items];
   watchers.forEach((w) => w());
 }
@@ -214,6 +245,8 @@ export function configureOutbox(t: string, userId: number, userName: string) {
   token = t;
   if (meId !== userId) {
     items = [];
+    doneIn.clear();
+    preparingIn.clear();
     meId = userId;
     restoredFor = 0;
   }
@@ -237,6 +270,7 @@ const SENT_TOGETHER_MS = 10_000;
 const uploading = new Set<OutboxItem>();
 let uploadStarts: number[] = [];
 let uploadHoldUntil = 0;
+let uploadWaitUntil = 0;
 interface UploadTurn {
   it: OutboxItem;
   go: () => void;
@@ -248,6 +282,7 @@ const together = (a: OutboxItem, b: OutboxItem) => a.roomId === b.roomId && Math
 function nextUploads() {
   if (uploadTimer) clearTimeout(uploadTimer);
   uploadTimer = null;
+  uploadWaitUntil = 0;
   // Taken away meanwhile (another account signed in).
   uploadQueue.filter((t) => !items.includes(t.it)).forEach((t) => t.drop());
   uploadQueue = uploadQueue.filter((t) => items.includes(t.it));
@@ -259,6 +294,8 @@ function nextUploads() {
     const wait = Math.max(uploadHoldUntil - now, uploadStarts.length >= UPLOADS_PER_MIN ? uploadStarts[0] + 60_000 - now : 0);
     if (wait > 0) {
       uploadTimer = setTimeout(nextUploads, wait + 50);
+      uploadWaitUntil = now + wait;
+      changed();
       return;
     }
     uploading.add(turn.it);
@@ -277,6 +314,8 @@ async function uploadInTurn(it: OutboxItem, url: string): Promise<ChatMessage> {
     };
     nextUploads();
   });
+  it.progress = 0;
+  changed();
   try {
     return await uploadFile(it, url);
   } catch (e) {
@@ -357,8 +396,8 @@ export async function sendVideoThumb(messageId: number, video: Blob) {
 
 async function sendThumb(messageId: number, photo: Blob) {
   try {
-    const { makeChatThumb } = await import('./imageCompress');
-    const t = await makeChatThumb(photo);
+    const { chatThumbOf } = await import('./imageCompress');
+    const t = await chatThumbOf(photo);
     if (!t) return;
     await fetch(apiUrl(`/api/chat/messages/${messageId}/thumb`), { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` }, body: t });
   } catch {
@@ -424,10 +463,11 @@ async function transmit(it: OutboxItem) {
   busy.add(it.clientId);
   it.state = 'sending';
   it.error = undefined;
-  it.progress = it.kind === 'file' ? 0 : undefined;
+  it.progress = undefined; // a file gets its 0% when its turn comes (uploadInTurn)
   changed();
   try {
     const message = it.kind === 'text' ? await viaSocket(it) : await viaRest(it);
+    if (items.includes(it)) countDone(it);
     items = items.filter((x) => x.clientId !== it.clientId);
     it.abort = undefined;
     void unpersist(it.clientId);
@@ -526,7 +566,9 @@ export function onSent(fn: (m: ChatMessage) => void) {
 }
 // The message came back over the socket before the answer did.
 export function settleByClientId(clientId?: string | null) {
-  if (!clientId || !items.some((x) => x.clientId === clientId)) return;
+  const it = clientId ? items.find((x) => x.clientId === clientId) : undefined;
+  if (!clientId || !it) return;
+  countDone(it);
   items = items.filter((x) => x.clientId !== clientId);
   void unpersist(clientId);
   changed();
@@ -549,7 +591,7 @@ export function outboxAsMessage(it: OutboxItem): ChatMessage & { _pending: 'send
     reply_room_id: it.replyPreview?.roomId ?? null, reply_room_title: it.replyPreview?.roomTitle ?? null,
     created_at: it.createdAt, client_id: it.clientId,
     _pending: it.state, _error: it.error, _retryable: it.retryable, _progress: it.progress,
-    _video: it.messageType === 'video' ? it.blob : undefined
+    _video: it.messageType === 'video' ? it.blob : undefined, _photo: it.messageType === 'image' ? it.blob : undefined
   } as any;
 }
 
