@@ -80,19 +80,24 @@ const FRAME_CSS = `
   a { color: #2563eb; }
 `;
 
-export const MailBody: React.FC<{ html: string; className?: string; autoShowImages?: boolean; sender?: string; onAlwaysShow?: () => void }> = ({
+// The mail's own CSS for html / body can't fix their height: a mail with "body { height: … }" or a body placed absolutely showed only its
+// first lines in a small scrolling box (24 Dec 2026).
+const FREE = 'height:auto!important;min-height:0!important;max-height:none!important;position:static!important;overflow:visible!important';
+
+export const MailBody: React.FC<{ html: string; className?: string; autoShowImages?: boolean; sender?: string; onAlwaysShow?: () => void; onPicturesShown?: () => void }> = ({
   html,
   className,
   autoShowImages,
   sender,
-  onAlwaysShow
+  onAlwaysShow,
+  onPicturesShown
 }) => {
   const [showImages, setShowImages] = useState(!!autoShowImages);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(60);
   const { html: clean, blocked } = useMemo(() => sanitizeMailHtml(html, showImages), [html, showImages]);
   const srcDoc = useMemo(
-    () => `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>${FRAME_CSS}</style></head><body>${clean}</body></html>`,
+    () => `<!doctype html><html style="${FREE}"><head><meta charset="utf-8"><base target="_blank"><style>${FRAME_CSS}</style></head><body style="${FREE}">${clean}</body></html>`,
     [clean]
   );
 
@@ -102,23 +107,59 @@ export const MailBody: React.FC<{ html: string; className?: string; autoShowImag
     const frame = frameRef.current;
     if (!frame) return;
     let ro: ResizeObserver | null = null;
+    let grown = 0;
+    let width = 0;
     const measure = () => {
       const doc = frame.contentDocument;
-      if (!doc?.body) return;
-      // The body's own height — the document's is never less than the frame.
-      setHeight(Math.max(40, Math.ceil(Math.max(doc.body.scrollHeight, doc.body.getBoundingClientRect().height)) + 4));
+      const root = doc?.documentElement;
+      // Not on the screen (its tab or pane is hidden): measured when it comes back.
+      if (!doc?.body || !root || !frame.clientWidth || !frame.clientHeight) return;
+      const bar = frame.clientHeight - root.clientHeight; // a sideways scrollbar takes room too
+      const over = root.scrollHeight > root.clientHeight;
+      let need = root.scrollHeight;
+      if (!over) {
+        // All of it fits: is there empty room below? The lowest edge of anything, also of parts placed outside the body's own box.
+        need = root.getBoundingClientRect().height;
+        for (const el of Array.from(doc.body.getElementsByTagName('*'))) need = Math.max(need, el.getBoundingClientRect().bottom);
+        need = Math.min(need, root.clientHeight);
+      }
+      if (frame.clientWidth !== width) {
+        width = frame.clientWidth;
+        grown = 0;
+      }
+      // A mail sized by its window ("100vh") would grow with every measure.
+      if (over && ++grown > 12) return;
+      setHeight(Math.max(24, Math.ceil(need)) + bar);
     };
     const onLoad = () => {
-      measure();
       const doc = frame.contentDocument;
-      if (doc?.body && typeof ResizeObserver !== 'undefined') {
+      if (!doc?.body) return;
+      ro?.disconnect();
+      grown = 0;
+      // A box with its own scrollbar inside the mail opens to its full height.
+      for (const el of Array.from(doc.body.getElementsByTagName('*')) as HTMLElement[]) {
+        if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(frame.contentWindow!.getComputedStyle(el).overflowY)) {
+          el.style.setProperty('height', 'auto', 'important');
+          el.style.setProperty('max-height', 'none', 'important');
+        }
+      }
+      measure();
+      if (typeof ResizeObserver !== 'undefined') {
         ro = new ResizeObserver(measure);
         ro.observe(doc.body);
+        ro.observe(frame);
       }
       // Pictures arriving later change the height.
-      doc?.querySelectorAll('img').forEach((img) => img.addEventListener('load', measure));
+      doc.querySelectorAll('img').forEach((img) =>
+        img.addEventListener('load', () => {
+          grown = 0;
+          measure();
+        })
+      );
     };
     frame.addEventListener('load', onLoad);
+    // Loaded before this ran.
+    if (frame.contentDocument?.readyState === 'complete' && frame.contentDocument.body?.childNodes.length) onLoad();
     return () => {
       frame.removeEventListener('load', onLoad);
       ro?.disconnect();
@@ -133,7 +174,11 @@ export const MailBody: React.FC<{ html: string; className?: string; autoShowImag
             <ImageOff className="w-3.5 h-3.5 shrink-0" /> Pictures in this mail are hidden.
           </span>
           <span className="flex items-center gap-3 shrink-0">
-            <button type="button" onClick={() => setShowImages(true)} className="font-semibold underline underline-offset-2">
+            <button type="button" onClick={() => {
+                setShowImages(true);
+                onPicturesShown?.();
+              }}
+              className="font-semibold underline underline-offset-2">
               Show pictures
             </button>
             {onAlwaysShow && sender && (
@@ -141,6 +186,7 @@ export const MailBody: React.FC<{ html: string; className?: string; autoShowImag
                 type="button"
                 onClick={() => {
                   setShowImages(true);
+                  onPicturesShown?.();
                   onAlwaysShow();
                 }}
                 className="font-semibold underline underline-offset-2 hidden sm:inline"

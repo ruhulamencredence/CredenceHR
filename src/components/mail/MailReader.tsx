@@ -9,8 +9,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Reply, ReplyAll, Forward, Star, Trash2, MailOpen, Mail, ShieldAlert, Inbox, Archive, Paperclip, Download, Loader2, Clock, ChevronDown, ChevronUp, AlertCircle,
-  MoreVertical, ListChecks, CalendarPlus, UserPlus, Filter, Ban, FolderInput } from 'lucide-react';
+  MoreVertical, Printer, ListChecks, CalendarPlus, UserPlus, Filter, Ban, FolderInput } from 'lucide-react';
 import { MailBody } from './MailBody';
+import { canPrintHere, printMails } from './printMail';
 import { AttachmentViewer } from '../AttachmentViewer';
 import { MailAttachment, MailMessage, SYSTEM_LABELS, fetchAttachment, formatBytes, fullMailDate, mailPhotoUrl, saveBlob, shortMailDate } from '../../lib/mailApi';
 
@@ -153,7 +154,8 @@ const OneMail: React.FC<{
   isLast: boolean;
   showPictures?: boolean;
   onTrustSender?: (email: string) => void;
-}> = ({ token, m, open, onToggle, isLast, showPictures, onTrustSender }) => {
+  onPicturesShown?: () => void;
+}> = ({ token, m, open, onToggle, isLast, showPictures, onTrustSender, onPicturesShown }) => {
   const [details, setDetails] = useState(false);
   return (
     <div className={`rounded-2xl bg-white border border-slate-200/80 ${open ? '' : 'hover:bg-slate-50'}`}>
@@ -200,7 +202,7 @@ const OneMail: React.FC<{
               <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" /> {m.sendError}
             </div>
           )}
-          <MailBody html={m.body || ''} autoShowImages={showPictures} sender={m.from.email} onAlwaysShow={onTrustSender && m.from.email ? () => onTrustSender(m.from.email) : undefined} />
+          <MailBody html={m.body || ''} autoShowImages={showPictures} sender={m.from.email} onAlwaysShow={onTrustSender && m.from.email ? () => onTrustSender(m.from.email) : undefined} onPicturesShown={onPicturesShown} />
           {m.attachments.length > 0 && <MailAttachments token={token} messageId={m.id} list={m.attachments} />}
         </div>
       )}
@@ -250,9 +252,12 @@ export const MailReader: React.FC<{
   onTrustSender?: (email: string) => void;
   // My folders on: "Move to folder" in the toolbar.
   canFolders?: boolean;
-}> = ({ token, thread, folder, error, readOnly, onBack, onAction, picturesOk, onTrustSender, canFolders }) => {
+  // "Mail: Print" (users.can_print_mail).
+  canPrint?: boolean;
+}> = ({ token, thread, folder, error, readOnly, onBack, onAction, picturesOk, onTrustSender, canFolders, canPrint }) => {
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const [more, setMore] = useState(false);
+  const picturesShown = useRef(new Set<string>()); // "Show pictures" tapped: they print too
   const last = thread && thread.length ? thread[thread.length - 1] : null;
   useEffect(() => {
     // The latest mail, and any unread one, start open.
@@ -271,6 +276,7 @@ export const MailReader: React.FC<{
   const scheduled = last.labels.includes('Scheduled') || last.labels.includes('Outbox');
   const outbox = last.labels.includes('Outbox');
   const actions = !readOnly;
+  const print = canPrint && canPrintHere() ? () => void printMails(head.subject, thread.filter((m) => openIds.has(m.id)), (m) => !!picturesOk?.(m) || picturesShown.current.has(m.id)) : null;
   const btn = 'p-2 rounded-full text-slate-600 hover:bg-black/5 hover:text-slate-900';
 
   return (
@@ -305,6 +311,9 @@ export const MailReader: React.FC<{
             </button>
           </>
         )}
+        {print && (
+          <button type="button" data-testid="mail-print" className={`${btn} hidden sm:block`} onClick={print} title="Print" aria-label="Print"><Printer className="w-4 h-4" /></button>
+        )}
         {actions && <button type="button" className={`${btn} hover:text-rose-600`} onClick={() => onAction('trash', last)} title={inTrash || scheduled ? 'Delete for good' : 'Delete'}>
           <Trash2 className="w-4 h-4" />
         </button>}
@@ -317,6 +326,19 @@ export const MailReader: React.FC<{
               <>
                 <div className="fixed inset-0 z-20" onClick={() => setMore(false)} />
                 <div className="absolute right-0 top-full mt-1 z-30 w-56 solid-pop rounded-2xl bg-white shadow-xl ring-1 ring-black/5 py-1.5">
+                  {print && (
+                    <button
+                      type="button"
+                      data-testid="mail-print-menu"
+                      onClick={() => {
+                        setMore(false);
+                        print();
+                      }}
+                      className="sm:hidden w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-left hover:bg-slate-50 text-slate-700"
+                    >
+                      <Printer className="w-4 h-4 shrink-0" /> <span className="truncate">Print</span>
+                    </button>
+                  )}
                   {(
                     [
                       ['task', 'Add as a task', ListChecks],
@@ -384,6 +406,7 @@ export const MailReader: React.FC<{
               open={openIds.has(m.id)}
               showPictures={picturesOk ? picturesOk(m) : false}
               onTrustSender={readOnly ? undefined : onTrustSender}
+              onPicturesShown={() => picturesShown.current.add(m.id)}
               onToggle={() =>
                 setOpenIds((prev) => {
                   const next = new Set(prev);
