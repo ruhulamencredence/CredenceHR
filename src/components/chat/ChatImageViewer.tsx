@@ -409,6 +409,36 @@ export const ChatImageViewer: React.FC<{
     });
   }, [index]);
 
+  // The strip with a mouse (24 Dec 2026): the wheel turns it sideways, and it can be dragged; a drag doesn't pick a photo.
+  const stripDrag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      // Sideways already (a touchpad, Shift + wheel): the browser does it.
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      const px = e.deltaY * (e.deltaMode ? 40 : 1);
+      el.scrollLeft += Math.abs(px) >= 80 ? px * 2.5 : px; // a mouse notch: about three photos
+    };
+    const onMove = (e: MouseEvent) => {
+      const d = stripDrag.current;
+      if (!d) return;
+      if (Math.abs(e.clientX - d.x) > 5) d.moved = true;
+      if (d.moved) el.scrollLeft = d.left - (e.clientX - d.x);
+    };
+    // The click that ends a drag comes after mouseup, so it is forgotten a moment later.
+    const onUp = () => void setTimeout(() => (stripDrag.current = null), 0);
+    el.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [many]);
+
   // Touch: one finger swipes (or pans when zoomed), two fingers pinch.
   // dx: the swipe so far, kept here (not only in state) so a quick flick that
   // ends before React has re-rendered still counts.
@@ -907,12 +937,13 @@ export const ChatImageViewer: React.FC<{
             <Slide key={im.id} token={token} id={im.id} active={i === index} rot={i === index ? rot : 0} loose={i === index && zoomed} />
           ))}
         </div>
+        {/* ‹ › also leave while zoomed: they covered what is being read. The ← → keys still work. */}
         {many && index > 0 && (
           <button
             type="button"
             onClick={() => go(index - 1)}
             aria-label="Previous photo"
-            className="hidden md:flex absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white text-slate-700 border border-slate-200 shadow-md hover:bg-slate-50 items-center justify-center"
+            className={`hidden md:flex absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white text-slate-700 border border-slate-200 shadow-md hover:bg-slate-50 items-center justify-center transition-[opacity,visibility] duration-200 ${zoomed ? 'opacity-0 invisible' : ''}`}
           >
             <ChevronLeft className="w-6 h-6" />
           </button>
@@ -922,7 +953,7 @@ export const ChatImageViewer: React.FC<{
             type="button"
             onClick={() => go(index + 1)}
             aria-label="Next photo"
-            className="hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white text-slate-700 border border-slate-200 shadow-md hover:bg-slate-50 items-center justify-center"
+            className={`hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white text-slate-700 border border-slate-200 shadow-md hover:bg-slate-50 items-center justify-center transition-[opacity,visibility] duration-200 ${zoomed ? 'opacity-0 invisible' : ''}`}
           >
             <ChevronRight className="w-6 h-6" />
           </button>
@@ -953,6 +984,12 @@ export const ChatImageViewer: React.FC<{
           <div
             ref={stripRef}
             data-testid="chat-viewer-strip"
+            onMouseDown={(e) => {
+              if (e.button) return;
+              e.preventDefault(); // no dragging of the picture itself
+              stripDrag.current = { x: e.clientX, left: e.currentTarget.scrollLeft, moved: false };
+            }}
+            onClickCapture={(e) => stripDrag.current?.moved && e.stopPropagation()}
             className="flex gap-2.5 overflow-x-auto no-scrollbar px-3 md:px-4 pt-3 shrink-0 justify-start border-t border-slate-200 bg-white"
             style={{
               paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)'
