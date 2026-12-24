@@ -52,6 +52,7 @@
 // Admin module by itself.
 
 import type { Express } from "express";
+import { askedForChoice, saveWithWaitingChoice } from "./SupervisorChange";
 import { getStartupMarker, setStartupMarker } from "./startupOnce";
 import { activeCompanyId } from "./companyContext";
 
@@ -499,27 +500,36 @@ export function registerDepartmentTeamsRoutes(app: Express, deps: RegisterDepart
       const keep = new Set(clean.filter((t) => t.id).map((t) => t.id as number));
       for (const t of clean) if (t.id && !existing.some((x) => Number(x.id) === t.id)) throw bad("One of the teams belongs to another Department.");
 
-      await queryDB("UPDATE departments SET head_user_id = ? WHERE id = ?", [headId, d.id]);
-      for (const x of existing) if (!keep.has(Number(x.id))) await queryDB("DELETE FROM department_teams WHERE id = ?", [x.id]);
-      for (const t of clean) {
-        let id = t.id;
-        if (id) await queryDB("UPDATE department_teams SET name = ?, supervisor_user_id = ?, everyone_else = ?, skip_head = ?, supervisor_skip_head = ?, is_active = 1 WHERE id = ?", [t.name, t.sup, t.everyoneElse ? 1 : 0, t.skipHead ? 1 : 0, t.supSkipHead ? 1 : 0, id]);
-        else id = Number(((await queryDB("INSERT INTO department_teams (department_id, name, supervisor_user_id, everyone_else, skip_head, supervisor_skip_head) VALUES (?, ?, ?, ?, ?, ?)", [d.id, t.name, t.sup, t.everyoneElse ? 1 : 0, t.skipHead ? 1 : 0, t.supSkipHead ? 1 : 0])) as any).insertId);
-        await queryDB("DELETE FROM department_team_members WHERE team_id = ?", [id]);
-        if (t.ids.length) {
-          // A person moved here from a team of another Department leaves it.
-          await queryDB(`DELETE FROM department_team_members WHERE employee_id IN (${t.ids.map(() => "?").join(",")})`, t.ids);
-          await queryDB(`INSERT INTO department_team_members (team_id, employee_id) VALUES ${t.ids.map(() => "(?, ?)").join(", ")}`, t.ids.flatMap((e) => [id, e]));
+      // Everyone whose Supervisor this can change: the Department's people and the teams' members, old and new.
+      const touched: any[] =
+        (await queryDB(
+          "SELECT id FROM all_employees WHERE department_id = ? UNION SELECT m.employee_id FROM department_team_members m JOIN department_teams t ON t.id = m.team_id WHERE t.department_id = ?",
+          [d.id, d.id]
+        )) || [];
+      await saveWithWaitingChoice([...touched.map((x) => Number(x.id)), ...seen], b.waiting, req.user?.id ?? null, async () => {
+        await queryDB("UPDATE departments SET head_user_id = ? WHERE id = ?", [headId, d.id]);
+        for (const x of existing) if (!keep.has(Number(x.id))) await queryDB("DELETE FROM department_teams WHERE id = ?", [x.id]);
+        for (const t of clean) {
+          let id = t.id;
+          if (id) await queryDB("UPDATE department_teams SET name = ?, supervisor_user_id = ?, everyone_else = ?, skip_head = ?, supervisor_skip_head = ?, is_active = 1 WHERE id = ?", [t.name, t.sup, t.everyoneElse ? 1 : 0, t.skipHead ? 1 : 0, t.supSkipHead ? 1 : 0, id]);
+          else id = Number(((await queryDB("INSERT INTO department_teams (department_id, name, supervisor_user_id, everyone_else, skip_head, supervisor_skip_head) VALUES (?, ?, ?, ?, ?, ?)", [d.id, t.name, t.sup, t.everyoneElse ? 1 : 0, t.skipHead ? 1 : 0, t.supSkipHead ? 1 : 0])) as any).insertId);
+          await queryDB("DELETE FROM department_team_members WHERE team_id = ?", [id]);
+          if (t.ids.length) {
+            // A person moved here from a team of another Department leaves it.
+            await queryDB(`DELETE FROM department_team_members WHERE employee_id IN (${t.ids.map(() => "?").join(",")})`, t.ids);
+            await queryDB(`INSERT INTO department_team_members (team_id, employee_id) VALUES ${t.ids.map(() => "(?, ?)").join(", ")}`, t.ids.flatMap((e) => [id, e]));
+          }
+          // New-joiner rules: an unchanged rule keeps its date (only people who join after it count).
+          const had: any[] = (await queryDB("SELECT id, branch, department_id FROM department_team_auto WHERE team_id = ?", [id]).catch(() => [])) || [];
+          const same = (r: any, x: any) => String(r.branch).toLowerCase() === x.branch.toLowerCase() && (r.department_id == null ? null : Number(r.department_id)) === x.department_id;
+          for (const r of had) if (!t.auto.some((x) => same(r, x))) await queryDB("DELETE FROM department_team_auto WHERE id = ?", [r.id]);
+          for (const x of t.auto) if (!had.some((r) => same(r, x))) await queryDB("INSERT INTO department_team_auto (team_id, branch, department_id) VALUES (?, ?, ?)", [id, x.branch, x.department_id]);
         }
-        // New-joiner rules: an unchanged rule keeps its date (only people who join after it count).
-        const had: any[] = (await queryDB("SELECT id, branch, department_id FROM department_team_auto WHERE team_id = ?", [id]).catch(() => [])) || [];
-        const same = (r: any, x: any) => String(r.branch).toLowerCase() === x.branch.toLowerCase() && (r.department_id == null ? null : Number(r.department_id)) === x.department_id;
-        for (const r of had) if (!t.auto.some((x) => same(r, x))) await queryDB("DELETE FROM department_team_auto WHERE id = ?", [r.id]);
-        for (const x of t.auto) if (!had.some((r) => same(r, x))) await queryDB("INSERT INTO department_team_auto (team_id, branch, department_id) VALUES (?, ?, ?)", [id, x.branch, x.department_id]);
-      }
+      });
       onChange();
       res.json({ success: true, company: activeCompanyId() });
     } catch (err) {
+      if (askedForChoice(res, err)) return;
       fail(res, err);
     }
   });
@@ -586,11 +596,14 @@ export function registerDepartmentTeamsRoutes(app: Express, deps: RegisterDepart
         if (!Number.isFinite(teamId)) throw bad("Pick a team.");
         if (!(await teamChoices()).some((t: any) => Number(t.id) === teamId)) throw bad("That team was not found.");
       }
-      await queryDB("DELETE FROM department_team_members WHERE employee_id = ?", [e.id]);
-      if (teamId !== null) await queryDB("INSERT INTO department_team_members (team_id, employee_id) VALUES (?, ?)", [teamId, e.id]);
+      await saveWithWaitingChoice([Number(e.id)], req.body?.waiting, req.user?.id ?? null, async () => {
+        await queryDB("DELETE FROM department_team_members WHERE employee_id = ?", [e.id]);
+        if (teamId !== null) await queryDB("INSERT INTO department_team_members (team_id, employee_id) VALUES (?, ?)", [teamId, e.id]);
+      });
       onChange();
       res.json({ success: true });
     } catch (err) {
+      if (askedForChoice(res, err)) return;
       fail(res, err);
     }
   });

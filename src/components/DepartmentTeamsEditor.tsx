@@ -22,6 +22,7 @@ import { AlertTriangle, Plus, Trash2, X, UserPlus, Sparkles, ChevronDown } from 
 import { apiUrl } from '../lib/api';
 import { confirmDialog } from '../lib/confirmDialog';
 import { SearchSelect } from './Combobox';
+import { fetchAskingWaiting } from '../lib/waitingRequests';
 
 interface Person {
   id: number;
@@ -50,7 +51,7 @@ interface Team {
   auto: AutoRule[];
 }
 export interface DepartmentTeamsEditorHandle {
-  save: (headUserId: number | null) => Promise<void>;
+  save: (headUserId: number | null) => Promise<boolean>;
 }
 
 const field = 'block w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none';
@@ -112,17 +113,18 @@ export const DepartmentTeamsEditor = forwardRef<
 
   useImperativeHandle(ref, () => ({
     save: async (headUserId: number | null) => {
-      if (!teams) return;
-      const res = await fetch(apiUrl(`/api/departments/${departmentId}/teams`), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
+      if (!teams) return true;
+      const r = await fetchAskingWaiting(
+        apiUrl(`/api/departments/${departmentId}/teams`),
+        { method: 'PUT', headers: { Authorization: `Bearer ${token}` } },
+        {
           head_user_id: headUserId,
           teams: teams.map((t) => ({ id: t.id, name: t.name.trim(), supervisor_user_id: t.supervisor_user_id ? Number(t.supervisor_user_id) : null, everyone_else: t.everyone_else, skip_head: t.skip_head, supervisor_skip_head: t.supervisor_skip_head, member_ids: t.member_ids, auto: t.auto }))
-        })
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error || 'Could not save the teams.');
+        }
+      );
+      if (r.cancelled) return false;
+      if (!r.res.ok) throw new Error(r.data?.error || 'Could not save the teams.');
+      return true;
     }
   }));
 

@@ -54,6 +54,7 @@ import { applyCompanyTransfer } from "./CompanyRoutes";
 import { blockEmployeeLogin } from "./AccountBlock";
 import { isMailerConfigured, sendMail } from "./mailer";
 import { requestApprovalReconcile } from "./approvalReconcile";
+import { askedForChoice, parseWaitingChoice, settleWaiting, waitingRequests, WaitingChoiceNeeded } from "./SupervisorChange";
 import { activeCompanyId } from "./companyContext";
 
 import { attachPersonInfo } from "./personInfo";
@@ -1160,6 +1161,16 @@ async function applyServicePart(queryDB: QueryDB, action: any, to: any, actorId:
       console.warn(`⚠️ Transfer ${action.id}: could not move PEPM / check-in / team: ` + err.message);
     }
   }
+  // Who decides the requests still waiting on the old Supervisor, picked when
+  // the action was made (the Department / Supervisor part is already in).
+  const waiting = parseWaitingChoice(to.waiting);
+  if (waiting) {
+    try {
+      await settleWaiting(await waitingRequests([empId]), waiting, Number(to.waiting.by) || actorId);
+    } catch (err: any) {
+      console.warn(`⚠️ HR action ${action.id}: could not hand over the waiting requests: ` + err.message);
+    }
+  }
 }
 
 // Final approval: salary + transfer parts now, the rest now or on its date.
@@ -1232,6 +1243,8 @@ function describeChange(action: any, employeeName?: string): string {
   if (to.employment_category) bits.push(`Category → ${to.employment_category}`);
   if (to.team_choice?.mode === "move") bits.push(`Team → ${to.team_choice.team || "new team"}`);
   if (to.team_choice?.mode === "remove") bits.push(`Out of ${from.team || "the team"}`);
+  if (to.waiting?.mode === "move") bits.push("Waiting requests go to the new supervisor");
+  if (to.waiting?.mode === "each" && to.waiting.move?.length) bits.push(`${to.waiting.move.length} waiting request${to.waiting.move.length === 1 ? " goes" : "s go"} to the new supervisor`);
   const label = ACTION_LABEL.get(action.action_type) || action.action_type;
   return `${label}${employeeName ? " — " + employeeName : ""}${bits.length ? ": " + bits.join(", ") : ""} (eff. ${toDate(action.effective_date)})`;
 }
@@ -1624,7 +1637,7 @@ export function registerHROperationsRoutes(app: Express, deps: HROperationsRoute
   const { authenticateToken, requireModule, queryDB, getAdminModules, todayInDhaka, createAlert } = deps;
   const gate = [authenticateToken, requireModule("hr_operations")];
   const transferGate = [authenticateToken, deps.requireAnyModule ? deps.requireAnyModule(["hr_operations", "employees"]) : requireModule("hr_operations")];
-  const fail = (res: any, err: any, status = 500) => res.status(err?.statusCode || status).json({ error: err?.message || String(err) });
+  const fail = (res: any, err: any, status = 500) => askedForChoice(res, err) || res.status(err?.statusCode || status).json({ error: err?.message || String(err) });
   const bad = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
   const sweep = async () => {
@@ -1940,6 +1953,24 @@ export function registerHROperationsRoutes(app: Express, deps: HROperationsRoute
     if (type === "probation_extension" && !to.probation_end_date) throw bad("Enter the new probation end date.");
     if (type === "contract_renewal" && !to.contract_end_date) throw bad("Enter the new contract end date.");
 
+    // A new Supervisor (their own, or through the Department / team): who
+    // decides the requests still waiting on the old one? Asked now, done on
+    // the effective date. Not for a bulk list.
+    if (!batchId && (to.supervisor_id !== undefined || to.department_id !== undefined || to.team_choice)) {
+      const items = await waitingRequests([empId], async () => {
+        if (to.supervisor_id !== undefined) {
+          await queryDB("DELETE FROM employee_supervisors WHERE employee_id = ? AND (is_direct = 1 OR supervisor_id = ?)", [empId, to.supervisor_id]);
+          await queryDB("INSERT INTO employee_supervisors (employee_id, supervisor_id, effective_date, is_direct) VALUES (?, ?, ?, 1)", [empId, to.supervisor_id, eff]);
+        }
+        if (to.department_id !== undefined) await queryDB("UPDATE all_employees SET department_id = ? WHERE id = ?", [to.department_id, empId]);
+        if (to.team_choice) await queryDB("DELETE FROM department_team_members WHERE employee_id = ?", [empId]);
+        if (to.team_choice?.mode === "move") await queryDB("INSERT INTO department_team_members (team_id, employee_id) VALUES (?, ?)", [to.team_choice.team_id, empId]);
+      });
+      const choice = parseWaitingChoice(body.waiting);
+      if (items.length && !choice) throw new WaitingChoiceNeeded(items);
+      if (items.length && choice) to.waiting = { ...choice, by: actor.id };
+    }
+
     // A Superadmin may approve and apply at once ("Approve & apply now").
     const approveNow = body.approve_now === true && (actor as any).role === "superadmin";
     const chain = approveNow ? [] : await chainFor(queryDB, type);
@@ -2173,7 +2204,7 @@ export function registerHROperationsRoutes(app: Express, deps: HROperationsRoute
       if (await openTransferOf(empId)) throw bad("This employee already has a transfer waiting — open it from HR Operations → Personnel Actions.", 409);
       res.json(
         await createAction(
-          { employee_id: empId, action_type: "transfer", effective_date: b.effective_date, to, reason: b.reason, approve_now: b.approve_now === true, source: b.source === "employees" ? "Employees" : "HR Operations" },
+          { employee_id: empId, action_type: "transfer", effective_date: b.effective_date, to, reason: b.reason, approve_now: b.approve_now === true, source: b.source === "employees" ? "Employees" : "HR Operations", waiting: b.waiting },
           req.user,
           null
         )

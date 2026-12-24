@@ -13,6 +13,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, X, Loader2, ArrowLeft, Clock } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { SearchSelect, Combobox } from './Combobox';
+import { fetchAskingWaiting } from '../lib/waitingRequests';
 
 type Named = { id: number; name: string };
 interface FormData {
@@ -210,13 +211,10 @@ export const TransferForm: React.FC<{
     if (salaryOn) to.gross_salary = Number(gross);
     setSaving(true);
     try {
-      const r = await fetch(apiUrl(`/api/transfer-form/${employeeId}`), {
-        method: 'POST',
-        headers: { ...auth, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ effective_date: eff, reason: remarks.trim() || null, to, approve_now: approveNow, source })
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || 'Could not save the transfer.');
+      const r = await fetchAskingWaiting(apiUrl(`/api/transfer-form/${employeeId}`), { method: 'POST', headers: auth }, { effective_date: eff, reason: remarks.trim() || null, to, approve_now: approveNow, source });
+      if (r.cancelled) return;
+      const j = r.data;
+      if (!r.res.ok) throw new Error(j.error || 'Could not save the transfer.');
       onSaved(
         j.status === 'approved'
           ? `Transfer for ${e!.name} approved${eff > new Date().toISOString().slice(0, 10) ? ` — it takes effect on ${fmt(eff)}` : ' and applied'}.`

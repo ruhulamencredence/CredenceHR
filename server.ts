@@ -72,6 +72,8 @@ import { registerProjectMergeRoutes } from "./ProjectMergeRoutes";
 import { registerAccountMergeRoutes } from "./AccountMergeRoutes";
 import { registerDesignationRoutes } from "./DesignationRoutes";
 import { setApprovalReconcileHandler, requestApprovalReconcile } from "./approvalReconcile";
+import { AsyncLocalStorage } from "async_hooks";
+import { setSupervisorChangeEngine, type WaitingItem } from "./SupervisorChange";
 import { registerOnboardingRoutes, onboardingPathAllowed, accountOnboarding } from "./OnboardingSelfServiceRoutes";
 import { registerHrReminderRoutes } from "./HrRemindersRoutes";
 import { registerActiveUsersRoutes, ensureActiveUsersSchema, touchSession } from "./ActiveUsersRoutes";
@@ -1265,13 +1267,12 @@ async function templateLayerApprovers(request: any): Promise<{ user_id: number; 
 // Moves every pending request (or just `onlyId`) to whoever should have it
 // now, and tells them:
 //  - an ad-hoc approver who is no longer active: back to the Layer;
-//  - waiting on the Supervisor Layer: the employee's CURRENT active
-//    Supervisor (a hand-picked approver stays unless they are inactive);
+//  - waiting on a Supervisor who can't act any more: the employee's CURRENT
+//    active Supervisor. One who still can keeps it, also after the employee
+//    got another Supervisor, unless HR moves it (SupervisorChange.ts);
 //    with no Supervisor any more it goes to the Template's first Layer, or,
 //    without one, to "no approver" (a Superadmin decides; it moves on once a
 //    Supervisor / Template exists — rehomeAwaitingApprovals);
-//  - filed with no Supervisor, nobody has acted yet and there is one now:
-//    their Supervisor first, then the Head / Template as usual;
 //  - a Template Layer with nobody active on it: a Superadmin is told and can
 //    decide it (stuck_since); once someone active is on it again they are told.
 // Template Layers are read live, so new people on a Layer see its waiting
@@ -1304,6 +1305,112 @@ async function reconcilePendingApprovals(onlyId?: number): Promise<number> {
   return run;
 }
 
+const filedWithoutSupervisor = async (r: any): Promise<boolean> => {
+  const untouched = !r.actions_json || String(r.actions_json).trim() === "[]";
+  if (r.supervisor_step_user_id || Number(r.current_step) !== 1 || !untouched || r.source_type === "vehicle_requisition" || !(r.head_step_user_id || r.template_id)) return false;
+  const tpl: any = r.template_id ? ((await queryDB("SELECT * FROM approval_templates WHERE id = ?", [r.template_id]).catch(() => [])) || [])[0] : null;
+  return !(tpl && Number(tpl.skip_auto_supervisor));
+};
+
+// SupervisorChange.ts: the waiting requests of these employees that are not
+// with their Supervisor — with `write`, the ones that change would leave so
+// (tried in a transaction that is always rolled back).
+async function waitingAfterSupervisorChange(employeeIds: number[], write: (() => Promise<unknown>) | null): Promise<WaitingItem[]> {
+  const ids = [...new Set(employeeIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length || !isMySQLConnected || !dbPool) return [];
+  const outside = <T>(fn: () => Promise<T>) => companyStore.exit(fn);
+  const marks = (a: any[]) => a.map(() => "?").join(",");
+  const emps: any[] = (await outside(() => queryDB(`SELECT id, user_id, name FROM all_employees WHERE user_id IS NOT NULL AND id IN (${marks(ids)})`, ids))) || [];
+  if (!emps.length) return [];
+  const users = emps.map((e) => Number(e.user_id));
+  const rows: any[] =
+    (await outside(() =>
+      queryDB(
+        `SELECT * FROM approval_requests WHERE status = 'pending' AND current_step = 1 AND COALESCE(awaiting_approver, 0) = 0
+            AND COALESCE(supervisor_pinned, 0) = 0 AND adhoc_approver_id IS NULL AND requested_by IN (${marks(users)}) ORDER BY id`,
+        users
+      )
+    )) || [];
+  const requesters = [...new Set(rows.map((r) => Number(r.requested_by)))];
+  if (!requesters.length) return [];
+  const supervisors = async () => {
+    const m = new Map<number, number | null>();
+    for (const u of requesters) m.set(u, await resolveSupervisorApprover(u));
+    return m;
+  };
+  let after = await outside(supervisors);
+  if (write) {
+    const before = after;
+    const undo = new Error("rollback");
+    await withDbTransaction((q) =>
+      trialStore.run(q, async () => {
+        await write();
+        after = await outside(supervisors);
+        throw undo;
+      })
+    ).catch((err) => {
+      if (err !== undo) throw err;
+    });
+    for (const u of requesters) if (before.get(u) === after.get(u)) after.delete(u);
+  }
+  return outside(async () => {
+    const nameOf = async (id: number) => (((await queryDB("SELECT name FROM users WHERE id = ?", [id])) || [])[0]?.name as string) || "someone";
+    const items: WaitingItem[] = [];
+    for (const r of rows) {
+      const u = Number(r.requested_by);
+      if (!after.has(u)) continue;
+      const to = after.get(u) ?? null;
+      const holder = Number(r.supervisor_step_user_id || 0);
+      let from = "";
+      if (holder) {
+        if (holder === to || (await inactiveUserIds([holder])).has(holder)) continue;
+        from = await nameOf(holder);
+      } else {
+        if (!to || to === Number(r.head_step_user_id || 0) || !(await filedWithoutSupervisor(r))) continue;
+        from = (await getCurrentStepApprovers(r)).map((a) => a.user_name).filter(Boolean).join(", ");
+        if (!from) continue;
+      }
+      const e = emps.find((x) => Number(x.user_id) === u);
+      items.push({ id: Number(r.id), employee_id: Number(e.id), employee: e.name, ...(await waitingRequestText(r)), applied: toDateOnlyString(r.created_at) || "", from, to: to ? await nameOf(to) : null });
+    }
+    return items;
+  });
+}
+
+// "Leave · Casual" + "28 Dec 2026 – 29 Dec 2026 · 2 days"; no amount for a loan.
+async function waitingRequestText(r: any): Promise<{ type: string; detail: string }> {
+  const one = async (sql: string) => ((await queryDB(sql, [r.source_id]).catch(() => [])) || [])[0];
+  const day = (v: any) => {
+    const t = toDateOnlyString(v);
+    return t ? new Date(`${t}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "";
+  };
+  const span = (a: any, b: any) => (day(a) === day(b) || !day(b) ? day(a) : `${day(a)} – ${day(b)}`);
+  const type = APPROVAL_ALERT[r.source_type]?.label || "Request";
+  if (r.source_type === "leave_application") {
+    const l = await one("SELECT l.leave_type, l.start_date, l.end_date, l.day_count, c.label FROM leave_applications l LEFT JOIN leave_categories c ON c.category_key = l.leave_type WHERE l.id = ?");
+    if (!l) return { type: "Leave", detail: "" };
+    const fixed: Record<string, string> = { casual: "Casual", sick: "Sick", without_pay: "Leave Without Pay" };
+    return { type: `Leave · ${fixed[l.leave_type] || l.label || l.leave_type}`, detail: `${span(l.start_date, l.end_date)} · ${Number(l.day_count)} day${Number(l.day_count) === 1 ? "" : "s"}` };
+  }
+  if (r.source_type === "bill_claim") {
+    const c = await one("SELECT from_date, to_date, amount FROM bill_claims WHERE id = ?");
+    return { type, detail: c ? `${span(c.from_date, c.to_date)} · ৳ ${Number(c.amount).toLocaleString("en-IN")}` : "" };
+  }
+  if (r.source_type === "attendance_correction") return { type, detail: day((await one("SELECT attendance_date FROM attendance_corrections WHERE id = ?"))?.attendance_date) };
+  if (r.source_type === "vehicle_requisition") return { type, detail: day((await one("SELECT ride_date FROM vehicle_requisitions WHERE id = ?"))?.ride_date) };
+  return { type, detail: "" };
+}
+
+setSupervisorChangeEngine({
+  queryDB: (sql, params) => queryDB(sql, params),
+  preview: waitingAfterSupervisorChange,
+  move: (id) =>
+    companyStore.exit(async () => {
+      const r = ((await queryDB("SELECT * FROM approval_requests WHERE id = ? AND status = 'pending'", [id])) || [])[0];
+      return !!r && (await reconcileOneApproval(r, true)) > 0;
+    })
+});
+
 // The Superadmins of the requester's own workspace (group), plus the system
 // owner — never another workspace's (reconcile runs without a company scope).
 async function superadminIds(requesterId: number): Promise<number[]> {
@@ -1318,7 +1425,10 @@ async function superadminIds(requesterId: number): Promise<number[]> {
   return rows.map((x) => Number(x.id));
 }
 
-async function reconcileOneApproval(r: any): Promise<number> {
+// toSupervisor: HR chose to hand this request to the employee's current
+// Supervisor (SupervisorChange.ts). Without it a request stays with the
+// Supervisor it was filed to for as long as they can act.
+async function reconcileOneApproval(r: any, toSupervisor = false): Promise<number> {
   const mapping = APPROVAL_ALERT[r.source_type];
   const label = mapping?.label || "request";
   const alertType = mapping?.type || "hr_action";
@@ -1357,13 +1467,11 @@ async function reconcileOneApproval(r: any): Promise<number> {
 
   // Filed while the employee had no Supervisor (or the old one was removed
   // before the new one was set), so it went straight to the Head / the
-  // Template's first Layer: nobody has acted yet and there is a Supervisor
-  // now — it goes to them first. Not rides: HR may file one with no
+  // Template's first Layer: nobody has acted yet and HR hands it to the
+  // Supervisor set since — it goes to them first. Not rides: HR may file one with no
   // Supervisor step on purpose, and nothing on the request says so.
-  const untouched = !r.actions_json || String(r.actions_json).trim() === "[]";
-  if (!r.supervisor_step_user_id && Number(r.current_step) === 1 && untouched && r.source_type !== "vehicle_requisition" && (r.head_step_user_id || r.template_id)) {
-    const tpl: any = r.template_id ? ((await queryDB("SELECT * FROM approval_templates WHERE id = ?", [r.template_id]).catch(() => [])) || [])[0] : null;
-    const sup = tpl && Number(tpl.skip_auto_supervisor) ? null : await resolveSupervisorApprover(requester);
+  if (toSupervisor && (await filedWithoutSupervisor(r))) {
+    const sup = await resolveSupervisorApprover(requester);
     if (sup && sup !== Number(r.head_step_user_id || 0)) {
       const head = await resolveHeadApprover(requester, sup);
       const layers = Number(r.total_steps) - (r.head_step_user_id ? 1 : 0);
@@ -1385,7 +1493,7 @@ async function reconcileOneApproval(r: any): Promise<number> {
   if (r.supervisor_step_user_id && Number(r.current_step) === 1) {
     const stored = Number(r.supervisor_step_user_id);
     const storedGone = (await inactiveUserIds([stored])).has(stored);
-    if (Number(r.supervisor_pinned) && !storedGone) return changed;
+    if (!storedGone && (!toSupervisor || Number(r.supervisor_pinned))) return changed;
     const desired = await resolveSupervisorApprover(requester);
     if (desired === stored && !storedGone) return changed;
     const who = await whoName();
@@ -2967,7 +3075,13 @@ const withDbTransaction = async (fn: (q: (sql: string, params?: any[]) => Promis
   }
 };
 
+// Inside waitingAfterSupervisorChange's trial run every query goes to its
+// transaction, which is rolled back.
+const trialStore = new AsyncLocalStorage<(sql: string, params?: any[]) => Promise<any>>();
+
 async function queryDB(sql: string, params: any[] = []): Promise<any> {
+  const trial = trialStore.getStore();
+  if (trial) return trial(scopeSql(sql), params);
   if (isMySQLConnected && dbPool) {
     // Multi-company: keep each company's rows apart (companyScope.ts).
     const original = sql;

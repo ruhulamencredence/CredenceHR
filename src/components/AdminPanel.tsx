@@ -2815,6 +2815,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
 
     setSavingDepartment(true);
     try {
+      // Teams first: "Cancel" on who decides the waiting requests saves nothing.
+      if (editingDepartment && deptTeamsRef.current && !(await deptTeamsRef.current.save(deptForm.head_user_id ? Number(deptForm.head_user_id) : null))) return;
       const url = editingDepartment ? `/api/departments/${editingDepartment.id}` : '/api/departments';
       const method = editingDepartment ? 'PUT' : 'POST';
       const res = await fetch(apiUrl(url), {
@@ -2829,7 +2831,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to save department');
-      if (editingDepartment && deptTeamsRef.current) await deptTeamsRef.current.save(deptForm.head_user_id ? Number(deptForm.head_user_id) : null);
 
       setEditingDepartment(null);
       setDeptForm({ name: '', head_user_id: '', supervisor_user_id: '', include_supervisor_approval: true, is_active: true });
