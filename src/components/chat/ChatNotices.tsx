@@ -8,7 +8,7 @@ import { NoticeDetail } from '../notice/NoticeDetail';
 // Chat -> Notices (Module Access -> Chat: Notices). The company notices meant for this person, listed where they already are.
 // Nothing is copied into a chat and no extra notification is sent: this reads the Notice Board's own list (GET /api/notices/board),
 // and opening / "I have read this" are the Notice Board's own calls, so the read counts stay in the Notices module.
-export const unreadNotices = (list: ActiveNotice[]) => list.filter((n) => !n.opened_at).length;
+export const unreadNotices = (list: ActiveNotice[]) => list.filter((n) => !n.opened_at && !n.ended).length;
 
 export function useChatNotices(token: string, enabled: boolean) {
   const [notices, setNotices] = useState<ActiveNotice[]>([]);
@@ -35,7 +35,7 @@ export function NoticesPopup({ token, notices, setNotices, error, loaded, onClos
   const [acking, setAcking] = useState<number | null>(null);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const current = notices.find((n) => n.id === openId) || null;
-  const shown = useMemo(() => (filter === 'unread' ? notices.filter((n) => !n.opened_at) : notices), [notices, filter]);
+  const shown = useMemo(() => (filter === 'unread' ? notices.filter((n) => !n.opened_at && !n.ended) : notices), [notices, filter]);
   const open = (n: ActiveNotice) => {
     setOpenId(n.id);
     if (!n.opened_at) {
@@ -79,14 +79,14 @@ export function NoticesPopup({ token, notices, setNotices, error, loaded, onClos
           {shown.map((n) => (
             <button key={n.id} type="button" data-testid="notice-row" onClick={() => open(n)} className="liquid-glass-inset w-full text-left rounded-2xl px-3 py-2.5">
               <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                {!n.opened_at && <span className="w-1.5 h-1.5 rounded-full bg-[color:var(--g-accent,#7F00FF)] shrink-0" data-testid="notice-new" />}
+                {!n.opened_at && !n.ended && <span className="w-1.5 h-1.5 rounded-full bg-[color:var(--g-accent,#7F00FF)] shrink-0" data-testid="notice-new" />}
                 {n.pinned && <Pin className="w-3 h-3 shrink-0" />}
                 {n.priority === 'urgent' && <AlertTriangle className="w-3 h-3 text-rose-500 shrink-0" />}
                 <span className="truncate">{n.from_name || 'HR'}</span>
                 <span className="shrink-0">· {noticeWhen(n.created_at)}</span>
                 {n.require_ack && (n.acknowledged_at ? <span className="ml-auto flex items-center gap-0.5 text-emerald-600 shrink-0"><CheckCircle2 className="w-3 h-3" /> Read</span> : <span className="ml-auto text-amber-600 font-semibold shrink-0">Needs your OK</span>)}
               </div>
-              <div className={`text-sm mt-0.5 ${n.opened_at ? 'text-slate-700' : 'font-semibold text-slate-900'}`}>{n.title}</div>
+              <div className={`text-sm mt-0.5 ${n.opened_at || n.ended ? 'text-slate-700' : 'font-semibold text-slate-900'}`}>{n.title}</div>
               <div className="text-xs text-slate-500 line-clamp-2">{noticeText(n.content_html)}</div>
             </button>
           ))}

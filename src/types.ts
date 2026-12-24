@@ -2158,6 +2158,9 @@ export interface Notice {
   priority?: NoticePriority;
   publish_at?: string | null;
   expire_at?: string | null;
+  /** After it is taken down it stays on the Notice Board, without a popup. */
+  keep_on_board?: boolean;
+  on_board?: boolean;
   pinned?: boolean;
   require_ack?: boolean;
   send_push?: boolean;
@@ -2327,6 +2330,8 @@ export interface ActiveNotice {
   acknowledged_at?: string | null;
   /** Posted by this account (Notice Board): already counts as read. */
   mine?: boolean;
+  /** Taken down but kept on the Notice Board: no popup, never "unread" or urgent. */
+  ended?: boolean;
   // Who posted it.
   from_name?: string | null;
 }

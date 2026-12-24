@@ -80,7 +80,10 @@ export async function ensureNoticeV2Schema(dbPool: any): Promise<void> {
     "announced_at DATETIME NULL",
     "reminded_at DATETIME NULL",
     // YouTube / website cards for the links in the message (NoticeLinkPreview.ts).
-    "link_previews TEXT NULL"
+    "link_previews TEXT NULL",
+    // Taken down (paused, or its take-down time passed) but still on the Notice Board: no popup, push or
+    // reminder. 0 for everything made before this, so nothing old comes back by itself.
+    "keep_on_board TINYINT(1) NOT NULL DEFAULT 0"
   ]) {
     await run(`ALTER TABLE notices ADD COLUMN ${col}`);
   }
@@ -162,9 +165,14 @@ const short = (v: any) => (v ? String(v).slice(0, 16) : null);
 const isLive = (n: any, now = dhakaNow()) =>
   !!Number(n.is_active) && (!n.publish_at || short(n.publish_at)! <= now) && (!n.expire_at || short(n.expire_at)! > now);
 
+// On the board without a popup: it went out once, was taken down, and is kept there.
+const isEnded = (n: any, now = dhakaNow()) =>
+  !!Number(n.keep_on_board) && !!n.announced_at && !isLive(n, now) && (!Number(n.is_active) || (!!n.expire_at && short(n.expire_at)! <= now));
+const onBoard = (n: any, now = dhakaNow()) => isLive(n, now) || isEnded(n, now);
+
 const statusOf = (n: any, now = dhakaNow()) =>
   !Number(n.is_active)
-    ? n.source === "budget_import"
+    ? n.source === "budget_import" && !n.announced_at
       ? "draft"
       : "paused"
     : n.expire_at && short(n.expire_at)! <= now
@@ -511,7 +519,7 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
   });
 
   // A notice's picture / attachment: for the Notices people, and for anyone
-  // the notice is live for.
+  // the notice is on the board for.
   app.get("/api/notices/files/:id(\\d+)", authenticateToken, async (req: any, res) => {
     try {
       const f: any = ((await queryDB("SELECT * FROM notice_files WHERE id = ?", [Number(req.params.id)])) || [])[0];
@@ -519,7 +527,7 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
       let allowed = await managesNotices(req.user);
       if (!allowed && f.notice_id) {
         const n: any = ((await queryDB(NOTICE_SELECT + " WHERE id = ?", [f.notice_id])) || [])[0];
-        if (n && isLive(n)) {
+        if (n && onBoard(n)) {
           const ctx = await loadAudienceCtx(queryDB);
           allowed = recipientsOf(n, ctx).includes(Number(req.user.id)) || Number(n.created_by) === Number(req.user.id);
         }
@@ -577,6 +585,8 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
             source: n.source || null,
             is_active: !!Number(n.is_active),
             status: statusOf(n, now),
+            keep_on_board: !!Number(n.keep_on_board),
+            on_board: onBoard(n, now),
             priority: n.priority || "important",
             publish_at: short(n.publish_at),
             expire_at: short(n.expire_at),
@@ -653,6 +663,7 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
       publish_at,
       expire_at,
       pinned: b.pinned ? 1 : 0,
+      keep_on_board: b.keep_on_board === false ? 0 : 1,
       // Urgent always asks for "I have read this".
       require_ack: b.require_ack || priority === "urgent" ? 1 : 0,
       send_push: b.send_push === false ? 0 : 1,
@@ -698,14 +709,14 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
       // Without Publish it is saved as a draft (no schedule, take-down or pin)
       // for someone who may publish it.
       const mayPublish = await hasModuleLayer(req.user, "notices", "notice_publish");
-      if (!mayPublish) Object.assign(v, { publish_at: null, expire_at: null, pinned: 0 });
+      if (!mayPublish) Object.assign(v, { publish_at: null, expire_at: null, pinned: 0, keep_on_board: 1 });
       const isActive = req.body.is_active === false || !mayPublish ? 0 : 1;
       const result = await queryDB(
         `INSERT INTO notices (title, content_html, lottie_json, lottie_url, target_type, is_active, created_by, priority, publish_at, expire_at,
-                              pinned, require_ack, send_push, send_email, remind_unread, new_joiners, audience_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                              pinned, require_ack, send_push, send_email, remind_unread, new_joiners, audience_json, keep_on_board)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [v.title, v.safeHtml, v.lottieJsonStr, v.lottieUrlStr, v.target_type, isActive, req.user.id, v.priority, v.publish_at, v.expire_at,
-          v.pinned, v.require_ack, v.send_push, v.send_email, v.remind_unread, v.new_joiners, JSON.stringify(v.audience)]
+          v.pinned, v.require_ack, v.send_push, v.send_email, v.remind_unread, v.new_joiners, JSON.stringify(v.audience), v.keep_on_board]
       );
       const noticeId = result.insertId;
       await saveTargets(noticeId, v);
@@ -726,18 +737,19 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
       if (existing.length === 0) return res.status(404).json({ error: "Notice not found" });
       const v = await readNoticeBody(req, res);
       if (!v) return;
+      if (req.body.keep_on_board === undefined) v.keep_on_board = Number(existing[0].keep_on_board) ? 1 : 0;
       // When it goes out, comes down and the pin are Publish's: without it
       // they stay as they were.
       if (!(await hasModuleLayer(req.user, "notices", "notice_publish"))) {
         const ex = existing[0];
-        Object.assign(v, { publish_at: toDbDateTime(ex.publish_at), expire_at: toDbDateTime(ex.expire_at), pinned: Number(ex.pinned) ? 1 : 0 });
+        Object.assign(v, { publish_at: toDbDateTime(ex.publish_at), expire_at: toDbDateTime(ex.expire_at), pinned: Number(ex.pinned) ? 1 : 0, keep_on_board: Number(ex.keep_on_board) ? 1 : 0 });
       }
       // An email ticked by someone else stays as it was for an editor without the right.
       await queryDB(
         `UPDATE notices SET title = ?, content_html = ?, lottie_json = ?, lottie_url = ?, target_type = ?, priority = ?, publish_at = ?, expire_at = ?,
-                pinned = ?, require_ack = ?, send_push = ?, send_email = ?, remind_unread = ?, new_joiners = ?, audience_json = ? WHERE id = ?`,
+                pinned = ?, require_ack = ?, send_push = ?, send_email = ?, remind_unread = ?, new_joiners = ?, audience_json = ?, keep_on_board = ? WHERE id = ?`,
         [v.title, v.safeHtml, v.lottieJsonStr, v.lottieUrlStr, v.target_type, v.priority, v.publish_at, v.expire_at,
-          v.pinned, v.require_ack, v.send_push, v.send_email, v.remind_unread, v.new_joiners, JSON.stringify(v.audience), id]
+          v.pinned, v.require_ack, v.send_push, v.send_email, v.remind_unread, v.new_joiners, JSON.stringify(v.audience), v.keep_on_board, id]
       );
       // Edited by a person: a later Budget import writes a new draft instead
       // of overwriting these edits (BudgetNoticeDraft.ts).
@@ -769,6 +781,24 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
         if (n && isLive(n)) await announce(n, req.user.id);
         else await queryDB("UPDATE notices SET announced_at = NULL WHERE id = ?", [id]);
       }
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // { keep }: a notice that is not live now — on the Notice Board (no popup, push, email or reminder), or
+  // off it. For a live one it takes it down first, in one step.
+  app.put("/api/notices/:id(\\d+)/board", authenticateToken, requireAdmin, requireModule("notices"), requireModuleLayer("notices", "notice_publish"), async (req: any, res) => {
+    try {
+      const id = Number(req.params.id);
+      const n: any = ((await queryDB(NOTICE_SELECT + " WHERE id = ?", [id])) || [])[0];
+      if (!n) return res.status(404).json({ error: "Notice not found" });
+      const status = statusOf(n);
+      if (status === "scheduled" || status === "draft") return res.status(400).json({ error: "This notice has not gone out yet." });
+      const keep = req.body?.keep ? 1 : 0;
+      // One paused before the send time was recorded counts as out from its own date.
+      await queryDB("UPDATE notices SET keep_on_board = ?, is_active = IF(?, 0, is_active), announced_at = IF(?, COALESCE(announced_at, created_at), announced_at) WHERE id = ?", [keep, status === "live" ? 1 : 0, keep, id]);
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -896,24 +926,26 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
   });
 
   // Every notice live for this account (closing the popup doesn't remove it
-  // from here) — pinned first, then newest.
+  // from here) — pinned first, then newest; last the ones taken down but kept
+  // on the board (ended: true, never counted as unread or urgent).
   app.get("/api/notices/board", authenticateToken, async (req: any, res) => {
     try {
       const me = Number(req.user.id);
       const now = dhakaNow();
-      const notices: any[] = ((await queryDB(NOTICE_SELECT)) || []).filter((n: any) => isLive(n, now));
+      const notices: any[] = ((await queryDB(NOTICE_SELECT)) || []).filter((n: any) => onBoard(n, now));
       if (notices.length === 0) return res.json([]);
       const [ctx, reads] = await Promise.all([loadAudienceCtx(queryDB), queryDB("SELECT notice_id, opened_at, acknowledged_at FROM notice_reads WHERE user_id = ?", [me])]);
       const readOf = new Map<number, any>((reads || []).map((r: any) => [Number(r.notice_id), r]));
       const visible = notices.filter((n: any) => Number(n.created_by) === me || recipientsOf(n, ctx).includes(me));
-      visible.sort((a: any, b: any) => Number(b.pinned || 0) - Number(a.pinned || 0) || Number(b.id) - Number(a.id));
+      visible.sort((a: any, b: any) => Number(isEnded(a, now)) - Number(isEnded(b, now)) || (isEnded(a, now) ? 0 : Number(b.pinned || 0) - Number(a.pinned || 0)) || Number(b.id) - Number(a.id));
       const [files, posters] = await Promise.all([filesByNotice(visible.map((n) => Number(n.id))), posterNames(visible)]);
       // A notice this account posted itself is not "unread" for it, nor does
       // it wait for its own "I have read this" (the poster is never one of
       // its recipients, so /seen and /ack would not record anything).
       res.json(
         visible.map((n: any) => {
-          const out = noticeOut(n, files.get(Number(n.id)) || [], readOf.get(Number(n.id)), posters.get(Number(n.created_by)));
+          const out: any = noticeOut(n, files.get(Number(n.id)) || [], readOf.get(Number(n.id)), posters.get(Number(n.created_by)));
+          if (isEnded(n, now)) Object.assign(out, { ended: true, pinned: false });
           if (Number(n.created_by) !== me) return out;
           const at = out.created_at || null;
           return { ...out, mine: true, opened_at: out.opened_at || at, acknowledged_at: out.acknowledged_at || at };
@@ -929,7 +961,7 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
     const n: any = ((await queryDB(NOTICE_SELECT + " WHERE id = ?", [id])) || [])[0];
     if (!n) return void res.status(404).json({ error: "Notice not found." });
     // The poster may mark their own notice too (the board already shows it as read).
-  if (!isLive(n) || (Number(n.created_by) !== Number(req.user.id) && !recipientsOf(n, await loadAudienceCtx(queryDB)).includes(Number(req.user.id)))) return void res.status(403).json({ error: "This notice isn't for you." });
+  if (!onBoard(n) || (Number(n.created_by) !== Number(req.user.id) && !recipientsOf(n, await loadAudienceCtx(queryDB)).includes(Number(req.user.id)))) return void res.status(403).json({ error: "This notice isn't for you." });
     return n;
   };
 
