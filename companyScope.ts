@@ -172,6 +172,8 @@ export const GROUP_TABLES = new Set([
   "delivery_material_conditions",
   "delivery_material_condition_items",
   "chat_rooms",
+  // Kept after its group is deleted, so it carries its own group_id.
+  "chat_deleted_archive",
   "server_profiles",
   // Records someone raises in a group's workspace — kept with that group even
   // when the system owner raised them while working inside it.

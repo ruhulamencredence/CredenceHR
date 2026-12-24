@@ -4,24 +4,27 @@
  */
 
 // Admin Panel -> Chat Data (Superadmin only). The company's powers over Chat records — see
-// docs/plans/chat-data-policy.md. It never shows message text: it finds a chat by name or member, and
-// does four things, each with a written reason that is logged:
+// docs/plans/chat-data-policy.md. It finds a chat by name or member, never by reading it, and
+// does five things, each with a written reason that is logged:
 //   Policy   how long messages are kept (default: for ever). Choosing a period shows how many messages
 //            it would erase and asks to confirm that number; "Run now" erases at once.
 //   Holds    freeze a chat (nothing in it can be deleted or changed for everyone, nothing expires).
 //   Export   one chat's messages, or one person's, for a date range, as CSV or JSON.
+//   Deleted  copies of deleted / edited messages for one chat or person (ChatArchiveTab.tsx) — the only
+//            place here that shows message text.
 //   Log      who did what, when, why.
 import React, { useCallback, useEffect, useState } from 'react';
-import { Archive, Download, Gavel, Loader2, ScrollText, Search, ShieldAlert } from 'lucide-react';
+import { Archive, ArchiveRestore, Download, Gavel, Loader2, ScrollText, Search, ShieldAlert } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { confirmDialog } from '../lib/confirmDialog';
 import { formatDate } from '../lib/formatDate';
+import { ChatArchiveTab } from './ChatArchiveTab';
 import { SearchSelect } from './Combobox';
 
-type Tab = 'policy' | 'holds' | 'export' | 'log';
+type Tab = 'policy' | 'holds' | 'export' | 'archive' | 'log';
 interface Room { id: number; type: string; title: string | null; members: string; messages: number; held: boolean }
-const inputCls = 'w-full text-sm px-3 py-2 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-sky-200 focus:outline-none';
-const btn = 'px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-60';
+const inputCls = 'w-full text-sm px-3 py-2 bg-white border border-slate-200 rounded-[12px] focus:ring-2 focus:ring-sky-200 focus:outline-none';
+const btn = 'px-4 py-2 rounded-[12px] text-sm font-semibold disabled:opacity-60';
 const roomName = (r: Room) => (r.type === 'direct' ? r.members : r.title || 'Group');
 
 export const ChatDataPanel: React.FC<{ token: string }> = ({ token }) => {
@@ -143,12 +146,13 @@ export const ChatDataPanel: React.FC<{ token: string }> = ({ token }) => {
     <div className="space-y-4" data-testid="chat-data-panel">
       <div>
         <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2"><ShieldAlert className="w-5 h-5" /> Chat Data</h2>
-        <p className="text-xs text-slate-500">Retention, legal holds and exports for Chat records. Message text is never shown here; every action needs a reason and is logged. Background: docs/plans/chat-data-policy.md.</p>
+        <p className="text-xs text-slate-500">Retention, legal holds, exports and deleted messages for Chat records. Message text is shown only under Deleted messages; every action needs a reason and is logged. Background: docs/plans/chat-data-policy.md.</p>
       </div>
       <div className="flex flex-wrap gap-2">
         {tabBtn('policy', 'Retention', <Archive className="w-4 h-4" />)}
         {tabBtn('holds', 'Legal holds', <Gavel className="w-4 h-4" />)}
         {tabBtn('export', 'Export', <Download className="w-4 h-4" />)}
+        {tabBtn('archive', 'Deleted messages', <ArchiveRestore className="w-4 h-4" />)}
         {tabBtn('log', 'Activity log', <ScrollText className="w-4 h-4" />)}
       </div>
       {msg && <div className={`text-sm px-3 py-2 rounded-xl ${msg.ok ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-700'}`} role={msg.ok ? 'status' : 'alert'} data-testid="chatdata-msg">{msg.text}</div>}
@@ -252,6 +256,8 @@ export const ChatDataPanel: React.FC<{ token: string }> = ({ token }) => {
           <p className="text-xs text-slate-500">Attachments are listed by name, not included. Handle the file as confidential; the export is recorded in the activity log.</p>
         </div>
       )}
+
+      {tab === 'archive' && <ChatArchiveTab token={token} api={api} say={say} inputCls={inputCls} btn={btn} />}
 
       {tab === 'log' && (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto" data-testid="chatdata-log">

@@ -157,12 +157,15 @@ export async function sweepChatTemp(olderThanMs = 60 * 60 * 1000): Promise<numbe
 }
 
 // Removes a file once no message points at it any more (a forwarded copy
-// shares the same file).
+// shares the same file), nor a copy in the deleted message archive (ChatArchive.ts).
 export async function removeChatFileIfUnused(queryDB: (sql: string, params?: any[]) => Promise<any>, stored: string | null | undefined): Promise<void> {
   const full = resolveChatPath(stored);
   if (!full) return;
   const still: any[] = (await queryDB("SELECT 1 FROM chat_messages WHERE attachment_path = ? LIMIT 1", [stored])) || [];
   if (still.length) return;
+  // Cannot tell: keep the file.
+  const kept: any[] = (await queryDB("/*unscoped*/ SELECT 1 FROM chat_deleted_archive WHERE attachment_path = ? LIMIT 1", [stored]).catch(() => [{}])) || [];
+  if (kept.length) return;
   await fs.promises.unlink(full).catch(() => {});
   // Its small copy (chat_attachment_thumbs) goes with it.
   const t: any[] = (await queryDB("SELECT thumb_path FROM chat_attachment_thumbs WHERE attachment_path = ?", [stored]).catch(() => [])) || [];

@@ -9,6 +9,7 @@
   "chat_audit",
   "chat_auto_reply",
   "chat_auto_reply_sent",
+  "chat_deleted_archive",
   "chat_join_requests",
   "chat_legal_holds",
   "chat_link_optout",
