@@ -3,97 +3,83 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// What a person sees while files go up in Chat: the photo itself with a turning ring and its percentage (a clock
-// while it waits its turn), and one line above the message box for all of them together.
+// What a person sees while files go up in Chat: the photo or the file's card with WhatsApp's ring (✕ inside, it
+// fills as the file goes) and its size and percentage, and one line above the message box for all of them together.
 
 import React, { useEffect, useState } from 'react';
-import { Clock, Loader2, Paperclip, X } from 'lucide-react';
+import { Clock, Loader2, X } from 'lucide-react';
 import { chatThumbOf } from '../../lib/imageCompress';
 import { uploadSummary, useOutbox } from '../../lib/chatOutbox';
 import { PendingVideo } from './ChatMessageParts';
+import { FileRow, extOf, sizeText } from './ChatFileCard';
 import type { ChatMessage } from '../../types';
 
+// undefined = still being made, null = this photo can't be drawn here (its file card is shown instead).
 function useSmallCopy(photo: Blob | undefined) {
-  const [url, setUrl] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     if (!photo) return;
     let made: string | null = null;
     let gone = false;
     void chatThumbOf(photo).then((t) => {
-      if (gone || !t) return;
-      made = URL.createObjectURL(t);
+      if (gone) return;
+      made = t && URL.createObjectURL(t);
       setUrl(made);
     });
     return () => {
       gone = true;
-      setUrl(null);
       if (made) URL.revokeObjectURL(made);
     };
   }, [photo]);
   return url;
 }
 
+// WhatsApp's ring: ✕ in the middle stops the file, the arc around it turns and fills as it goes up. A file that
+// waits its turn has the empty ring.
+const Ring: React.FC<{ progress?: number; onCancel: () => void; size: number }> = ({ progress, onCancel, size }) => {
+  const going = progress !== undefined;
+  const r = 16;
+  const round = 2 * Math.PI * r;
+  return (
+    <button type="button" onClick={onCancel} className="relative shrink-0 rounded-full flex items-center justify-center" style={{ width: size, height: size }} aria-label="Cancel upload" title="Cancel upload" data-testid={going ? 'chat-upload-progress' : 'chat-upload-waiting'}>
+      <svg viewBox="0 0 36 36" className={`absolute inset-0 w-full h-full ${going ? 'animate-spin' : ''}`} style={going ? { animationDuration: '1.6s' } : undefined} fill="none" stroke="currentColor" strokeWidth={2.4} aria-hidden="true">
+        <circle cx={18} cy={18} r={r} opacity={0.28} />
+        {going && <circle cx={18} cy={18} r={r} strokeLinecap="round" strokeDasharray={`${Math.max(0.1, progress! / 100) * round} ${round}`} />}
+      </svg>
+      <X style={{ width: size * 0.42, height: size * 0.42 }} />
+    </button>
+  );
+};
+
 export const PendingFile: React.FC<{ msg: ChatMessage; onCancel: () => void }> = ({ msg, onCancel }) => {
   const photo = useSmallCopy(msg._photo);
   const sending = msg._pending === 'sending';
-  const going = sending && msg._progress !== undefined;
-  const cancel = (cls: string) => (
-    <button type="button" onClick={onCancel} className={cls} aria-label="Cancel upload" title="Cancel upload">
-      <X className="w-3.5 h-3.5" />
-    </button>
-  );
-  if (photo) {
+  const name = msg.attachment_filename || 'Attachment';
+  const size = msg.file_bytes ? sizeText(msg.file_bytes) : '';
+  const how = !sending ? '' : msg._progress !== undefined ? `${msg._progress}%` : 'Waiting';
+  const ring = (px: number) => (sending ? <Ring progress={msg._progress} onCancel={onCancel} size={px} /> : undefined);
+  if (msg._photo && photo !== null) {
     return (
-      <div className="relative w-[200px] h-[150px] rounded-[13px] overflow-hidden bg-slate-300" data-testid="chat-pending-photo">
-        <img src={photo} alt={msg.attachment_filename || 'Photo'} className="w-full h-full object-cover" />
+      <div className="relative w-[240px] h-[180px] max-w-full rounded-[13px] overflow-hidden bg-slate-300" data-testid="chat-pending-photo">
+        {photo && <img src={photo} alt={name} className="w-full h-full object-cover" />}
         {sending && (
           <>
-            <span className="absolute inset-0 bg-[#0f1115]/35" />
-            <span className="absolute inset-0 flex items-center justify-center" data-testid={going ? 'chat-upload-progress' : 'chat-upload-waiting'}>
-              {going ? (
-                <span className="relative w-14 h-14 rounded-full bg-[#0f1115]/65 text-[#ffffff] flex items-center justify-center text-[12px] font-semibold tabular-nums">
-                  <Loader2 className="absolute inset-0 w-14 h-14 animate-spin" strokeWidth={1.2} />
-                  {msg._progress}%
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0f1115]/65 text-[#ffffff] px-3 py-1.5 text-[12px] font-medium">
-                  <Clock className="w-3.5 h-3.5" /> Waiting
-                </span>
-              )}
+            <span className="absolute inset-0 flex items-center justify-center">
+              <span className="rounded-full bg-[#0f1115]/60 text-[#ffffff] p-1">{ring(44)}</span>
             </span>
-            {cancel('absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-[#0f1115]/65 text-[#ffffff] flex items-center justify-center')}
+            <span className="absolute left-1.5 bottom-1.5 rounded-full bg-[#0f1115]/60 text-[#ffffff] px-2 py-0.5 text-[11px] tabular-nums">{[size, how].filter(Boolean).join(' · ')}</span>
           </>
         )}
       </div>
     );
   }
-  return (
-    <div className="min-w-[10rem]">
-      {msg._video ? (
-        <PendingVideo file={msg._video} filename={msg.attachment_filename} />
-      ) : (
-        <div className="flex items-center gap-2 text-slate-600">
-          <Paperclip className="w-4 h-4 shrink-0" /> <span className="truncate">{msg.attachment_filename}</span>
-        </div>
-      )}
-      {sending && (
-        <div className="mt-1.5 flex items-center gap-2 text-slate-500" data-testid={going ? 'chat-upload-progress' : 'chat-upload-waiting'}>
-          {going ? (
-            <>
-              <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-              <div className="h-1.5 flex-1 rounded-full bg-black/10 overflow-hidden">
-                <div className="h-full bg-[rgb(var(--g-accent-rgb,127,0,255))] transition-[width]" style={{ width: `${msg._progress}%` }} />
-              </div>
-              <span className="text-[10px] tabular-nums w-8 text-right">{msg._progress}%</span>
-            </>
-          ) : (
-            <span className="flex-1 text-[11px]">Waiting</span>
-          )}
-          {cancel('p-0.5 rounded-full hover:text-slate-800 hover:bg-black/10')}
-        </div>
-      )}
+  // The same card the file has once it is sent (ChatFileCard.tsx), so the bubble does not change shape.
+  const card = (
+    <div className="w-[260px] max-w-full rounded-xl overflow-hidden border border-black/5 bg-black/[0.04] text-slate-700" data-testid="chat-pending-file">
+      <FileRow name={name} pdf={msg.attachment_mimetype === 'application/pdf' || /\.pdf$/i.test(name)} meta={[extOf(name), size, how].filter(Boolean).join(' · ')} end={ring(36)} />
     </div>
   );
+  return msg._video ? <PendingVideo file={msg._video} center={ring(44)} fallback={card} /> : card;
 };
 
 // "Sending 8 of 22": only when more than one file is on its way; a single one says it in its own bubble.

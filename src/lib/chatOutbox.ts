@@ -586,7 +586,7 @@ export function outboxAsMessage(it: OutboxItem): ChatMessage & { _pending: 'send
     id: it.localId, room_id: it.roomId, sender_id: meId, sender_name: meName,
     message_type: it.kind === 'file' ? 'file' : 'text',
     content: it.content ?? null, attachment_filename: it.filename ?? null, attachment_mimetype: it.mimetype ?? null,
-    has_attachment: false, reply_to_id: it.replyToId ?? null,
+    file_bytes: it.blob?.size ?? null, has_attachment: false, reply_to_id: it.replyToId ?? null,
     reply_to_content: it.replyPreview?.content ?? null, reply_to_sender_name: it.replyPreview?.sender ?? null,
     reply_room_id: it.replyPreview?.roomId ?? null, reply_room_title: it.replyPreview?.roomTitle ?? null,
     created_at: it.createdAt, client_id: it.clientId,

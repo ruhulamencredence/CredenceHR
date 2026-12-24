@@ -228,14 +228,10 @@ const VideoFrame: React.FC<{ src: string | null; seconds?: number | null; bytes?
     </span>
   );
 };
-// Going up: the frame straight from the file; the name with a clip when this device can't draw it.
-export const PendingVideo: React.FC<{ file: Blob; filename: string | null }> = ({ file, filename }) => {
+// Going up: the frame straight from the file, the ring (chat/ChatUploads.tsx) in its middle; the file card when this device can't draw it.
+export const PendingVideo: React.FC<{ file: Blob; center?: React.ReactNode; fallback: React.ReactNode }> = ({ file, center, fallback }) => {
   const t = useVideoThumb(file);
-  return t ? (
-    <VideoFrame src={t.url} seconds={t.seconds} bytes={file.size}><Play className="w-6 h-6 ml-0.5" /></VideoFrame>
-  ) : (
-    <span className="flex items-center gap-2 text-slate-600"><Video className="w-4 h-4 shrink-0" /> <span className="truncate">{filename || 'Video'}</span></span>
-  );
+  return t ? <VideoFrame src={t.url} seconds={t.seconds} bytes={file.size}>{center || <Play className="w-6 h-6 ml-0.5" />}</VideoFrame> : <>{fallback}</>;
 };
 
 // A video in a bubble: its frame first, or a plain card when it has none (it can be up to 50 MB, so it is not
