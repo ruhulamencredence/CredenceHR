@@ -11,8 +11,8 @@
 // (every 45°) and a box square. Text (15 Dec 2026): typed straight onto the
 // photo where it is clicked (no popup); with Text chosen, drag a label to move
 // it, click it to change the words (emptied = removed). Everything stays on the screen; the original photo never changes.
-// 24 Dec 2026: 20 sizes on a slider; the mouse pointer over the photo is a dot as thick as the line will be, in its
-// colour (an A for Text), and says "Size 8" while the wheel turns. A phone shows it in the middle of the photo
+// 24 Dec 2026: 20 sizes on a slider; the mouse arrow has an empty ring round it, as wide as the line will be and in its
+// colour (an A for Text), and says "Size 8" while the wheel turns. A phone shows a full dot in the middle of the photo
 // while the slider moves. A caption can be written before sending.
 // At the end: send the marked copy into the same chat (as a reply to the
 // photo), download it, or throw it away. Anyone who can see the photo can do
@@ -279,7 +279,8 @@ export const ChatPhotoMarkup: React.FC<{
   const commitRef = useRef(commitTyping);
   commitRef.current = commitTyping;
 
-  // Draws the dot (or the A) where the next mark would be, exactly as thick as it would be.
+  // Draws the ring (or the A) where the next mark would be, exactly as wide as it would be. Empty, so what is under
+  // the arrow can still be read; its white and dark edges keep it visible on any photo.
   const placeDot = () => {
     const dot = dotRef.current;
     const tag = tagRef.current;
@@ -297,10 +298,12 @@ export const ChatPhotoMarkup: React.FC<{
     dot.textContent = text ? 'A' : '';
     dot.style.cssText = `display:block;left:${at.x}px;top:${at.y}px;` + (text
       ? `font:700 ${px}px/1 system-ui,sans-serif;color:${color};text-shadow:0 0 3px rgba(0,0,0,.7);transform-origin:0 50%;transform:translate(0,-50%) rotate(${rot}deg)`
-      : `width:${px}px;height:${px}px;border-radius:50%;transform:translate(-50%,-50%);background:${color};opacity:${tool === 'hl' ? 0.55 : 0.9};box-shadow:0 0 0 1.5px #fff,0 0 0 3px rgba(0,0,0,.5)`);
+      : `width:${px}px;height:${px}px;border-radius:50%;transform:translate(-50%,-50%);` + (showSize === 'middle'
+        ? `background:${color};opacity:${tool === 'hl' ? 0.55 : 0.9};box-shadow:0 0 0 1.5px #fff,0 0 0 3px rgba(0,0,0,.5)`
+        : `box-shadow:inset 0 0 0 ${px < 20 ? 1.5 : 2.5}px ${color},0 0 0 1.2px #fff,0 0 0 2.2px rgba(0,0,0,.45)`));
     // "Size 8" beside it; on its other side near the right edge.
     tag.textContent = `Size ${size}`;
-    const side = (text ? px * 0.8 : px / 2) + 12;
+    const side = (text ? px * 0.8 : px / 2) + (showSize === 'middle' ? 12 : 22); // clear of the arrow
     const left = at.x + side + 70 > box.clientWidth;
     tag.style.cssText = `display:${showSize ? 'block' : 'none'};top:${at.y}px;left:${left ? at.x - (text ? 12 : side) : at.x + side}px;transform:translate(${left ? '-100%' : '0'},-50%)`;
   };
@@ -359,7 +362,7 @@ export const ChatPhotoMarkup: React.FC<{
       return;
     }
     // Text chosen: the pointer shows where a label can be moved.
-    if (tool === 'text' && !typing && canvasRef.current) canvasRef.current.style.cursor = textAt(toPhoto(e)) >= 0 ? 'move' : 'none';
+    if (tool === 'text' && !typing && canvasRef.current) canvasRef.current.style.cursor = textAt(toPhoto(e)) >= 0 ? 'move' : 'text';
     placeDot();
     const m = cur.current;
     if (!m) return;
@@ -543,7 +546,7 @@ export const ChatPhotoMarkup: React.FC<{
         <canvas
           ref={canvasRef}
           className="absolute inset-0 w-full h-full"
-          style={{ cursor: 'none', touchAction: 'none' }}
+          style={{ cursor: tool === 'text' ? 'text' : 'default', touchAction: 'none' }}
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
