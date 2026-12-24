@@ -14,6 +14,8 @@
 // 24 Dec 2026: 20 sizes on a slider; the mouse arrow has an empty ring round it, as wide as the line will be and in its
 // colour (an A for Text), and says "Size 8" while the wheel turns. A phone shows a full dot in the middle of the photo
 // while the slider moves. A caption can be written before sending.
+// 24 Dec 2026, later: + / − at the side (Ctrl + wheel, two fingers) zoom the photo while marking, the hand moves it; a label
+// can be much smaller, and its size and colour can be changed while it is being typed.
 // At the end: send the marked copy into the same chat (as a reply to the
 // photo), download it, or throw it away. Anyone who can see the photo can do
 // this — no separate permission (owner's choice); sending follows the chat's
@@ -25,13 +27,14 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Download, Highlighter, Minus, Pencil, Redo2, RotateCw, Send, Smile, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, Download, Hand, Highlighter, Minus, Pencil, Plus, Redo2, RotateCw, Send, Smile, Square, Type, Undo2, X } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import { EmojiPicker } from './EmojiPicker';
+import { usePhotoZoom } from './photoZoom';
 
 type Tool = 'pen' | 'hl' | 'line' | 'arrow' | 'box' | 'text';
 type Pt = { x: number; y: number };
@@ -42,6 +45,9 @@ const COLORS = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ffffff', '#000000'
 // Line sizes 1-20, thin to thick (× the photo's unit): 0.6 to 4.5, as the five sizes before; 5 is the usual 1.4.
 const SIZE_MAX = 20;
 const lineOf = (n: number) => 0.6 + ((n - 1) * 3.9) / (SIZE_MAX - 1);
+const sizeOf = (w: number) => Math.round(((w - 0.6) * (SIZE_MAX - 1)) / 3.9) + 1; // back from a line size
+// A label's letters (× the unit) for the same 20 sizes: 1.6, about 1% of the photo's long side, to 15.
+const textOf = (w: number) => 1.6 + ((w - 0.6) * 13.4) / 3.9;
 const HL = 4.3; // a highlighter is this much wider
 const TOOLS: { k: Tool; label: string; Icon: React.FC<{ className?: string }> }[] = [
   { k: 'pen', label: 'Pen', Icon: Pencil },
@@ -119,7 +125,7 @@ export const ChatPhotoMarkup: React.FC<{
   }, [dims]);
 
   // The label's size in photo pixels (the same in paint, the hit test and the typing box).
-  const textPx = useCallback((w: number | undefined) => Math.round(unit() * (5 + (w ?? 1.4) * 2.2)), [unit]);
+  const textPx = useCallback((w: number | undefined) => Math.max(6, Math.round(unit() * textOf(w ?? 1.4))), [unit]);
   const paint = useCallback(
     (g: CanvasRenderingContext2D, m: Mark) => {
       const u = unit();
@@ -161,7 +167,7 @@ export const ChatPhotoMarkup: React.FC<{
       } else if (m.t === 'text' && m.s) {
         g.font = `700 ${textPx(m.w)}px system-ui, sans-serif`;
         g.textBaseline = 'middle';
-        g.lineWidth = u * (0.8 + w * 0.5);
+        g.lineWidth = textPx(m.w) * 0.17;
         g.strokeStyle = 'rgba(0,0,0,.55)';
         g.strokeText(m.s, a.x, a.y);
         g.fillText(m.s, a.x, a.y);
@@ -171,7 +177,41 @@ export const ChatPhotoMarkup: React.FC<{
     [unit, textPx]
   );
 
-  // Screen transform: fit the turned photo in the canvas.
+  // Zoom: + / −, Ctrl + wheel, two fingers; the hand (or two fingers) moves the zoomed photo.
+  const [hand, setHand] = useState(false);
+  const fitted = () => {
+    const box = boxRef.current;
+    if (!box || !img) return { w: 0, h: 0 };
+    const { iw, ih } = dims();
+    const [sw, sh] = rot % 180 ? [ih, iw] : [iw, ih];
+    const k = Math.min(box.clientWidth / sw, box.clientHeight / sh);
+    return { w: sw * k, h: sh * k };
+  };
+  const zoom = usePhotoZoom({
+    on: true,
+    resetKey: String(rot),
+    photo: fitted(),
+    box: boxRef,
+    draw: !hand,
+    // A second finger: that is a zoom, not a mark; what the first one began is dropped.
+    onMany: () => {
+      cur.current = null;
+      dragText.current = null;
+      if (typingRef.current && typingRef.current.idx === null && !typingRef.current.value) {
+        typingRef.current = null;
+        setTyping(null);
+      }
+      draw();
+    },
+    onTap: () => {},
+    onSwipe: () => {}
+  });
+  const zv = zoom.view;
+  useEffect(() => {
+    if (zv.s === 1) setHand(false);
+  }, [zv.s]);
+
+  // Screen transform: fit the turned photo in the canvas, then the zoom (ox, oy: its middle, in canvas pixels).
   const view = useCallback(() => {
     const cv = canvasRef.current!;
     const { iw, ih } = dims();
@@ -179,17 +219,18 @@ export const ChatPhotoMarkup: React.FC<{
     const H = cv.height;
     const sw = rot % 180 ? ih : iw;
     const sh = rot % 180 ? iw : ih;
-    return { W, H, s: Math.min(W / sw, H / sh), iw, ih };
-  }, [dims, rot]);
+    const d = window.devicePixelRatio || 1;
+    return { W, H, s: Math.min(W / sw, H / sh) * zv.s, iw, ih, ox: W / 2 + zv.x * d, oy: H / 2 + zv.y * d };
+  }, [dims, rot, zv]);
 
   const draw = useCallback(() => {
     const cv = canvasRef.current;
     if (!cv || !img) return;
     const g = cv.getContext('2d')!;
-    const { W, H, s, iw, ih } = view();
+    const { W, H, s, iw, ih, ox, oy } = view();
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, W, H);
-    g.translate(W / 2, H / 2);
+    g.translate(ox, oy);
     g.rotate((rot * Math.PI) / 180);
     g.scale(s, s);
     g.translate(-iw / 2, -ih / 2);
@@ -221,9 +262,9 @@ export const ChatPhotoMarkup: React.FC<{
     const cv = canvasRef.current!;
     const r = cv.getBoundingClientRect();
     const d = window.devicePixelRatio || 1;
-    const { W, H, s, iw, ih } = view();
-    const x = ((e.clientX - r.left) * d - W / 2) / s;
-    const y = ((e.clientY - r.top) * d - H / 2) / s;
+    const { s, iw, ih, ox, oy } = view();
+    const x = ((e.clientX - r.left) * d - ox) / s;
+    const y = ((e.clientY - r.top) * d - oy) / s;
     const a = (-rot * Math.PI) / 180;
     const c = Math.cos(a);
     const n = Math.sin(a);
@@ -233,13 +274,13 @@ export const ChatPhotoMarkup: React.FC<{
   // Photo pixel -> CSS pixel inside the canvas box (for the typing box).
   const toScreen = (q: Pt): Pt => {
     const d = window.devicePixelRatio || 1;
-    const { W, H, s, iw, ih } = view();
+    const { s, iw, ih, ox, oy } = view();
     const x = q.x - iw / 2;
     const y = q.y - ih / 2;
     const a = (rot * Math.PI) / 180;
     const c = Math.cos(a);
     const n = Math.sin(a);
-    return { x: ((x * c - y * n) * s + W / 2) / d, y: ((x * n + y * c) * s + H / 2) / d };
+    return { x: ((x * c - y * n) * s + ox) / d, y: ((x * n + y * c) * s + oy) / d };
   };
   // The label under a photo point, the top one first.
   const textAt = (q: Pt): number => {
@@ -274,10 +315,22 @@ export const ChatPhotoMarkup: React.FC<{
       return;
     }
     const i = t.idx;
-    setMarks((x) => (words ? x.map((m, k) => (k === i ? { ...m, s: words } : m)) : x.filter((_, k) => k !== i)));
+    setMarks((x) => (words ? x.map((m, k) => (k === i ? { ...m, s: words, w: t.w, c: t.c } : m)) : x.filter((_, k) => k !== i)));
   };
   const commitRef = useRef(commitTyping);
   commitRef.current = commitTyping;
+  // The size slider, the colours and the zoom buttons work on the label being typed: going to them doesn't finish it.
+  const typeRef = useRef<HTMLInputElement>(null);
+  const stays = (to: EventTarget | null) => !!(to as HTMLElement | null)?.closest?.('[data-keeps-typing]') || (!!to && to === typeRef.current);
+  const keepsTyping = {
+    'data-keeps-typing': '1',
+    onPointerUp: () => void setTimeout(() => typeRef.current?.focus(), 0),
+    onBlur: (e: React.FocusEvent) => void (stays(e.relatedTarget) || commitRef.current())
+  };
+  const pickColor = (c: string) => {
+    setColor(c);
+    setTyping((t) => t && { ...t, c });
+  };
 
   // Draws the ring (or the A) where the next mark would be, exactly as wide as it would be. Empty, so what is under
   // the arrow can still be read; its white and dark edges keep it visible on any photo.
@@ -288,7 +341,7 @@ export const ChatPhotoMarkup: React.FC<{
     if (!dot || !tag || !box) return;
     const at = showSize === 'middle' ? { x: box.clientWidth / 2, y: box.clientHeight / 2 } : pointer.current;
     const overLabel = tool === 'text' && !!pointer.current && showSize !== 'middle' && canvasRef.current?.style.cursor === 'move';
-    if (!at || !img || typing || overLabel) {
+    if (!at || !img || typing || overLabel || hand) {
       dot.style.display = tag.style.display = 'none';
       return;
     }
@@ -322,6 +375,8 @@ export const ChatPhotoMarkup: React.FC<{
 
   const onDown = (e: React.PointerEvent) => {
     if (!img) return;
+    zoom.bind.onPointerDown?.(e);
+    if (hand || zoom.touching() > 1) return;
     setEmojiOpen(false);
     const q = toPhoto(e);
     if (typing) {
@@ -349,6 +404,8 @@ export const ChatPhotoMarkup: React.FC<{
     draw();
   };
   const onMove = (e: React.PointerEvent) => {
+    zoom.bind.onPointerMove?.(e);
+    if (hand || zoom.touching() > 1) return;
     // A finger has no pointer to follow.
     if (e.pointerType === 'mouse' && boxRef.current) {
       const b = boxRef.current.getBoundingClientRect();
@@ -387,13 +444,18 @@ export const ChatPhotoMarkup: React.FC<{
     }
     draw();
   };
-  const onUp = () => {
+  const onUp = (e: React.PointerEvent) => {
+    (e.type === 'pointercancel' ? zoom.bind.onPointerCancel : zoom.bind.onPointerUp)?.(e);
     const dt = dragText.current;
     if (dt) {
       dragText.current = null;
       if (!dt.moved) {
         const m = marks[dt.idx];
-        if (m) setTyping({ idx: dt.idx, q: m.p[0], value: m.s || '', c: m.c, w: m.w ?? 1.4 });
+        if (m) {
+          setTyping({ idx: dt.idx, q: m.p[0], value: m.s || '', c: m.c, w: m.w ?? 1.4 });
+          setSize(sizeOf(m.w ?? 1.4));
+          setColor(m.c);
+        }
       }
       return;
     }
@@ -428,12 +490,16 @@ export const ChatPhotoMarkup: React.FC<{
   };
   const stepRef = useRef((_: number) => {});
   stepRef.current = (by) => resize(size + by, 'pointer');
+  const zoomAtRef = useRef(zoom.zoomAt);
+  zoomAtRef.current = zoom.zoomAt;
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
     let turned = 0; // a touchpad sends many small turns: one step for each 40 px
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      // Ctrl + wheel (and two fingers on a touchpad) zooms at the pointer.
+      if (e.ctrlKey || e.metaKey) return zoomAtRef.current(Math.exp(-Math.max(-60, Math.min(60, e.deltaY * (e.deltaMode ? 40 : 1))) / 250), e.clientX, e.clientY);
       turned += e.deltaY * (e.deltaMode ? 40 : 1);
       if (Math.abs(turned) < 40) return;
       stepRef.current(turned < 0 ? 1 : -1);
@@ -546,7 +612,7 @@ export const ChatPhotoMarkup: React.FC<{
         <canvas
           ref={canvasRef}
           className="absolute inset-0 w-full h-full"
-          style={{ cursor: tool === 'text' ? 'text' : 'default', touchAction: 'none' }}
+          style={{ cursor: hand ? 'grab' : tool === 'text' ? 'text' : 'default', touchAction: 'none' }}
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
@@ -558,12 +624,31 @@ export const ChatPhotoMarkup: React.FC<{
         />
         <span ref={dotRef} data-testid="markup-dot" aria-hidden="true" className="pointer-events-none absolute" style={{ display: 'none' }} />
         <span ref={tagRef} data-testid="markup-size-tag" className="pointer-events-none absolute whitespace-nowrap rounded-full bg-[#0f1115]/90 text-[#ffffff] px-2.5 py-0.5 text-xs font-semibold" style={{ display: 'none' }} />
+        {img && (
+          <div data-testid="markup-zoom" {...keepsTyping} className="absolute right-3 top-1/2 -translate-y-1/2 z-10 flex flex-col items-center rounded-full bg-[#1f2024]/90 border border-[#3d3f46] text-[#ffffff]">
+            <button type="button" onClick={() => zoom.zoomBy(1.4)} disabled={zoom.scale >= 5} aria-label="Zoom in" title="Zoom in (Ctrl + mouse wheel, or two fingers)" className="w-11 h-11 flex items-center justify-center disabled:opacity-40">
+              <Plus className="w-5 h-5" />
+            </button>
+            <button type="button" onClick={() => zoom.zoomBy(0.01)} aria-label="Whole photo" title="Whole photo" className="w-11 h-7 text-[11px] font-semibold tabular-nums">
+              {Math.round(zoom.scale * 100)}%
+            </button>
+            <button type="button" onClick={() => zoom.zoomBy(1 / 1.4)} disabled={zoom.scale <= 1} aria-label="Zoom out" title="Zoom out" className="w-11 h-11 flex items-center justify-center disabled:opacity-40">
+              <Minus className="w-5 h-5" />
+            </button>
+            {zoom.scale > 1 && (
+              <button type="button" onClick={() => setHand((v) => !v)} aria-pressed={hand} aria-label="Move the photo" title="Move the photo" className={`w-9 h-9 mb-1 rounded-full flex items-center justify-center ${hand ? 'bg-[#ffffff] text-[#0f172a]' : ''}`}>
+                <Hand className="w-5 h-5" />
+              </button>
+            )}
+          </div>
+        )}
         {typing && img && (() => {
           const at = toScreen(typing.q);
           const d = window.devicePixelRatio || 1;
-          const fs = Math.max(10, (textPx(typing.w) * view().s) / d);
+          const fs = Math.max(8, (textPx(typing.w) * view().s) / d);
           return (
             <input
+              ref={typeRef}
               autoFocus
               data-markup-typing="1"
               data-testid="markup-text-input"
@@ -581,13 +666,13 @@ export const ChatPhotoMarkup: React.FC<{
                   setTyping(null);
                 }
               }}
-              onBlur={() => commitRef.current()}
+              onBlur={(e) => stays(e.relatedTarget) || commitRef.current()}
               className="absolute bg-black/20 outline-none border border-dashed border-white/80 rounded px-1 placeholder:text-white/50"
               style={{
                 left: at.x - 4,
                 top: at.y - fs * 0.75,
                 height: fs * 1.5,
-                width: Math.max(120, (typing.value.length + 2) * fs * 0.62),
+                width: typing.value ? (typing.value.length + 1.5) * fs * 0.66 + 10 : fs * 5.2 + 10,
                 fontSize: fs,
                 fontWeight: 700,
                 fontFamily: 'system-ui, sans-serif',
@@ -614,8 +699,11 @@ export const ChatPhotoMarkup: React.FC<{
               <button
                 key={k}
                 type="button"
-                onClick={() => setTool(k)}
-                aria-pressed={tool === k}
+                onClick={() => {
+                  setTool(k);
+                  setHand(false);
+                }}
+                aria-pressed={tool === k && !hand}
                 aria-label={label}
                 title={label}
                 className={`h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 shrink-0 ${tool === k ? 'bg-[#ffffff] text-[#0f172a]' : 'bg-[#24272d] text-[#ffffff]'}`}
@@ -626,18 +714,18 @@ export const ChatPhotoMarkup: React.FC<{
             ))}
           </div>
           {/* Line size, thin to thick (the mouse wheel over the photo too). */}
-          <div className="order-1 md:order-2 flex items-center gap-2.5 h-9 px-3.5 rounded-full bg-[#24272d]">
+          <div {...keepsTyping} className="order-1 md:order-2 flex items-center gap-2.5 h-9 px-3.5 rounded-full bg-[#24272d]">
             <span className="w-1.5 h-1.5 rounded-full bg-[#ffffff] shrink-0" />
             <input type="range" min={1} max={SIZE_MAX} value={size} onChange={(e) => resize(Number(e.target.value), 'middle')} aria-label="Line size" data-testid="markup-size" className="flex-1 md:w-32 min-w-0 accent-[var(--g-accent,#f97316)]" />
             <span className="w-4 h-4 rounded-full bg-[#ffffff] shrink-0" />
             <span className="w-5 text-right text-xs font-semibold tabular-nums">{size}</span>
           </div>
-          <div className="order-3 flex items-center gap-2.5 md:gap-2 py-1 px-1">
+          <div {...keepsTyping} className="order-3 flex items-center gap-2.5 md:gap-2 py-1 px-1">
             {COLORS.map((c) => (
               <button
                 key={c}
                 type="button"
-                onClick={() => setColor(c)}
+                onClick={() => pickColor(c)}
                 aria-label={`Colour ${c}`}
                 aria-pressed={color === c}
                 className={`w-7 h-7 rounded-full border-2 ${color === c ? 'border-[#ffffff] ring-2 ring-[#ffffff] ring-offset-2 ring-offset-black' : 'border-[#6b7280]'}`}
@@ -650,7 +738,7 @@ export const ChatPhotoMarkup: React.FC<{
               className={`relative w-7 h-7 rounded-full border-2 cursor-pointer overflow-hidden ${!COLORS.includes(color) ? 'border-[#ffffff] ring-2 ring-[#ffffff] ring-offset-2 ring-offset-black' : 'border-[#6b7280]'}`}
               style={{ background: COLORS.includes(color) ? 'conic-gradient(#ef4444, #facc15, #22c55e, #3b82f6, #a855f7, #ef4444)' : color }}
             >
-              <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Pick any colour" data-testid="markup-color-picker" className="absolute inset-0 opacity-0 cursor-pointer" />
+              <input type="color" value={color} onChange={(e) => pickColor(e.target.value)} aria-label="Pick any colour" data-testid="markup-color-picker" className="absolute inset-0 opacity-0 cursor-pointer" />
             </label>
           </div>
         </div>
