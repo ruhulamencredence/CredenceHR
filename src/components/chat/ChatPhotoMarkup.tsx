@@ -14,7 +14,8 @@
 // 24 Dec 2026: 20 sizes on a slider; the mouse arrow has an empty ring round it, as wide as the line will be and in its
 // colour (an A for Text), and says "Size 8" while the wheel turns. A phone shows a full dot in the middle of the photo
 // while the slider moves. A caption can be written before sending.
-// 24 Dec 2026, later: + / − at the side (Ctrl + wheel, two fingers) zoom the photo while marking, the hand moves it; a label
+// 24 Dec 2026, later: + / − at the side (Ctrl + wheel, two fingers) zoom the photo while marking, the hand (or Space held
+// down) moves it; a label
 // can be much smaller, and its size and colour can be changed while it is being typed.
 // At the end: send the marked copy into the same chat (as a reply to the
 // photo), download it, or throw it away. Anyone who can see the photo can do
@@ -178,7 +179,9 @@ export const ChatPhotoMarkup: React.FC<{
   );
 
   // Zoom: + / −, Ctrl + wheel, two fingers; the hand (or two fingers) moves the zoomed photo.
-  const [hand, setHand] = useState(false);
+  const [handOn, setHandOn] = useState(false);
+  const [space, setSpace] = useState(false); // held down: the hand for that long
+  const hand = handOn || space;
   const fitted = () => {
     const box = boxRef.current;
     if (!box || !img) return { w: 0, h: 0 };
@@ -207,8 +210,13 @@ export const ChatPhotoMarkup: React.FC<{
     onSwipe: () => {}
   });
   const zv = zoom.view;
+  const zoomedRef = useRef(false);
+  zoomedRef.current = zv.s > 1;
   useEffect(() => {
-    if (zv.s === 1) setHand(false);
+    if (zv.s === 1) {
+      setHandOn(false);
+      setSpace(false);
+    }
   }, [zv.s]);
 
   // Screen transform: fit the turned photo in the canvas, then the zoom (ox, oy: its middle, in canvas pixels).
@@ -571,6 +579,12 @@ export const ChatPhotoMarkup: React.FC<{
         if (e.key === 'Escape') captionRef.current?.blur();
         return;
       }
+      // Space held: the hand, while the photo is zoomed. (A button clicked before must not be pressed by it.)
+      if (e.key === ' ') {
+        e.preventDefault();
+        if (zoomedRef.current && !cur.current && !dragText.current) setSpace(true);
+        return;
+      }
       if (e.key === 'Escape') void closeRef.current();
       // Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo (⌘ on a Mac).
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -581,8 +595,21 @@ export const ChatPhotoMarkup: React.FC<{
         redoRef.current();
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== ' ') return;
+      setSpace(false);
+      const el = e.target as HTMLElement;
+      if (!el?.dataset?.markupTyping && el !== captionRef.current && !document.querySelector('.liquid-glass-backdrop')) e.preventDefault();
+    };
+    const letGo = () => setSpace(false);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', letGo);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', letGo);
+    };
   }, []);
 
   const iconBtn = 'w-10 h-10 rounded-full bg-[#2a2d33] hover:bg-[#3a3e46] flex items-center justify-center shrink-0 disabled:opacity-40';
@@ -636,7 +663,7 @@ export const ChatPhotoMarkup: React.FC<{
               <Minus className="w-5 h-5" />
             </button>
             {zoom.scale > 1 && (
-              <button type="button" onClick={() => setHand((v) => !v)} aria-pressed={hand} aria-label="Move the photo" title="Move the photo" className={`w-9 h-9 mb-1 rounded-full flex items-center justify-center ${hand ? 'bg-[#ffffff] text-[#0f172a]' : ''}`}>
+              <button type="button" onClick={() => setHandOn((v) => !v)} aria-pressed={hand} aria-label="Move the photo" title="Move the photo (hold Space and drag)" className={`w-9 h-9 mb-1 rounded-full flex items-center justify-center ${hand ? 'bg-[#ffffff] text-[#0f172a]' : ''}`}>
                 <Hand className="w-5 h-5" />
               </button>
             )}
@@ -701,7 +728,7 @@ export const ChatPhotoMarkup: React.FC<{
                 type="button"
                 onClick={() => {
                   setTool(k);
-                  setHand(false);
+                  setHandOn(false);
                 }}
                 aria-pressed={tool === k && !hand}
                 aria-label={label}
