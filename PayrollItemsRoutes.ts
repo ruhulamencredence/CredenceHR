@@ -28,6 +28,7 @@
 // report stay right without knowing about the lines.
 
 import type { Express } from "express";
+import { syncPaymentSplits } from "./PayrollPaymentSplit";
 
 type QueryDB = (sql: string, params?: any[]) => Promise<any>;
 
@@ -219,6 +220,7 @@ export async function refreshRunItems(queryDB: QueryDB, payrollId: number): Prom
     gross, total, net, pay.earnings, pay.deductions, payrollId
   ]);
   await savePayLines(queryDB, payrollId, Number(run.employee_id), String(run.month_year), pay.lines);
+  await syncPaymentSplits(queryDB, payrollId, net);
   return { before: money(num(run.net_salary)), after: net };
 }
 

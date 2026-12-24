@@ -218,7 +218,7 @@ export const PayrollListPanel: React.FC<PayrollListPanelProps> = ({ token, canEd
   };
 
   const removeRecord = async (id: number) => {
-    if (!(await confirmDialog('Delete this payroll run? This cannot be undone.'))) return;
+    if (!(await confirmDialog('Delete this payroll run? This cannot be undone. A bonus on it goes back to waiting for this month.'))) return;
     setActionId(id);
     setActionError('');
     try {

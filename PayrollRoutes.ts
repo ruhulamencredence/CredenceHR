@@ -37,7 +37,8 @@
 // Superadmin always has access, anyone else needs it explicitly granted
 // (Admin Panel -> Users -> Module Access), exactly like every other module.
 
-import { installmentFor, isMonth, logLoanEvent } from "./LoanPlan";
+import { isMonth, loanCutFor, logLoanEvent } from "./LoanPlan";
+import { loadRunSplits, splitAmounts, syncPaymentSplits } from "./PayrollPaymentSplit";
 import { tellAccounts } from "./LoanRequestRoutes";
 import type { Express } from "express";
 import { createAlert } from "./Alerts";
@@ -677,7 +678,8 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       "SELECT * FROM employee_payment_accounts WHERE employee_id = ? AND is_active = 1 ORDER BY sort_order ASC, id ASC",
       [employeeId]
     );
-    return accounts.map((a: any) => ({
+    const amounts = splitAmounts(netSalary, accounts.map((a: any) => Number(a.percentage)));
+    return accounts.map((a: any, i: number) => ({
       account_type: a.account_type,
       account_label: a.account_label,
       bank_name: a.bank_name,
@@ -685,8 +687,21 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       provider: a.provider,
       account_number: a.account_number,
       percentage: Number(a.percentage),
-      amount: money(netSalary * (Number(a.percentage) / 100))
+      amount: amounts[i]
     }));
+  }
+  async function savePaymentSplit(payrollId: number, paymentSplit: any[]) {
+    for (const split of paymentSplit) {
+      await queryDB(
+        `INSERT INTO payroll_payment_splits
+           (payroll_id, account_type, account_label, bank_name, branch_name, provider, account_number, percentage, amount)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          payrollId, split.account_type, split.account_label, split.bank_name, split.branch_name,
+          split.provider, split.account_number, split.percentage, split.amount
+        ]
+      );
+    }
   }
 
   // Self Service -> Payroll landing ping. Kept for the existing frontend
@@ -860,10 +875,10 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
          FROM (
            SELECT s.*, ROW_NUMBER() OVER (PARTITION BY s.employee_id ORDER BY s.effective_date DESC, s.id DESC) AS rn
            FROM salary_structures s
-           WHERE s.effective_date <= LAST_DAY(?)
+           WHERE s.effective_date <= ?
          ) ss
          WHERE ss.rn = 1`,
-        [`${monthYear}-01`]
+        [(await getSalaryPeriod(monthYear)).end]
       );
       const structureByEmployee = new Map<number, any>(structureRows.map((s: any) => [s.employee_id, s]));
 
@@ -1719,12 +1734,12 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       // The Bank/MFS split snapshot taken when this row was generated (see
       // buildPaymentSplit/generate-bulk) — [] for a run predating this
       // feature, or one where the employee had no split configured.
-      const splitRows = await queryDB("SELECT * FROM payroll_payment_splits WHERE payroll_id = ?", [req.params.id]);
+      const split = (await loadRunSplits(queryDB, [rows[0]])).get(Number(rows[0].id));
       const lines = await loadPayLines(queryDB, [Number(rows[0].id)]);
       res.json({
         ...rows[0],
         pay_lines: lines.get(Number(rows[0].id)) || [],
-        payment_split: splitRows.map((s: any) => ({ ...s, percentage: Number(s.percentage), amount: Number(s.amount) }))
+        payment_split: split?.splits || []
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1849,8 +1864,8 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   }
 
   // See arrearForLateLeave above. Per salary month the leave touches whose
-  // run is already Processed/Paid: the leave's days in that month (counted
-  // the way payroll counts leave), at most the days that run cut as
+  // run is already Processed/Paid: the leave's days that run cut as Absent
+  // (cutDaysUnderLeave), at most the days that run cut as
   // Absent/LWP less what earlier late leaves already gave back, priced at
   // that run's own per-day gross. Settled in the first month after it that
   // has no Processed/Paid run yet, in one go.
@@ -1865,6 +1880,39 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       (await queryDB(`SELECT payment_status FROM payrolls WHERE month_year = ? AND employee_id IN (${ids.map(() => "?").join(",")})`, [m, ...ids])) || [];
     return runs.some((r: any) => r.payment_status === "processed" || r.payment_status === "paid") ? m : null;
   };
+
+  // The days of a leave (inside one salary month) that the run can have cut
+  // as Absent: working days on the person's own calendar / Duty Roster with
+  // no attendance — a weekend, a holiday or a day they came to work was never
+  // cut. A half-day leave's day (its last) gives back half.
+  async function cutDaysUnderLeave(employeeId: number, userId: number, from: string, to: string, halfDay: string | null, run: any): Promise<number> {
+    const group = (await getEmployeeBranchTypeByEmployeeId(queryDB)).get(employeeId) || (await getEmployeeBranchTypeMap(queryDB)).get(userId) || "head_office";
+    const maps = await getHolidayMapsByGroup(queryDB, from, to);
+    const holidays = (await loadRoster(queryDB, from, to, [employeeId])).holidaysFor(employeeId, maps[group]);
+    const came = new Set<string>();
+    const dateOf = (v: any) => String(v instanceof Date ? v.toLocaleDateString("en-CA") : v).slice(0, 10);
+    for (const r of await queryDB("SELECT attendance_date FROM attendance WHERE user_id = ? AND attendance_date BETWEEN ? AND ? AND check_in_at IS NOT NULL", [userId, from, to])) came.add(dateOf(r.attendance_date));
+    const [emp] = await queryDB("SELECT id, zk_device_pin FROM all_employees WHERE id = ?", [employeeId]);
+    if (emp?.zk_device_pin) {
+      const punches = await queryDB(
+        "SELECT DATE(punch_time) AS attendance_date FROM zk_attendance_logs WHERE punch_time >= ? AND punch_time < DATE_ADD(?, INTERVAL 1 DAY) AND device_user_pin = ? GROUP BY DATE(punch_time)",
+        [from, to, emp.zk_device_pin]
+      );
+      for (const r of punches) came.add(dateOf(r.attendance_date));
+    }
+    // The site muster roll: present / late came; "leave" was paid already.
+    for (const r of await loadSiteEntries(queryDB, from, to, employeeId)) if (["present", "late", "leave"].includes(r.status)) came.add(dateOf(r.attendance_date));
+    // A run made before the month was over counted the days still to come as
+    // present — unless somebody changed it afterwards.
+    const madeOn = run.processed_at && !run.last_edited_by ? dateOf(run.processed_at) : null;
+    let days = 0;
+    for (let t = Date.parse(from); t <= Date.parse(to); t += 86400000) {
+      const d = new Date(t).toISOString().slice(0, 10);
+      if (holidays.has(d) || came.has(d) || (madeOn && d > madeOn)) continue;
+      days += d === halfDay ? 0.5 : 1;
+    }
+    return days;
+  }
 
   lateLeaveArrearImpl = async (leaveId, actorId) => {
     const rows: any[] = await queryDB("SELECT * FROM leave_applications WHERE id = ?", [leaveId]);
@@ -1886,7 +1934,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const p = await getSalaryPeriod(m);
       const s = from > p.start ? from : p.start;
       const e = to < p.end ? to : p.end;
-      const leaveDays = Math.max(0, Math.round((Date.parse(e) - Date.parse(s)) / 86400000) + 1);
+      const leaveDays = await cutDaysUnderLeave(employeeId, Number(leave.user_id), s, e, Number(leave.is_half_day) ? to : null, run);
       const workingDays = Math.max(1, Number(run.total_working_days) || 1);
       const perDay = (num(run.basic_amount) + num(run.allowances_total)) / workingDays;
       if (!(perDay > 0) || leaveDays <= 0) continue;
@@ -3718,6 +3766,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const existingRows = await queryDB("SELECT employee_id FROM payrolls WHERE month_year = ?", [monthYear]);
       const alreadyGenerated = new Set<number>(existingRows.map((r: any) => Number(r.employee_id)));
 
+      // The salary in force by the salary month's own last day (25th with a
+      // 26th start), not the calendar month's.
+      const structuresUntil = (await getSalaryPeriod(monthYear)).end;
       const results = [];
       for (const row of rows) {
         const employeeId = Number(row?.employee_id);
@@ -3730,8 +3781,8 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
           continue;
         }
         const structureRows = await queryDB(
-          `SELECT * FROM salary_structures WHERE employee_id = ? AND effective_date <= LAST_DAY(?) ORDER BY effective_date DESC, id DESC LIMIT 1`,
-          [employeeId, `${monthYear}-01`]
+          `SELECT * FROM salary_structures WHERE employee_id = ? AND effective_date <= ? ORDER BY effective_date DESC, id DESC LIMIT 1`,
+          [employeeId, structuresUntil]
         );
         if (structureRows.length === 0) {
           results.push({ employee_id: employeeId, error: "No Salary Structure set up for this employee yet." });
@@ -3775,24 +3826,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         const taxDeduction = money(Number(structure.tax_deduction) || 0);
         const pfDeduction = money(Number(structure.pf_deduction) || 0);
 
-        const advances = await queryDB(
-          "SELECT * FROM employee_advances WHERE employee_id = ? AND status = 'active' ORDER BY created_at ASC",
-          [employeeId]
-        );
-        let advanceDeduction = 0;
-        // The Loan part on its own (employee_advances.kind) for the Top Sheet.
-        let loanDeduction = 0;
-        for (const adv of advances) {
-          const remaining = Number(adv.total_amount) - Number(adv.paid_amount);
-          if (remaining <= 0) continue;
-          // The loan's own plan (LoanPlan.ts): start month, skips, schedule.
-          const inst = installmentFor(adv, monthYear);
-          if (inst <= 0) continue;
-          advanceDeduction += inst;
-          if (adv.kind === "loan") loanDeduction += inst;
-        }
-        advanceDeduction = money(advanceDeduction);
-        loanDeduction = money(loanDeduction);
+        // Loans / advances by their plan (LoanPlan.ts); loan = the Loan part on
+        // its own (employee_advances.kind) for the Top Sheet.
+        const { total: advanceDeduction, loan: loanDeduction } = await loanCutFor(queryDB, employeeId, monthYear);
 
         // Allowance & Adjustment lines (PayrollItemsRoutes.ts).
         const pay = await computePayLines(queryDB, employeeId, monthYear);
@@ -3887,8 +3923,8 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
             continue;
           }
           const structureRows = await queryDB(
-            `SELECT * FROM salary_structures WHERE employee_id = ? AND effective_date <= LAST_DAY(?) ORDER BY effective_date DESC, id DESC LIMIT 1`,
-            [employeeId, `${monthYear}-01`]
+            `SELECT * FROM salary_structures WHERE employee_id = ? AND effective_date <= ? ORDER BY effective_date DESC, id DESC LIMIT 1`,
+            [employeeId, otPeriod.end]
           );
           if (structureRows.length === 0) {
             results.push({ employee_id: employeeId, success: false, error: "No Salary Structure set up for this employee yet." });
@@ -3938,24 +3974,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
           const taxDeduction = money(Number(structure.tax_deduction) || 0);
           const pfDeduction = money(Number(structure.pf_deduction) || 0);
 
-          const advances = await queryDB(
-            "SELECT * FROM employee_advances WHERE employee_id = ? AND status = 'active' ORDER BY created_at ASC",
-            [employeeId]
-          );
-          let advanceDeduction = 0;
-          // The Loan part on its own (employee_advances.kind) for the Top Sheet.
-          let loanDeduction = 0;
-          for (const adv of advances) {
-            const remaining = Number(adv.total_amount) - Number(adv.paid_amount);
-            if (remaining <= 0) continue;
-            // The loan's own plan (LoanPlan.ts): start month, skips, schedule.
-          const inst = installmentFor(adv, monthYear);
-          if (inst <= 0) continue;
-            advanceDeduction += inst;
-            if (adv.kind === "loan") loanDeduction += inst;
-          }
-          advanceDeduction = money(advanceDeduction);
-          loanDeduction = money(loanDeduction);
+          // Loans / advances by their plan (LoanPlan.ts); loan = the Loan part on
+          // its own (employee_advances.kind) for the Top Sheet.
+          const { total: advanceDeduction, loan: loanDeduction } = await loanCutFor(queryDB, employeeId, monthYear);
 
           // Allowance & Adjustment lines (PayrollItemsRoutes.ts).
           const pay = await computePayLines(queryDB, employeeId, monthYear);
@@ -3991,17 +4012,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
           );
           await savePayLines(queryDB, Number(result.insertId), employeeId, monthYear, pay.lines);
           if (loanDeduction) await queryDB("UPDATE payrolls SET loan_deduction = ? WHERE id = ?", [loanDeduction, Number(result.insertId)]);
-          for (const split of paymentSplit) {
-            await queryDB(
-              `INSERT INTO payroll_payment_splits
-                 (payroll_id, account_type, account_label, bank_name, branch_name, provider, account_number, percentage, amount)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              [
-                result.insertId, split.account_type, split.account_label, split.bank_name, split.branch_name,
-                split.provider, split.account_number, split.percentage, split.amount
-              ]
-            );
-          }
+          await savePaymentSplit(Number(result.insertId), paymentSplit);
           // Consume any staged bonus for this employee/month now that a
           // real run exists — prevents it from being offered/applied again.
           await queryDB("DELETE FROM pending_bonuses WHERE employee_id = ? AND month_year = ?", [employeeId, monthYear]);
@@ -4026,7 +4037,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
   });
 
   // Generate one employee's payroll for one month. Pulls the salary
-  // structure in effect as of the LAST day of month_year (so a mid-month
+  // structure in effect as of the LAST day of the salary month (so a mid-month
   // raise applies from the month it took effect, not retroactively to
   // structures set up after the fact) and any active advance(s) for the
   // employee, then computes every earnings/deduction column server-side —
@@ -4081,9 +4092,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
 
       const structureRows = await queryDB(
         `SELECT * FROM salary_structures
-         WHERE employee_id = ? AND effective_date <= LAST_DAY(?)
+         WHERE employee_id = ? AND effective_date <= ?
          ORDER BY effective_date DESC, id DESC LIMIT 1`,
-        [Number(employee_id), `${month_year}-01`]
+        [Number(employee_id), (await getSalaryPeriod(String(month_year))).end]
       );
       if (structureRows.length === 0) {
         return res.status(400).json({ error: "This employee has no Salary Structure set up yet — add one before generating Payroll." });
@@ -4131,24 +4142,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       // Active advances for this employee — deduct up to whatever's left on
       // each one, never more than the outstanding balance, and never more
       // than net pay can absorb across all of them combined.
-      const advances = await queryDB(
-        "SELECT * FROM employee_advances WHERE employee_id = ? AND status = 'active' ORDER BY created_at ASC",
-        [Number(employee_id)]
-      );
-      let advanceDeduction = 0;
-      // The Loan part on its own (employee_advances.kind) for the Top Sheet.
-      let loanDeduction = 0;
-      for (const adv of advances) {
-        const remaining = Number(adv.total_amount) - Number(adv.paid_amount);
-        if (remaining <= 0) continue;
-        // The loan's own plan (LoanPlan.ts): start month, skips, schedule.
-          const inst = installmentFor(adv, month_year);
-          if (inst <= 0) continue;
-        advanceDeduction += inst;
-        if (adv.kind === "loan") loanDeduction += inst;
-      }
-      advanceDeduction = money(advanceDeduction);
-      loanDeduction = money(loanDeduction);
+      // Loans / advances by their plan (LoanPlan.ts); loan = the Loan part on
+      // its own (employee_advances.kind) for the Top Sheet.
+      const { total: advanceDeduction, loan: loanDeduction } = await loanCutFor(queryDB, Number(employee_id), String(month_year));
 
       // Allowance & Adjustment lines (PayrollItemsRoutes.ts).
       const pay = await computePayLines(queryDB, Number(employee_id), String(month_year));
@@ -4156,6 +4152,7 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const totalDeduction = money(absentDeduction + taxDeduction + pfDeduction + advanceDeduction + otherDed + pay.deductions);
       const netSalary = money(grossWithItems - totalDeduction);
       if (netSalary < 0) return res.status(400).json({ error: negativeNetMessage(netSalary) });
+      const paymentSplit = await buildPaymentSplit(Number(employee_id), netSalary);
 
       const result = await queryDB(
         `INSERT INTO payrolls
@@ -4170,9 +4167,10 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
           basicAmount, allowancesEarned, otAmount, bonus, grossWithItems,
           absentDeduction, lateCount, lateDeductionDays, lateDeductionAmount,
           taxDeduction, pfDeduction, advanceDeduction, otherDed, totalDeduction,
-          netSalary, method, note, req.user.id, pay.earnings, pay.deductions
+          netSalary, paymentSplit.length > 0 ? "Split (Bank/MFS)" : method, note, req.user.id, pay.earnings, pay.deductions
         ]
       );
+      await savePaymentSplit(Number(result.insertId), paymentSplit);
       await savePayLines(queryDB, Number(result.insertId), Number(employee_id), String(month_year), pay.lines);
       if (loanDeduction) await queryDB("UPDATE payrolls SET loan_deduction = ? WHERE id = ?", [loanDeduction, Number(result.insertId)]);
       // Consume any staged bonus for this employee/month now that a real
@@ -4254,9 +4252,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
 
       const structureRows = await queryDB(
         `SELECT * FROM salary_structures
-         WHERE employee_id = ? AND effective_date <= LAST_DAY(?)
+         WHERE employee_id = ? AND effective_date <= ?
          ORDER BY effective_date DESC, id DESC LIMIT 1`,
-        [existing.employee_id, `${existing.month_year}-01`]
+        [existing.employee_id, (await getSalaryPeriod(String(existing.month_year))).end]
       );
       if (structureRows.length === 0) {
         return res.status(400).json({ error: "This employee no longer has a Salary Structure covering this month." });
@@ -4267,7 +4265,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const allowancesTotal = money(grossSalary - basicSalary);
       const perDayGross = grossSalary / workingDays;
       // Keep the Late-policy days this run was generated with.
-      const unpaidDays = absent + lwp + Math.max(0, Math.round(num(existing.late_deduction_days)));
+      const lateDeductionDays = Math.max(0, Math.round(num(existing.late_deduction_days)));
+      const unpaidDays = absent + lwp + lateDeductionDays;
+      const lateDeductionAmount = money(perDayGross * lateDeductionDays);
 
       // Earnings are the full monthly amounts; every unpaid day (Absent,
         // LWP and Late-policy days) is priced at the per-day gross and taken
@@ -4280,24 +4280,9 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const taxDeduction = money(Number(structure.tax_deduction) || 0);
       const pfDeduction = money(Number(structure.pf_deduction) || 0);
 
-      const advances = await queryDB(
-        "SELECT * FROM employee_advances WHERE employee_id = ? AND status = 'active' ORDER BY created_at ASC",
-        [existing.employee_id]
-      );
-      let advanceDeduction = 0;
-      // The Loan part on its own (employee_advances.kind) for the Top Sheet.
-      let loanDeduction = 0;
-      for (const adv of advances) {
-        const remaining = Number(adv.total_amount) - Number(adv.paid_amount);
-        if (remaining <= 0) continue;
-        // The loan's own plan (LoanPlan.ts): start month, skips, schedule.
-          const inst = installmentFor(adv, existing.month_year);
-          if (inst <= 0) continue;
-        advanceDeduction += inst;
-        if (adv.kind === "loan") loanDeduction += inst;
-      }
-      advanceDeduction = money(advanceDeduction);
-      loanDeduction = money(loanDeduction);
+      // Loans / advances by their plan (LoanPlan.ts); loan = the Loan part on
+      // its own (employee_advances.kind) for the Top Sheet.
+      const { total: advanceDeduction, loan: loanDeduction } = await loanCutFor(queryDB, Number(existing.employee_id), String(existing.month_year));
 
       // Allowance & Adjustment lines, worked out again for this run (its own
       // earlier lines don't count against an adjustment's balance).
@@ -4311,18 +4296,19 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
         `UPDATE payrolls SET
            total_working_days = ?, present_days = ?, absent_days = ?, leave_days = ?, lwp_days = ?, overtime_hours = ?,
            basic_amount = ?, allowances_total = ?, overtime_amount = ?, bonus_amount = ?, gross_earned = ?,
-           absent_deduction = ?, tax_deduction = ?, pf_deduction = ?, advance_deduction = ?, other_deduction = ?, total_deduction = ?,
+           absent_deduction = ?, late_deduction_amount = ?, tax_deduction = ?, pf_deduction = ?, advance_deduction = ?, other_deduction = ?, total_deduction = ?,
            net_salary = ?, payment_method = ?, remarks = ?, item_earnings = ?, item_deductions = ?, last_edited_by = ?
          WHERE id = ?`,
         [
           workingDays, present, absent, leave, lwp, otHours,
           basicAmount, allowancesEarned, otAmount, bonus, grossWithItems,
-          absentDeduction, taxDeduction, pfDeduction, advanceDeduction, otherDed, totalDeduction,
+          absentDeduction, lateDeductionAmount, taxDeduction, pfDeduction, advanceDeduction, otherDed, totalDeduction,
           netSalary, method, note, pay.earnings, pay.deductions, req.user.id, req.params.id
         ]
       );
       await savePayLines(queryDB, Number(existing.id), Number(existing.employee_id), String(existing.month_year), pay.lines);
       await queryDB("UPDATE payrolls SET loan_deduction = ? WHERE id = ?", [loanDeduction, Number(existing.id)]);
+      await syncPaymentSplits(queryDB, Number(existing.id), netSalary);
       // HR's day change from Approval (Edit days): who, what and why, in the month's history.
       const why = typeof req.body?.change_reason === "string" ? req.body.change_reason.trim().slice(0, 500) : "";
       if (daysChanged) {
@@ -4406,6 +4392,15 @@ export function registerPayrollRoutes(app: Express, deps: PayrollRouteDeps) {
       const lockD = await monthLocked(queryDB, String(rows[0].month_year));
       if (lockD) return res.status(400).json({ error: lockedMessage(lockD) });
       await queryDB("DELETE FROM payrolls WHERE id = ?", [req.params.id]);
+      // Its bonus waits for the month again (the run had used up the staged
+      // one), so running the salary once more doesn't lose it.
+      const bonus = money(num(rows[0].bonus_amount));
+      if (bonus > 0) {
+        await queryDB(
+          `INSERT INTO pending_bonuses (employee_id, month_year, amount, reason, created_by) VALUES (?, ?, ?, ?, ?)`,
+          [Number(rows[0].employee_id), String(rows[0].month_year), bonus, "Bonus of the deleted salary run", req.user.id]
+        );
+      }
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
