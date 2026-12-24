@@ -6,12 +6,13 @@
 // Admin Panel -> MIS -> Chat Reports (module "chat_reports"): messages people reported to HR from Chat. The queue (Open /
 // Resolved / Dismissed), and one report opened shows the message as it was reported plus up to 5 messages on each side.
 // Closing, dismissing or reopening needs the explicit layer "report_resolve". Every open is written to the chat audit log.
-// Handled reports are erased a year after they were handled.
+// Handled reports are erased a year after they were handled. A second tab, Stickers, is ChatStickersAdmin.tsx (its own layer).
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Flag, Loader2, RefreshCw, CheckCircle2, XCircle, RotateCcw } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
+import { ChatStickersAdmin } from './ChatStickersAdmin';
 import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 
 type Row = {
@@ -42,7 +43,37 @@ const shown = (m: { snap_type?: string | null; message_type?: string; snap_conte
   return text || (type === 'image' ? '📷 Photo' : type === 'video' ? '🎥 Video' : type === 'audio' ? '🎤 Voice message' : file ? `📎 ${file}` : `[${type || 'message'}]`);
 };
 
+// The page's two tabs, each only for an account that has its permission.
 export const ChatReportsAdmin: React.FC<{ token: string }> = ({ token }) => {
+  const [may, setMay] = useState<{ reports: boolean; stickers: boolean } | null>(null);
+  const [error, setError] = useState('');
+  const [tab, setTab] = useState<'reports' | 'stickers'>('reports');
+  useEffect(() => {
+    fetch(apiUrl('/api/chat-reports/access'), { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (r) => ({ ok: r.ok, d: await r.json().catch(() => ({})) }))
+      .then(({ ok, d }) => (ok ? setMay(d) : setError(d.error || 'Could not open this page.')))
+      .catch(() => setError('Could not open this page. Check the connection.'));
+  }, [token]);
+  if (error) return <div className="text-sm px-3 py-2 rounded-xl bg-rose-50 text-rose-700">{error}</div>;
+  if (!may) return <div className="py-10 text-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin inline" /></div>;
+  const shown = may.reports && may.stickers ? tab : may.stickers ? 'stickers' : 'reports';
+  return (
+    <div className="space-y-4">
+      {may.reports && may.stickers && (
+        <div className="flex gap-1.5" role="tablist" aria-label="Chat Reports">
+          {(['reports', 'stickers'] as const).map((k) => (
+            <button key={k} type="button" role="tab" aria-selected={shown === k} data-testid={`chat-admin-${k}`} onClick={() => setTab(k)} className={`px-3.5 py-1.5 rounded-full text-sm border ${shown === k ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
+              {k === 'reports' ? 'Reports' : 'Stickers'}
+            </button>
+          ))}
+        </div>
+      )}
+      {shown === 'stickers' ? <ChatStickersAdmin token={token} /> : <ReportQueue token={token} />}
+    </div>
+  );
+};
+
+const ReportQueue: React.FC<{ token: string }> = ({ token }) => {
   const [status, setStatus] = useState<'open' | 'resolved' | 'dismissed'>('open');
   const [rows, setRows] = useState<Row[]>([]);
   const [counts, setCounts] = useState({ open: 0, resolved: 0, dismissed: 0 });

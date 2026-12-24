@@ -32,6 +32,7 @@
   "chat_rooms",
   "chat_scheduled",
   "chat_starred_messages",
+  "chat_stickers",
   "chat_wallpapers",
   "feedback_prompts",
   "feedback_settings",

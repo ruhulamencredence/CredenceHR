@@ -75,6 +75,8 @@
 | `react-dom` | 19.3.1 | MIT | 32 | `AlertsBell.tsx`, `AttendanceCorrectionModal.tsx` | React-কে ব্রাউজারে আঁকা | React-এর অংশ। |
 | `socket.io-client` | 4.8.4 | MIT | 1 | `chatSocket.ts` | Chat-এর ক্লায়েন্ট | socket.io সার্ভারের সাথে জোড়া। |
 
+**Emoji তালিকা (package নয়, data):** `src/lib/emojiFull.json` বানানো হয়েছে emojibase-data 18.0.0 (MIT, © Miles Johnson) আর আমাদের নিজের খোঁজার শব্দ থেকে। Emoji-র ছবি থাকে না, শুধু অক্ষর ও শব্দ; ছবি device-এর নিজের। চললে বাইরের কোনো সেবায় কিছু যায় না।
+
 ### Frontend (অব্যবহৃত)
 
 | প্যাকেজ | সংস্করণ | লাইসেন্স | কত ফাইলে | কোথায় (উদাহরণ) | কী কাজে | কেন / সুবিধা |

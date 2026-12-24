@@ -26,6 +26,7 @@
 // two fingers or the + / − at the side zoom the photo, and one finger draws.
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Users, Minimize2, EllipsisVertical, Minus, Move } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, TEXT_FONT, TEXT_SIZE, applyOp, editedFile, loadBitmap, renderEdits, textEdge, textStepAt } from '../../lib/chatPhotoEdit';
 import { loadPdfjs } from '../../lib/pdfjs';
@@ -33,6 +34,7 @@ import { useFileDrop, DropHere } from './ChatDrop';
 import type { Quote } from '../../lib/chatQuote';
 import { QuoteThumb, QuoteWords } from './ChatQuote';
 import { UserAvatar } from '../UserAvatar';
+import { EmojiPicker } from './EmojiPicker';
 import { useVideoThumb } from '../../lib/videoThumb';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { usePhotoZoom } from './photoZoom';
@@ -254,6 +256,32 @@ function useImageUrls(drafts: AttachDraft[]) {
 
 type Tool = 'pen' | 'text' | 'box' | 'arrow' | 'blur' | 'crop' | 'emoji' | null;
 const EMOJIS = ['😀', '😂', '😍', '👍', '👏', '🙏', '🔥', '❤️', '✅', '❌', '⚠️', '⭐', '📌', '👉', '❓', '💯'];
+const MoreEmoji: React.FC<{ at: DOMRect; onPick: (e: string) => void; onClose: () => void }> = ({ at, onPick, onClose }) => {
+  useBackButtonClose(true, onClose);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    // Esc closes the list only, not the photo behind it.
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      closeRef.current();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, []);
+  const width = Math.min(368, window.innerWidth - 24);
+  return createPortal(
+    <div className="fixed inset-0 z-[95]" onClick={onClose}>
+      <div className="fixed" style={{ width, top: at.bottom + 8, left: Math.max(12, Math.min(at.right - width + 40, window.innerWidth - width - 12)) }} onClick={(e) => e.stopPropagation()}>
+        <div className="liquid-glass liquid-glass-in rounded-[24px]">
+          <EmojiPicker className="rounded-[23px] bg-white/80 p-3" onPick={onPick} />
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+};
 const rotOps = (deg?: number): EditOp[] => Array.from({ length: (((deg || 0) % 360) + 360) % 360 / 90 }, () => ({ t: 'rotate' as const }));
 
 /**
@@ -440,6 +468,8 @@ export const ChatAttachPreview: React.FC<{
   const [color, setColor] = useState(EDIT_COLORS[0]);
   const [width, setWidth] = useState(EDIT_WIDTHS[1]);
   const [emoji, setEmoji] = useState(EMOJIS[3]);
+  // The full emoji list, under its + button.
+  const [moreEmoji, setMoreEmoji] = useState<DOMRect | null>(null);
   const [redo, setRedo] = useState<Record<string, EditOp[]>>({});
   const [busy, setBusy] = useState(false);
   const editable = !!active && canEdit && canRotate(active.file);
@@ -895,6 +925,11 @@ export const ChatAttachPreview: React.FC<{
   );
   const btn = (on = false) =>
     `shrink-0 w-9 h-9 rounded-xl flex items-center justify-center transition-colors disabled:opacity-30 ${on ? (dark ? 'bg-[#4b4e56] text-white' : 'bg-orange-100 text-orange-700') : dark ? 'text-white/90 hover:bg-[#2b2d33]' : 'text-slate-600 hover:bg-slate-100'}`;
+  const moreButton = (
+    <button type="button" onClick={(e) => setMoreEmoji(e.currentTarget.getBoundingClientRect())} className={btn(!!moreEmoji)} aria-label="All emoji" title="All emoji" data-testid="photo-more-emoji">
+      <Plus className="w-[18px] h-[18px]" />
+    </button>
+  );
   const pick = (t: Tool) => {
     setCropRect(null);
     commitText();
@@ -1027,10 +1062,10 @@ export const ChatAttachPreview: React.FC<{
       </div>
 
       {/* The tool's options: colours and widths, emoji, crop */}
-      {/* Always the same height, so picking a tool never moves the photo. */}
+      {/* Always the same height, so picking a tool never moves the photo. "safe": when it is wider than the phone it starts at the left. */}
       {editable && (full ? !!tool || canUndo || canRedo : !(!pane && kb.open && !tool && !sayTo)) && (
         <div
-          className={full ? `${floats()} h-12 flex items-center gap-2 px-2.5 overflow-x-auto [scrollbar-width:none]` : `shrink-0 h-11 flex items-center justify-center gap-2 px-3 overflow-x-auto ${dark ? '' : 'bg-white/60'}`}
+          className={full ? `${floats()} h-12 flex items-center gap-2 px-2.5 overflow-x-auto [scrollbar-width:none]` : `shrink-0 h-11 flex items-center [justify-content:safe_center] gap-2 px-3 overflow-x-auto ${dark ? '' : 'bg-white/60'}`}
           // Only as wide as what is in it: the photo beside it still takes a tap.
           style={full ? { top: `calc(${safeTop} + 56px)`, zIndex: 9, right: 'auto', maxWidth: '100%' } : undefined}
           // The text being typed keeps the keyboard while its colour is picked.
@@ -1063,12 +1098,16 @@ export const ChatAttachPreview: React.FC<{
               ))}
             </span>
           )}
+          {/* On a phone the row runs off the screen: the full list's button comes first there. */}
+          {tool === 'emoji' && !pane && moreButton}
           {tool === 'emoji' &&
-            EMOJIS.map((em) => (
+            // One picked from the full list stands first, in the last one's place.
+            (EMOJIS.includes(emoji) ? EMOJIS : [emoji, ...EMOJIS.slice(0, -1)]).map((em) => (
               <button key={em} type="button" onClick={() => setEmoji(em)} className={`shrink-0 text-xl w-9 h-9 rounded-xl ${emoji === em ? (dark ? 'bg-[#43464d]' : 'bg-orange-100') : ''}`}>
                 {em}
               </button>
             ))}
+          {tool === 'emoji' && pane && moreButton}
           {tool === 'crop' && (
             <>
               <span className={`text-xs ${dark ? 'text-white/70' : 'text-slate-500'}`}>Drag over the part to keep</span>
@@ -1080,10 +1119,12 @@ export const ChatAttachPreview: React.FC<{
               </button>
             </>
           )}
-          {(tool === 'text' || tool === 'emoji') && <span className={`text-xs ${dark ? 'text-white/70' : 'text-slate-500'}`}>{tool === 'text' ? 'Tap where it goes, or a text to change it' : 'Tap the photo where it goes'}</span>}
+          {(tool === 'text' || tool === 'emoji') && <span className={`text-xs ${tool === 'emoji' ? 'whitespace-nowrap' : ''} ${dark ? 'text-white/70' : 'text-slate-500'}`}>{tool === 'text' ? 'Tap where it goes, or a text to change it' : 'Tap the photo'}</span>}
           </div>
         </div>
       )}
+
+      {moreEmoji && <MoreEmoji at={moreEmoji} onClose={() => setMoreEmoji(null)} onPick={(e) => (setEmoji(e), setMoreEmoji(null))} />}
 
       {/* The file */}
       <div className={full ? 'absolute inset-0 flex flex-col' : 'flex-1 min-h-0 flex flex-col px-3 sm:px-6 pt-2'}>

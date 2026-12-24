@@ -337,6 +337,7 @@ export const MessageMenu: React.FC<{
       }),
     !unsent &&
       !!msg.content &&
+      msg.message_type !== 'sticker' &&
       item('copy', <Copy className="w-4 h-4" />, 'Copy', () => {
         void navigator.clipboard?.writeText(msg.content || '').catch(() => {});
         onClose();
@@ -386,7 +387,7 @@ export const MessageMenu: React.FC<{
     !unsent &&
       !!onTranslate &&
       !!msg.content &&
-      !['location', 'contact'].includes(msg.message_type) &&
+      !['location', 'contact', 'sticker'].includes(msg.message_type) &&
       item('translate', <Languages className="w-4 h-4" />, 'Translate', () => {
         onTranslate();
         onClose();

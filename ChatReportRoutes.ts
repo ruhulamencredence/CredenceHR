@@ -125,7 +125,12 @@ export function registerChatReportRoutes(app: Express, deps: Deps) {
   });
 
   // ---- Admin Panel -> Chat Reports ----
-  const adminGate = [authenticateToken, requireAdmin, requireModule("chat_reports")];
+  // An account that only manages stickers (ChatStickerRoutes.ts) does not see what people reported.
+  const requireReports = async (req: any, res: any, next: any) => {
+    if ((await hasModuleLayer(req.user, "chat_reports", "read")) || (await hasModuleLayer(req.user, "chat_reports", "report_resolve"))) return next();
+    res.status(403).json({ error: "You don't have permission to see reports. Ask your Superadmin to grant it." });
+  };
+  const adminGate = [authenticateToken, requireAdmin, requireModule("chat_reports"), requireReports];
 
   // ?status=open|resolved|dismissed|all (default open) — newest first (300 at most) and the counts.
   app.get("/api/chat-reports", ...adminGate, async (req: any, res) => {

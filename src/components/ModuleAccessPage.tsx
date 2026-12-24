@@ -242,7 +242,7 @@ const MODULE_DESC: Partial<Record<AdminModuleKey, string>> = {
   break_time: 'Who is on a break, daily totals, over-limit.',
   designations: 'One list of designations for all companies, each with a permanent code.',
   user_feedback: 'Ratings, problems and ideas people send about the app.',
-  chat_reports: 'Chat messages that people reported to HR, with the messages around them.',
+  chat_reports: 'Chat messages that people reported to HR, with the messages around them; and the office stickers for Chat.',
   assistant_insights: 'What people asked the AI Assistant, what it could not answer, and the Gemini keys.',
   manage_extension: 'Office desk phone extensions shown in the Employee Directory, and office numbers that belong to no person (Reception, Kitchen…). View, Add, Edit / Update, Delete and the two Office numbers ticks are separate.',
   developer_options: 'API Service (partner apps we serve) and API Client (partner APIs we call). Tick each; the module alone opens nothing.',

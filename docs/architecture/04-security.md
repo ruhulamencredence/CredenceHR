@@ -673,3 +673,9 @@ CredenceHR / Credence Chat icon যেটা চাপা হয় সেটা
 - চিকিৎসার কাগজ ব্যক্তিগত। খুলতে পারেন শুধু আবেদনকারী (`GET /api/leave-applications/:id/medical-files/:fileId`, নিজের না হলে 404), ঐ আবেদনের approver, আর Superadmin / Approvals / Leave Applications module (`/api/approval-details/file`)। শুধু **Reliever** হিসেবে যিনি আবেদন দেখেন তিনি file দেখেন না (তালিকায়ও আসে না, সরাসরি চাইলে 403)।
 - File-এর ধরন server নিজে bytes দেখে ঠিক করে (JPG, PNG, WebP, PDF); পাঠানো নাম বা type বিশ্বাস করে না, তাই SVG / HTML ঢোকে না। ৫ MB ও ৩টার সীমা server-এও। আলাদা টেবিল `leave_application_files` (ON DELETE CASCADE); তালিকার API-তে শুধু নাম যায়।
 - নিয়ম (`medical_file_mode` ইত্যাদি) বদলাতে Leave Manage-এর `edit_policy` layer লাগে; শুরুতে বন্ধ। আবেদন জমার সময় server নিজে নিয়ম মেলায়।
+
+## Chat-এর sticker (২৪ ডিসেম্বর)
+
+- যোগ করা বা চালু-বন্ধ করতে Chat Reports module-এর আলাদা layer `manage_stickers` লাগে (explicit only, শুরুতে শুধু Superadmin)। শুধু এই layer থাকলে report-এর তালিকা দেখা যায় না: `/api/chat-reports` এখন `read` বা `report_resolve` layer-ও যাচাই করে।
+- Server file-এর ভেতর দেখে ধরন ঠিক করে (শুধু PNG / WebP, ১ MB), তারপর ছবিটা নতুন করে আঁকে; SVG বা অন্য কিছু ঢোকে না, আসল file-এর বাড়তি তথ্যও থাকে না। যোগ ও চালু-বন্ধ `chat_audit`-এ লেখা হয়।
+- পাঠানোর সময় client শুধু id দেয়; নাম server নিজে বসায়, বন্ধ sticker 404। ছবি দেখতে sign-in ও Chat লাগে।

@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩১০টি টেবিল, ৩৩৬৫টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩১১টি টেবিল, ৩৩৭৩টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -248,7 +248,7 @@ Unique: `uniq_chat_join_request`(room_id,user_id)
 | `id` | int(11) | না | PK auto_increment | |
 | `room_id` | int(11) | না |  | FK → `chat_rooms.id` |
 | `sender_id` | int(11) | না |  | FK → `users.id` |
-| `message_type` | enum('text','image','file','audio','video','poll','location','contact','system') | না | default 'text' | |
+| `message_type` | enum('text','image','file','audio','video','poll','location','contact','sticker','system') | না | default 'text' | |
 | `content` | text | হ্যাঁ |  | |
 | `attachment_filename` | varchar(255) | হ্যাঁ |  | |
 | `attachment_mimetype` | varchar(150) | হ্যাঁ |  | |
@@ -428,6 +428,19 @@ Unique: `uniq_chat_rooms_invite`(invite_code)
 |---|---|---|---|---|
 | `user_id` | int(11) | না | PK  | FK → `users.id` |
 | `message_id` | int(11) | না | PK  | FK → `chat_messages.id` |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `chat_stickers`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `name` | varchar(60) | না |  | |
+| `words` | varchar(300) | না | default '' | |
+| `image` | mediumblob | না |  | |
+| `enabled` | tinyint(1) | না | default 1 | |
+| `sent_count` | int(11) | না | default 0 | |
+| `created_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
 ### `chat_wallpapers`

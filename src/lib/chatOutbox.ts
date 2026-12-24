@@ -46,8 +46,8 @@ export interface OutboxItem {
   error?: string;
   retryable: boolean;
   createdAt: string;
-  // A poll / location / contact card: what to send, and the line shown while it waits.
-  rich?: { messageType: 'poll' | 'location' | 'contact'; body: Record<string, unknown>; label: string };
+  // A poll / location / contact card / sticker: what to send, and the line shown while it waits.
+  rich?: { messageType: 'poll' | 'location' | 'contact' | 'sticker'; body: Record<string, unknown>; label: string };
   // A file going up: 0-100 (not set while it waits its turn), and how to stop it (not saved).
   progress?: number;
   abort?: () => void;
@@ -592,7 +592,9 @@ export const useOutbox = (): OutboxItem[] => useSyncExternalStore(subscribe, () 
 export function outboxAsMessage(it: OutboxItem): ChatMessage & { _pending: 'sending' | 'failed'; _error?: string; _retryable: boolean } {
   return {
     id: it.localId, room_id: it.roomId, sender_id: meId, sender_name: meName,
-    message_type: it.kind === 'file' ? 'file' : 'text',
+    // A sticker shows as itself while it goes; a poll, location or contact as its line of words.
+    message_type: it.kind === 'file' ? 'file' : it.rich?.messageType === 'sticker' ? 'sticker' : 'text',
+    payload: it.rich?.messageType === 'sticker' ? JSON.stringify(it.rich.body) : null,
     content: it.content ?? null, attachment_filename: it.filename ?? null, attachment_mimetype: it.mimetype ?? null,
     file_bytes: it.blob?.size ?? null, has_attachment: false, reply_to_id: it.replyToId ?? null,
     reply_to_content: it.replyPreview?.content ?? null, reply_to_sender_name: it.replyPreview?.sender ?? null,

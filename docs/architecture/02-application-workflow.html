@@ -1695,6 +1695,14 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <li>
 <p><strong>ফোনে emoji keyboard-এর জায়গায় বসে</strong> (<code>src/lib/useEmojiDock.ts</code>): message box নড়ে না, 😊 বোতাম ⌨ হয়ে যায়, cursor লেখার ঘরেই থাকে (<code>inputMode="none"</code>)। জায়গাটা শেষবার দেখা keyboard-এর সমান উঁচু, এই device-এ মনে রাখা (<code>chr_kb_room</code>)। এক সারিতে ৯টা, ভাগগুলো নিচে, 🔍 চাপলে তবেই search, ⌫ চেপে ধরে রাখলে পরপর মোছে। Back চাপলে আগে search, তারপর emoji, তারপর chat বন্ধ হয়। Computer, tablet, dashboard-এর ছোট chat জানালা আর reaction-এর "+"-এ আগের বাক্সই।</p>
 </li>
+<li>
+<p><strong>পুরো তালিকা (২৪ ডিসেম্বর):</strong> আগের ৬৮৮টার জায়গায় ১,৯২২টা, ৯টা ভাগে (<code>src/lib/emojiFull.json</code>, <code>src/lib/emoji.ts</code>)। আলাদা file, Chat খোলার একটু পরে নামে, তাই app-এর প্রথম পাতা ভারী হয় না। এই device যেটা আঁকতে পারে না (পুরনো ফোন, Windows-এ দেশের পতাকা), সেটা তালিকায় আসে না; পরীক্ষাটা সপ্তাহে একবার। খোঁজা যায় ইংরেজি ও বাংলায়। চেপে ধরলে (computer-এ right-click-ও) ৩৩১টা emoji-র গায়ের রঙ আসে; বাছা রঙ এই device-এ মনে থাকে। ছবি পাঠানোর আগের edit-এ ১৬টার পাশে <strong>+</strong> চাপলে একই তালিকা।</p>
+</li>
+</ul>
+<h2 id="chat-sticker">Chat — অফিসের sticker (২৪ ডিসেম্বর)</h2>
+<ul>
+<li><strong>পাঠানো:</strong> emoji বাক্সের <strong>Stickers</strong> পাতায় চাপলেই চলে যায় (<code>message_type = 'sticker'</code>, <code>payload.stickerId</code>), bubble ছাড়া দেখায়। Chat যাঁদের আছে সবাই পাঠাতে পারেন। যেখানে শুধু লেখা দেখানো হয় (notification, উত্তর, report, archive), সেখানে "Sticker: নাম"। Forward করা যায়; message edit করার সময় Stickers পাতা থাকে না।</li>
+<li><strong>রাখা:</strong> Admin Panel → Chat Reports → <strong>Stickers</strong> (<code>ChatStickersAdmin.tsx</code>, <code>ChatStickerRoutes.ts</code>), layer <code>manage_stickers</code>। PNG / WebP ১ MB পর্যন্ত, server ৩৮৪ px WebP বানিয়ে <code>chat_stickers</code>-এ রাখে। মোছা যায় না, বন্ধ করা যায়: তখন আর পাঠানো যায় না, আগের chat-এ থাকে। শুরুর ৮টা <code>ChatStickerSeeds.ts</code>-এ, আমাদের নিজের আঁকা।</li>
 </ul>
 <h2 id="chat_1">Chat — ছোট মেনু বাইরে চাপলে বন্ধ (২৩ ডিসেম্বর)</h2>
 <ul>

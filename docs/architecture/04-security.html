@@ -1121,4 +1121,10 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <li>চিকিৎসার কাগজ ব্যক্তিগত। খুলতে পারেন শুধু আবেদনকারী (<code>GET /api/leave-applications/:id/medical-files/:fileId</code>, নিজের না হলে 404), ঐ আবেদনের approver, আর Superadmin / Approvals / Leave Applications module (<code>/api/approval-details/file</code>)। শুধু <strong>Reliever</strong> হিসেবে যিনি আবেদন দেখেন তিনি file দেখেন না (তালিকায়ও আসে না, সরাসরি চাইলে 403)।</li>
 <li>File-এর ধরন server নিজে bytes দেখে ঠিক করে (JPG, PNG, WebP, PDF); পাঠানো নাম বা type বিশ্বাস করে না, তাই SVG / HTML ঢোকে না। ৫ MB ও ৩টার সীমা server-এও। আলাদা টেবিল <code>leave_application_files</code> (ON DELETE CASCADE); তালিকার API-তে শুধু নাম যায়।</li>
 <li>নিয়ম (<code>medical_file_mode</code> ইত্যাদি) বদলাতে Leave Manage-এর <code>edit_policy</code> layer লাগে; শুরুতে বন্ধ। আবেদন জমার সময় server নিজে নিয়ম মেলায়।</li>
+</ul>
+<h2 id="chat-sticker">Chat-এর sticker (২৪ ডিসেম্বর)</h2>
+<ul>
+<li>যোগ করা বা চালু-বন্ধ করতে Chat Reports module-এর আলাদা layer <code>manage_stickers</code> লাগে (explicit only, শুরুতে শুধু Superadmin)। শুধু এই layer থাকলে report-এর তালিকা দেখা যায় না: <code>/api/chat-reports</code> এখন <code>read</code> বা <code>report_resolve</code> layer-ও যাচাই করে।</li>
+<li>Server file-এর ভেতর দেখে ধরন ঠিক করে (শুধু PNG / WebP, ১ MB), তারপর ছবিটা নতুন করে আঁকে; SVG বা অন্য কিছু ঢোকে না, আসল file-এর বাড়তি তথ্যও থাকে না। যোগ ও চালু-বন্ধ <code>chat_audit</code>-এ লেখা হয়।</li>
+<li>পাঠানোর সময় client শুধু id দেয়; নাম server নিজে বসায়, বন্ধ sticker 404। ছবি দেখতে sign-in ও Chat লাগে।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

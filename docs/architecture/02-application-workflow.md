@@ -2082,6 +2082,13 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 
 - **ফোনে emoji keyboard-এর জায়গায় বসে** (`src/lib/useEmojiDock.ts`): message box নড়ে না, 😊 বোতাম ⌨ হয়ে যায়, cursor লেখার ঘরেই থাকে (`inputMode="none"`)। জায়গাটা শেষবার দেখা keyboard-এর সমান উঁচু, এই device-এ মনে রাখা (`chr_kb_room`)। এক সারিতে ৯টা, ভাগগুলো নিচে, 🔍 চাপলে তবেই search, ⌫ চেপে ধরে রাখলে পরপর মোছে। Back চাপলে আগে search, তারপর emoji, তারপর chat বন্ধ হয়। Computer, tablet, dashboard-এর ছোট chat জানালা আর reaction-এর "+"-এ আগের বাক্সই।
 
+- **পুরো তালিকা (২৪ ডিসেম্বর):** আগের ৬৮৮টার জায়গায় ১,৯২২টা, ৯টা ভাগে (`src/lib/emojiFull.json`, `src/lib/emoji.ts`)। আলাদা file, Chat খোলার একটু পরে নামে, তাই app-এর প্রথম পাতা ভারী হয় না। এই device যেটা আঁকতে পারে না (পুরনো ফোন, Windows-এ দেশের পতাকা), সেটা তালিকায় আসে না; পরীক্ষাটা সপ্তাহে একবার। খোঁজা যায় ইংরেজি ও বাংলায়। চেপে ধরলে (computer-এ right-click-ও) ৩৩১টা emoji-র গায়ের রঙ আসে; বাছা রঙ এই device-এ মনে থাকে। ছবি পাঠানোর আগের edit-এ ১৬টার পাশে **+** চাপলে একই তালিকা।
+
+## Chat — অফিসের sticker (২৪ ডিসেম্বর)
+
+- **পাঠানো:** emoji বাক্সের **Stickers** পাতায় চাপলেই চলে যায় (`message_type = 'sticker'`, `payload.stickerId`), bubble ছাড়া দেখায়। Chat যাঁদের আছে সবাই পাঠাতে পারেন। যেখানে শুধু লেখা দেখানো হয় (notification, উত্তর, report, archive), সেখানে "Sticker: নাম"। Forward করা যায়; message edit করার সময় Stickers পাতা থাকে না।
+- **রাখা:** Admin Panel → Chat Reports → **Stickers** (`ChatStickersAdmin.tsx`, `ChatStickerRoutes.ts`), layer `manage_stickers`। PNG / WebP ১ MB পর্যন্ত, server ৩৮৪ px WebP বানিয়ে `chat_stickers`-এ রাখে। মোছা যায় না, বন্ধ করা যায়: তখন আর পাঠানো যায় না, আগের chat-এ থাকে। শুরুর ৮টা `ChatStickerSeeds.ts`-এ, আমাদের নিজের আঁকা।
+
 ## Chat — ছোট মেনু বাইরে চাপলে বন্ধ (২৩ ডিসেম্বর)
 
 - Chat list-এর ⋮ মেনু আর New chat মেনু বাইরে যেকোনো জায়গায় চাপলে বা ফোনের Back চাপলে বন্ধ হয় (`src/lib/useTapOutsideClose.ts`)। আগে অদৃশ্য একটা পর্দা চাপ ধরত, নিচের bar ও New chat বোতাম তার উপরে থাকায় সেখানে কাজ করত না। বন্ধ করার চাপটা আর কিছু করে না, আঙুলের নিচের chat খোলে না।
