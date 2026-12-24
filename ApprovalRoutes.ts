@@ -31,6 +31,7 @@
 import { dhakaDate, loadPolicy, itemFilesOf } from "./BillClaimPolicy";
 import { claimChangesFor } from "./BillClaimHistory";
 import type { Express } from "express";
+import { autoStepCount, isMyTurn, loadTurnContext, onHeadStep } from "./approvalTurn";
 import type { AlertType } from "./Alerts";
 import { getMyHrActionApprovals } from "./HROperationsRoutes";
 import { activeCompanyId } from "./companyContext";
@@ -81,11 +82,6 @@ interface ApprovalRouteDeps {
     params: { userId: number; type: AlertType; title: string; message: string; relatedType?: string; relatedId?: number }
   ) => Promise<void>;
 }
-
-// The steps put in front of a Template's own layers: the Supervisor (step 1)
-// and the Head of Department (the step after it) — server.ts / DepartmentTeams.ts.
-const autoStepCount = (r: any) => (r?.supervisor_step_user_id ? 1 : 0) + (r?.head_step_user_id ? 1 : 0);
-const onHeadStep = (r: any) => !!r?.head_step_user_id && Number(r.current_step) === (r?.supervisor_step_user_id ? 2 : 1);
 
 export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
   const {
@@ -998,22 +994,17 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
       // The reliever query is similarly scoped directly in SQL instead of
       // pulling every Leave Application ever filed — see the old version's
       // comment (now below) on why this exists.
-      const [pendingRequests, templateStepApproverRows, templateSteps, chain, relieverRows, allClearanceItems, allExitRequests, directLeaveRows] = await Promise.all([
+      const [pendingRequests, turnContext, templateSteps, relieverRows, allClearanceItems, allExitRequests, directLeaveRows] = await Promise.all([
         // A request still waiting for an approver (no Supervisor, no
         // Template) is only a Superadmin's to decide (filtered below) —
         // never the old global chain's.
         queryDB("SELECT * FROM approval_requests WHERE status = 'pending' ORDER BY id ASC"),
-        queryDB(
-          `SELECT s.template_id, s.step_order, sa.user_id
-           FROM approval_template_step_approvers sa
-           JOIN approval_template_steps s ON s.id = sa.step_id`
-        ),
+        loadTurnContext(queryDB, getApprovalChain),
         // approver_type per (template_id, step_order) — only used to detect a
         // Vehicle Requisition's FINAL Layer set to 'vehicle_maintainer' (see
         // vehicle_maintainer_bypass below); a plain SELECT * so the in-memory
         // fallback DB's generic-table simulator understands it.
         queryDB("SELECT * FROM approval_template_steps"),
-        getApprovalChain(),
         queryDB(
           "SELECT * FROM leave_applications WHERE reliever_id = ? AND reliever_status = 'pending' AND status = 'pending'",
           [myId]
@@ -1043,40 +1034,11 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
       const directLeaveItems = ((directLeaveRows || []) as any[]).filter(
         (la: any) => Number(la.approver_id) === myId && la.status === "pending" && la.reliever_status !== "pending"
       );
-      const templateStepApproverIds = new Map<string, number[]>();
-      for (const r of templateStepApproverRows) {
-        const key = `${r.template_id}:${r.step_order}`;
-        if (!templateStepApproverIds.has(key)) templateStepApproverIds.set(key, []);
-        templateStepApproverIds.get(key)!.push(Number(r.user_id));
-      }
       const templateStepApproverType = new Map<string, string>(
         templateSteps.map((s: any) => [`${s.template_id}:${s.step_order}`, s.approver_type])
       );
-      const chainByStep = new Map<number, any>(chain.map((s: any) => [Number(s.step_order), s]));
-
-      const mine = pendingRequests.filter((r: any) => {
-        // No approver yet: it shows in a Superadmin's queue (never their own).
-        if (Number(r.awaiting_approver) === 1) return req.user.role === "superadmin" && Number(r.requested_by) !== myId;
-        // Its Layer has nobody active on it: a Superadmin decides meanwhile.
-        if (r.stuck_since && !r.adhoc_approver_id && req.user.role === "superadmin" && Number(r.requested_by) !== myId) return true;
-        // Ad-hoc approver asked in: only theirs until they approve.
-        if (r.adhoc_approver_id) return Number(r.adhoc_approver_id) === myId;
-        // Department Supervisor auto-layer (Part 6) — step_order 1 is the
-        // Supervisor when supervisor_step_user_id is set, same shift as
-        // GET /api/approvals above.
-        const hasSupervisorStep = !!r.supervisor_step_user_id;
-        if (hasSupervisorStep && Number(r.current_step) === 1) {
-          return Number(r.supervisor_step_user_id) === myId;
-        }
-        if (onHeadStep(r)) return Number(r.head_step_user_id) === myId;
-        if (r.template_id) {
-          const templateStepOrder = Number(r.current_step) - autoStepCount(r);
-          const approverIds = templateStepApproverIds.get(`${r.template_id}:${templateStepOrder}`) || [];
-          return approverIds.includes(myId);
-        }
-        const step = chainByStep.get(Number(r.current_step));
-        return !!step && Number(step.user_id) === myId;
-      });
+      // Whose turn it is: approvalTurn.ts (shared with Pending Leave Application).
+      const mine = pendingRequests.filter((r: any) => isMyTurn(r, req.user, turnContext));
 
       // Reliever workflow — Leave Applications waiting specifically on THIS
       // account as Reliever haven't reached the Dynamic Approval Engine yet
