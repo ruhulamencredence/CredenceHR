@@ -18,7 +18,8 @@
 // down) moves it; a label
 // can be much smaller, and its size and colour can be changed while it is being typed.
 // 24 Dec 2026, evening: the tools are one small bar of icons beside the photo (its right edge, as in Lightshot);
-// on a phone one row under it. The colours and the size open from its round colour button, Undo / Redo sit in it.
+// on a phone one row under it. On a computer its last button moves it under the photo and back (this device
+// remembers it). The colours and the size open from its round colour button, Undo / Redo sit in it.
 // At the end: send the marked copy into the same chat (as a reply to the
 // photo), download it, or throw it away. Anyone who can see the photo can do
 // this — no separate permission (owner's choice); sending follows the chat's
@@ -30,7 +31,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Copy, Download, Hand, Highlighter, Minus, Pencil, Plus, Redo2, RotateCw, Send, Slash, Smile, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, Copy, Download, Hand, Highlighter, Minus, PanelBottom, PanelRight, Pencil, Plus, Redo2, RotateCw, Send, Slash, Smile, Square, Type, Undo2, X } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
@@ -62,6 +63,7 @@ const TOOLS: { k: Tool; label: string; Icon: React.FC<{ className?: string }> }[
 ];
 const MAX_SIDE = 2560;
 // Room for the bar beside the photo; anything narrower or lower has it in a row under the photo.
+const PLACE_KEY = 'credence_markup_bar'; // 'bottom', or nothing: at the side
 const WIDE = '(min-width: 768px) and (min-height: 600px)';
 
 export const ChatPhotoMarkup: React.FC<{
@@ -93,16 +95,35 @@ export const ChatPhotoMarkup: React.FC<{
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const [inCaption, setInCaption] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
-  const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches);
+  const [room, setRoom] = useState(() => window.matchMedia(WIDE).matches);
   useEffect(() => {
     const q = window.matchMedia(WIDE);
-    const on = () => setWide(q.matches);
+    const on = () => setRoom(q.matches);
     q.addEventListener('change', on);
     return () => q.removeEventListener('change', on);
   }, []);
+  const [below, setBelow] = useState(() => {
+    try {
+      return localStorage.getItem(PLACE_KEY) === 'bottom';
+    } catch {
+      return false;
+    }
+  });
+  const wide = room && !below; // the bar stands at the side
+  const moveBar = () => {
+    setTip(null);
+    setColorOpen(false);
+    setBelow(!below);
+    try {
+      if (below) localStorage.removeItem(PLACE_KEY);
+      else localStorage.setItem(PLACE_KEY, 'bottom');
+    } catch {
+      /* private window: only for now */
+    }
+  };
   // The colours and the size, opened from the bar; and the name of the button under the mouse.
   const [colorOpen, setColorOpen] = useState(false);
-  const [tip, setTip] = useState<{ label: string; top: number } | null>(null);
+  const [tip, setTip] = useState<{ label: string; at: number } | null>(null);
   const [, setBoxSize] = useState(''); // the photo's room changed: the bar moves with the photo's edge
   const colorBtn = useRef<HTMLButtonElement>(null);
   const kb = useKeyboardGap(true);
@@ -667,15 +688,15 @@ export const ChatPhotoMarkup: React.FC<{
 
   // The bar of tools.
   const barBtn = (on: boolean) =>
-    `${wide ? 'w-[42px] h-[42px] rounded-[15px]' : 'w-9 h-10 rounded-[13px]'} flex items-center justify-center shrink-0 disabled:opacity-40 ${on ? 'bg-[var(--g-accent,#f97316)] text-[#ffffff]' : 'text-[#ffffff] hover:bg-[#3a3e46]'}`;
+    `${room ? 'w-[42px] h-[42px] rounded-[15px]' : 'w-9 h-10 rounded-[13px]'} flex items-center justify-center shrink-0 disabled:opacity-40 ${on ? 'bg-[var(--g-accent,#f97316)] text-[#ffffff]' : 'text-[#ffffff] hover:bg-[#3a3e46]'}`;
   const named = (label: string) => ({
-    onPointerEnter: (e: React.PointerEvent<HTMLElement>) => void (wide && e.pointerType === 'mouse' && setTip({ label, top: e.currentTarget.offsetTop + e.currentTarget.offsetHeight / 2 })),
+    onPointerEnter: (e: React.PointerEvent<HTMLElement>) => void (room && e.pointerType === 'mouse' && setTip({ label, at: wide ? e.currentTarget.offsetTop + e.currentTarget.offsetHeight / 2 : e.currentTarget.offsetLeft + e.currentTarget.offsetWidth / 2 })),
     onPointerLeave: () => setTip(null)
   });
   const rule = <span aria-hidden="true" className={`bg-[#4a4d55] shrink-0 ${wide ? 'h-px mx-2 my-1' : 'w-px my-2 mx-0.5'}`} />;
   const bar = (
     <div className="relative max-w-full max-h-full flex" data-testid="markup-bar">
-      <div role="toolbar" aria-label="Marking tools" aria-orientation={wide ? 'vertical' : 'horizontal'} className={`flex rounded-[22px] bg-[#24272d] border border-[#3d3f46] shadow-xl no-scrollbar ${wide ? 'flex-col gap-[3px] p-1.5 overflow-y-auto' : 'p-1 overflow-x-auto'}`}>
+      <div role="toolbar" aria-label="Marking tools" aria-orientation={wide ? 'vertical' : 'horizontal'} className={`flex rounded-[22px] bg-[#24272d] border border-[#3d3f46] shadow-xl no-scrollbar ${wide ? 'flex-col gap-[3px] p-1.5 overflow-y-auto' : `overflow-x-auto ${room ? 'gap-[3px] p-1.5' : 'p-1'}`}`}>
         {TOOLS.map(({ k, label, Icon }) => (
           <button
             key={k}
@@ -706,9 +727,17 @@ export const ChatPhotoMarkup: React.FC<{
         <button type="button" onClick={redo} disabled={!undone.length} aria-label="Redo" {...named('Redo (Ctrl+Y)')} className={barBtn(false)}>
           <Redo2 className="w-5 h-5" />
         </button>
+        {room && (
+          <>
+            {rule}
+            <button type="button" onClick={moveBar} aria-label={below ? 'Move tools to the side' : 'Move tools to the bottom'} data-testid="markup-move-bar" {...named(below ? 'Move to the side' : 'Move to the bottom')} className={barBtn(false)}>
+              {below ? <PanelRight className="w-5 h-5" /> : <PanelBottom className="w-5 h-5" />}
+            </button>
+          </>
+        )}
       </div>
-      {tip && wide && !colorOpen && (
-        <span aria-hidden="true" className="pointer-events-none absolute right-full mr-2 -translate-y-1/2 whitespace-nowrap rounded-[9px] bg-[#ffffff] text-[#0f172a] px-2.5 py-1 text-xs font-semibold shadow-lg" style={{ top: tip.top }}>
+      {tip && room && !colorOpen && (
+        <span aria-hidden="true" className={`pointer-events-none absolute whitespace-nowrap rounded-[9px] bg-[#ffffff] text-[#0f172a] px-2.5 py-1 text-xs font-semibold shadow-lg ${wide ? 'right-full mr-2 -translate-y-1/2' : 'bottom-full mb-2 -translate-x-1/2'}`} style={wide ? { top: tip.at } : { left: tip.at }}>
           {tip.label}
         </span>
       )}
@@ -751,6 +780,25 @@ export const ChatPhotoMarkup: React.FC<{
       )}
     </div>
   );
+  // Beside the photo, or in the bar's own row when that is under the photo.
+  const zoomCtl = img && (
+          <div data-testid="markup-zoom" {...keepsTyping} className={`z-10 flex items-center rounded-full bg-[#1f2024]/90 border border-[#3d3f46] text-[#ffffff] ${wide ? 'absolute left-3 bottom-3 flex-row-reverse' : room ? 'shrink-0 flex-row-reverse min-[920px]:absolute min-[920px]:right-0 min-[920px]:top-1/2 min-[920px]:-translate-y-1/2' : 'absolute right-3 top-1/2 -translate-y-1/2 flex-col'}`}>
+            <button type="button" onClick={() => zoom.zoomBy(1.4)} disabled={zoom.scale >= 5} aria-label="Zoom in" title="Zoom in (Ctrl + mouse wheel, or two fingers)" className="w-11 h-11 flex items-center justify-center disabled:opacity-40">
+              <Plus className="w-5 h-5" />
+            </button>
+            <button type="button" onClick={() => zoom.zoomBy(0.01)} aria-label="Whole photo" title="Whole photo" className="w-11 h-7 text-[11px] font-semibold tabular-nums">
+              {Math.round(zoom.scale * 100)}%
+            </button>
+            <button type="button" onClick={() => zoom.zoomBy(1 / 1.4)} disabled={zoom.scale <= 1} aria-label="Zoom out" title="Zoom out" className="w-11 h-11 flex items-center justify-center disabled:opacity-40">
+              <Minus className="w-5 h-5" />
+            </button>
+            {zoom.scale > 1 && (
+              <button type="button" onClick={() => setHandOn((v) => !v)} aria-pressed={hand} aria-label="Move the photo" title="Move the photo (hold Space and drag)" className={`w-9 h-9 ${room ? 'ml-1' : 'mb-1'} rounded-full flex items-center justify-center ${hand ? 'bg-[#ffffff] text-[#0f172a]' : ''}`}>
+                <Hand className="w-5 h-5" />
+              </button>
+            )}
+          </div>
+        );
   // The bar stands at the photo's right edge, or at the side of the screen when the photo fills its room.
   const barLeft = (() => {
     const w = boxRef.current?.clientWidth ?? 0;
@@ -828,24 +876,7 @@ export const ChatPhotoMarkup: React.FC<{
         )}
         <span ref={dotRef} data-testid="markup-dot" aria-hidden="true" className="pointer-events-none absolute" style={{ display: 'none' }} />
         <span ref={tagRef} data-testid="markup-size-tag" className="pointer-events-none absolute whitespace-nowrap rounded-full bg-[#0f1115]/90 text-[#ffffff] px-2.5 py-0.5 text-xs font-semibold" style={{ display: 'none' }} />
-        {img && (
-          <div data-testid="markup-zoom" {...keepsTyping} className={`absolute z-10 flex items-center rounded-full bg-[#1f2024]/90 border border-[#3d3f46] text-[#ffffff] ${wide ? 'left-3 bottom-3 flex-row-reverse' : 'right-3 top-1/2 -translate-y-1/2 flex-col'}`}>
-            <button type="button" onClick={() => zoom.zoomBy(1.4)} disabled={zoom.scale >= 5} aria-label="Zoom in" title="Zoom in (Ctrl + mouse wheel, or two fingers)" className="w-11 h-11 flex items-center justify-center disabled:opacity-40">
-              <Plus className="w-5 h-5" />
-            </button>
-            <button type="button" onClick={() => zoom.zoomBy(0.01)} aria-label="Whole photo" title="Whole photo" className="w-11 h-7 text-[11px] font-semibold tabular-nums">
-              {Math.round(zoom.scale * 100)}%
-            </button>
-            <button type="button" onClick={() => zoom.zoomBy(1 / 1.4)} disabled={zoom.scale <= 1} aria-label="Zoom out" title="Zoom out" className="w-11 h-11 flex items-center justify-center disabled:opacity-40">
-              <Minus className="w-5 h-5" />
-            </button>
-            {zoom.scale > 1 && (
-              <button type="button" onClick={() => setHandOn((v) => !v)} aria-pressed={hand} aria-label="Move the photo" title="Move the photo (hold Space and drag)" className={`w-9 h-9 ${wide ? 'ml-1' : 'mb-1'} rounded-full flex items-center justify-center ${hand ? 'bg-[#ffffff] text-[#0f172a]' : ''}`}>
-                <Hand className="w-5 h-5" />
-              </button>
-            )}
-          </div>
-        )}
+        {!(room && below) && zoomCtl}
         {typing && img && (() => {
           const at = toScreen(typing.q);
           const d = window.devicePixelRatio || 1;
@@ -902,7 +933,12 @@ export const ChatPhotoMarkup: React.FC<{
       </div>
 
       <div className="shrink-0 border-t border-[#2a2d33] px-3 pt-2 space-y-2" style={{ paddingBottom: kb.gap ? kb.gap + 8 : 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)' }}>
-        {!wide && !onlyCaption && <div className="flex justify-center">{bar}</div>}
+        {!wide && !onlyCaption && (
+          <div className="relative flex items-center justify-center gap-2">
+            {bar}
+            {room && zoomCtl}
+          </div>
+        )}
         {onSend && (
           <div className="relative flex items-end gap-2.5">
             {emojiOpen && (
