@@ -1101,6 +1101,8 @@ export interface User {
   // Self Service -> approval history of their own Bill Claim / Leave: each
   // layer's name, action, time and remarks (off by default).
   can_view_approval_history?: boolean;
+  // Employee Directory -> Extension numbers button (off until given).
+  can_view_extension_list?: boolean;
   // AI Assistant -> speak a question / hear the answer (off by default).
   can_use_assistant_voice?: boolean;
   // Self Service -> Documents to Sign (ESignRoutes.ts) — off by default.

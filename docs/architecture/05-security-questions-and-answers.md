@@ -520,6 +520,9 @@ Manage Extension-এর PDF / Excel export কি আলাদা অনুম�
 **প্রশ্ন: Manage Extension-এর "Office numbers" (Reception, Kitchen…) কে দেখতে আর বদলাতে পারে?**
 এগুলো কোনো কর্মীর নম্বর নয়, অফিসের। Module Access-এ দুটো আলাদা টিক: "Office numbers — View" আর "Office numbers — Add / Edit / Delete"। বদলানোর টিক নিজে থেকে কারো চালু হয় না; যার নেই তার বোতাম দেখায় না, server-ও 403 দেয়। View টিক না থাকলে পাতায় অংশটা দেখায় না আর PDF / Excel-এ যায় না। প্রতিটা কোম্পানির নম্বর আলাদা — অন্য কোম্পানির নম্বর দেখা যায় না। প্রতিটা যোগ / বদল / মোছা কে কখন করল, আগে-পরে কী — `office_extension_log`-এ থাকে।
 
+**প্রশ্ন: Employee Directory-র "Extension numbers" তালিকা কে দেখতে পারে?**
+Module Access-এ যার "Extension numbers" switch চালু, আর Superadmin। শুরুতে সবার বন্ধ; বন্ধ থাকলে বোতাম দেখায় না, server-ও 403 দেয়। তালিকা শুধু পড়ার, PDF-এ সেই তালিকাই যায়। প্রত্যেকের নিজের extension Directory-র কার্ডে আগের মতোই সবাই দেখে।
+
 **প্রশ্ন: Attendance Date Wise-এর "Employee wise"-এ কি সবাই কর্মীদের Break Time দেখতে পায়?**
 না। Report খুলতে আগের মতোই Attendance Reports module আর নিজের Department সীমা লাগে। Break Time কলাম আসে শুধু যার Break Time module-এর View (read) অনুমতি আছে; না থাকলে server break-এর তথ্য পাঠায়ই না, কলামটাও থাকে না।
 
