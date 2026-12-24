@@ -10,7 +10,7 @@
 // email the notice_email layer (both off unless ticked in Module Access).
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Bell, Plus, Trash2, Edit2, Eye, EyeOff, Sparkles, Users as UsersIcon, Globe, UsersRound, BarChart3, CalendarClock, Paperclip, Copy } from 'lucide-react';
+import { Bell, Plus, Trash2, Edit2, Eye, EyeOff, Sparkles, Users as UsersIcon, Globe, UsersRound, BarChart3, CalendarClock, Paperclip, Copy, X } from 'lucide-react';
 import { Notice, User, EXPLICIT_ONLY_LAYERS, PermissionLayerKey } from '../types';
 import { apiUrl } from '../lib/api';
 import { formatDate } from '../lib/formatDate';
@@ -19,6 +19,8 @@ import { LoadingBlock } from './LoadingBlock';
 import { NoticeComposer } from './notice/NoticeComposer';
 import { NoticeReportModal } from './notice/NoticeReportModal';
 import { NoticeBadges } from './notice/NoticeParts';
+
+type Filter = 'all' | 'live' | 'scheduled' | 'board' | 'off';
 
 interface NoticeManagerProps {
   token: string;
@@ -33,6 +35,11 @@ const STATUS: Record<NonNullable<Notice['status']>, { label: string; cls: string
   draft: { label: 'Draft — review & publish', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
 };
 
+const onBoardOnly = (n: Notice) => !!n.on_board && n.status !== 'live';
+const ON_BOARD = { label: 'On board only — no popup', cls: 'bg-violet-50 text-violet-700 border-violet-200' };
+// Went out before and is down now: it can go on the board again, quietly.
+const wasOut = (n: Notice) => (n.status === 'paused' || n.status === 'expired') && n.source !== 'tracking';
+
 const when = (v?: string | null) => {
   if (!v) return '';
   const d = new Date(String(v).replace(' ', 'T') + ':00+06:00');
@@ -46,7 +53,9 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
   const [composer, setComposer] = useState<{ notice: Notice | null; copyOf?: Notice } | null>(null);
   const [reportOf, setReportOf] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [filter, setFilter] = useState<'all' | 'live' | 'scheduled' | 'off'>('all');
+  const [filter, setFilter] = useState<Filter>('all');
+  // The live notice being taken down: keep it on the board, or not.
+  const [down, setDown] = useState<Notice | null>(null);
 
   // Notices layers (Module Access): saved ones, else everything but the explicit ones.
   const layer = (key: PermissionLayerKey) => {
@@ -84,6 +93,18 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
     return () => clearTimeout(t);
   }, [message]);
 
+  const setBoard = async (n: Notice, keep: boolean) => {
+    setDown(null);
+    try {
+      const res = await fetch(apiUrl(`/api/notices/${n.id}/board`), { method: 'PUT', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ keep }) });
+      if (!res.ok) throw new Error((await res.json()).error || 'Failed to update');
+      setMessage({ type: 'success', text: keep ? 'It is on the Notice Board, without a popup.' : 'It is off the Notice Board.' });
+      void fetchAll();
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Something went wrong' });
+    }
+  };
+
   const handleToggleActive = async (n: Notice) => {
     try {
       const res = await fetch(apiUrl(`/api/notices/${n.id}/active`), {
@@ -116,9 +137,9 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
   // A copy to start from: same text and settings, no files, not published.
   const duplicate = (n: Notice) => setComposer({ notice: null, copyOf: n });
 
-  const shown = notices.filter((n) =>
-    filter === 'all' ? true : filter === 'live' ? n.status === 'live' : filter === 'scheduled' ? n.status === 'scheduled' : n.status !== 'live' && n.status !== 'scheduled'
-  );
+  const inFilter = (n: Notice, f: Filter) =>
+    f === 'all' ? true : f === 'live' || f === 'scheduled' ? n.status === f : f === 'board' ? onBoardOnly(n) : n.status !== 'live' && n.status !== 'scheduled' && !onBoardOnly(n);
+  const shown = notices.filter((n) => inFilter(n, filter));
 
   const audienceLabel = (n: Notice) =>
     n.target_type === 'all'
@@ -150,9 +171,9 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
       )}
 
       <div className="flex gap-1.5 flex-wrap">
-        {([['all', 'All'], ['live', 'Live'], ['scheduled', 'Scheduled'], ['off', 'Drafts, paused & taken down']] as const).map(([k, l]) => (
+        {([['all', 'All'], ['live', 'Live'], ['scheduled', 'Scheduled'], ['board', 'On board only'], ['off', 'Drafts, paused & taken down']] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setFilter(k)} className={`px-3 py-1.5 rounded-full text-xs font-semibold ${filter === k ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}>
-            {l} {k === 'all' ? notices.length : notices.filter((n) => (k === 'live' ? n.status === 'live' : k === 'scheduled' ? n.status === 'scheduled' : n.status !== 'live' && n.status !== 'scheduled')).length}
+            {l} {notices.filter((n) => inFilter(n, k)).length}
           </button>
         ))}
       </div>
@@ -167,7 +188,7 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
       ) : (
         <div className="grid gap-3">
           {shown.map((n) => {
-            const st = STATUS[n.status || (n.is_active ? 'live' : 'paused')];
+            const st = onBoardOnly(n) ? ON_BOARD : STATUS[n.status || (n.is_active ? 'live' : 'paused')];
             const files = (n.files || []).filter((f) => f.role === 'attachment').length;
             return (
               <div key={n.id} className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5">
@@ -211,7 +232,12 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
                         <BarChart3 className="w-4 h-4" /> Who read it
                       </button>
                     )}
-                    {canPublish && <button type="button" onClick={() => handleToggleActive(n)} className="p-2 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg" title={n.is_active ? 'Pause (hide from people)' : 'Publish'} aria-label={n.is_active ? 'Pause' : 'Publish'}>
+                    {canPublish && wasOut(n) && (
+                      <button type="button" onClick={() => void setBoard(n, !onBoardOnly(n))} className="px-2.5 py-1.5 text-xs font-semibold text-violet-700 hover:bg-violet-50 rounded-lg whitespace-nowrap" title={onBoardOnly(n) ? 'Hide it from the Notice Board' : 'People can read it on the Notice Board; nothing pops up and no notification goes'}>
+                        {onBoardOnly(n) ? 'Off the board' : 'Show on board'}
+                      </button>
+                    )}
+                    {canPublish && n.status !== 'expired' && <button type="button" onClick={() => (n.status === 'live' && n.source !== 'tracking' ? setDown(n) : void handleToggleActive(n))} className="p-2 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg" title={n.is_active ? 'Take down' : 'Publish again (popup and notification)'} aria-label={n.is_active ? 'Take down' : 'Publish'}>
                       {n.is_active ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>}
                     {canCreate && <button type="button" onClick={() => duplicate(n)} className="p-2 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg" title="Make a copy" aria-label="Make a copy">
@@ -231,6 +257,22 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
         </div>
       )}
 
+      {down && (
+        <div className="liquid-glass-backdrop fixed inset-0 z-[80] flex items-center justify-center p-4" onClick={() => setDown(null)}>
+          <div role="dialog" aria-modal="true" aria-label="Take down this notice" className="liquid-glass liquid-glass-in rounded-[32px] w-full max-w-md p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-bold text-slate-900">Take down this notice?</h3>
+                <p className="text-sm text-slate-600 truncate">{down.title}</p>
+              </div>
+              <button type="button" onClick={() => setDown(null)} aria-label="Close" className="liquid-glass-chip w-8 h-8 rounded-full flex items-center justify-center text-slate-600 shrink-0"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-sm text-slate-600 mt-3">The popup and reminders stop either way.</p>
+            <button type="button" onClick={() => void setBoard(down, true)} className="liquid-glass-button rounded-full w-full py-2.5 mt-4 text-sm font-semibold">Keep it on the Notice Board</button>
+            <button type="button" onClick={() => void setBoard(down, false)} className="liquid-glass-chip rounded-full w-full py-2.5 mt-2 text-sm font-semibold text-slate-700">Remove it from the board too</button>
+          </div>
+        </div>
+      )}
       {composer && (
         <NoticeComposer
           token={token}

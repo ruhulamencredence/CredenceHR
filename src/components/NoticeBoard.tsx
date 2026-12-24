@@ -26,10 +26,12 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'pinned', label: 'Pinned' },
   { key: 'files', label: 'Has files' }
 ];
+// Not opened yet — one that was taken down no longer asks for attention.
+const isNew = (n: ActiveNotice) => !n.opened_at && !n.ended;
 const matches = (n: ActiveNotice, f: Filter) =>
-  f === 'unread' ? !n.opened_at : f === 'urgent' ? n.priority === 'urgent' : f === 'pinned' ? !!n.pinned : f === 'files' ? (n.attachments || []).length > 0 : true;
+  f === 'unread' ? isNew(n) : f === 'urgent' ? n.priority === 'urgent' && !n.ended : f === 'pinned' ? !!n.pinned : f === 'files' ? (n.attachments || []).length > 0 : true;
 // Needs this person now: urgent and not yet read / acknowledged.
-const needsAttention = (n: ActiveNotice) => n.priority === 'urgent' && (n.require_ack ? !n.acknowledged_at : !n.opened_at);
+const needsAttention = (n: ActiveNotice) => !n.ended && n.priority === 'urgent' && (n.require_ack ? !n.acknowledged_at : !n.opened_at);
 
 interface CardProps {
   n: ActiveNotice;
@@ -44,7 +46,7 @@ interface CardProps {
 
 const Meta: React.FC<{ n: ActiveNotice }> = ({ n }) => (
   <span className="flex items-center gap-1.5 text-[11.5px] text-slate-500 min-w-0">
-    {!n.opened_at && (
+    {isNew(n) && (
       <>
         <span className="w-1.5 h-1.5 rounded-full bg-[color:var(--g-accent,#7F00FF)] shrink-0" />
         <b className="text-[color:var(--g-accent,#7F00FF)]">New</b>
@@ -166,7 +168,7 @@ const Row: React.FC<CardProps> = ({ n, text, onOpen }) => {
           )}
         </span>
       </span>
-      {!n.opened_at && <span className="w-2 h-2 mt-1.5 rounded-full bg-[color:var(--g-accent,#7F00FF)] ring-[3px] ring-violet-100 shrink-0" aria-label="Unread" />}
+      {isNew(n) && <span className="w-2 h-2 mt-1.5 rounded-full bg-[color:var(--g-accent,#7F00FF)] ring-[3px] ring-violet-100 shrink-0" aria-label="Unread" />}
     </button>
   );
 };
@@ -180,8 +182,8 @@ export const BoardCard: React.FC<CardProps> = (props) => {
   return v === 'urgent' ? <UrgentCard {...props} /> : v === 'feature' ? <FeatureCard {...props} /> : <Row {...props} />;
 };
 
-// A persistent, browsable list of every notice currently active for this
-// account — unlike NoticePopup.tsx (the same notices as a one-at-a-time
+// A persistent, browsable list of every notice posted for this account
+// (the ones taken down but kept are last) — unlike NoticePopup.tsx (the same notices as a one-at-a-time
 // sheet right after login), this page never dismisses anything: it's where
 // people come back to re-read a notice. Tapping one opens it in full
 // (NoticeDetail.tsx); that is when it counts as read.
@@ -244,7 +246,8 @@ export const NoticeBoard: React.FC<NoticeBoardProps> = ({ token, onBack }) => {
   }, [notices, filter, q, texts]);
   const attention = shown.filter(needsAttention);
   const pinned = shown.filter((n) => n.pinned && !needsAttention(n));
-  const rest = shown.filter((n) => !n.pinned && !needsAttention(n));
+  const rest = shown.filter((n) => !n.pinned && !n.ended && !needsAttention(n));
+  const earlier = shown.filter((n) => n.ended);
   const unread = counts.unread;
   const current = notices.find((n) => n.id === openId) || null;
   const cardProps = (n: ActiveNotice): CardProps => ({ n, token, text: texts.get(n.id) || '', onOpen: () => open(n.id), onAck: () => acknowledge(n.id), acking: acking === n.id });
@@ -331,6 +334,12 @@ export const NoticeBoard: React.FC<NoticeBoardProps> = ({ token, onBack }) => {
               <>
                 {(attention.length > 0 || pinned.length > 0) && <Section label="LATEST" />}
                 {rest.map((n) => (n.cover ? <FeatureCard key={n.id} {...cardProps(n)} /> : <Row key={n.id} {...cardProps(n)} />))}
+              </>
+            )}
+            {earlier.length > 0 && (
+              <>
+                <Section label="EARLIER NOTICES" />
+                {earlier.map((n) => <Row key={n.id} {...cardProps(n)} />)}
               </>
             )}
           </div>

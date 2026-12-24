@@ -387,7 +387,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
       setPendingAssetReqs(assetReqs);
       setBillClaims(claims);
       setConveyanceBills(bills);
-      setNotices(activeNotices);
+      setNotices(activeNotices ? activeNotices.filter((n) => !n.ended) : activeNotices);
       setEmployees(empDir);
       setAttendanceReport(monthlyReport);
       setHolidays(holidayRows);

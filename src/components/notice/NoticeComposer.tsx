@@ -16,7 +16,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
+import { Archive,
   X, PenLine, Users, CalendarClock, CheckCircle2, ImagePlus, Paperclip, Trash2, Globe, UsersRound, UserRound, Sparkles,
   Smartphone, Monitor, LayoutList, Send, Save, ChevronRight, ChevronLeft, Loader2, Eye, Check, Megaphone, Upload, Pin, Mail, Repeat, AlertTriangle, UserPlus, UserMinus
 } from 'lucide-react';
@@ -44,6 +44,7 @@ interface Form {
   publish_at: string;
   expire_mode: 'never' | 'at';
   expire_at: string;
+  keep_on_board: boolean;
   pinned: boolean;
   require_ack: boolean;
   send_push: boolean;
@@ -98,6 +99,7 @@ const blank = (): Form => ({
   publish_at: '',
   expire_mode: 'never',
   expire_at: '',
+  keep_on_board: true,
   pinned: false,
   require_ack: false,
   send_push: true,
@@ -179,6 +181,7 @@ const fromNotice = (n: Notice): Form => ({
   publish_at: (n.publish_at || '').replace(' ', 'T'),
   expire_mode: n.expire_at ? 'at' : 'never',
   expire_at: (n.expire_at || '').replace(' ', 'T'),
+  keep_on_board: n.keep_on_board !== false,
   pinned: !!n.pinned,
   require_ack: !!n.require_ack,
   send_push: n.send_push !== false,
@@ -260,7 +263,8 @@ export const NoticeComposer: React.FC<{
             publish_mode: 'now',
             publish_at: '',
             expire_mode: 'never',
-            expire_at: ''
+            expire_at: '',
+            keep_on_board: true
           }
         : blank()
   );
@@ -441,6 +445,7 @@ export const NoticeComposer: React.FC<{
         target_user_ids: form.target_user_ids,
         publish_at: form.publish_mode === 'later' ? form.publish_at : null,
         expire_at: form.expire_mode === 'at' ? form.expire_at : null,
+        keep_on_board: form.keep_on_board,
         pinned: form.pinned,
         require_ack: requireAck,
         send_push: form.send_push,
@@ -938,6 +943,7 @@ export const NoticeComposer: React.FC<{
                   <div>
                     <SectionLabel>Options</SectionLabel>
                     <div className="rounded-[22px] bg-white/70 border border-white px-3.5 py-1">
+                      {canPublish && <Toggle icon={Archive} on={form.keep_on_board} onChange={(v) => set('keep_on_board', v)} label="Keep it on the Notice Board after it is taken down" hint="Under “Earlier notices”, without a popup or notification." />}
                       {canPublish && <Toggle icon={Pin} on={form.pinned} onChange={(v) => set('pinned', v)} label="Pin it on top of the Notice Board" />}
                       <Toggle icon={CheckCircle2} on={requireAck} disabled={urgent} onChange={(v) => set('require_ack', v)} label="Ask for “I have read this”" hint={urgent ? 'Always on for an urgent notice.' : 'Shows who has read it, and the popup comes back until they tap it.'} />
                       <Toggle icon={Smartphone} on={form.send_push} onChange={(v) => set('send_push', v)} label="Push notification to phones" />
@@ -992,7 +998,7 @@ export const NoticeComposer: React.FC<{
                       <b>{whenLabel}</b>
                     </ReviewRow>
                     <ReviewRow icon={CalendarClock} label="Take down" onEdit={() => setStep('when')}>
-                      <b>{form.expire_mode === 'at' && form.expire_at ? fmtWhen(form.expire_at.replace('T', ' ')) : 'Stays up'}</b>
+                      <b>{form.expire_mode === 'at' && form.expire_at ? fmtWhen(form.expire_at.replace('T', ' ')) : 'Stays up'}</b>{form.expire_mode === 'at' && (form.keep_on_board ? ' · then on the board without a popup' : ' · then off the board too')}
                     </ReviewRow>
                     <ReviewRow icon={Smartphone} label="Delivery" onEdit={() => setStep('when')}>
                       {['Notice Board', form.priority !== 'normal' && 'popup after login', form.send_push && 'push', canEmail && form.send_email && 'email', form.remind_unread && 'reminder next day'].filter(Boolean).join(' · ')}

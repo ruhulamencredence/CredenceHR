@@ -76,7 +76,7 @@ export function registerSidebarCountRoutes(app: Express, deps: Deps) {
         chat: ask("/api/chat/unread-count").then((d) => Number(d?.count || 0)),
         alerts: ask("/api/alerts/unread-count").then((d) => Number(d?.count || 0)),
         noticeBoard: ask("/api/notices/board").then((d) =>
-          Array.isArray(d) ? d.filter((n: any) => !n.mine && (n.require_ack ? !n.acknowledged_at : !n.opened_at)).length : 0
+          Array.isArray(d) ? d.filter((n: any) => !n.mine && !n.ended && (n.require_ack ? !n.acknowledged_at : !n.opened_at)).length : 0
         ),
         approveApplications: ask("/api/my-approvals").then(len),
         myTasks: ask("/api/tasks/mine").then((d) =>

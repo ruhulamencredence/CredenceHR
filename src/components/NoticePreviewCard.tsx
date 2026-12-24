@@ -46,7 +46,7 @@ export const NoticePreviewCard: React.FC<NoticePreviewCardProps> = ({ token, onO
     (async () => {
       try {
         const res = await fetch(apiUrl('/api/notices/board'), { headers: { Authorization: `Bearer ${token}` } });
-        if (res.ok && !cancelled) setNotices(await res.json());
+        if (res.ok && !cancelled) setNotices(((await res.json()) as ActiveNotice[]).filter((n) => !n.ended));
       } catch {
         // Offline/unreachable — falls through to rendering nothing.
       } finally {
