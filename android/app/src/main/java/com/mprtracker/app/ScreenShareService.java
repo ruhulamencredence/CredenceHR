@@ -167,6 +167,7 @@ public class ScreenShareService extends Service {
             int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION : 0;
             ServiceCompat.startForeground(this, NOTIFICATION_ID, n, type);
             current = this;
+            AppActivity.refreshFloat();
             begin(intent.getIntExtra("code", Activity.RESULT_CANCELED), data(intent));
         } catch (Exception e) {
             Log.w(TAG, "start failed", e);
@@ -499,6 +500,7 @@ public class ScreenShareService extends Service {
         if (over) return;
         over = true;
         if (current == this) current = null;
+        AppActivity.refreshFloat();
         main.removeCallbacksAndMessages(null);
         hidePill();
         fail("Screen sharing stopped.");

@@ -7,7 +7,6 @@ import androidx.core.graphics.Insets;
 import android.view.ViewGroup;
 import android.graphics.Color;
 import android.content.ActivityNotFoundException;
-import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.content.pm.PackageManager;
@@ -17,7 +16,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.util.Rational;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.PermissionRequest;
@@ -83,22 +81,58 @@ public class AppActivity extends BridgeActivity {
         super.onPause();
     }
 
-    // Leaving the app (Home / Recents) during a video call: keep the call in
-    // the phone's picture-in-picture window, like WhatsApp. The page then
-    // shows only the video (CallLayer.tsx, "pictureInPicture").
+    // Leaving the app (Home / Recents / Back) during a video call: keep the
+    // call in the phone's picture-in-picture window, like WhatsApp. The page
+    // then shows only the video (CallLayer.tsx, "pictureInPicture").
+    // Not over the lock screen, and not while sharing the screen: the window
+    // would cover what is being shown.
+    private boolean canFloatCall() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && CallAudioPlugin.videoCallOn() && !ScreenSharePlugin.busy() && !keyguardLocked();
+    }
+
+    // False: turned off for the app in the phone's settings, or not
+    // supported; the call goes on in the background (CallService).
+    private boolean floatCall() {
+        if (!canFloatCall()) return false;
+        try {
+            return enterPictureInPictureMode(NativeCallActivity.pipParams(true));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        // Sharing the screen: the window would cover what is being shown.
-        if (ScreenSharePlugin.busy()) return;
-        if (!CallAudioPlugin.videoCallOn() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        try {
-            enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(9, 16)).build());
-        } catch (Exception ignored) {
-            // Picture-in-picture turned off for the app, or not supported:
-            // the call goes on in the background (CallService).
-        }
+        floatCall();
     }
+
+    // Android 12+ makes the small window itself when the app is swiped away,
+    // if it was told beforehand: told whenever a video call or screen sharing
+    // starts or ends.
+    static void refreshFloat() {
+        AppActivity a = opened.get();
+        if (a == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        a.runOnUiThread(() -> {
+            try {
+                a.setPictureInPictureParams(NativeCallActivity.pipParams(CallAudioPlugin.videoCallOn() && !ScreenSharePlugin.busy()));
+            } catch (Exception ignored) {
+                // not supported on this phone
+            }
+        });
+    }
+
+    // Back during a call: the app is put away and the call goes on, a video
+    // call in the small window (CallAudioPlugin.leaveApp).
+    static void leaveInCall() {
+        AppActivity a = opened.get();
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            if (!a.floatCall()) a.moveTaskToBack(true);
+        });
+    }
+
+    private static java.lang.ref.WeakReference<AppActivity> opened = new java.lang.ref.WeakReference<>(null);
 
     @Override
     public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
@@ -276,6 +310,7 @@ public class AppActivity extends BridgeActivity {
         registerPlugin(ChatAppPlugin.class);
         registerPlugin(ShareInPlugin.class);
         registerPlugin(ScreenSharePlugin.class);
+        opened = new java.lang.ref.WeakReference<>(this);
         super.onCreate(savedInstanceState);
         IconCount.ensureChannels(getApplicationContext());
         // Over the lock screen for a call: Back leaves to the lock screen (the

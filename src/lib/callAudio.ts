@@ -11,11 +11,12 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 interface CallAudioPlugin {
-  start(o: { speaker: boolean }): Promise<{ active: boolean; speaker: boolean }>;
+  start(o: { speaker: boolean; video: boolean }): Promise<{ active: boolean; speaker: boolean }>;
   setSpeaker(o: { on: boolean }): Promise<{ active: boolean; speaker: boolean }>;
   stop(): Promise<{ active: boolean; speaker: boolean }>;
   lockState(): Promise<{ locked: boolean }>;
   callOver(): Promise<void>;
+  leaveApp(): Promise<{ left: boolean }>;
   takePendingCall(o?: { group?: boolean }): Promise<{ callId?: string; action?: 'accept' | 'open'; group?: PendingGroup }>;
   cancelIncoming(o: { callId: string; ringingHere?: boolean }): Promise<void>;
   startRinging(): Promise<void>;
@@ -48,11 +49,12 @@ const CallAudio = registerPlugin<CallAudioPlugin>('CallAudio');
 
 export const callAudioAvailable = (): boolean => Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('CallAudio');
 
-/** "In a call" mode: earpiece for an audio call, loudspeaker for video. */
-export async function startCallAudio(speaker: boolean): Promise<boolean> {
+/** "In a call" mode: earpiece for an audio call, loudspeaker for video.
+ *  video: leaving the app keeps the call in the phone's small window. */
+export async function startCallAudio(speaker: boolean, video = speaker): Promise<boolean> {
   if (!callAudioAvailable()) return false;
   try {
-    await CallAudio.start({ speaker });
+    await CallAudio.start({ speaker, video });
     return true;
   } catch {
     return false;
@@ -74,6 +76,21 @@ export async function stopCallAudio(): Promise<void> {
   await CallAudio.stop().catch(() => undefined);
   // Answered over the lock screen: the lock screen comes back (AppActivity.callOver).
   await CallAudio.callOver().catch(() => undefined);
+}
+
+/** Back with nothing left to close: during a call the app is put away and the
+ *  call goes on (a video call in the small window). False when no call is on. */
+export async function leaveAppInCall(): Promise<boolean> {
+  if (!callAudioAvailable()) return false;
+  try {
+    return !!(await CallAudio.leaveApp()).left;
+  } catch {
+    // An app built before this: leave it open behind, if a call is on.
+    if (!document.querySelector('[data-call-ui]')) return false;
+    const { App } = await import('@capacitor/app');
+    await App.minimizeApp();
+    return true;
+  }
 }
 
 /** The app is showing over the lock screen for a call (phone still locked): only the call may be used. */

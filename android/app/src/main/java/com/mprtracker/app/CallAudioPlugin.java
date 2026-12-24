@@ -217,6 +217,7 @@ public class CallAudioPlugin extends Plugin {
         // Keep the call going when the app is left (Home, screen off).
         CallService.start(getContext(), video);
         videoOn = video;
+        AppActivity.refreshFloat();
         try {
             AudioManager am = audio();
             if (!active) {
@@ -271,6 +272,16 @@ public class CallAudioPlugin extends Plugin {
     public void callOver(PluginCall call) {
         AppActivity.callOver();
         call.resolve();
+    }
+
+    // Back with nothing left to close: { left: true } when a call is on — the
+    // app is put away and the call goes on, instead of closing the app with it.
+    @PluginMethod
+    public void leaveApp(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("left", active);
+        if (active) AppActivity.leaveInCall();
+        call.resolve(r);
     }
 
     static boolean inCall() {
@@ -357,6 +368,7 @@ public class CallAudioPlugin extends Plugin {
 
     private void release() {
         videoOn = false;
+        AppActivity.refreshFloat();
         CallService.stop(getContext());
         // Call over while in picture-in-picture: close that small window.
         final android.app.Activity a = getActivity();

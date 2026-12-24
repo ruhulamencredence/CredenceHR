@@ -133,6 +133,7 @@ import { requestQuickAccessTab } from './lib/quickAccess';
 const NoticePopup = lazy(retryImport(() => import('./components/NoticePopup').then((m) => ({ default: m.NoticePopup }))));
 import { useBackButtonClose } from './lib/useBackButtonClose';
 import { useWideWeb } from './lib/useWideWeb';
+import { leaveAppInCall } from './lib/callAudio';
 import { closeTopmostOrReturnFalse } from './lib/backButtonStack';
 import { installKeyboardScrollFix } from './lib/keyboardScrollFix';
 import { installKeyboardInsetVar } from './lib/keyboardInsetVar';
@@ -466,7 +467,8 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
           if (pageBackRef.current()) return;
 
           if (awaitingExitConfirmRef.current) {
-            CapacitorApp.exitApp();
+            // A call going on isn't closed with the app.
+            void leaveAppInCall().then((left) => !left && CapacitorApp.exitApp());
             return;
           }
           awaitingExitConfirmRef.current = true;
@@ -1075,7 +1077,11 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
   pageBackRef.current = () => {
     if (showChat && chatAppMode) {
       // Chat only ("Credence Chat"): Back on the chat list puts the app away, like any chat app.
-      void import('@capacitor/app').then(({ App: CapacitorApp }) => CapacitorApp.minimizeApp()).catch(() => {});
+      void leaveAppInCall()
+        .then(async (left) => {
+          if (!left) await (await import('@capacitor/app')).App.minimizeApp();
+        })
+        .catch(() => {});
       return true;
     }
     if (showChat) {
