@@ -44,6 +44,18 @@ export async function compressChatPhoto(blob: Blob, filename: string): Promise<{
 // when it is opened. null when the browser can't draw it (the bubble then shows the full photo, as before).
 // 720 px from 15 Dec 2026 (was 480), so the bigger bubble stays sharp; older photos keep their 480 px copy.
 export const CHAT_THUMB_MAX_SIDE = 720;
+// The small copy of a photo that is going up: shown in its waiting bubble, then sent with it. Made one at a time
+// (30 photos at once would fill a phone's memory) and only once per photo.
+const smallCopies = new WeakMap<Blob, Promise<Blob | null>>();
+let lastCopy: Promise<unknown> = Promise.resolve();
+export function chatThumbOf(photo: Blob): Promise<Blob | null> {
+  const had = smallCopies.get(photo);
+  if (had) return had;
+  const p = lastCopy.then(() => makeChatThumb(photo));
+  lastCopy = p;
+  smallCopies.set(photo, p);
+  return p;
+}
 export async function makeChatThumb(blob: Blob): Promise<Blob | null> {
   try {
     const type = (blob.type || '').toLowerCase();

@@ -7,8 +7,26 @@ import { FileText, FileSpreadsheet, FileArchive, File as FileIcon } from 'lucide
 import { useChatThumbUrl } from './ChatImageViewer';
 import { onPdfThumb } from '../../lib/chatOutbox';
 
-const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} kB`);
-const extOf = (name: string) => (name.includes('.') ? name.split('.').pop()!.toUpperCase() : 'FILE');
+export const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} kB`);
+export const extOf = (name: string) => (name.includes('.') ? name.split('.').pop()!.toUpperCase() : 'FILE');
+
+// The kind, the name and the size; `end` is what sits at the right (the ring while it goes up — ChatUploads.tsx).
+export const FileRow: React.FC<{ name: string; pdf: boolean; meta: string; end?: React.ReactNode }> = ({ name, pdf, meta, end }) => {
+  const ext = extOf(name);
+  const Icon = /^(XLSX?|CSV)$/.test(ext) ? FileSpreadsheet : /^(ZIP|RAR|7Z)$/.test(ext) ? FileArchive : /^(PDF|DOCX?|TXT|PPTX?)$/.test(ext) ? FileText : FileIcon;
+  return (
+    <div className="flex items-center gap-2.5 px-3 py-2.5">
+      <span className={`shrink-0 w-9 h-10 rounded-md flex items-center justify-center text-[9px] font-extrabold text-white ${pdf ? 'bg-red-600' : 'bg-slate-500'}`}>
+        {pdf ? 'PDF' : <Icon className="w-5 h-5" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-medium text-slate-900 break-all line-clamp-2">{name}</span>
+        <span className="block text-[11px] text-slate-500 tabular-nums">{meta}</span>
+      </span>
+      {end}
+    </div>
+  );
+};
 
 export const ChatFileCard: React.FC<{
   token: string;
@@ -31,7 +49,6 @@ export const ChatFileCard: React.FC<{
   const p = pages ?? late?.pages ?? null;
   const b = bytes ?? late?.bytes ?? null;
   const ext = extOf(name);
-  const Icon = /^(XLSX?|CSV)$/.test(ext) ? FileSpreadsheet : /^(ZIP|RAR|7Z)$/.test(ext) ? FileArchive : /^(PDF|DOCX?|TXT|PPTX?)$/.test(ext) ? FileText : FileIcon;
   const meta = [p ? `${p} page${p === 1 ? '' : 's'}` : '', ext, b ? sizeText(b) : ''].filter(Boolean).join(' · ');
   return (
     <button type="button" onClick={onOpen} title={`Open "${name}"`} data-testid="chat-file-card" className={`block w-[260px] max-w-full text-left rounded-xl overflow-hidden border ${mine ? 'border-black/5 bg-black/[0.04]' : 'border-slate-200 bg-slate-50'} hover:brightness-[0.98]`}>
@@ -40,15 +57,7 @@ export const ChatFileCard: React.FC<{
           {thumb ? <img src={thumb} alt="" className="w-full object-cover object-top" /> : <div className="w-full h-full animate-pulse bg-slate-100" />}
         </div>
       )}
-      <div className="flex items-center gap-2.5 px-3 py-2.5">
-        <span className={`shrink-0 w-9 h-10 rounded-md flex items-center justify-center text-[9px] font-extrabold text-white ${pdf ? 'bg-red-600' : 'bg-slate-500'}`}>
-          {pdf ? 'PDF' : <Icon className="w-5 h-5" />}
-        </span>
-        <span className="min-w-0">
-          <span className="block text-[13px] font-medium text-slate-900 break-all line-clamp-2">{name}</span>
-          <span className="block text-[11px] text-slate-500">{meta}</span>
-        </span>
-      </div>
+      <FileRow name={name} pdf={pdf} meta={meta} />
     </button>
   );
 };

@@ -2635,9 +2635,10 @@ export interface ChatMessage {
   // Only on a message still waiting to go (chatOutbox.ts outboxAsMessage).
   _pending?: 'sending' | 'failed';
   _video?: Blob;
+  _photo?: Blob;
   _error?: string;
   _retryable?: boolean;
-  // 0-100 while a file is going up (chatOutbox.ts).
+  // 0-100 while a file is going up; not set while it waits its turn (chatOutbox.ts).
   _progress?: number;
 }
 export interface ChatPoll {
