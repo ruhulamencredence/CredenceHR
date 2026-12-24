@@ -1,4 +1,4 @@
-// The photo on the full-screen send page (ChatAttachPreview.tsx): two fingers
+// The photo on the full-screen send page (ChatAttachPreview.tsx) and in Mark on photo: two fingers
 // or a double tap zoom it, one finger moves the zoomed photo; not zoomed, a
 // tap shows / hides the buttons and a sideways swipe goes to the next photo.
 // While a drawing tool is used (`draw`), one finger is the tool's and two
@@ -131,5 +131,10 @@ export function usePhotoZoom(o: { on: boolean; resetKey: string; photo: { w: num
     const box = opts.current.box.current?.getBoundingClientRect();
     if (box) around(cur.current, cur.current.s * k, box.left + box.width / 2, box.top + box.height / 2, box);
   };
-  return { bind, scale: view.s, zoomBy, touching: () => points.current.size, transform: view.s > 1 ? `translate(${view.x}px, ${view.y}px) scale(${view.s})` : '' };
+  // Around a point of the screen (Ctrl + wheel).
+  const zoomAt = (k: number, px: number, py: number) => {
+    const box = opts.current.box.current?.getBoundingClientRect();
+    if (box) around(cur.current, cur.current.s * k, px, py, box);
+  };
+  return { bind, view, scale: view.s, zoomBy, zoomAt, touching: () => points.current.size, transform: view.s > 1 ? `translate(${view.x}px, ${view.y}px) scale(${view.s})` : '' };
 }
