@@ -36,6 +36,8 @@ import { LoadingBlock } from './LoadingBlock';
 import { SearchSelect } from './Combobox';
 import { TransferAccessPanel, type TransferAccess } from './TransferAccessPanel';
 import { TransferForm } from './TransferForm';
+import { apiUrl } from '../lib/api';
+import { fetchAskingWaiting } from '../lib/waitingRequests';
 interface HrAction {
   id: number;
   employee_id: number;
@@ -139,8 +141,10 @@ export const NewActionModal: React.FC<{
       for (const k of fields) if (to[k] !== undefined && to[k] !== '') payload[k] = to[k];
       if (type === 'suspension' && blockLogin) payload.block_login = true;
       if (type === 'transfer' && to.branch_id) payload.access = access;
-      const r = await api.post<any>('/api/hr-ops/actions', { employee_id: employeeId, action_type: type, effective_date: eff, to: payload, reason });
-      onSaved(r.status);
+      const r = await fetchAskingWaiting(apiUrl('/api/hr-ops/actions'), { method: 'POST', headers: { Authorization: `Bearer ${token}` } }, { employee_id: employeeId, action_type: type, effective_date: eff, to: payload, reason });
+      if (r.cancelled) return;
+      if (!r.res.ok) throw new Error(r.data?.error || 'Could not save.');
+      onSaved(r.data.status);
     } catch (e: any) {
       setErr(e.message);
     } finally {

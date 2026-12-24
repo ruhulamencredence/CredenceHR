@@ -28,6 +28,8 @@ import { DeptHeaderRow, GroupByBar, statsText, useDeptGrouping } from './DeptGro
 import { EmployeeFilterBar } from './EmployeeFilterBar';
 import { EmployeeViewPopup } from './EmployeeViewPopup';
 import { CheckInCell, EmployeeCheckInBulkBar, EmployeeCheckInTab } from './EmployeeCheckIn';
+import { fetchAskingWaiting } from '../lib/waitingRequests';
+import { EmployeeWaitingRequests } from './EmployeeWaitingRequests';
 // Add/Edit Employee modal tabs — Basic + Employee Info fields live under
 // "info", the rest mirror the reference HR system's own tab split (Status /
 // Contact / Supervisor), just restyled to this app's own design. "payment"
@@ -234,7 +236,7 @@ interface SupervisorFormState {
   is_direct: boolean;
 }
 
-const emptySupervisorForm: SupervisorFormState = { supervisor_id: '', effective_date: '', is_direct: false };
+const emptySupervisorForm: SupervisorFormState = { supervisor_id: '', effective_date: '', is_direct: true };
 
 // Payment tab's own small "add/edit one row" form — see
 // /api/employees/:id/payment-accounts. bank_name/branch_name apply to
@@ -450,6 +452,9 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const [supervisorForm, setSupervisorForm] = useState<SupervisorFormState>(emptySupervisorForm);
   const [editingSupervisorRowId, setEditingSupervisorRowId] = useState<number | null>(null);
   const [savingSupervisor, setSavingSupervisor] = useState(false);
+  // Where the requests go after the last save, said under the form.
+  const [waitingRefresh, setWaitingRefresh] = useState(0);
+  const [supervisorNote, setSupervisorNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Payment tab — same "loaded on demand for the employee currently being
   // edited" shape as Supervisor above.
@@ -651,6 +656,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     setCareerDrafts([]);
     setSavedCareer(null);
     setSupervisors([]);
+    setSupervisorNote(null);
     setSupervisorForm(emptySupervisorForm);
     setEditingSupervisorRowId(null);
     setPaymentAccounts([]);
@@ -760,6 +766,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     setEditingId(null);
     setForm(emptyForm);
     setSupervisors([]);
+    setSupervisorNote(null);
     setSupervisorForm(emptySupervisorForm);
     setEditingSupervisorRowId(null);
     setPaymentAccounts([]);
@@ -784,11 +791,13 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   }, [token]);
 
   const openAddSupervisor = () => {
+    setSupervisorNote(null);
     setEditingSupervisorRowId(null);
     setSupervisorForm(emptySupervisorForm);
   };
 
   const openEditSupervisor = (row: EmployeeSupervisor) => {
+    setSupervisorNote(null);
     setEditingSupervisorRowId(row.id);
     setSupervisorForm({
       supervisor_id: String(row.supervisor_id),
@@ -806,24 +815,30 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
       return setMessage({ type: 'error', text: 'Select an employee as the Supervisor.' });
     }
     setSavingSupervisor(true);
+    setSupervisorNote(null);
     try {
       const url = editingSupervisorRowId
         ? apiUrl(`/api/employees/${editingId}/supervisors/${editingSupervisorRowId}`)
         : apiUrl(`/api/employees/${editingId}/supervisors`);
-      const res = await fetch(url, {
-        method: editingSupervisorRowId ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({
-          supervisor_id: Number(supervisorForm.supervisor_id),
-          effective_date: supervisorForm.effective_date || null,
-          is_direct: supervisorForm.is_direct
-        })
-      });
-      const data = await res.json();
+      const r = await fetchAskingWaiting(
+        url,
+        { method: editingSupervisorRowId ? 'PUT' : 'POST', headers: authHeaders },
+        { supervisor_id: Number(supervisorForm.supervisor_id), effective_date: supervisorForm.effective_date || null, is_direct: supervisorForm.is_direct }
+      );
+      if (r.cancelled) return;
+      const { res, data } = r;
       if (!res.ok) throw new Error(data.error || 'Failed to save supervisor');
+      const who = pickerEmployees.find((x) => String(x.id) === supervisorForm.supervisor_id)?.name || 'This person';
+      if (supervisorForm.is_direct)
+        setSupervisorNote(
+          data.has_login === false
+            ? { ok: false, text: `Saved, but ${who} has no login account, so requests can't go to them yet. Open their login first.` }
+            : { ok: true, text: `Saved. New requests now go to ${who}.` }
+        );
       setSupervisorForm(emptySupervisorForm);
       setEditingSupervisorRowId(null);
       fetchSupervisors(editingId);
+      setWaitingRefresh((n) => n + 1);
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message || 'Something went wrong' });
     } finally {
@@ -835,9 +850,11 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     if (!editingId) return;
     if (!(await confirmDialog('Remove this supervisor assignment?'))) return;
     try {
-      const res = await fetch(apiUrl(`/api/employees/${editingId}/supervisors/${rowId}`), { method: 'DELETE', headers: authHeaders });
-      if (!res.ok) throw new Error((await res.json()).error || 'Failed to remove');
+      const r = await fetchAskingWaiting(apiUrl(`/api/employees/${editingId}/supervisors/${rowId}`), { method: 'DELETE', headers: authHeaders });
+      if (r.cancelled) return;
+      if (!r.res.ok) throw new Error(r.data.error || 'Failed to remove');
       fetchSupervisors(editingId);
+      setWaitingRefresh((n) => n + 1);
       if (editingSupervisorRowId === rowId) {
         setEditingSupervisorRowId(null);
         setSupervisorForm(emptySupervisorForm);
@@ -1038,12 +1055,9 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
         if (isSuperAdmin) payload.login_module_keys = form.login_module_keys;
       }
       const url = editingId ? apiUrl(`/api/employees/${editingId}`) : apiUrl('/api/employees');
-      const res = await fetch(url, {
-        method: editingId ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
+      const r = await fetchAskingWaiting(url, { method: editingId ? 'PUT' : 'POST', headers: authHeaders }, payload);
+      if (r.cancelled) return;
+      const { res, data } = r;
       if (!res.ok) throw new Error(data.error || 'Failed to save employee');
 
       // Experience & Education rows typed on this form — added once the
@@ -2325,7 +2339,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
               {formTab === 'supervisor' && editingId && (
                 <div className="space-y-4">
-                  <EmployeeTeamCard token={token} employeeId={editingId} hasDirect={supervisors.some((s) => !!s.is_direct)} onSaved={() => void fetchEmployees()} />
+                  <EmployeeTeamCard token={token} employeeId={editingId} hasDirect={supervisors.some((s) => !!s.is_direct)} onSaved={() => { setWaitingRefresh((n) => n + 1); void fetchEmployees(); }} />
+                  <EmployeeWaitingRequests token={token} employeeId={editingId} refresh={waitingRefresh} />
                   <div className="rounded-xl border border-slate-200 p-3.5 space-y-3">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                       <Users2 className="w-3.5 h-3.5 text-slate-400" /> {editingSupervisorRowId ? 'Edit Supervisor' : 'Add Supervisor'}
@@ -2351,6 +2366,26 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                       />
                       Direct Supervisor
                     </label>
+                    {(() => {
+                      const now = supervisors.find((s) => s.is_direct && String(s.supervisor_id) !== supervisorForm.supervisor_id && s.id !== editingSupervisorRowId);
+                      if (!supervisorForm.is_direct)
+                        return (
+                          <p data-testid="supervisor-hint" className="text-[11px] font-semibold text-amber-700">
+                            {now ? `Not ticked: leave and other requests keep going to ${now.supervisor_name}.` : 'Not ticked: leave and other requests do not go to this person.'}
+                          </p>
+                        );
+                      return (
+                        <p data-testid="supervisor-hint" className="text-[11px] text-slate-500">
+                          New leave and other requests go to this person. If some still wait on the old supervisor, you choose who decides them when you save.
+                          {now && supervisorForm.supervisor_id ? ` ${now.supervisor_name} stays in the list as an other supervisor — remove them there if they no longer supervise.` : ''}
+                        </p>
+                      );
+                    })()}
+                    {supervisorNote && (
+                      <p role="status" className={`text-xs font-semibold ${supervisorNote.ok ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {supervisorNote.text}
+                      </p>
+                    )}
                     <div className="flex items-center gap-2">
                       <button
                         type="button"

@@ -27,6 +27,7 @@ const HISTORY_FIELD_LABELS: Record<string, string> = {
   phone: 'Phone',
   is_active: 'Status',
   payment_account: 'Salary Payment Account',
+  waiting_requests: 'Waiting Requests',
   branch: 'Branch',
   nid_ssn: 'NID / SSN',
   is_foreigner: 'Foreigner',

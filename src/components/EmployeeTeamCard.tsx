@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Lock, Users2 } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { SearchSelect } from './Combobox';
+import { fetchAskingWaiting } from '../lib/waitingRequests';
 
 // Where an employee's Supervisor comes from (GET /api/employees reports_to_source):
 // their Direct Supervisor (Edit -> Supervisor), their team's Supervisor, or the
@@ -52,12 +53,9 @@ export const EmployeeTeamCard: React.FC<{ token: string; employeeId: number; has
     setNote('');
     setError('');
     try {
-      const res = await fetch(apiUrl(`/api/employees/${employeeId}/team`), {
-        method: 'PUT',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ team_id: pick ? Number(pick) : null })
-      });
-      const data = await res.json().catch(() => ({}));
+      const r = await fetchAskingWaiting(apiUrl(`/api/employees/${employeeId}/team`), { method: 'PUT', headers: { Authorization: `Bearer ${token}` } }, { team_id: pick ? Number(pick) : null });
+      if (r.cancelled) return;
+      const { res, data } = r;
       if (!res.ok) throw new Error(data.error || "Couldn't save the team.");
       setNote('Team saved.');
       await load();

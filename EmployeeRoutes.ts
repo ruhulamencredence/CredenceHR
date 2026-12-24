@@ -22,6 +22,7 @@ import type { Express } from "express";
 import { passwordProblem } from "./src/lib/passwordPolicy";
 import { employeeFieldProblem } from "./EmployeeValidation";
 import { autoLinkByEmployeeId, employeeIdConflict, orphanLoginForEmployeeId, syncEmployeeLoginId } from "./EmployeeLoginId";
+import { askedForChoice, saveWithWaitingChoice, settleWaiting, parseWaitingChoice, waitingRequests, WaitingChoiceNeeded } from "./SupervisorChange";
 import { requestApprovalReconcile } from "./approvalReconcile";
 import { divisionOfBranchType } from "./BranchDivision";
 import { reportingDetailByEmployee } from "./DepartmentTeams";
@@ -82,7 +83,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       // where it comes from, for the Supervisor column and its filter.
       const [line, directRows, nameRows, checkIns]: any[] = await Promise.all([
         reportingDetailByEmployee(queryDB),
-        queryDB("SELECT es.employee_id, sup.name FROM employee_supervisors es JOIN all_employees sup ON sup.id = es.supervisor_id WHERE es.is_direct = 1 ORDER BY es.id").catch(() => []),
+        queryDB("SELECT es.employee_id, sup.name FROM employee_supervisors es JOIN all_employees sup ON sup.id = es.supervisor_id WHERE es.is_direct = 1 ORDER BY es.id DESC").catch(() => []),
         queryDB("SELECT u.id, COALESCE(e.name, u.name) AS name FROM users u LEFT JOIN all_employees e ON e.user_id = u.id").catch(() => []),
         // Where each login may check in (Users -> Module Access -> Remote
         // Attendance), for the "Check-in at" column and its filter.
@@ -594,6 +595,13 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       // Resigned / Terminated / Inactive (or an imported Hold / Regain) is never active.
       const newIsActive = is_active === false || isSeparatedJobStatus(req.body.job_status) ? 0 : 1;
 
+      // Another Department can mean another team Supervisor.
+      let deptWaiting: Awaited<ReturnType<typeof waitingRequests>> = [];
+      if (Number(dept.department_id || 0) !== Number(existing[0].department_id || 0)) {
+        deptWaiting = await waitingRequests([id], () => queryDB("UPDATE all_employees SET department_id = ? WHERE id = ?", [dept.department_id, id]));
+        if (deptWaiting.length && !parseWaitingChoice(req.body.waiting)) throw new WaitingChoiceNeeded(deptWaiting);
+      }
+
       // Audit trail — Department/Designation changes go to employee_transfers
       // (so they appear in the same Transfer History as a Transfer-modal
       // change), every other changed field to employee_change_log. Recorded
@@ -638,6 +646,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
           id
         ]
       );
+      if (deptWaiting.length) await settleWaiting(deptWaiting, parseWaitingChoice(req.body.waiting)!, req.user?.id ?? null);
       // Set inactive here: requests waiting on them move on (approvalReconcile.ts).
       requestApprovalReconcile();
       if (zkPin.set && (existing[0].zk_device_pin ?? null) !== zkPin.pin) {
@@ -653,6 +662,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       if (!existing[0].user_id) await autoLinkByEmployeeId(queryDB, id);
       res.json({ success: true });
     } catch (err: any) {
+      if (askedForChoice(res, err)) return;
       res.status(500).json({ error: err.message });
     }
   });
@@ -717,7 +727,37 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
     }
   });
 
-  app.post("/api/employees/:id/supervisors", authenticateToken, requireAdmin, requireModule("employees"), async (req, res) => {
+  // One Direct Supervisor per employee: it is who their requests go to, so
+  // saving one makes any other row an "other" supervisor (24 Dec 2026: a second
+  // Direct row left the list showing one person and the requests with another).
+  const onlyDirect = (employeeId: number, rowId: number) =>
+    queryDB("UPDATE employee_supervisors SET is_direct = 0 WHERE employee_id = ? AND id <> ? AND is_direct = 1", [employeeId, rowId]);
+  // A Direct Supervisor without a login can't receive requests: the screen says so.
+  const supervisorHasLogin = async (supId: number) =>
+    !!Number((((await queryDB("SELECT user_id FROM all_employees WHERE id = ?", [supId])) || [])[0] || {}).user_id);
+
+  // Requests still waiting on someone else than this employee's Supervisor,
+  // and handing them over (or not) without changing the Supervisor again.
+  app.get("/api/employees/:id/waiting-requests", authenticateToken, requireAdmin, requireModule("employees"), async (req, res) => {
+    try {
+      if (!(await queryDB("SELECT id FROM all_employees WHERE id = ?", [Number(req.params.id)])).length) return res.status(404).json({ error: "Employee not found" });
+      res.json(await waitingRequests([Number(req.params.id)]));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/employees/:id/waiting-requests", authenticateToken, requireAdmin, requireModule("employees"), async (req: any, res) => {
+    try {
+      if (!(await queryDB("SELECT id FROM all_employees WHERE id = ?", [Number(req.params.id)])).length) return res.status(404).json({ error: "Employee not found" });
+      const choice = parseWaitingChoice(req.body?.waiting);
+      if (!choice) return res.status(400).json({ error: "Choose who decides the waiting requests." });
+      res.json(await settleWaiting(await waitingRequests([Number(req.params.id)]), choice, req.user?.id ?? null));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/employees/:id/supervisors", authenticateToken, requireAdmin, requireModule("employees"), async (req: any, res) => {
     try {
       const id = Number(req.params.id);
       const { supervisor_id, effective_date, is_direct } = req.body;
@@ -730,18 +770,25 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       const supExists = await queryDB("SELECT id FROM all_employees WHERE id = ?", [supId]);
       if (supExists.length === 0) return res.status(400).json({ error: "Selected supervisor was not found in the Employee list." });
 
-      const result = await queryDB(
-        "INSERT INTO employee_supervisors (employee_id, supervisor_id, effective_date, is_direct) VALUES (?, ?, ?, ?)",
-        [id, supId, effective_date && String(effective_date).trim() ? String(effective_date).trim() : null, is_direct ? 1 : 0]
-      );
-        requestApprovalReconcile();
-      res.status(201).json({ id: result.insertId });
+      const from = effective_date && String(effective_date).trim() ? String(effective_date).trim() : null;
+      // Already in the list: that row is changed, not added twice.
+      const same = await queryDB("SELECT id FROM employee_supervisors WHERE employee_id = ? AND supervisor_id = ? ORDER BY is_direct DESC, id DESC", [id, supId]);
+      const rowId = await saveWithWaitingChoice([id], req.body.waiting, req.user?.id ?? null, async () => {
+        let row = Number(same[0]?.id || 0);
+        if (row) await queryDB("UPDATE employee_supervisors SET effective_date = COALESCE(?, effective_date), is_direct = ? WHERE id = ?", [from, is_direct ? 1 : 0, row]);
+        else row = Number((await queryDB("INSERT INTO employee_supervisors (employee_id, supervisor_id, effective_date, is_direct) VALUES (?, ?, ?, ?)", [id, supId, from, is_direct ? 1 : 0])).insertId);
+        if (is_direct) await onlyDirect(id, row);
+        return row;
+      });
+      requestApprovalReconcile();
+      res.status(201).json({ id: rowId, has_login: await supervisorHasLogin(supId) });
     } catch (err: any) {
+      if (askedForChoice(res, err)) return;
       res.status(500).json({ error: err.message });
     }
   });
 
-  app.put("/api/employees/:id/supervisors/:supervisorRowId", authenticateToken, requireAdmin, requireModule("employees"), async (req, res) => {
+  app.put("/api/employees/:id/supervisors/:supervisorRowId", authenticateToken, requireAdmin, requireModule("employees"), async (req: any, res) => {
     try {
       const id = Number(req.params.id);
       const rowId = Number(req.params.supervisorRowId);
@@ -753,27 +800,34 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       const existing = await queryDB("SELECT id FROM employee_supervisors WHERE id = ? AND employee_id = ?", [rowId, id]);
       if (existing.length === 0) return res.status(404).json({ error: "Supervisor record not found" });
 
-      await queryDB(
-        "UPDATE employee_supervisors SET supervisor_id = ?, effective_date = ?, is_direct = ? WHERE id = ?",
-        [supId, effective_date && String(effective_date).trim() ? String(effective_date).trim() : null, is_direct ? 1 : 0, rowId]
-      );
-        requestApprovalReconcile();
-      res.json({ success: true });
+      await saveWithWaitingChoice([id], req.body.waiting, req.user?.id ?? null, async () => {
+        await queryDB("UPDATE employee_supervisors SET supervisor_id = ?, effective_date = ?, is_direct = ? WHERE id = ?", [
+          supId,
+          effective_date && String(effective_date).trim() ? String(effective_date).trim() : null,
+          is_direct ? 1 : 0,
+          rowId
+        ]);
+        if (is_direct) await onlyDirect(id, rowId);
+      });
+      requestApprovalReconcile();
+      res.json({ success: true, has_login: await supervisorHasLogin(supId) });
     } catch (err: any) {
+      if (askedForChoice(res, err)) return;
       res.status(500).json({ error: err.message });
     }
   });
 
-  app.delete("/api/employees/:id/supervisors/:supervisorRowId", authenticateToken, requireAdmin, requireModule("employees"), async (req, res) => {
+  app.delete("/api/employees/:id/supervisors/:supervisorRowId", authenticateToken, requireAdmin, requireModule("employees"), async (req: any, res) => {
     try {
       const id = Number(req.params.id);
       const rowId = Number(req.params.supervisorRowId);
       const existing = await queryDB("SELECT id FROM employee_supervisors WHERE id = ? AND employee_id = ?", [rowId, id]);
       if (existing.length === 0) return res.status(404).json({ error: "Supervisor record not found" });
-      await queryDB("DELETE FROM employee_supervisors WHERE id = ?", [rowId]);
+      await saveWithWaitingChoice([id], req.body?.waiting, req.user?.id ?? null, () => queryDB("DELETE FROM employee_supervisors WHERE id = ?", [rowId]));
       requestApprovalReconcile();
       res.json({ success: true });
     } catch (err: any) {
+      if (askedForChoice(res, err)) return;
       res.status(500).json({ error: err.message });
     }
   });

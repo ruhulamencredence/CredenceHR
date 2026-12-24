@@ -1724,6 +1724,25 @@ export function queryMemoryDb(sql: string, params: any[] = []): any {
     }
     return [];
   }
+  // "Already in the list?" and "only one Direct" (EmployeeRoutes.ts).
+  if (lowerSql.startsWith("select id from employee_supervisors where employee_id = ? and supervisor_id = ?")) {
+    return memoryDb.employeeSupervisors
+      .filter((s: any) => Number(s.employee_id) === Number(params[0]) && Number(s.supervisor_id) === Number(params[1]))
+      .sort((x: any, y: any) => Number(y.is_direct) - Number(x.is_direct) || y.id - x.id)
+      .map((s: any) => ({ id: s.id }));
+  }
+  if (lowerSql.startsWith("update employee_supervisors set is_direct = 0")) {
+    for (const s of memoryDb.employeeSupervisors) if (Number(s.employee_id) === Number(params[0]) && s.id !== Number(params[1])) s.is_direct = 0;
+    return { affectedRows: 1 };
+  }
+  if (lowerSql.startsWith("update employee_supervisors set effective_date")) {
+    const row = memoryDb.employeeSupervisors.find((s: any) => s.id === Number(params[2]));
+    if (row) {
+      row.effective_date = params[0] ?? row.effective_date;
+      row.is_direct = params[1] ? 1 : 0;
+    }
+    return { affectedRows: row ? 1 : 0 };
+  }
   if (lowerSql.startsWith("select id from employee_supervisors")) {
     const rowId = Number(params[0]);
     const employeeId = Number(params[1]);
