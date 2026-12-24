@@ -1628,7 +1628,7 @@ export const CredenceMail: React.FC<{
       onBack={() => setSelectedId(null)}
       onAction={(a, m) => void act(a, m)}
       canFolders={canFolders && !ro}
-      canPrint={!!status?.canPrint && !ro}
+      canPrint={!ro}
       picturesOk={picturesOk}
       onTrustSender={(email) => void trustSender(email)}
     />
