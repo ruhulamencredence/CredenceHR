@@ -17,6 +17,8 @@
 // 24 Dec 2026, later: + / − at the side (Ctrl + wheel, two fingers) zoom the photo while marking, the hand (or Space held
 // down) moves it; a label
 // can be much smaller, and its size and colour can be changed while it is being typed.
+// 24 Dec 2026, evening: the tools are one small bar of icons beside the photo (its right edge, as in Lightshot);
+// on a phone one row under it. The colours and the size open from its round colour button, Undo / Redo sit in it.
 // At the end: send the marked copy into the same chat (as a reply to the
 // photo), download it, or throw it away. Anyone who can see the photo can do
 // this — no separate permission (owner's choice); sending follows the chat's
@@ -28,7 +30,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Copy, Download, Hand, Highlighter, Minus, Pencil, Plus, Redo2, RotateCw, Send, Smile, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, Copy, Download, Hand, Highlighter, Minus, Pencil, Plus, Redo2, RotateCw, Send, Slash, Smile, Square, Type, Undo2, X } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
@@ -53,12 +55,14 @@ const HL = 4.3; // a highlighter is this much wider
 const TOOLS: { k: Tool; label: string; Icon: React.FC<{ className?: string }> }[] = [
   { k: 'pen', label: 'Pen', Icon: Pencil },
   { k: 'hl', label: 'Highlighter', Icon: Highlighter },
-  { k: 'line', label: 'Line', Icon: Minus },
+  { k: 'line', label: 'Line', Icon: Slash },
   { k: 'arrow', label: 'Arrow', Icon: ArrowUpRight },
   { k: 'box', label: 'Box', Icon: Square },
   { k: 'text', label: 'Text', Icon: Type }
 ];
 const MAX_SIDE = 2560;
+// Room for the bar beside the photo; anything narrower or lower has it in a row under the photo.
+const WIDE = '(min-width: 768px) and (min-height: 600px)';
 
 export const ChatPhotoMarkup: React.FC<{
   src: string; // object URL of the full photo
@@ -89,6 +93,18 @@ export const ChatPhotoMarkup: React.FC<{
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const [inCaption, setInCaption] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches);
+  useEffect(() => {
+    const q = window.matchMedia(WIDE);
+    const on = () => setWide(q.matches);
+    q.addEventListener('change', on);
+    return () => q.removeEventListener('change', on);
+  }, []);
+  // The colours and the size, opened from the bar; and the name of the button under the mouse.
+  const [colorOpen, setColorOpen] = useState(false);
+  const [tip, setTip] = useState<{ label: string; top: number } | null>(null);
+  const [, setBoxSize] = useState(''); // the photo's room changed: the bar moves with the photo's edge
+  const colorBtn = useRef<HTMLButtonElement>(null);
   const kb = useKeyboardGap(true);
   // A phone with the keyboard up for the caption: the tools give their room to the photo.
   const onlyCaption = inCaption && (kb.open || window.innerHeight < 520);
@@ -257,6 +273,7 @@ export const ChatPhotoMarkup: React.FC<{
       const d = window.devicePixelRatio || 1;
       cv.width = Math.max(1, Math.round(r.width * d));
       cv.height = Math.max(1, Math.round(r.height * d));
+      setBoxSize(`${cv.width}x${cv.height}`);
       draw();
     };
     const ro = new ResizeObserver(fit);
@@ -383,6 +400,7 @@ export const ChatPhotoMarkup: React.FC<{
 
   const onDown = (e: React.PointerEvent) => {
     setMenu(null);
+    setColorOpen(false);
     if (!img || e.button > 0) return; // the right button opens the menu, it draws nothing
     zoom.bind.onPointerDown?.(e);
     if (hand || zoom.touching() > 1) return;
@@ -595,6 +613,9 @@ export const ChatPhotoMarkup: React.FC<{
   emojiRef.current = emojiOpen;
   useBackButtonClose(true, () => void closeRef.current());
   useBackButtonClose(emojiOpen, () => setEmojiOpen(false));
+  const colorRef = useRef(colorOpen);
+  colorRef.current = colorOpen;
+  useBackButtonClose(colorOpen, () => setColorOpen(false));
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('.liquid-glass-backdrop')) return;
@@ -602,6 +623,7 @@ export const ChatPhotoMarkup: React.FC<{
       if ((e.target as HTMLElement)?.dataset?.markupTyping) return;
       if (e.key === 'Escape' && menuRef.current) return setMenu(null);
       if (e.key === 'Escape' && emojiRef.current) return setEmojiOpen(false);
+      if (e.key === 'Escape' && colorRef.current) return setColorOpen(false);
       // Writing the caption: its own Ctrl+Z; Esc leaves the box.
       if (e.target === captionRef.current) {
         if (e.key === 'Escape') captionRef.current?.blur();
@@ -643,6 +665,98 @@ export const ChatPhotoMarkup: React.FC<{
     };
   }, []);
 
+  // The bar of tools.
+  const barBtn = (on: boolean) =>
+    `${wide ? 'w-[42px] h-[42px] rounded-[15px]' : 'w-9 h-10 rounded-[13px]'} flex items-center justify-center shrink-0 disabled:opacity-40 ${on ? 'bg-[var(--g-accent,#f97316)] text-[#ffffff]' : 'text-[#ffffff] hover:bg-[#3a3e46]'}`;
+  const named = (label: string) => ({
+    onPointerEnter: (e: React.PointerEvent<HTMLElement>) => void (wide && e.pointerType === 'mouse' && setTip({ label, top: e.currentTarget.offsetTop + e.currentTarget.offsetHeight / 2 })),
+    onPointerLeave: () => setTip(null)
+  });
+  const rule = <span aria-hidden="true" className={`bg-[#4a4d55] shrink-0 ${wide ? 'h-px mx-2 my-1' : 'w-px my-2 mx-0.5'}`} />;
+  const bar = (
+    <div className="relative max-w-full max-h-full flex" data-testid="markup-bar">
+      <div role="toolbar" aria-label="Marking tools" aria-orientation={wide ? 'vertical' : 'horizontal'} className={`flex rounded-[22px] bg-[#24272d] border border-[#3d3f46] shadow-xl no-scrollbar ${wide ? 'flex-col gap-[3px] p-1.5 overflow-y-auto' : 'p-1 overflow-x-auto'}`}>
+        {TOOLS.map(({ k, label, Icon }) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => {
+              setTool(k);
+              setHandOn(false);
+              setColorOpen(false);
+            }}
+            aria-pressed={tool === k && !hand}
+            aria-label={label}
+            {...named(label)}
+            className={barBtn(tool === k && !hand)}
+          >
+            <Icon className="w-5 h-5" />
+          </button>
+        ))}
+        {rule}
+        <span {...keepsTyping} className="flex shrink-0">
+          <button ref={colorBtn} type="button" onClick={() => setColorOpen((v) => !v)} aria-label="Colour and size" aria-expanded={colorOpen} data-testid="markup-color" {...named('Colour and size')} className={`${barBtn(false)} ${colorOpen ? 'bg-[#3a3e46]' : ''}`}>
+            <span className="w-6 h-6 rounded-full border-2 border-[#ffffff]" style={{ background: color }} />
+          </button>
+        </span>
+        {rule}
+        <button type="button" onClick={undo} disabled={!marks.length} aria-label="Undo" {...named('Undo (Ctrl+Z)')} className={barBtn(false)}>
+          <Undo2 className="w-5 h-5" />
+        </button>
+        <button type="button" onClick={redo} disabled={!undone.length} aria-label="Redo" {...named('Redo (Ctrl+Y)')} className={barBtn(false)}>
+          <Redo2 className="w-5 h-5" />
+        </button>
+      </div>
+      {tip && wide && !colorOpen && (
+        <span aria-hidden="true" className="pointer-events-none absolute right-full mr-2 -translate-y-1/2 whitespace-nowrap rounded-[9px] bg-[#ffffff] text-[#0f172a] px-2.5 py-1 text-xs font-semibold shadow-lg" style={{ top: tip.top }}>
+          {tip.label}
+        </span>
+      )}
+      {colorOpen && (
+        <div
+          {...keepsTyping}
+          data-testid="markup-colors"
+          className={`absolute z-20 w-[244px] rounded-[22px] bg-[#24272d] border border-[#3d3f46] shadow-xl p-3.5 text-[#ffffff] ${wide ? 'right-full mr-3' : 'right-0 bottom-full mb-2'}`}
+          style={wide ? { top: Math.max(0, (colorBtn.current?.offsetTop ?? 0) - 52) } : undefined}
+        >
+          <p className="text-xs text-[#9aa3af] mb-2.5">Colour</p>
+          <div className="flex items-center justify-between">
+            {COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => pickColor(c)}
+                aria-label={`Colour ${c}`}
+                aria-pressed={color === c}
+                className={`w-[26px] h-[26px] rounded-full border-2 ${color === c ? 'border-[#ffffff] ring-2 ring-[#ffffff] ring-offset-2 ring-offset-[#24272d]' : 'border-[#6b7280]'}`}
+                style={{ background: c }}
+              />
+            ))}
+            {/* Any other colour. */}
+            <label
+              title="Pick any colour"
+              className={`relative w-[26px] h-[26px] rounded-full border-2 cursor-pointer overflow-hidden ${!COLORS.includes(color) ? 'border-[#ffffff] ring-2 ring-[#ffffff] ring-offset-2 ring-offset-[#24272d]' : 'border-[#6b7280]'}`}
+              style={{ background: COLORS.includes(color) ? 'conic-gradient(#ef4444, #facc15, #22c55e, #3b82f6, #a855f7, #ef4444)' : color }}
+            >
+              <input type="color" value={color} onChange={(e) => pickColor(e.target.value)} aria-label="Pick any colour" data-testid="markup-color-picker" className="absolute inset-0 opacity-0 cursor-pointer" />
+            </label>
+          </div>
+          {/* Line size, thin to thick (the mouse wheel over the photo too). */}
+          <p className="text-xs text-[#9aa3af] mt-4 mb-1.5">{tool === 'text' ? 'Text size' : 'Line size'}</p>
+          <div className="flex items-center gap-2.5">
+            <input type="range" min={1} max={SIZE_MAX} value={size} onChange={(e) => resize(Number(e.target.value), 'middle')} aria-label="Line size" data-testid="markup-size" className="flex-1 min-w-0 accent-[var(--g-accent,#f97316)]" />
+            <span className="w-5 text-right text-sm font-semibold tabular-nums">{size}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+  // The bar stands at the photo's right edge, or at the side of the screen when the photo fills its room.
+  const barLeft = (() => {
+    const w = boxRef.current?.clientWidth ?? 0;
+    return (zv.s > 1 ? w : (w + fitted().w) / 2) + 12;
+  })();
+
   const iconBtn = 'w-10 h-10 rounded-full bg-[#2a2d33] hover:bg-[#3a3e46] flex items-center justify-center shrink-0 disabled:opacity-40';
   return createPortal(
     <div className="fixed inset-0 z-[96] flex flex-col bg-black text-white select-none" role="dialog" aria-modal="true" aria-label="Mark on photo" data-testid="chat-photo-markup">
@@ -652,14 +766,8 @@ export const ChatPhotoMarkup: React.FC<{
           <X className="w-5 h-5" />
         </button>
         <p className="flex-1 min-w-0 text-sm font-semibold truncate px-1">Mark on photo</p>
-        <button type="button" onClick={() => setRot((r) => (r + 90) % 360)} aria-label="Rotate" className={iconBtn}>
+        <button type="button" onClick={() => setRot((r) => (r + 90) % 360)} aria-label="Rotate" title="Rotate" className={iconBtn}>
           <RotateCw className="w-5 h-5" />
-        </button>
-        <button type="button" onClick={undo} disabled={!marks.length} aria-label="Undo" title="Undo (Ctrl+Z)" className={iconBtn}>
-          <Undo2 className="w-5 h-5" />
-        </button>
-        <button type="button" onClick={redo} disabled={!undone.length} aria-label="Redo" title="Redo (Ctrl+Y)" className={iconBtn}>
-          <Redo2 className="w-5 h-5" />
         </button>
         {canCopy && (
           <button type="button" onClick={() => void copy()} disabled={!img || busy} aria-label="Copy" title="Copy the photo (Ctrl+C)" className={iconBtn}>
@@ -671,7 +779,8 @@ export const ChatPhotoMarkup: React.FC<{
         </button>
       </div>
 
-      <div ref={boxRef} className="relative flex-1 min-h-0 overflow-hidden" style={{ touchAction: 'none' }}>
+      <div className="relative flex-1 min-h-0">
+      <div ref={boxRef} className={`absolute inset-y-0 left-0 overflow-hidden ${wide ? 'right-[80px]' : 'right-0'}`} style={{ touchAction: 'none' }}>
         <canvas
           ref={canvasRef}
           className="absolute inset-0 w-full h-full"
@@ -720,7 +829,7 @@ export const ChatPhotoMarkup: React.FC<{
         <span ref={dotRef} data-testid="markup-dot" aria-hidden="true" className="pointer-events-none absolute" style={{ display: 'none' }} />
         <span ref={tagRef} data-testid="markup-size-tag" className="pointer-events-none absolute whitespace-nowrap rounded-full bg-[#0f1115]/90 text-[#ffffff] px-2.5 py-0.5 text-xs font-semibold" style={{ display: 'none' }} />
         {img && (
-          <div data-testid="markup-zoom" {...keepsTyping} className="absolute right-3 top-1/2 -translate-y-1/2 z-10 flex flex-col items-center rounded-full bg-[#1f2024]/90 border border-[#3d3f46] text-[#ffffff]">
+          <div data-testid="markup-zoom" {...keepsTyping} className={`absolute z-10 flex items-center rounded-full bg-[#1f2024]/90 border border-[#3d3f46] text-[#ffffff] ${wide ? 'left-3 bottom-3 flex-row-reverse' : 'right-3 top-1/2 -translate-y-1/2 flex-col'}`}>
             <button type="button" onClick={() => zoom.zoomBy(1.4)} disabled={zoom.scale >= 5} aria-label="Zoom in" title="Zoom in (Ctrl + mouse wheel, or two fingers)" className="w-11 h-11 flex items-center justify-center disabled:opacity-40">
               <Plus className="w-5 h-5" />
             </button>
@@ -731,7 +840,7 @@ export const ChatPhotoMarkup: React.FC<{
               <Minus className="w-5 h-5" />
             </button>
             {zoom.scale > 1 && (
-              <button type="button" onClick={() => setHandOn((v) => !v)} aria-pressed={hand} aria-label="Move the photo" title="Move the photo (hold Space and drag)" className={`w-9 h-9 mb-1 rounded-full flex items-center justify-center ${hand ? 'bg-[#ffffff] text-[#0f172a]' : ''}`}>
+              <button type="button" onClick={() => setHandOn((v) => !v)} aria-pressed={hand} aria-label="Move the photo" title="Move the photo (hold Space and drag)" className={`w-9 h-9 ${wide ? 'ml-1' : 'mb-1'} rounded-full flex items-center justify-center ${hand ? 'bg-[#ffffff] text-[#0f172a]' : ''}`}>
                 <Hand className="w-5 h-5" />
               </button>
             )}
@@ -785,58 +894,15 @@ export const ChatPhotoMarkup: React.FC<{
           </div>
         )}
       </div>
+      {wide && img && (
+        <div className="pointer-events-none absolute inset-y-0 z-10 flex items-center py-1" style={{ left: barLeft }}>
+          <div className="pointer-events-auto max-h-full flex">{bar}</div>
+        </div>
+      )}
+      </div>
 
       <div className="shrink-0 border-t border-[#2a2d33] px-3 pt-2 space-y-2" style={{ paddingBottom: kb.gap ? kb.gap + 8 : 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)' }}>
-        {/* A phone: the slider, the tools and the colours each on their own line; a computer: all on one. */}
-        <div className={`${onlyCaption ? 'hidden' : 'flex'} flex-col md:flex-row md:flex-wrap md:items-center gap-2`}>
-          <div className="order-2 md:order-1 flex items-center gap-1.5 sm:gap-2 overflow-x-auto md:flex-1">
-            {TOOLS.map(({ k, label, Icon }) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  setTool(k);
-                  setHandOn(false);
-                }}
-                aria-pressed={tool === k && !hand}
-                aria-label={label}
-                title={label}
-                className={`h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 shrink-0 ${tool === k ? 'bg-[#ffffff] text-[#0f172a]' : 'bg-[#24272d] text-[#ffffff]'}`}
-              >
-                <Icon className="w-4 h-4" />
-                <span className={tool === k ? '' : 'hidden md:inline'}>{label}</span>
-              </button>
-            ))}
-          </div>
-          {/* Line size, thin to thick (the mouse wheel over the photo too). */}
-          <div {...keepsTyping} className="order-1 md:order-2 flex items-center gap-2.5 h-9 px-3.5 rounded-full bg-[#24272d]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#ffffff] shrink-0" />
-            <input type="range" min={1} max={SIZE_MAX} value={size} onChange={(e) => resize(Number(e.target.value), 'middle')} aria-label="Line size" data-testid="markup-size" className="flex-1 md:w-32 min-w-0 accent-[var(--g-accent,#f97316)]" />
-            <span className="w-4 h-4 rounded-full bg-[#ffffff] shrink-0" />
-            <span className="w-5 text-right text-xs font-semibold tabular-nums">{size}</span>
-          </div>
-          <div {...keepsTyping} className="order-3 flex items-center gap-2.5 md:gap-2 py-1 px-1">
-            {COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => pickColor(c)}
-                aria-label={`Colour ${c}`}
-                aria-pressed={color === c}
-                className={`w-7 h-7 rounded-full border-2 ${color === c ? 'border-[#ffffff] ring-2 ring-[#ffffff] ring-offset-2 ring-offset-black' : 'border-[#6b7280]'}`}
-                style={{ background: c }}
-              />
-            ))}
-            {/* Any other colour. */}
-            <label
-              title="Pick any colour"
-              className={`relative w-7 h-7 rounded-full border-2 cursor-pointer overflow-hidden ${!COLORS.includes(color) ? 'border-[#ffffff] ring-2 ring-[#ffffff] ring-offset-2 ring-offset-black' : 'border-[#6b7280]'}`}
-              style={{ background: COLORS.includes(color) ? 'conic-gradient(#ef4444, #facc15, #22c55e, #3b82f6, #a855f7, #ef4444)' : color }}
-            >
-              <input type="color" value={color} onChange={(e) => pickColor(e.target.value)} aria-label="Pick any colour" data-testid="markup-color-picker" className="absolute inset-0 opacity-0 cursor-pointer" />
-            </label>
-          </div>
-        </div>
+        {!wide && !onlyCaption && <div className="flex justify-center">{bar}</div>}
         {onSend && (
           <div className="relative flex items-end gap-2.5">
             {emojiOpen && (
