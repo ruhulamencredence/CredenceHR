@@ -23,6 +23,7 @@ import { useSyncExternalStore } from 'react';
 import { apiUrl } from './api';
 import { getChatSocket } from './chatSocket';
 import type { ChatMessage } from '../types';
+import { quoteOfMessage } from './chatQuote';
 import type { VideoThumb } from './videoThumb';
 
 export interface OutboxItem {
@@ -34,7 +35,7 @@ export interface OutboxItem {
   replyToId?: number | null;
   // Members picked from the @ list (ids) — the server keeps them so a shared name does not ping the wrong person.
   mentionIds?: number[];
-  replyPreview?: { content: string | null; sender: string | null; roomId?: number | null; roomTitle?: string | null };
+  replyPreview?: { content: string | null; sender: string | null; senderId?: number; type?: string | null; thumb?: boolean; roomId?: number | null; roomTitle?: string | null };
   blob?: Blob;
   messageType?: 'image' | 'file' | 'audio' | 'video';
   filename?: string;
@@ -502,10 +503,17 @@ async function transmit(it: OutboxItem) {
   }
 }
 
+// The quote a waiting reply shows: the same words and picture as once it is sent.
+const previewOf = (m?: ChatMessage | null): OutboxItem['replyPreview'] => {
+  if (!m) return undefined;
+  const q = quoteOfMessage(m);
+  return { content: q.text, type: q.type, thumb: q.thumb, sender: m.sender_name, senderId: m.sender_id, roomId: m.private_from?.id ?? null, roomTitle: m.private_from?.title ?? null };
+};
+
 export function sendText(roomId: number, content: string, replyTo?: ChatMessage | null, mentionIds?: number[]) {
   const it: OutboxItem = {
     clientId: newId(), localId: -(++counter), roomId, kind: 'text', content, replyToId: replyTo?.id || null, ...(mentionIds?.length ? { mentionIds } : {}),
-    replyPreview: replyTo ? { content: replyTo.content, sender: replyTo.sender_name, roomId: replyTo.private_from?.id ?? null, roomTitle: replyTo.private_from?.title ?? null } : undefined,
+    replyPreview: previewOf(replyTo),
     state: 'sending', retryable: true, createdAt: new Date().toISOString()
   };
   items = [...items, it];
@@ -516,7 +524,7 @@ export function sendText(roomId: number, content: string, replyTo?: ChatMessage 
 // A poll, a location or a contact card (each has its own switch, checked by the server).
 export function sendRich(roomId: number, rich: NonNullable<OutboxItem['rich']>, replyTo?: ChatMessage | null) {
   const it: OutboxItem = {
-    clientId: newId(), localId: -(++counter), roomId, kind: 'rich', rich, content: rich.label, replyToId: replyTo?.id || null,
+    clientId: newId(), localId: -(++counter), roomId, kind: 'rich', rich, content: rich.label, replyToId: replyTo?.id || null, replyPreview: previewOf(replyTo),
     state: 'sending', retryable: true, createdAt: new Date().toISOString()
   };
   items = [...items, it];
@@ -524,10 +532,10 @@ export function sendRich(roomId: number, rich: NonNullable<OutboxItem['rich']>, 
   void transmit(it);
 }
 
-export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; mentionIds?: number[]; shared?: boolean }) {
-  const { caption, mentionIds, ...rest } = f;
+export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; replyTo?: ChatMessage | null; mentionIds?: number[]; shared?: boolean }) {
+  const { caption, mentionIds, replyTo, ...rest } = f;
   const it: OutboxItem = {
-    clientId: newId(), localId: -(++counter), roomId, kind: 'file', ...rest, content: caption?.trim() || undefined,
+    clientId: newId(), localId: -(++counter), roomId, kind: 'file', ...rest, replyPreview: previewOf(replyTo), content: caption?.trim() || undefined,
     ...(caption?.trim() && mentionIds?.length ? { mentionIds } : {}),
     state: 'sending', retryable: true, createdAt: new Date().toISOString()
   };
@@ -588,6 +596,7 @@ export function outboxAsMessage(it: OutboxItem): ChatMessage & { _pending: 'send
     content: it.content ?? null, attachment_filename: it.filename ?? null, attachment_mimetype: it.mimetype ?? null,
     file_bytes: it.blob?.size ?? null, has_attachment: false, reply_to_id: it.replyToId ?? null,
     reply_to_content: it.replyPreview?.content ?? null, reply_to_sender_name: it.replyPreview?.sender ?? null,
+    reply_to_sender_id: it.replyPreview?.senderId ?? null, reply_to_type: it.replyPreview?.type ?? null, reply_to_thumb: !!it.replyPreview?.thumb,
     reply_room_id: it.replyPreview?.roomId ?? null, reply_room_title: it.replyPreview?.roomTitle ?? null,
     created_at: it.createdAt, client_id: it.clientId,
     _pending: it.state, _error: it.error, _retryable: it.retryable, _progress: it.progress,

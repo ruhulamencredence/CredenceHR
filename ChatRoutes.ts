@@ -926,7 +926,11 @@ const MESSAGE_SELECT = `
               WHEN rt.message_type = 'video' THEN '🎥 Video'
               WHEN rt.message_type = 'file' THEN CONCAT('📎 ', COALESCE(rt.attachment_filename, 'File'))
               ELSE rt.content END AS reply_to_content,
-         rtu.name AS reply_to_sender_name, cm.reply_room_id, rr.title AS reply_room_title, cm.attachment_path AS _attachment_path
+         rtu.name AS reply_to_sender_name, rt.sender_id AS reply_to_sender_id,
+         -- What it quotes and its picture: not once that message is deleted or has expired.
+         IF(rt.unsent_at IS NULL AND rt.deleted_at IS NULL AND (rt.expires_at IS NULL OR rt.expires_at > NOW()), rt.message_type, NULL) AS reply_to_type,
+         (rt.attachment_path IS NOT NULL OR rt.attachment_data IS NOT NULL) AS _reply_file, rt.attachment_path AS _reply_path,
+         cm.reply_room_id, rr.title AS reply_room_title, cm.attachment_path AS _attachment_path
   FROM chat_messages cm
   JOIN users u ON u.id = cm.sender_id
   LEFT JOIN chat_messages rt ON rt.id = cm.reply_to_id AND rt.room_id = COALESCE(cm.reply_room_id, cm.room_id)
@@ -996,7 +1000,7 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
   // The small copy (a photo's, or a PDF's first page) and a PDF's page count / size — looked up by the file's path
   // as a value, not joined (the two tables' text collation can differ). The path itself never leaves the server.
   {
-    const paths = [...new Set(rows.map((r) => r._attachment_path).filter(Boolean))];
+    const paths = [...new Set(rows.flatMap((r) => [r._attachment_path, r._reply_path]).filter(Boolean))];
     const th: any[] = paths.length ? (await queryDB(`SELECT attachment_path, pages, bytes, seconds FROM chat_attachment_thumbs WHERE attachment_path IN (${paths.map(() => "?").join(",")})`, paths).catch(() => [])) || [] : [];
     const byPath = new Map<string, any>(th.map((t) => [String(t.attachment_path), t]));
     for (const r of rows) {
@@ -1005,7 +1009,11 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
       r.file_pages = t?.pages ?? null;
       r.file_bytes = t?.bytes ?? null;
       r.file_seconds = t?.seconds ?? null;
+      // A quoted photo always has a picture (its own when there is no small copy); a PDF or a video only with its small copy.
+      r.reply_to_thumb = r._reply_file && (r.reply_to_type === "image" || (["file", "video"].includes(r.reply_to_type) && byPath.has(String(r._reply_path)))) ? 1 : 0;
       delete r._attachment_path;
+      delete r._reply_path;
+      delete r._reply_file;
     }
   }
   const ids = rows.map((r) => Number(r.id));
