@@ -50,10 +50,12 @@ public class ScreenSharePlugin extends Plugin {
             return;
         }
         asking = true;
+        AppActivity.refreshFloat();
         try {
             startActivityForResult(call, m.createScreenCaptureIntent(), "picked");
         } catch (Exception e) {
             asking = false;
+            AppActivity.refreshFloat();
             call.reject("Screen sharing is not available on this phone.");
         }
     }
@@ -61,6 +63,7 @@ public class ScreenSharePlugin extends Plugin {
     @ActivityCallback
     private void picked(PluginCall call, ActivityResult result) {
         asking = false;
+        AppActivity.refreshFloat();
         if (call == null) return;
         Intent data = result.getData();
         if (result.getResultCode() != Activity.RESULT_OK || data == null) {

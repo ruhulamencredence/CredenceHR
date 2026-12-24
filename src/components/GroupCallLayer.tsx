@@ -22,7 +22,8 @@ import { STATUS_LAYER, StatusIconsFor } from '../lib/statusBarIcons';
 import { Capacitor } from '@capacitor/core';
 import { keepSharp, takeTrack } from '../lib/callMesh';
 import { canCaptureScreen, captureScreen } from '../lib/phoneScreen';
-import { callAudioAvailable, onCallHangup, setCallSpeaker, startCallAudio, stopCallAudio, phoneRingFirst, takePendingGroupCall, onGroupCallAction, cancelIncomingCallScreen, onRingHandover, type PendingGroupCall } from '../lib/callAudio';
+import { useBackButtonClose } from '../lib/useBackButtonClose';
+import { callAudioAvailable, onCallHangup, setCallSpeaker, startCallAudio, stopCallAudio, leaveAppInCall, onPictureInPicture, phoneRingFirst, takePendingGroupCall, onGroupCallAction, cancelIncomingCallScreen, onRingHandover, type PendingGroupCall } from '../lib/callAudio';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { setAppBusy } from '../lib/appShell';
@@ -165,6 +166,11 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
   // Screen sharing (Module Access -> Chat: screen sharing). Per connection: the camera picture the screen
   // replaced, or the sender added for it (an audio call has no video sender yet).
   const [sharing, setSharing] = useState(false);
+  // In the phone's small window (Android, a video call left): the faces only.
+  const [pip, setPip] = useState(false);
+  useEffect(() => onPictureInPicture(setPip), []);
+  // Back puts the app away; the call goes on.
+  useBackButtonClose(!!call || joining, () => void leaveAppInCall());
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   const shareSaved = useRef(new Map<string, { camera: MediaStreamTrack | null; added: RTCRtpSender | null }>());
 
@@ -384,7 +390,7 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
         }
         localRef.current = media;
         if (d.kind === 'video' && !localRef.current.getVideoTracks().length) setCameraOff(true);
-        if (await startCallAudio(true)) setSpeaker(true);
+        if (await startCallAudio(true, d.kind === 'video')) setSpeaker(true);
       } catch (e: any) {
         if (mine !== attempt.current) return;
         setJoining(false);
@@ -769,18 +775,18 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
   );
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] call-bg text-white flex flex-col" role="dialog" aria-label="Group call">
+    <div className="fixed inset-0 z-[9999] call-bg text-white flex flex-col" role="dialog" aria-label="Group call" data-call-ui="">
       <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
-      <div className="px-4 pb-2 flex items-center justify-between gap-3" style={{ paddingTop: 'max(1rem, calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 0.5rem))' }}>
+      {!pip && <div className="px-4 pb-2 flex items-center justify-between gap-3" style={{ paddingTop: 'max(1rem, calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 0.5rem))' }}>
         <div className="min-w-0">
           <div className="font-semibold truncate">{call?.title || 'Group call'}</div>
           <div className="text-xs text-white/70">{joining ? 'Joining…' : `${clock(seconds)} · ${people} in the call`}</div>
         </div>
         <Users className="w-5 h-5 text-white/60 shrink-0" />
-      </div>
+      </div>}
 
-      <div className={`flex-1 min-h-0 grid ${cols} ${people <= 6 ? 'auto-rows-fr' : ''} gap-2 px-3`}>
-        <Tile token={token} name={userName} userId={userId} stream={localRef.current} video={!!video && !cameraOff} mirror={facing === 'user'} muted={muted} you />
+      <div className={`flex-1 min-h-0 grid ${cols} ${people <= 6 ? 'auto-rows-fr' : ''} ${pip ? 'gap-1 p-1' : 'gap-2 px-3'}`}>
+        {!(pip && remotes.length) && <Tile token={token} name={userName} userId={userId} stream={localRef.current} video={!!video && !cameraOff} mirror={facing === 'user'} muted={muted} you />}
         {remotes.map((r) => (
           <React.Fragment key={r.socketId}>
             <Tile token={token} name={r.name} userId={r.userId} stream={r.stream} video={(!!video || !!r.sharing) && r.hasVideo} screen={!!r.sharing} note={r.state === 'connecting' ? 'connecting…' : r.state === 'lost' ? 'reconnecting…' : undefined} />
@@ -789,16 +795,16 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
           </React.Fragment>
         ))}
       </div>
-      {people === 1 && !joining && <div className="text-center text-sm text-white/70 py-2">Waiting for others to join…</div>}
-      {sharing && (
+      {!pip && people === 1 && !joining && <div className="text-center text-sm text-white/70 py-2">Waiting for others to join…</div>}
+      {!pip && sharing && (
         <div className="mx-auto mt-2 flex items-center gap-2 text-xs text-white bg-black/50 rounded-full px-3 py-1" data-testid="gcall-share-banner">
           <ScreenShare className="w-3.5 h-3.5" /> You're sharing your screen
           <button type="button" onClick={() => void stopShare()} className="underline font-semibold">Stop</button>
         </div>
       )}
-      {notice && <div className="mx-auto mt-2 text-xs text-white/85 bg-black/40 rounded-full px-3 py-1">{notice}</div>}
+      {!pip && notice && <div className="mx-auto mt-2 text-xs text-white/85 bg-black/40 rounded-full px-3 py-1">{notice}</div>}
 
-      <div className="pt-4 px-2 flex flex-wrap items-start justify-center gap-x-1 gap-y-3 sm:gap-6" style={{ paddingBottom: 'max(2.5rem, calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 1.5rem))' }}>
+      {!pip && <div className="pt-4 px-2 flex flex-wrap items-start justify-center gap-x-1 gap-y-3 sm:gap-6" style={{ paddingBottom: 'max(2.5rem, calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 1.5rem))' }}>
         {control(muted ? 'Unmute' : 'Mute', muted, toggleMute, muted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />)}
         {callAudioAvailable() && control(speaker ? 'Speaker' : 'Earpiece', speaker, () => void toggleSpeaker(), speaker ? <Volume2 className="w-6 h-6" /> : <Ear className="w-6 h-6" />)}
         {video && control(cameraOff ? 'Camera on' : 'Camera off', cameraOff, toggleCamera, cameraOff ? <VideoOff className="w-6 h-6" /> : <Video className="w-6 h-6" />)}
@@ -806,7 +812,7 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
         {video && !cameraOff && control('Flip', false, () => void switchCamera(), <SwitchCamera className="w-6 h-6" />)}
         {/* Alone in it, leaving ends the call for the group. */}
         {control(people === 1 ? 'End call' : 'Leave', false, leave, <PhoneOff className="w-6 h-6" />, 'bg-rose-600 hover:bg-rose-500')}
-      </div>
+      </div>}
     </div>,
     document.body
   );

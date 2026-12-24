@@ -44,6 +44,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2, ScreenShare, ScreenShareOff, Ellipsis, MessageSquareText, AudioLines, UserPlus } from 'lucide-react';
 import { canCaptureScreen, captureScreen } from '../lib/phoneScreen';
+import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { callAudioAvailable, callOverLockScreen, setCallSpeaker, startCallAudio, stopCallAudio, takePendingCall, onCallAction, onCallHangup, onPictureInPicture, cancelIncomingCallScreen, phoneRingFirst, onRingHandover } from '../lib/callAudio';
 import { Capacitor } from '@capacitor/core';
 import { apiUrl } from '../lib/api';
@@ -1100,6 +1101,12 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
 
   // Android picture-in-picture on / off (AppActivity via CallAudioPlugin).
   useEffect(() => onPictureInPicture(setPip), []);
+  // Back on the full call screen makes it the small window, as its Minimize
+  // button does (over the lock screen AppActivity takes Back itself).
+  useBackButtonClose(!!phase && phase !== 'idle' && phase !== 'incoming' && !mini && !pip && !overLock, () => {
+    setPanel('');
+    setMini(true);
+  });
   // A call that starts ringing here is always shown full.
   useEffect(() => {
     if (phase === 'incoming') setMini(false);

@@ -2,9 +2,11 @@ package com.mprtracker.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -13,6 +15,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.util.Rational;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -30,7 +33,8 @@ import org.webrtc.SurfaceViewRenderer;
 // (NativeCallEngine): over the lock screen, without opening the app — name,
 // Connecting… / the call's time, and Mute, Speaker, (video: Camera, Flip) and
 // End. Leaving it (Home, Back, screen off) keeps the call going
-// (NativeCallService); its notification brings it back. Closes by itself when
+// (NativeCallService): a video call in the phone's small picture-in-picture
+// window; the notification brings the screen back. Closes by itself when
 // the call ends. Built in code, in the colours of the incoming-call screen.
 public class NativeCallActivity extends Activity implements NativeCallEngine.Listener {
 
@@ -44,7 +48,8 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
     private TextView status;
     private ImageView muteBtn, speakerBtn, cameraBtn;
     private SurfaceViewRenderer remoteView, localView;
-    private LinearLayout faceBox;
+    private LinearLayout faceBox, bottomBox;
+    private TextView avatarView, nameView, kindView;
     private PowerManager.WakeLock proximity;
     private boolean closing = false;
 
@@ -99,6 +104,11 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
         }
         setContentView(build());
         engine.setListener(this);
+        tellAutoFloat(engine.video);
+        // Android 16 no longer calls onBackPressed.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::leave);
+        }
         if (!engine.video) holdProximity();
         tick();
     }
@@ -126,8 +136,71 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        // The call goes on; its notification brings this screen back.
-        moveTaskToBack(true);
+        leave();
+    }
+
+    // The call goes on: a video call in the small window, an audio call behind
+    // its notification.
+    private void leave() {
+        if (!floatCall()) moveTaskToBack(true);
+    }
+
+    // ---- the small window (picture-in-picture) ---------------------------------
+
+    // The window of a video call, also for calls inside the app (AppActivity).
+    // auto: Android 12+ opens it by itself when the screen is swiped away.
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+    static PictureInPictureParams pipParams(boolean auto) {
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(new Rational(9, 16));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setAutoEnterEnabled(auto);
+        return b.build();
+    }
+
+    private void tellAutoFloat(boolean on) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        try {
+            setPictureInPictureParams(pipParams(on));
+        } catch (Exception ignored) {
+            // not supported on this phone
+        }
+    }
+
+    private boolean floatCall() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || closing || engine == null || !engine.video || engine.isOver()) return false;
+        android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (km != null && km.isKeyguardLocked()) return false;
+        try {
+            return enterPictureInPictureMode(pipParams(true));
+        } catch (Exception ignored) {
+            // turned off for the app, or not supported: the call goes on behind its notification
+            return false;
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        floatCall();
+    }
+
+    // Small: only the other person (their video, or photo and name).
+    @Override
+    public void onPictureInPictureModeChanged(boolean small, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(small, newConfig);
+        layoutFor(small);
+    }
+
+    private void layoutFor(boolean small) {
+        if (bottomBox == null || engine == null) return;
+        bottomBox.setVisibility(small ? View.GONE : View.VISIBLE);
+        if (localView != null) localView.setVisibility(small ? View.GONE : engine.isCameraOn() ? View.VISIBLE : View.INVISIBLE);
+        faceBox.setPadding(dp(small ? 8 : 24), dp(small ? 32 : 96), dp(small ? 8 : 24), 0);
+        int side = dp(small ? 64 : 120);
+        avatarView.setLayoutParams(new LinearLayout.LayoutParams(side, side));
+        avatarView.setTextSize(TypedValue.COMPLEX_UNIT_SP, small ? 22 : 40);
+        nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, small ? 12 : 28);
+        nameView.setPadding(0, dp(small ? 8 : 24), 0, dp(6));
+        kindView.setVisibility(small ? View.GONE : View.VISIBLE);
     }
 
     @SuppressWarnings("deprecation")
@@ -164,6 +237,7 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
                 if (status != null) status.setText(text);
                 if (closing) return;
                 closing = true;
+                tellAutoFloat(false);
                 if (engine != null) engine.attach(null, null);
                 releaseRenderers();
                 main.postDelayed(this::finishAndRemoveTask, 1200);
@@ -290,15 +364,19 @@ public class NativeCallActivity extends Activity implements NativeCallEngine.Lis
         circle.setStroke(dp(4), Color.parseColor("#33FFFFFF"));
         avatar.setBackground(circle);
         CallFace.into(avatar, engine.peerId);
+        avatarView = avatar;
         faceBox.addView(avatar, new LinearLayout.LayoutParams(dp(120), dp(120)));
         TextView who = text(engine.peerName, 28, Color.WHITE, true);
         who.setPadding(0, dp(24), 0, dp(6));
         faceBox.addView(who);
-        faceBox.addView(text(engine.video ? "Video call · CredenceHR" : "Audio call · CredenceHR", 15, Color.parseColor("#DDD5CF"), false));
+        nameView = who;
+        kindView = text(engine.video ? "Video call · CredenceHR" : "Audio call · CredenceHR", 15, Color.parseColor("#DDD5CF"), false);
+        faceBox.addView(kindView);
         if (engine.hasRemoteVideo()) faceBox.setVisibility(View.GONE);
         root.addView(faceBox, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
         LinearLayout bottom = new LinearLayout(this);
+        bottomBox = bottom;
         bottom.setOrientation(LinearLayout.VERTICAL);
         bottom.setGravity(Gravity.CENTER_HORIZONTAL);
         bottom.setPadding(dp(16), 0, dp(16), dp(56));
