@@ -2608,6 +2608,10 @@ export interface ChatMessage {
   reply_to_id: number | null;
   reply_to_content: string | null;
   reply_to_sender_name: string | null;
+  reply_to_sender_id?: number | null;
+  // The quoted message's kind, and whether it has a small picture (photo, PDF's first page, video frame).
+  reply_to_type?: string | null;
+  reply_to_thumb?: boolean | number;
   // "Reply privately": a one-to-one message quoting a group's message — that group.
   reply_room_id?: number | null;
   reply_room_title?: string | null;

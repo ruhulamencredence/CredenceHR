@@ -26,10 +26,12 @@
 // two fingers or the + / − at the side zoom the photo, and one finger draws.
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply, Users, Minimize2, EllipsisVertical, Minus, Move } from 'lucide-react';
+import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Users, Minimize2, EllipsisVertical, Minus, Move } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, TEXT_FONT, TEXT_SIZE, applyOp, editedFile, loadBitmap, renderEdits, textEdge, textStepAt } from '../../lib/chatPhotoEdit';
 import { loadPdfjs } from '../../lib/pdfjs';
 import { useFileDrop, DropHere } from './ChatDrop';
+import type { Quote } from '../../lib/chatQuote';
+import { QuoteThumb, QuoteWords } from './ChatQuote';
 import { UserAvatar } from '../UserAvatar';
 import { useVideoThumb } from '../../lib/videoThumb';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
@@ -399,7 +401,7 @@ export const ChatAttachPreview: React.FC<{
   /** users.can_edit_chat_photos — the drawing tools (Rotate is always there). */
   canEdit?: boolean;
   /** The message being replied to (the first file goes as the reply). */
-  replyTo?: { name: string; text: string } | null;
+  replyTo?: { name: string; quote: Quote } | null;
   /** A group's other members, for @ in a caption (empty in a one-to-one chat). */
   token?: string;
   mentionMembers?: { id: number; name: string; sub: string }[];
@@ -1242,11 +1244,14 @@ export const ChatAttachPreview: React.FC<{
       >
       <div className={full ? 'flex-1 min-w-0 space-y-1.5' : 'shrink-0 w-full max-w-2xl mx-auto px-3 pt-2 space-y-1.5'}>
         {replyTo && (
-          <div className={`flex items-start gap-2 rounded-xl border-l-4 border-orange-500 px-3 py-1.5 text-xs ${dark ? 'bg-[#1f2024] text-white/80' : 'bg-white text-slate-600'}`}>
-            <Reply className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            <span className="min-w-0 truncate">
-              Replying to <b>{replyTo.name}</b>: {replyTo.text}
-            </span>
+          <div className={`flex items-center rounded-xl overflow-hidden border-l-4 border-orange-500 text-xs ${dark ? 'bg-[#1f2024] text-white/80' : 'bg-white text-slate-600'}`}>
+            <div className="flex-1 min-w-0 px-3 py-1.5">
+              <div className="truncate">
+                Replying to <b>{replyTo.name}</b>
+              </div>
+              <QuoteWords quote={replyTo.quote} lines="line-clamp-1" />
+            </div>
+            <QuoteThumb token={token} quote={replyTo.quote} className="self-stretch !min-h-[44px]" />
           </div>
         )}
         <div className="relative">
