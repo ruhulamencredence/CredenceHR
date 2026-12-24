@@ -20,10 +20,14 @@
 // whole screen, with the tools, caption and Send floating over it; another tap
 // hides them; two fingers / a double tap zoom (photoZoom.ts); a sideways swipe
 // goes to the next photo. The shrink button, Back or Esc returns here.
+// Text (24 Dec 2026): typed on the photo exactly as it will look; the slider
+// at the side makes it bigger / smaller, the handle under it moves it, and a
+// tap on a text already there (Text tool on) opens it again. With any tool on,
+// two fingers or the + / − at the side zoom the photo, and one finger draws.
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply, Users, Minimize2, EllipsisVertical } from 'lucide-react';
-import { EditOp, EDIT_COLORS, EDIT_WIDTHS, applyOp, editedFile, loadBitmap, renderEdits } from '../../lib/chatPhotoEdit';
+import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply, Users, Minimize2, EllipsisVertical, Minus, Move } from 'lucide-react';
+import { EditOp, EDIT_COLORS, EDIT_WIDTHS, TEXT_FONT, TEXT_SIZE, applyOp, editedFile, loadBitmap, renderEdits, textEdge, textStepAt } from '../../lib/chatPhotoEdit';
 import { loadPdfjs } from '../../lib/pdfjs';
 import { useFileDrop, DropHere } from './ChatDrop';
 import { UserAvatar } from '../UserAvatar';
@@ -336,6 +340,55 @@ function usePdfPreviews(drafts: AttachDraft[]) {
   return (key: string) => made.current.get(key) || null;
 }
 
+// The letters' size, at the side of the photo while the Text tool is on. Its
+// own slider: a range input would take the focus from the text being typed.
+const TextSizeSlider: React.FC<{ value: number; onChange: (v: number) => void; height: number; style?: React.CSSProperties }> = ({ value, onChange, height, style }) => {
+  const track = useRef<HTMLDivElement>(null);
+  const span = Math.log(TEXT_SIZE.max / TEXT_SIZE.min);
+  const t = Math.log(value / TEXT_SIZE.min) / span;
+  const to = (v: number) => onChange(TEXT_SIZE.min * Math.exp(span * Math.min(1, Math.max(0, v))));
+  const from = (e: React.PointerEvent) => {
+    const r = track.current!.getBoundingClientRect();
+    to((r.bottom - e.clientY) / r.height);
+  };
+  return (
+    <div
+      role="slider"
+      tabIndex={0}
+      aria-label="Text size"
+      aria-orientation="vertical"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(t * 100)}
+      data-testid="attach-text-size"
+      className="absolute left-2 z-10 w-10 flex flex-col items-center gap-1.5 py-2.5 rounded-full bg-[#15171b]/85 text-white cursor-ns-resize"
+      style={{ touchAction: 'none', height, ...style }}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        from(e);
+      }}
+      onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && from(e)}
+      onKeyDown={(e) => {
+        const step = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 0.05 : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -0.05 : 0;
+        if (!step) return;
+        e.preventDefault();
+        to(t + step);
+      }}
+    >
+      <span className="text-[19px] font-bold leading-none pointer-events-none">A</span>
+      <div ref={track} className="relative flex-1 w-1.5 rounded-full bg-[#5b5f68] pointer-events-none">
+        <div className="absolute inset-x-0 bottom-0 rounded-full bg-orange-500" style={{ height: `${t * 100}%` }} />
+        <div className="absolute left-1/2 w-5 h-5 -ml-2.5 -mb-2.5 rounded-full bg-[#ffffff] shadow" style={{ bottom: `${t * 100}%` }} />
+      </div>
+      <span className="text-[11px] font-bold leading-none pointer-events-none">A</span>
+    </div>
+  );
+};
+
 export const ChatAttachPreview: React.FC<{
   drafts: AttachDraft[];
   roomName: string;
@@ -394,9 +447,16 @@ export const ChatAttachPreview: React.FC<{
   const viewRef = useRef<HTMLCanvasElement>(null);
   const [baseVer, setBaseVer] = useState(0);
   const [baseSize, setBaseSize] = useState({ w: 0, h: 0 });
-  const drag = useRef<{ x: number; y: number; pts: number[] } | null>(null);
+  const drag = useRef<{ x: number; y: number; pts: number[]; id: number; px: number; py: number } | null>(null);
   const [cropRect, setCropRect] = useState<[number, number, number, number] | null>(null);
-  const [textAt, setTextAt] = useState<{ x: number; y: number } | null>(null);
+  // The text being typed on the photo; `step`: one already there, opened again.
+  const [textAt, setTextAt] = useState<{ x: number; y: number; step?: number } | null>(null);
+  const [textSize, setTextSize] = useState(TEXT_SIZE.start);
+  const textBox = useRef<HTMLDivElement>(null);
+  // The photo moved up so the text being typed stays above the keyboard.
+  const [lift, setLift] = useState(0);
+  // Typed text goes onto the photo once (Enter, leaving the box and a tap beside it can come together).
+  const typing = useRef(false);
   const [textVal, setTextVal] = useState('');
   // @ in the caption: what is typed after "@", and who was picked (draft -> name -> id).
   const [mentionQ, setMentionQ] = useState<string | null>(null);
@@ -443,6 +503,7 @@ export const ChatAttachPreview: React.FC<{
     setTextAt(null);
   }, [active?.key]);
 
+  const editStep = textAt?.step;
   // The photo with its edits so far (the canvas everything else draws over).
   useEffect(() => {
     if (!editable || !active) return;
@@ -455,14 +516,15 @@ export const ChatAttachPreview: React.FC<{
         bitmaps.current.set(active.key, bmp);
       }
       if (!alive) return;
-      baseRef.current = renderEdits(bmp, ops);
+      // A text opened again is shown by its box, not on the photo.
+      baseRef.current = renderEdits(bmp, editStep === undefined ? ops : [...rotOps(active.rotation), ...(active.ops || []).filter((_, i) => i !== editStep)]);
       setBaseSize({ w: baseRef.current.width, h: baseRef.current.height });
       setBaseVer((v) => v + 1);
     })();
     return () => {
       alive = false;
     };
-  }, [editable, active, ops]);
+  }, [editable, active, ops, editStep]);
   useEffect(
     () => () => {
       bitmaps.current.forEach((b) => b.close?.());
@@ -550,23 +612,16 @@ export const ChatAttachPreview: React.FC<{
     if (!editable || !tool) return;
     // Keeps the focus where it is (the text box just placed would lose it).
     e.preventDefault();
+    // A second finger: that is a zoom (photoZoom.ts), not the tool.
+    if (drag.current || zoom.touching()) return;
     const p = at(e);
-    if (tool === 'text') {
-      setTextAt({ x: p.x, y: p.y });
-      setTextVal('');
-      return;
-    }
-    if (tool === 'emoji') {
-      push({ t: 'text', c: '#000', s: 0.09, x: p.x, y: p.y, text: emoji, emoji: true });
-      return;
-    }
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag.current = { x: p.x, y: p.y, pts: [p.x, p.y] };
+    drag.current = { x: p.x, y: p.y, pts: [p.x, p.y], id: e.pointerId, px: e.clientX, py: e.clientY };
     if (tool === 'crop') setCropRect([p.x, p.y, 0, 0]);
   };
   const onMove = (e: React.PointerEvent) => {
     const d = drag.current;
-    if (!d) return;
+    if (!d || d.id !== e.pointerId) return;
     const p = at(e);
     if (tool === 'crop') return setCropRect([d.x, d.y, p.x - d.x, p.y - d.y]);
     if (tool === 'pen') d.pts.push(p.x, p.y);
@@ -574,8 +629,30 @@ export const ChatAttachPreview: React.FC<{
   };
   const onUp = (e: React.PointerEvent) => {
     const d = drag.current;
-    if (!d) return;
+    if (!d || d.id !== e.pointerId) return;
     const p = at(e);
+    if (tool === 'text' || tool === 'emoji') {
+      drag.current = null;
+      // Placed when the finger lifts: until then it can still become a zoom.
+      if (e.type === 'pointercancel' || Math.hypot(e.clientX - d.px, e.clientY - d.py) > 12) return;
+      if (tool === 'emoji') return push({ t: 'text', c: '#000', s: 0.09, x: p.x, y: p.y, text: emoji, emoji: true });
+      // A tap beside the text being typed finishes it.
+      if (textAt) return commitText();
+      const list = active?.ops || [];
+      const i = baseRef.current ? textStepAt(list, baseRef.current, p.x, p.y) : -1;
+      const old = list[i];
+      typing.current = true;
+      if (old?.t === 'text') {
+        setColor(old.c);
+        setTextSize(old.s);
+        setTextVal(old.text);
+        setTextAt({ x: old.x, y: old.y, step: i });
+      } else {
+        setTextVal('');
+        setTextAt({ x: p.x, y: p.y });
+      }
+      return;
+    }
     const op = tool === 'crop' ? null : tempOp(p);
     drag.current = null;
     if (op && (op.t === 'pen' || Math.abs(p.x - d.x) + Math.abs(p.y - d.y) > 0.01)) push(op);
@@ -587,7 +664,15 @@ export const ChatAttachPreview: React.FC<{
     setTool(null);
   };
   const commitText = () => {
-    if (textAt && textVal.trim()) push({ t: 'text', c: color, s: 0.05, x: textAt.x, y: textAt.y, text: textVal.trim() });
+    if (!typing.current) return;
+    typing.current = false;
+    if (textAt && active) {
+      const text = textVal.trim();
+      const op: EditOp = { t: 'text', c: color, s: textSize, x: textAt.x, y: textAt.y, text };
+      if (textAt.step === undefined) {
+        if (text) push(op);
+      } else setOps(active.key, (active.ops || []).flatMap((o, i) => (i !== textAt.step ? [o] : text ? [op] : [])));
+    }
     setTextAt(null);
     setTextVal('');
   };
@@ -637,7 +722,10 @@ export const ChatAttachPreview: React.FC<{
       // Esc in the rename box only leaves renaming.
       if ((e.target as HTMLElement | null)?.dataset?.testid === 'attach-rename-input') return;
       if (mentionQ !== null) return setMentionQ(null);
-      if (textAt) return setTextAt(null);
+      if (textAt) {
+        typing.current = false;
+        return setTextAt(null);
+      }
       if (cropRect || tool) {
         setCropRect(null);
         setTool(null);
@@ -747,8 +835,17 @@ export const ChatAttachPreview: React.FC<{
   const photoAt = photos.findIndex((d) => d.key === active?.key);
   const wasTyping = useRef(false);
   const zoom = usePhotoZoom({
-    on: full && !tool,
-    resetKey: active?.key || '',
+    on: full || (editable && !!tool),
+    draw: !!tool,
+    box: wellRef,
+    onMany: () => {
+      // The stroke the first finger began is dropped.
+      if (!drag.current) return;
+      drag.current = null;
+      if (tool === 'crop') setCropRect(null);
+      else paint(null, cropRect);
+    },
+    resetKey: `${active?.key}|${full}|${baseSize.w}x${baseSize.h}`,
     photo: editable ? { w: baseSize.w * fit, h: baseSize.h * fit } : { w: 0, h: 0 },
     onTap: () => {
       if (moreOpen) return setMoreOpen(false);
@@ -762,7 +859,20 @@ export const ChatAttachPreview: React.FC<{
     }
   });
 
+  useLayoutEffect(() => {
+    const el = textBox.current;
+    const w = wellRef.current;
+    if (!textAt || !el || !w) return setLift(0);
+    const end = Math.min(w.getBoundingClientRect().bottom, window.innerHeight - kb.gap) - 46;
+    setLift((was) => Math.max(0, Math.round(el.getBoundingClientRect().bottom + was - end)));
+  }, [textAt, textSize, kb.gap, well.h, zoom.transform]);
+  // Drags the text being typed (the handle under it).
+  const moveText = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+
   if (!active) return null;
+  // The room beside the photo that the keyboard leaves, for what stands at its sides.
+  const sideRoom = full ? well.h - kb.gap : well.h;
+  const sideTop = full ? 108 : 8;
   // What floats over the full-screen photo, out of the way when hidden.
   const floats = (hide = bare) => `absolute inset-x-0 z-10 transition-opacity duration-200 ${hide ? 'opacity-0 pointer-events-none invisible' : ''}`;
   const round = (on = false) =>
@@ -785,7 +895,7 @@ export const ChatAttachPreview: React.FC<{
     `shrink-0 w-9 h-9 rounded-xl flex items-center justify-center transition-colors disabled:opacity-30 ${on ? (dark ? 'bg-[#4b4e56] text-white' : 'bg-orange-100 text-orange-700') : dark ? 'text-white/90 hover:bg-[#2b2d33]' : 'text-slate-600 hover:bg-slate-100'}`;
   const pick = (t: Tool) => {
     setCropRect(null);
-    setTextAt(null);
+    commitText();
     setTool((cur) => (cur === t ? null : t));
   };
   const showStyle = tool === 'pen' || tool === 'box' || tool === 'arrow' || tool === 'text';
@@ -919,7 +1029,10 @@ export const ChatAttachPreview: React.FC<{
       {editable && (full ? !!tool || canUndo || canRedo : !(!pane && kb.open && !tool && !sayTo)) && (
         <div
           className={full ? `${floats()} h-12 flex items-center gap-2 px-2.5 overflow-x-auto [scrollbar-width:none]` : `shrink-0 h-11 flex items-center justify-center gap-2 px-3 overflow-x-auto ${dark ? '' : 'bg-white/60'}`}
-          style={full ? { top: `calc(${safeTop} + 56px)`, zIndex: 9 } : undefined}
+          // Only as wide as what is in it: the photo beside it still takes a tap.
+          style={full ? { top: `calc(${safeTop} + 56px)`, zIndex: 9, right: 'auto', maxWidth: '100%' } : undefined}
+          // The text being typed keeps the keyboard while its colour is picked.
+          onMouseDown={(e) => textAt && e.preventDefault()}
         >
           {full && (canUndo || canRedo) && (
             <>
@@ -965,7 +1078,7 @@ export const ChatAttachPreview: React.FC<{
               </button>
             </>
           )}
-          {(tool === 'text' || tool === 'emoji') && <span className={`text-xs ${dark ? 'text-white/70' : 'text-slate-500'}`}>Tap the photo where it goes</span>}
+          {(tool === 'text' || tool === 'emoji') && <span className={`text-xs ${dark ? 'text-white/70' : 'text-slate-500'}`}>{tool === 'text' ? 'Tap where it goes, or a text to change it' : 'Tap the photo where it goes'}</span>}
           </div>
         </div>
       )}
@@ -976,7 +1089,7 @@ export const ChatAttachPreview: React.FC<{
           ref={wellRef}
           data-testid="attach-photo-well"
           className={`relative flex-1 min-h-[48px] flex items-center justify-center overflow-hidden ${url && !full && !tool ? 'cursor-zoom-in' : ''}`}
-          style={full ? { touchAction: 'none' } : undefined}
+          style={full || tool ? { touchAction: 'none' } : undefined}
           onClick={url && !full ? openFull : undefined}
           onPointerDownCapture={() => {
             wasTyping.current = document.activeElement === captionRef.current;
@@ -986,7 +1099,7 @@ export const ChatAttachPreview: React.FC<{
           {url && editable ? (
             <div
               className="relative flex"
-              style={fit ? { width: Math.floor(baseSize.w * fit), height: Math.floor(baseSize.h * fit), transform: zoom.transform || undefined } : { width: 1, height: 1 }}
+              style={fit ? { width: Math.floor(baseSize.w * fit), height: Math.floor(baseSize.h * fit), transform: `${lift ? `translateY(${-lift}px)` : ''} ${zoom.transform}`.trim() || undefined } : { width: 1, height: 1 }}
             >
               <canvas
                 ref={viewRef}
@@ -999,19 +1112,57 @@ export const ChatAttachPreview: React.FC<{
                 onPointerCancel={onUp}
               />
               {textAt && (
-                <input
-                  autoFocus
-                  value={textVal}
-                  onChange={(e) => setTextVal(e.target.value)}
-                  onBlur={commitText}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitText();
-                  }}
-                  placeholder="Type…"
-                  className="absolute select-text -translate-x-1/2 -translate-y-1/2 min-w-[120px] px-2 py-1 rounded-lg border-2 bg-white/90 text-slate-900 text-sm font-bold outline-none"
-                  // In parts of the photo: the keyboard opening makes the photo smaller.
-                  style={{ left: `${textAt.x * 100}%`, top: `${textAt.y * 100}%`, borderColor: color }}
-                />
+                <div ref={textBox} className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${textAt.x * 100}%`, top: `${textAt.y * 100}%` }} onPointerDown={(e) => e.stopPropagation()}>
+                  {/* As it will be on the photo: the same letters, size and outline. The hidden copy gives the box its width. */}
+                  <div className="relative whitespace-pre font-bold leading-[1.25] outline outline-dashed outline-orange-500 rounded-sm" style={{ fontSize: Math.max(4, textSize * baseSize.w * fit), fontFamily: TEXT_FONT, padding: '0 0.15em', outlineWidth: 1.5 / zoom.scale }}>
+                    <span className="invisible" aria-hidden="true">
+                      {textVal || 'Type…'}
+                    </span>
+                    <input
+                      autoFocus
+                      value={textVal}
+                      aria-label="Text on the photo"
+                      data-testid="attach-text-input"
+                      onChange={(e) => setTextVal(e.target.value)}
+                      onBlur={commitText}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitText();
+                      }}
+                      placeholder="Type…"
+                      className="attach-photo-text absolute inset-0 w-full p-0 text-center font-bold outline-none border-0 select-text"
+                      style={{ color, fontSize: 'inherit', fontFamily: 'inherit', lineHeight: 'inherit', WebkitTextStroke: `${1 / 7}em ${textEdge(color)}` }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Move the text"
+                    title="Drag to move the text"
+                    data-testid="attach-text-move"
+                    className="absolute left-1/2 top-full w-9 h-9 rounded-full flex items-center justify-center bg-[#15171b] text-white shadow cursor-move"
+                    style={{ touchAction: 'none', transform: `translate(-50%, 6px) scale(${1 / zoom.scale})`, transformOrigin: 'top' }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      moveText.current = { x: textAt.x, y: textAt.y, px: e.clientX, py: e.clientY };
+                    }}
+                    onPointerMove={(e) => {
+                      const m = moveText.current;
+                      if (!m) return;
+                      const r = viewRef.current!.getBoundingClientRect();
+                      const keep = (v: number) => Math.min(1, Math.max(0, v));
+                      setTextAt({ ...textAt, x: keep(m.x + (e.clientX - m.px) / r.width), y: keep(m.y + (e.clientY - m.py) / r.height) });
+                    }}
+                    onPointerUp={() => {
+                      moveText.current = null;
+                    }}
+                    onPointerCancel={() => {
+                      moveText.current = null;
+                    }}
+                  >
+                    <Move className="w-4 h-4" />
+                  </button>
+                </div>
               )}
             </div>
           ) : url ? (
@@ -1044,6 +1195,29 @@ export const ChatAttachPreview: React.FC<{
                 {sizeText(active.file.size)}
                 {active.file.name.includes('.') ? ` · ${active.file.name.split('.').pop()!.toUpperCase()}` : ''}
               </p>
+            </div>
+          )}
+          {editable && tool === 'text' && (
+            <TextSizeSlider value={textSize} onChange={setTextSize} height={Math.max(110, Math.min(210, sideRoom - sideTop - 12))} style={{ top: `calc(${full ? safeTop : '0px'} + ${sideTop}px)` }} />
+          )}
+          {editable && (tool || (full && !bare && zoom.scale > 1)) && (
+            <div
+              className="absolute right-2 z-10 w-10 flex flex-col items-center rounded-full bg-[#15171b]/85 text-white"
+              style={{ top: `calc(${full ? safeTop : '0px'} + ${sideTop}px)` }}
+              data-testid="attach-zoom"
+              onMouseDown={(e) => e.preventDefault()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button type="button" onClick={() => zoom.zoomBy(1.5)} disabled={zoom.scale >= 5} className="w-10 h-10 flex items-center justify-center disabled:opacity-40" aria-label="Zoom in" title="Zoom in (two fingers, or the mouse wheel)">
+                <Plus className="w-[18px] h-[18px]" />
+              </button>
+              <button type="button" onClick={() => zoom.zoomBy(0.01)} className="w-10 h-6 text-[11px] font-semibold tabular-nums" aria-label="Whole photo" title="Whole photo">
+                {zoom.scale.toFixed(1)}×
+              </button>
+              <button type="button" onClick={() => zoom.zoomBy(1 / 1.5)} disabled={zoom.scale <= 1} className="w-10 h-10 flex items-center justify-center disabled:opacity-40" aria-label="Zoom out" title="Zoom out">
+                <Minus className="w-[18px] h-[18px]" />
+              </button>
             </div>
           )}
         </div>
