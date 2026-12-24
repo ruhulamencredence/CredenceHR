@@ -5,12 +5,15 @@
 
 // Chat photo viewer -> ✎ Mark (7 Dec 2026): draw on a photo for quick,
 // temporary work — Pen, Highlighter, Line, Arrow, Box, Text, colours, Undo,
-// Rotate. 15 Dec 2026, like Lightshot: five line sizes (thin to thick — the
-// mouse wheel over the photo changes it too), Line, any colour (the colour
+// Rotate. 15 Dec 2026, like Lightshot: line sizes (the mouse wheel over the photo
+// changes it too), Line, any colour (the colour
 // picker), Redo, Ctrl+Z / Ctrl+Y, and Shift keeps a line / arrow straight
 // (every 45°) and a box square. Text (15 Dec 2026): typed straight onto the
 // photo where it is clicked (no popup); with Text chosen, drag a label to move
 // it, click it to change the words (emptied = removed). Everything stays on the screen; the original photo never changes.
+// 24 Dec 2026: 20 sizes on a slider; the mouse pointer over the photo is a dot as thick as the line will be, in its
+// colour (an A for Text), and says "Size 8" while the wheel turns. A phone shows it in the middle of the photo
+// while the slider moves. A caption can be written before sending.
 // At the end: send the marked copy into the same chat (as a reply to the
 // photo), download it, or throw it away. Anyone who can see the photo can do
 // this — no separate permission (owner's choice); sending follows the chat's
@@ -22,20 +25,24 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Download, Highlighter, Minus, Pencil, Redo2, RotateCw, Send, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, Download, Highlighter, Minus, Pencil, Redo2, RotateCw, Send, Smile, Square, Type, Undo2, X } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
+import { useKeyboardGap } from '../../lib/useKeyboardInset';
+import { EmojiPicker } from './EmojiPicker';
 
 type Tool = 'pen' | 'hl' | 'line' | 'arrow' | 'box' | 'text';
 type Pt = { x: number; y: number };
-// w: line size (SIZES); marks made before 15 Dec have none = the old size.
+// w: line size (lineOf); marks made before 15 Dec have none = the old size.
 type Mark = { t: Tool; c: string; p: Pt[]; s?: string; w?: number };
 
 const COLORS = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ffffff', '#000000'];
-// Line sizes, thin to thick (× the photo's unit); 1.4 was the only size before.
-const SIZES = [0.6, 1.4, 2.2, 3.2, 4.5];
+// Line sizes 1-20, thin to thick (× the photo's unit): 0.6 to 4.5, as the five sizes before; 5 is the usual 1.4.
+const SIZE_MAX = 20;
+const lineOf = (n: number) => 0.6 + ((n - 1) * 3.9) / (SIZE_MAX - 1);
+const HL = 4.3; // a highlighter is this much wider
 const TOOLS: { k: Tool; label: string; Icon: React.FC<{ className?: string }> }[] = [
   { k: 'pen', label: 'Pen', Icon: Pencil },
   { k: 'hl', label: 'Highlighter', Icon: Highlighter },
@@ -52,7 +59,7 @@ export const ChatPhotoMarkup: React.FC<{
   name: string; // base for the file name
   onClose: () => void;
   // Given only when this account may send in this chat.
-  onSend?: (blob: Blob, filename: string) => void;
+  onSend?: (blob: Blob, filename: string, caption?: string) => void;
 }> = ({ src, rotation, name, onClose, onSend }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -61,7 +68,7 @@ export const ChatPhotoMarkup: React.FC<{
   const [rot, setRot] = useState(((rotation % 360) + 360) % 360);
   const [tool, setTool] = useState<Tool>('pen');
   const [color, setColor] = useState(COLORS[0]);
-  const [size, setSize] = useState(1); // index in SIZES
+  const [size, setSize] = useState(5); // 1-20 (lineOf)
   const [marks, setMarks] = useState<Mark[]>([]);
   const [undone, setUndone] = useState<Mark[]>([]); // for Redo; a new mark clears it
   // Typing a label on the photo: where (photo pixels), which mark is being changed (null = a new one), the words.
@@ -71,6 +78,25 @@ export const ChatPhotoMarkup: React.FC<{
   const dragText = useRef<{ idx: number; off: Pt; moved: boolean } | null>(null);
   const cur = useRef<Mark | null>(null);
   const [busy, setBusy] = useState(false);
+  const [caption, setCaption] = useState('');
+  const captionRef = useRef<HTMLTextAreaElement>(null);
+  const [inCaption, setInCaption] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const kb = useKeyboardGap(true);
+  // A phone with the keyboard up for the caption: the tools give their room to the photo.
+  const onlyCaption = inCaption && (kb.open || window.innerHeight < 520);
+  // The size shown on the photo: at the mouse pointer, or in the middle while the slider moves.
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const dotRef = useRef<HTMLSpanElement>(null);
+  const tagRef = useRef<HTMLSpanElement>(null);
+  const [showSize, setShowSize] = useState<'pointer' | 'middle' | null>(null);
+  const sizeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flashSize = (where: 'pointer' | 'middle') => {
+    setShowSize(where);
+    if (sizeTimer.current) clearTimeout(sizeTimer.current);
+    sizeTimer.current = setTimeout(() => setShowSize(null), 1200);
+  };
+  useEffect(() => () => void (sizeTimer.current && clearTimeout(sizeTimer.current)), []);
 
   useEffect(() => {
     const im = new Image();
@@ -105,7 +131,7 @@ export const ChatPhotoMarkup: React.FC<{
       const w = m.w ?? 1.4;
       if (m.t === 'hl') {
         g.globalAlpha = 0.35;
-        g.lineWidth = u * w * 4.3;
+        g.lineWidth = u * w * HL;
       } else g.lineWidth = u * w;
       const a = m.p[0];
       const b = m.p[m.p.length - 1];
@@ -253,8 +279,47 @@ export const ChatPhotoMarkup: React.FC<{
   const commitRef = useRef(commitTyping);
   commitRef.current = commitTyping;
 
+  // Draws the dot (or the A) where the next mark would be, exactly as thick as it would be.
+  const placeDot = () => {
+    const dot = dotRef.current;
+    const tag = tagRef.current;
+    const box = boxRef.current;
+    if (!dot || !tag || !box) return;
+    const at = showSize === 'middle' ? { x: box.clientWidth / 2, y: box.clientHeight / 2 } : pointer.current;
+    const overLabel = tool === 'text' && !!pointer.current && showSize !== 'middle' && canvasRef.current?.style.cursor === 'move';
+    if (!at || !img || typing || overLabel) {
+      dot.style.display = tag.style.display = 'none';
+      return;
+    }
+    const scale = view().s / (window.devicePixelRatio || 1);
+    const text = tool === 'text';
+    const px = text ? textPx(lineOf(size)) * scale : unit() * lineOf(size) * (tool === 'hl' ? HL : 1) * scale;
+    dot.textContent = text ? 'A' : '';
+    dot.style.cssText = `display:block;left:${at.x}px;top:${at.y}px;` + (text
+      ? `font:700 ${px}px/1 system-ui,sans-serif;color:${color};text-shadow:0 0 3px rgba(0,0,0,.7);transform-origin:0 50%;transform:translate(0,-50%) rotate(${rot}deg)`
+      : `width:${px}px;height:${px}px;border-radius:50%;transform:translate(-50%,-50%);background:${color};opacity:${tool === 'hl' ? 0.55 : 0.9};box-shadow:0 0 0 1.5px #fff,0 0 0 3px rgba(0,0,0,.5)`);
+    // "Size 8" beside it; on its other side near the right edge.
+    tag.textContent = `Size ${size}`;
+    const side = (text ? px * 0.8 : px / 2) + 12;
+    const left = at.x + side + 70 > box.clientWidth;
+    tag.style.cssText = `display:${showSize ? 'block' : 'none'};top:${at.y}px;left:${left ? at.x - (text ? 12 : side) : at.x + side}px;transform:translate(${left ? '-100%' : '0'},-50%)`;
+  };
+  useEffect(placeDot);
+
+  const insertEmoji = (e: string) => {
+    const el = captionRef.current;
+    const a = el?.selectionStart ?? caption.length;
+    const b = el?.selectionEnd ?? a;
+    setCaption((caption.slice(0, a) + e + caption.slice(b)).slice(0, 4000));
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(a + e.length, a + e.length);
+    });
+  };
+
   const onDown = (e: React.PointerEvent) => {
     if (!img) return;
+    setEmojiOpen(false);
     const q = toPhoto(e);
     if (typing) {
       // A click elsewhere while typing finishes that label first.
@@ -272,15 +337,20 @@ export const ChatPhotoMarkup: React.FC<{
         dragText.current = { idx: i, off: { x: q.x - marks[i].p[0].x, y: q.y - marks[i].p[0].y }, moved: false };
         return;
       }
-      setTyping({ idx: null, q, value: '', c: color, w: SIZES[size] });
+      setTyping({ idx: null, q, value: '', c: color, w: lineOf(size) });
       return;
     }
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    cur.current = { t: tool, c: color, p: [q, q], w: SIZES[size] };
+    cur.current = { t: tool, c: color, p: [q, q], w: lineOf(size) };
     if (tool === 'pen' || tool === 'hl') cur.current.p = [q];
     draw();
   };
   const onMove = (e: React.PointerEvent) => {
+    // A finger has no pointer to follow.
+    if (e.pointerType === 'mouse' && boxRef.current) {
+      const b = boxRef.current.getBoundingClientRect();
+      pointer.current = { x: e.clientX - b.left, y: e.clientY - b.top };
+    } else pointer.current = null;
     const dt = dragText.current;
     if (dt) {
       const q = toPhoto(e);
@@ -289,7 +359,8 @@ export const ChatPhotoMarkup: React.FC<{
       return;
     }
     // Text chosen: the pointer shows where a label can be moved.
-    if (tool === 'text' && !typing && canvasRef.current) canvasRef.current.style.cursor = textAt(toPhoto(e)) >= 0 ? 'move' : 'text';
+    if (tool === 'text' && !typing && canvasRef.current) canvasRef.current.style.cursor = textAt(toPhoto(e)) >= 0 ? 'move' : 'none';
+    placeDot();
     const m = cur.current;
     if (!m) return;
     let q = toPhoto(e);
@@ -345,13 +416,25 @@ export const ChatPhotoMarkup: React.FC<{
   undoRef.current = undo;
   const redoRef = useRef(redo);
   redoRef.current = redo;
-  // Like Lightshot: the mouse wheel over the photo makes the line thinner / thicker.
+  // The mouse wheel over the photo makes the line thinner / thicker; a label being typed too.
+  const resize = (n: number, where: 'pointer' | 'middle') => {
+    const v = Math.max(1, Math.min(SIZE_MAX, n));
+    setSize(v);
+    setTyping((t) => t && { ...t, w: lineOf(v) });
+    flashSize(where);
+  };
+  const stepRef = useRef((_: number) => {});
+  stepRef.current = (by) => resize(size + by, 'pointer');
   useEffect(() => {
-    const el = canvasRef.current;
+    const el = boxRef.current;
     if (!el) return;
+    let turned = 0; // a touchpad sends many small turns: one step for each 40 px
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      setSize((v) => Math.max(0, Math.min(SIZES.length - 1, v + (e.deltaY < 0 ? 1 : -1))));
+      turned += e.deltaY * (e.deltaMode ? 40 : 1);
+      if (Math.abs(turned) < 40) return;
+      stepRef.current(turned < 0 ? 1 : -1);
+      turned = 0;
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -381,7 +464,7 @@ export const ChatPhotoMarkup: React.FC<{
     setBusy(true);
     try {
       const b = await exportBlob();
-      if (b) onSend(b, fileName);
+      if (b) onSend(b, fileName, caption.trim() || undefined);
     } finally {
       setBusy(false);
     }
@@ -397,18 +480,28 @@ export const ChatPhotoMarkup: React.FC<{
     }
   };
   const close = async () => {
-    if (marks.length && !(await confirmDialog('Discard your marks? The photo itself is not changed.', { title: 'Discard marks', confirmLabel: 'Discard', tone: 'danger' }))) return;
+    const what = marks.length ? (caption.trim() ? 'marks and caption' : 'marks') : 'caption';
+    if ((marks.length || caption.trim()) && !(await confirmDialog(`Discard your ${what}? The photo itself is not changed.`, { title: `Discard ${what}`, confirmLabel: 'Discard', tone: 'danger' }))) return;
     onClose();
   };
   // The phone's Back button and Esc ask the same (the latest marks, not the first render's).
   const closeRef = useRef(close);
   closeRef.current = close;
+  const emojiRef = useRef(emojiOpen);
+  emojiRef.current = emojiOpen;
   useBackButtonClose(true, () => void closeRef.current());
+  useBackButtonClose(emojiOpen, () => setEmojiOpen(false));
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('.liquid-glass-backdrop')) return;
       // Typing a label: its own box handles Enter / Esc / Ctrl+Z.
       if ((e.target as HTMLElement)?.dataset?.markupTyping) return;
+      if (e.key === 'Escape' && emojiRef.current) return setEmojiOpen(false);
+      // Writing the caption: its own Ctrl+Z; Esc leaves the box.
+      if (e.target === captionRef.current) {
+        if (e.key === 'Escape') captionRef.current?.blur();
+        return;
+      }
       if (e.key === 'Escape') void closeRef.current();
       // Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo (⌘ on a Mac).
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -423,7 +516,7 @@ export const ChatPhotoMarkup: React.FC<{
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const iconBtn = 'w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0 disabled:opacity-40';
+  const iconBtn = 'w-10 h-10 rounded-full bg-[#2a2d33] hover:bg-[#3a3e46] flex items-center justify-center shrink-0 disabled:opacity-40';
   return createPortal(
     <div className="fixed inset-0 z-[96] flex flex-col bg-black text-white select-none" role="dialog" aria-modal="true" aria-label="Mark on photo" data-testid="chat-photo-markup">
       <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
@@ -441,18 +534,27 @@ export const ChatPhotoMarkup: React.FC<{
         <button type="button" onClick={redo} disabled={!undone.length} aria-label="Redo" title="Redo (Ctrl+Y)" className={iconBtn}>
           <Redo2 className="w-5 h-5" />
         </button>
+        <button type="button" onClick={() => void download()} disabled={!img || busy} aria-label="Download" title="Download" className={iconBtn}>
+          <Download className="w-5 h-5" />
+        </button>
       </div>
 
-      <div ref={boxRef} className="relative flex-1 min-h-0" style={{ touchAction: 'none' }}>
+      <div ref={boxRef} className="relative flex-1 min-h-0 overflow-hidden" style={{ touchAction: 'none' }}>
         <canvas
           ref={canvasRef}
           className="absolute inset-0 w-full h-full"
-          style={{ cursor: tool === 'text' ? 'text' : 'crosshair', touchAction: 'none' }}
+          style={{ cursor: 'none', touchAction: 'none' }}
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
           onPointerCancel={onUp}
+          onPointerLeave={() => {
+            pointer.current = null;
+            placeDot();
+          }}
         />
+        <span ref={dotRef} data-testid="markup-dot" aria-hidden="true" className="pointer-events-none absolute" style={{ display: 'none' }} />
+        <span ref={tagRef} data-testid="markup-size-tag" className="pointer-events-none absolute whitespace-nowrap rounded-full bg-[#0f1115]/90 text-[#ffffff] px-2.5 py-0.5 text-xs font-semibold" style={{ display: 'none' }} />
         {typing && img && (() => {
           const at = toScreen(typing.q);
           const d = window.devicePixelRatio || 1;
@@ -501,68 +603,94 @@ export const ChatPhotoMarkup: React.FC<{
         )}
       </div>
 
-      <div className="shrink-0 border-t border-white/10 px-3 pt-2 space-y-2" style={{ paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)' }}>
-        <div className="flex flex-wrap items-center gap-2">
-          {TOOLS.map(({ k, label, Icon }) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setTool(k)}
-              aria-pressed={tool === k}
-              className={`h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 ${tool === k ? 'bg-white text-slate-900' : 'bg-white/10 text-white'}`}
-            >
-              <Icon className="w-4 h-4" />
-              {label}
-            </button>
-          ))}
-          <span className="flex-1" />
-          {/* Line size, thin to thick (the mouse wheel over the photo too). */}
-          <div className="flex items-center gap-0.5 h-9 px-1.5 rounded-full bg-white/10" role="group" aria-label="Line size">
-            {SIZES.map((w, i) => (
+      <div className="shrink-0 border-t border-[#2a2d33] px-3 pt-2 space-y-2" style={{ paddingBottom: kb.gap ? kb.gap + 8 : 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)' }}>
+        {/* A phone: the slider, the tools and the colours each on their own line; a computer: all on one. */}
+        <div className={`${onlyCaption ? 'hidden' : 'flex'} flex-col md:flex-row md:flex-wrap md:items-center gap-2`}>
+          <div className="order-2 md:order-1 flex items-center gap-1.5 sm:gap-2 overflow-x-auto md:flex-1">
+            {TOOLS.map(({ k, label, Icon }) => (
               <button
-                key={w}
+                key={k}
                 type="button"
-                onClick={() => setSize(i)}
-                aria-label={`Line size ${i + 1} of ${SIZES.length}`}
-                aria-pressed={size === i}
-                title={`Line size ${i + 1}`}
-                data-testid={`markup-size-${i}`}
-                className={`w-7 h-7 rounded-full flex items-center justify-center ${size === i ? 'bg-white' : 'hover:bg-white/15'}`}
+                onClick={() => setTool(k)}
+                aria-pressed={tool === k}
+                aria-label={label}
+                title={label}
+                className={`h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 shrink-0 ${tool === k ? 'bg-[#ffffff] text-[#0f172a]' : 'bg-[#24272d] text-[#ffffff]'}`}
               >
-                <span className="rounded-full" style={{ width: 4 + i * 3, height: 4 + i * 3, background: size === i ? '#0f172a' : color }} />
+                <Icon className="w-4 h-4" />
+                <span className={tool === k ? '' : 'hidden md:inline'}>{label}</span>
               </button>
             ))}
           </div>
-          {COLORS.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setColor(c)}
-              aria-label={`Colour ${c}`}
-              aria-pressed={color === c}
-              className={`w-7 h-7 rounded-full border-2 ${color === c ? 'border-white ring-2 ring-white ring-offset-2 ring-offset-black' : 'border-white/30'}`}
-              style={{ background: c }}
-            />
-          ))}
-          {/* Any other colour. */}
-          <label
-            title="Pick any colour"
-            className={`relative w-7 h-7 rounded-full border-2 cursor-pointer overflow-hidden ${!COLORS.includes(color) ? 'border-white ring-2 ring-white ring-offset-2 ring-offset-black' : 'border-white/30'}`}
-            style={{ background: COLORS.includes(color) ? 'conic-gradient(#ef4444, #facc15, #22c55e, #3b82f6, #a855f7, #ef4444)' : color }}
-          >
-            <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Pick any colour" data-testid="markup-color-picker" className="absolute inset-0 opacity-0 cursor-pointer" />
-          </label>
+          {/* Line size, thin to thick (the mouse wheel over the photo too). */}
+          <div className="order-1 md:order-2 flex items-center gap-2.5 h-9 px-3.5 rounded-full bg-[#24272d]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#ffffff] shrink-0" />
+            <input type="range" min={1} max={SIZE_MAX} value={size} onChange={(e) => resize(Number(e.target.value), 'middle')} aria-label="Line size" data-testid="markup-size" className="flex-1 md:w-32 min-w-0 accent-[var(--g-accent,#f97316)]" />
+            <span className="w-4 h-4 rounded-full bg-[#ffffff] shrink-0" />
+            <span className="w-5 text-right text-xs font-semibold tabular-nums">{size}</span>
+          </div>
+          <div className="order-3 flex items-center gap-2.5 md:gap-2 py-1 px-1">
+            {COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setColor(c)}
+                aria-label={`Colour ${c}`}
+                aria-pressed={color === c}
+                className={`w-7 h-7 rounded-full border-2 ${color === c ? 'border-[#ffffff] ring-2 ring-[#ffffff] ring-offset-2 ring-offset-black' : 'border-[#6b7280]'}`}
+                style={{ background: c }}
+              />
+            ))}
+            {/* Any other colour. */}
+            <label
+              title="Pick any colour"
+              className={`relative w-7 h-7 rounded-full border-2 cursor-pointer overflow-hidden ${!COLORS.includes(color) ? 'border-[#ffffff] ring-2 ring-[#ffffff] ring-offset-2 ring-offset-black' : 'border-[#6b7280]'}`}
+              style={{ background: COLORS.includes(color) ? 'conic-gradient(#ef4444, #facc15, #22c55e, #3b82f6, #a855f7, #ef4444)' : color }}
+            >
+              <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Pick any colour" data-testid="markup-color-picker" className="absolute inset-0 opacity-0 cursor-pointer" />
+            </label>
+          </div>
         </div>
-        <div className="flex gap-2">
-          {onSend && (
-            <button type="button" onClick={() => void send()} disabled={!img || busy} className="flex-1 h-11 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
-              <Send className="w-4 h-4" /> Send in this chat
+        {onSend && (
+          <div className="relative flex items-end gap-2.5">
+            {emojiOpen && (
+              <div className="absolute bottom-full left-0 mb-2 w-[340px] max-w-full z-10 text-slate-900" data-testid="markup-emoji">
+                <div className="liquid-glass liquid-glass-in rounded-[32px] p-2">
+                  <EmojiPicker className="rounded-[23px] bg-white/80 p-3" onPick={insertEmoji} />
+                </div>
+              </div>
+            )}
+            <div className="flex-1 min-w-0 flex items-end rounded-[23px] border border-[#3d3f46] bg-[#1f2024] focus-within:border-orange-400">
+              {/* A phone has emoji on its own keyboard. */}
+              <button type="button" onClick={() => setEmojiOpen((v) => !v)} aria-label="Emoji" title="Emoji" aria-expanded={emojiOpen} className="hidden md:flex w-11 h-11 items-center justify-center shrink-0 text-[#9aa3af] hover:text-[#ffffff]">
+                <Smile className="w-5 h-5" />
+              </button>
+              <textarea
+                ref={captionRef}
+                rows={1}
+                value={caption}
+                maxLength={4000}
+                data-testid="markup-caption"
+                aria-label="Caption"
+                placeholder="Add a caption…"
+                onFocus={() => setInCaption(true)}
+                onBlur={() => setInCaption(false)}
+                onChange={(e) => setCaption(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void send();
+                  }
+                }}
+                className="markup-caption flex-1 min-w-0 select-text resize-none px-4 md:pl-0 py-3 text-sm leading-5 outline-none max-h-28 text-[#ffffff] placeholder:text-[#9aa3af]"
+                style={{ fieldSizing: 'content' } as React.CSSProperties}
+              />
+            </div>
+            <button type="button" onClick={() => void send()} disabled={!img || busy} aria-label="Send in this chat" title="Send in this chat" className="w-12 h-12 rounded-full bg-[var(--g-accent,#f97316)] text-[#ffffff] flex items-center justify-center shrink-0 disabled:opacity-50">
+              <Send className="w-5 h-5" />
             </button>
-          )}
-          <button type="button" onClick={() => void download()} disabled={!img || busy} className="flex-1 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
-            <Download className="w-4 h-4" /> Download
-          </button>
-        </div>
+          </div>
+        )}
       </div>
     </div>,
     document.body

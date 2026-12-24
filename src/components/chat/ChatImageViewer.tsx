@@ -256,7 +256,7 @@ export const ChatImageViewer: React.FC<{
   onClose: () => void;
   // Marked copy -> this chat as a reply to the photo. Left out when this
   // account can't send here; then Mark offers only Download.
-  onSendMarked?: (blob: Blob, filename: string, replyToId: number) => void;
+  onSendMarked?: (blob: Blob, filename: string, replyToId: number, caption?: string) => void;
   // Reply / React / Star / Pin / Forward / Show in chat / Delete… (left out: only our own tools).
   actions?: ChatViewerActions;
 }> = ({ token, images: given, startId, onClose, onSendMarked, actions }) => {
@@ -972,8 +972,8 @@ export const ChatImageViewer: React.FC<{
           onClose={() => setMarking(null)}
           onSend={
             onSendMarked
-              ? (blob, filename) => {
-                  onSendMarked(blob, filename, cur.id);
+              ? (blob, filename, caption) => {
+                  onSendMarked(blob, filename, cur.id, caption);
                   setMarking(null);
                   onClose();
                 }

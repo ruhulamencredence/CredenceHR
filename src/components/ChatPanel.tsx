@@ -5045,8 +5045,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onSendMarked={
             cannotSend
               ? undefined
-              : (blob, filename, replyToId) =>
-                  void uploadAttachmentMessage({ blob, messageType: 'image', filename, mimetype: 'image/jpeg', replyToId })
+              : (blob, filename, replyToId, caption) =>
+                  void uploadAttachmentMessage({ blob, messageType: 'image', filename, mimetype: 'image/jpeg', replyToId, caption })
           }
         />
       )}

@@ -2007,6 +2007,8 @@ html[data-dark] input.chat-list-search.chat-list-search.chat-list-search { backg
 /* Chat -> text typed on a photo: only its letters show, in every theme. */
 input.attach-photo-text.attach-photo-text.attach-photo-text { background: transparent !important; box-shadow: none !important; border: 0 !important; backdrop-filter: none !important; paint-order: stroke fill; }
 input.attach-photo-text::placeholder { color: inherit; opacity: .6; -webkit-text-stroke: 0; }
+/* Chat -> Mark on photo: the caption box on the dark bar, in every theme. */
+textarea.markup-caption.markup-caption.markup-caption { background: transparent !important; box-shadow: none !important; border: 0 !important; backdrop-filter: none !important; color: #fff !important; }
 /* Chat -> Calls: a missed call's name and arrow. */
 .call-missed { color: #e11d48; }
 html[data-dark] .call-missed { color: #fb7185; }
