@@ -275,7 +275,9 @@ export const LeaveDetailSheet: React.FC<{
   onApplyAgain: () => void;
   /** Approval history (users.can_view_approval_history), under the details. */
   history?: React.ReactNode;
-}> = ({ app: a, typeLabel, onClose, onWithdraw, onApplyAgain, history }) => {
+  /** The medical certificate / prescription (LeaveMedicalFiles.tsx). */
+  medical?: React.ReactNode;
+}> = ({ app: a, typeLabel, onClose, onWithdraw, onApplyAgain, history, medical }) => {
   const start = String(a.start_date).slice(0, 10);
   const end = String(a.end_date).slice(0, 10);
   const st = STATUS[a.status];
@@ -322,6 +324,7 @@ export const LeaveDetailSheet: React.FC<{
               </div>
             ))}
           </dl>
+          {medical}
           {history && <div className="mt-3">{history}</div>}
           {a.status === 'pending' &&
             (a.filed_by ? (

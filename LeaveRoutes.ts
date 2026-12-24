@@ -33,6 +33,7 @@ import { registerPendingLeaveRoutes } from "./PendingLeaveRoutes";
 type LeaveLayer = "edit_balance" | "bulk_set_balance" | "add_category" | "edit_policy" | "year_settings" | "workflow_manage" | "leave_rules" | "joiner_rules" | "report_balance" | "report_analysis" | "report_summary" | "report_approver" | "behalf_apply" | "behalf_approve";
 
 import { attachPersonInfo } from "./personInfo";
+import { DEFAULT_MEDICAL_FILE_POLICY, MAX_LEAVE_FILES, medicalFileNeeded, parseLeaveFiles, saveLeaveFiles, type LeaveFile, type MedicalFileMode } from "./leaveFiles";
 // Carry-forward at the year rollover: category (balance key) -> most days that
 // carry over, and each account's balance from just before the rollover.
 interface LeaveCarry {
@@ -1050,7 +1051,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
   // seeded with, so callers never have to special-case a missing row.
   // Leave rules (Leave Manage layer "leave_rules"): all off by default.
   const DEFAULT_LEAVE_RULES = { min_service_months: 0, gender: "any" as string, accrual_per_month: 0, balance_cap: null as number | null, carry_forward_max: null as number | null, accrual_from: null as string | null };
-  const DEFAULT_LEAVE_POLICY = { min_advance_notice_days: 0, reliever_required: true, max_consecutive_days: null as number | null, require_paid_leave_exhausted: false, count_off_days: true, probation_mode: "full" as string, joiner_prorata: false, ...DEFAULT_LEAVE_RULES };
+  const DEFAULT_LEAVE_POLICY = { min_advance_notice_days: 0, reliever_required: true, max_consecutive_days: null as number | null, require_paid_leave_exhausted: false, count_off_days: true, probation_mode: "full" as string, joiner_prorata: false, ...DEFAULT_MEDICAL_FILE_POLICY, ...DEFAULT_LEAVE_RULES };
   const numOrNull = (v: any) => (v === null || v === undefined ? null : Number(v));
   async function getLeavePolicy(categoryKey: string) {
     const rows: any = await queryDB("SELECT * FROM leave_category_policies WHERE category_key = ?", [categoryKey]);
@@ -1066,6 +1067,9 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       count_off_days: r.count_off_days === undefined || r.count_off_days === null ? true : !!Number(r.count_off_days),
       probation_mode: ["prorata", "none"].includes(String(r.probation_mode)) ? String(r.probation_mode) : "full",
       joiner_prorata: !!Number(r.joiner_prorata || 0),
+      medical_file_mode: (["optional", "required"].includes(String(r.medical_file_mode)) ? String(r.medical_file_mode) : "off") as MedicalFileMode,
+      medical_file_min_days: Math.max(1, Number(r.medical_file_min_days) || 1),
+      medical_file_allow_later: r.medical_file_allow_later === undefined || r.medical_file_allow_later === null ? true : !!Number(r.medical_file_allow_later),
       min_service_months: Number(r.min_service_months) || 0,
       gender: ["female", "male"].includes(String(r.gender)) ? String(r.gender) : "any",
       accrual_per_month: Number(r.accrual_per_month) || 0,
@@ -1138,15 +1142,22 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
           : Math.max(1, Math.trunc(Number(maxConsecutiveDaysRaw)) || 1);
       const requirePaidLeaveExhausted = !!req.body?.require_paid_leave_exhausted;
       // Left out of the request (an older screen) = keep what is saved.
-      const countOffDays = req.body?.count_off_days === undefined ? (await getLeavePolicy(categoryKey)).count_off_days : !!req.body.count_off_days;
+      const saved = await getLeavePolicy(categoryKey);
+      const countOffDays = req.body?.count_off_days === undefined ? saved.count_off_days : !!req.body.count_off_days;
+      const fileMode = req.body?.medical_file_mode === undefined ? saved.medical_file_mode : String(req.body.medical_file_mode);
+      if (!["off", "optional", "required"].includes(fileMode)) return res.status(400).json({ error: "Choose whether a medical file is asked for." });
+      const fileMinDays = req.body?.medical_file_min_days === undefined ? saved.medical_file_min_days : Number(req.body.medical_file_min_days);
+      if (!Number.isInteger(fileMinDays) || fileMinDays < 1 || fileMinDays > 365) return res.status(400).json({ error: "The days for the medical file must be a whole number from 1 to 365." });
+      const fileAllowLater = req.body?.medical_file_allow_later === undefined ? saved.medical_file_allow_later : !!req.body.medical_file_allow_later;
 
       await queryDB(
-        `INSERT INTO leave_category_policies (category_key, min_advance_notice_days, reliever_required, max_consecutive_days, require_paid_leave_exhausted, count_off_days, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO leave_category_policies (category_key, min_advance_notice_days, reliever_required, max_consecutive_days, require_paid_leave_exhausted, count_off_days, medical_file_mode, medical_file_min_days, medical_file_allow_later, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE min_advance_notice_days = VALUES(min_advance_notice_days), reliever_required = VALUES(reliever_required),
            max_consecutive_days = VALUES(max_consecutive_days), require_paid_leave_exhausted = VALUES(require_paid_leave_exhausted),
-           count_off_days = VALUES(count_off_days), updated_by = VALUES(updated_by)`,
-        [categoryKey, minAdvanceNoticeDays, relieverRequired, maxConsecutiveDays, requirePaidLeaveExhausted, countOffDays ? 1 : 0, req.user.id]
+           count_off_days = VALUES(count_off_days), medical_file_mode = VALUES(medical_file_mode), medical_file_min_days = VALUES(medical_file_min_days),
+           medical_file_allow_later = VALUES(medical_file_allow_later), updated_by = VALUES(updated_by)`,
+        [categoryKey, minAdvanceNoticeDays, relieverRequired, maxConsecutiveDays, requirePaidLeaveExhausted, countOffDays ? 1 : 0, fileMode, fileMinDays, fileAllowLater ? 1 : 0, req.user.id]
       );
       res.json(await getLeavePolicy(categoryKey));
     } catch (err: any) {
@@ -1549,6 +1560,16 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         const u: any = await queryDB("SELECT id, name FROM users WHERE id = ?", [id]);
         if (u.length > 0) deciderNames.set(id, u[0].name);
       }
+      // Medical files (names only) and whether one can still be added.
+      const filesOf = new Map<number, { id: number; name: string }[]>();
+      const fileRows: any[] =
+        (await queryDB(
+          "SELECT f.id, f.leave_application_id, f.file_name FROM leave_application_files f JOIN leave_applications la ON la.id = f.leave_application_id WHERE la.user_id = ? ORDER BY f.id",
+          [req.user.id]
+        ).catch(() => [])) || [];
+      for (const f of fileRows) filesOf.set(Number(f.leave_application_id), [...(filesOf.get(Number(f.leave_application_id)) || []), { id: Number(f.id), name: String(f.file_name) }]);
+      const fileModes = new Map<string, MedicalFileMode>();
+      for (const t of new Set<string>(rows.map((r: any) => String(r.leave_type)))) fileModes.set(t, (await getLeavePolicy(t)).medical_file_mode);
       const enriched = await Promise.all(
         rows.map(async (r: any) => {
           const ar = approvalByLeaveId.get(Number(r.id));
@@ -1592,6 +1613,9 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
             reliever_name: r.reliever_name || null,
             decided_by_name: deciderNames.get(Number(r.decided_by)) || null,
             cancelled_by_name: deciderNames.get(Number(r.cancelled_by)) || null,
+            medical_files: filesOf.get(Number(r.id)) || [],
+            medical_file_later: !!Number(r.medical_file_later),
+            medical_file_can_add: mayAddMedicalFile(r, fileModes.get(String(r.leave_type)) || "off") && (filesOf.get(Number(r.id))?.length || 0) < MAX_LEAVE_FILES,
             leave_type_label: leaveTypeLabelFor(r.leave_type)
           };
         })
@@ -1822,6 +1846,26 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         });
       }
 
+      // Medical certificate / prescription, when this Leave Type asks for one.
+      // HR's Leave on Behalf has its own letter instead.
+      let medicalFiles: LeaveFile[] = [];
+      let medicalLater = false;
+      if (!behalf && policy.medical_file_mode !== "off") {
+        const parsed = parseLeaveFiles(body?.medical_files);
+        if (parsed.error) return reply(400, { error: parsed.error });
+        medicalFiles = parsed.files;
+        if (medicalFiles.length === 0 && medicalFileNeeded(policy, dayCount)) {
+          medicalLater = policy.medical_file_allow_later && body?.medical_file_later === true;
+          if (!medicalLater) {
+            const n = policy.medical_file_min_days;
+            return reply(400, {
+              code: "MEDICAL_FILE_NEEDED",
+              error: `${(await getLeaveTypeLabel(leave_type)).replace(/\s*leave$/i, "")} Leave of ${n} day${n === 1 ? "" : "s"} or more needs a medical certificate or prescription. Add it in the Leave Application form${policy.medical_file_allow_later ? `, or tick "I'll add it later" there` : ""}.`
+            });
+          }
+        }
+      }
+
       // Leave-Without-Pay style rule: only once Casual AND Sick are both 0.
       if (policy.require_paid_leave_exhausted) {
         const [casualBalance, sickBalance] = await Promise.all([
@@ -1872,6 +1916,19 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
         await queryDB("DELETE FROM leave_applications WHERE id = ?", [result.insertId]);
         if (!unlimited) await adjustLeaveTypeBalance(applicant.id, leave_type, dayCount);
         return reply(409, { error: overlapMessage(raced) });
+      }
+
+      // Before the approval starts, so approvers never see it without its file.
+      if (medicalFiles.length || medicalLater) {
+        try {
+          if (medicalLater) await queryDB("UPDATE leave_applications SET medical_file_later = 1 WHERE id = ?", [result.insertId]);
+          await saveLeaveFiles(queryDB, Number(result.insertId), applicant.id, medicalFiles);
+        } catch (err: any) {
+          await queryDB("DELETE FROM leave_applications WHERE id = ?", [result.insertId]);
+          if (!unlimited) await adjustLeaveTypeBalance(applicant.id, leave_type, dayCount);
+          console.warn("⚠️ Leave Application's medical file could not be saved: " + err.message);
+          return reply(500, { error: "The file could not be saved, so the application was not sent. Try again." });
+        }
       }
 
       if (behalf) {
@@ -1926,6 +1983,62 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     try {
       const r = await submitLeaveApplication({ id: Number(req.user.id), name: req.user.name }, req.body, null);
       res.status(r.status).json(r.json);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The applicant's own application, for its medical files.
+  const ownLeave = async (req: any) =>
+    (((await queryDB("SELECT id, user_id, leave_type, start_date, end_date, status, medical_file_later FROM leave_applications WHERE id = ? AND user_id = ?", [Number(req.params.id), Number(req.user.id)])) as any[]) || [])[0] || null;
+  // Add one after sending: while it waits and the Leave Type asks for a file,
+  // or whenever it was sent with "I'll add it later" (also once approved).
+  const mayAddMedicalFile = (a: any, mode: MedicalFileMode) => (a.status === "pending" && mode !== "off") || (["pending", "approved"].includes(a.status) && !!Number(a.medical_file_later));
+
+  app.post("/api/leave-applications/:id/medical-files", authenticateToken, async (req: any, res) => {
+    try {
+      const a = await ownLeave(req);
+      if (!a) return res.status(404).json({ error: "Leave Application not found" });
+      if (!mayAddMedicalFile(a, (await getLeavePolicy(a.leave_type)).medical_file_mode)) return res.status(400).json({ error: "A file can't be added to this leave now." });
+      const had = Number((((await queryDB("SELECT COUNT(*) AS n FROM leave_application_files WHERE leave_application_id = ?", [a.id])) as any[]) || [])[0]?.n || 0);
+      const { files, error } = parseLeaveFiles(req.body?.medical_files, had);
+      if (error) return res.status(400).json({ error });
+      if (!files.length) return res.status(400).json({ error: "Choose a file first." });
+      await saveLeaveFiles(queryDB, Number(a.id), Number(req.user.id), files);
+      // Whoever it waits on now is told — the file may be what they wait for.
+      if (a.status === "pending") {
+        const reqs: any[] = (await queryDB("SELECT * FROM approval_requests WHERE source_type = 'leave_application' AND source_id = ? AND status = 'pending'", [a.id])) || [];
+        const label = await getLeaveTypeLabel(a.leave_type);
+        const waiting = new Set<number>();
+        for (const r of reqs) for (const p of await getCurrentStepApprovers(r).catch(() => [])) waiting.add(Number(p.user_id));
+        for (const uid of waiting) {
+          await createAlert(queryDB, {
+            userId: uid,
+            type: "leave_approval",
+            title: "Medical File Added",
+            message: `${req.user.name} added a medical file to their ${label} Leave (${String(a.start_date).slice(0, 10)} to ${String(a.end_date).slice(0, 10)}).`,
+            relatedType: "leave_application",
+            relatedId: Number(a.id)
+          }).catch(() => {});
+        }
+      }
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The applicant opens their own file (approvers: /api/approval-details/file).
+  app.get("/api/leave-applications/:id/medical-files/:fileId", authenticateToken, async (req: any, res) => {
+    try {
+      const a = await ownLeave(req);
+      const f: any = a && (((await queryDB("SELECT file_name, file_mimetype, file_data FROM leave_application_files WHERE id = ? AND leave_application_id = ?", [Number(req.params.fileId), a.id])) as any[]) || [])[0];
+      if (!f) return res.status(404).json({ error: "File not found." });
+      res.setHeader("Content-Type", f.file_mimetype);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(f.file_name)}"`);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.send(Buffer.isBuffer(f.file_data) ? f.file_data : Buffer.from(f.file_data));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

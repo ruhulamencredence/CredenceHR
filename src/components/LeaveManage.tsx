@@ -111,7 +111,7 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
   // ever shown/usable when canManageAll is true, same as the Bulk panel.
   const [showPoliciesPanel, setShowPoliciesPanel] = useState(false);
   const [policies, setPolicies] = useState<LeaveCategoryPolicy[]>([]);
-  const [policyDraft, setPolicyDraft] = useState<Record<string, { min_advance_notice_days: string; reliever_required: boolean; max_consecutive_days: string; require_paid_leave_exhausted: boolean; count_off_days: boolean }>>({});
+  const [policyDraft, setPolicyDraft] = useState<Record<string, { min_advance_notice_days: string; reliever_required: boolean; max_consecutive_days: string; require_paid_leave_exhausted: boolean; count_off_days: boolean; medical_file_mode: 'off' | 'optional' | 'required'; medical_file_min_days: string; medical_file_allow_later: boolean }>>({});
   const [savingPolicyFor, setSavingPolicyFor] = useState<string | null>(null);
   const [policyError, setPolicyError] = useState('');
   const [policySuccess, setPolicySuccess] = useState('');
@@ -150,7 +150,7 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
   };
 
   const draftFor = (categoryKey: string) =>
-    policyDraft[categoryKey] || { min_advance_notice_days: '0', reliever_required: true, max_consecutive_days: '', require_paid_leave_exhausted: false, count_off_days: true };
+    policyDraft[categoryKey] || { min_advance_notice_days: '0', reliever_required: true, max_consecutive_days: '', require_paid_leave_exhausted: false, count_off_days: true, medical_file_mode: 'off' as const, medical_file_min_days: '3', medical_file_allow_later: true };
 
   const fetchPolicies = async () => {
     try {
@@ -186,7 +186,10 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
             reliever_required: p.reliever_required,
             max_consecutive_days: p.max_consecutive_days === null ? '' : String(p.max_consecutive_days),
             require_paid_leave_exhausted: p.require_paid_leave_exhausted,
-            count_off_days: p.count_off_days !== false
+            count_off_days: p.count_off_days !== false,
+            medical_file_mode: p.medical_file_mode || 'off',
+            medical_file_min_days: String(p.medical_file_min_days ?? 3),
+            medical_file_allow_later: p.medical_file_allow_later !== false
           };
         }
         return next;
@@ -214,6 +217,12 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
         return;
       }
     }
+    const medicalMinDays = Number(draft.medical_file_min_days);
+    if (draft.medical_file_mode === 'required' && (!Number.isInteger(medicalMinDays) || medicalMinDays < 1 || medicalMinDays > 365)) {
+      setPolicySuccess('');
+      setPolicyError('The days for the medical file must be a whole number from 1 to 365.');
+      return;
+    }
     setSavingPolicyFor(categoryKey);
     setPolicyError('');
     setPolicySuccess('');
@@ -226,7 +235,10 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
           reliever_required: draft.reliever_required,
           max_consecutive_days: maxConsecutiveDays,
           require_paid_leave_exhausted: draft.require_paid_leave_exhausted,
-          count_off_days: draft.count_off_days
+          count_off_days: draft.count_off_days,
+          medical_file_mode: draft.medical_file_mode,
+          medical_file_min_days: draft.medical_file_mode === 'required' ? medicalMinDays : undefined,
+          medical_file_allow_later: draft.medical_file_allow_later
         })
       });
       const data = await res.json();
@@ -1410,6 +1422,60 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
                                 E.g. Thursday to Saturday with Friday off: {draft.count_off_days ? '3 days' : '2 days'} off the balance. Salary is the same either way — off days are never unpaid.
                               </p>
                             </div>
+
+                            <fieldset className="sm:col-span-2 lg:col-span-4 rounded-xl border border-blue-200 bg-blue-50/40 px-3.5 py-2.5 min-w-0" data-testid={`medical-${cat.key}`}>
+                              <legend className="px-1 text-[11px] font-bold text-slate-700">Medical certificate / prescription</legend>
+                              {(
+                                [
+                                  ['off', "Don't ask for a file"],
+                                  ['optional', 'Ask, but optional'],
+                                  ['required', '']
+                                ] as ['off' | 'optional' | 'required', string][]
+                              ).map(([mode, text]) => (
+                                <div key={mode} className="flex items-center gap-2 flex-wrap min-h-[34px] text-xs text-slate-700">
+                                  <label className="flex items-center gap-2 cursor-pointer">
+                                    <input
+                                      type="radio"
+                                      name={`medical-${cat.key}`}
+                                      checked={draft.medical_file_mode === mode}
+                                      onChange={() => setPolicyDraft((prev) => ({ ...prev, [cat.key]: { ...draftFor(cat.key), medical_file_mode: mode } }))}
+                                      className="w-3.5 h-3.5 accent-blue-600"
+                                    />
+                                    {text || 'Needed when the leave is'}
+                                  </label>
+                                  {mode === 'required' && (
+                                    <>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={365}
+                                        aria-label={`${cat.label}: days from which the medical file is needed`}
+                                        value={draft.medical_file_min_days}
+                                        onChange={(e) =>
+                                          setPolicyDraft((prev) => ({ ...prev, [cat.key]: { ...draftFor(cat.key), medical_file_mode: 'required', medical_file_min_days: e.target.value } }))
+                                        }
+                                        className="w-16 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                      />
+                                      days or more
+                                    </>
+                                  )}
+                                </div>
+                              ))}
+                              {draft.medical_file_mode === 'required' && (
+                                <div className="pl-[22px]">
+                                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer min-h-[28px]">
+                                    <input
+                                      type="checkbox"
+                                      checked={draft.medical_file_allow_later}
+                                      onChange={(e) => setPolicyDraft((prev) => ({ ...prev, [cat.key]: { ...draftFor(cat.key), medical_file_allow_later: e.target.checked } }))}
+                                      className="w-3.5 h-3.5 rounded accent-blue-600"
+                                    />
+                                    Allow "I'll add it later"
+                                  </label>
+                                  {Number(draft.medical_file_min_days) > 1 && <p className="text-[10px] text-slate-500">Leaves shorter than {draft.medical_file_min_days} days: the file is optional.</p>}
+                                </div>
+                              )}
+                            </fieldset>
                           </div>
 
                           {canRules && (

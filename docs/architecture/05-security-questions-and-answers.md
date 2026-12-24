@@ -573,3 +573,5 @@ Module Access-এ যার "Extension numbers" switch চালু, আর Supe
 **প্রশ্ন: Employees-এর HR কি কারও Check In করার project বদলাতে পারেন?**
 উত্তর: শুধু Employees module দিয়ে পারেন না, শুধু দেখতে পারেন (Edit → Check-in-এ 🔒)। বদলাতে Users module-এর "Edit / Add" অনুমতি লাগে, Module Access-এর মতোই। API-ও একই অনুমতি দেখে, না থাকলে 403 দেয়। একজন Admin অন্য Admin বা Superadmin-এর project বদলাতে পারেন না (`AttendanceProjects.ts`)।
 
+**প্রশ্ন: ছুটির আবেদনে দেওয়া prescription কারা দেখতে পারেন?**
+উত্তর: আবেদনকারী নিজে, ঐ আবেদনের approver, আর Superadmin / Approvals / Leave Applications module-এর HR। Reliever আবেদন দেখেন, কিন্তু file নয়। অন্য কেউ link জানলেও server 403 বা 404 দেয়।

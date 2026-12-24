@@ -254,6 +254,7 @@
  "C. Leave": [
   "leave_accrual_log",
   "leave_application_department_access",
+  "leave_application_files",
   "leave_application_letters",
   "leave_applications",
   "leave_balance_snapshot_rows",

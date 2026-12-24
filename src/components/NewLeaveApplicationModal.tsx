@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, AlertTriangle, CheckCircle2, CalendarDays, UserCheck } from 'lucide-react';
 import { LeaveType, LeaveBalance, LeaveApprover, LeaveCategory, LeaveCategoryPolicy, LeaveApplication } from '../types';
@@ -15,6 +15,7 @@ import { Spinner } from './Spinner';
 
 import { SearchSelect } from './Combobox';
 import { personLabel } from '../lib/personLabel';
+import { LeaveMedicalField, PickedLeaveFile, leaveFilesBody } from './LeaveMedicalFiles';
 interface NewLeaveApplicationModalProps {
   token: string;
   // "Apply again" after a Withdraw: the form starts with that application's
@@ -223,6 +224,15 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
   const isBackdated = !!startDate && startDate < today;
   const needsReliever = !!selectedPolicy.reliever_required && leaveType !== 'sick' && !isBackdated;
 
+  // Medical certificate / prescription (Leave Policies): off, optional, or
+  // needed from N days — the server checks the same.
+  const [medicalFiles, setMedicalFiles] = useState<PickedLeaveFile[]>([]);
+  const [medicalLater, setMedicalLater] = useState(false);
+  const asksMedical = !!leaveType && (selectedPolicy.medical_file_mode || 'off') !== 'off';
+  const medicalMinDays = selectedPolicy.medical_file_min_days || 1;
+  const needsMedical = asksMedical && selectedPolicy.medical_file_mode === 'required' && dayCount >= medicalMinDays;
+  const medicalMayWait = selectedPolicy.medical_file_allow_later !== false;
+
   const validate = (): string | null => {
     if (!leaveType) return 'Select a Leave Type.';
     if (!startDate || !endDate) return 'Start Date and End Date are required.';
@@ -243,13 +253,24 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
     }
     if (!purpose.trim()) return 'Purpose is required.';
     if (needsReliever && !relieverId) return 'Select a Reliever.';
+    if (needsMedical && !medicalFiles.length && !(medicalMayWait && medicalLater)) {
+      return medicalMayWait ? 'Add the medical certificate or prescription, or tick "I\'ll add it later".' : 'Add the medical certificate or prescription.';
+    }
     return null;
+  };
+
+  // The error sits at the end of the form, below the fold on a short screen:
+  // scroll to it, or Submit looks like it did nothing.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const showError = (message: string) => {
+    setError(message);
+    window.setTimeout(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' }), 50);
   };
 
   const handleSubmit = async () => {
     const validationError = validate();
     if (validationError) {
-      setError(validationError);
+      showError(validationError);
       return;
     }
     setSubmitting(true);
@@ -268,6 +289,8 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
           is_foreign_leave: isForeignLeave,
           purpose: purpose.trim(),
           reliever_id: needsReliever && relieverId ? Number(relieverId) : null,
+          medical_files: asksMedical ? leaveFilesBody(medicalFiles) : [],
+          medical_file_later: needsMedical && !medicalFiles.length && medicalLater,
           replaces_id: initial?.status === 'withdrawn' ? initial.id : null
         })
       });
@@ -275,7 +298,7 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
       if (!res.ok) throw new Error(data.error || 'Failed to submit Leave Application');
       onSubmitted();
     } catch (err: any) {
-      setError(err.message || 'Failed to submit Leave Application');
+      showError(err.message || 'Failed to submit Leave Application');
     } finally {
       setSubmitting(false);
     }
@@ -316,7 +339,7 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
           </button>
         </div>
 
-        <div className="p-5 space-y-5 overflow-y-auto min-h-0">
+        <div ref={bodyRef} className="p-5 space-y-5 overflow-y-auto min-h-0">
           {/* Balance + quick-toggle strip */}
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 rounded-xl bg-slate-50 border border-slate-200">
             {loadingContext ? (
@@ -475,6 +498,20 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
             />
           </div>
 
+          {asksMedical && (
+            <LeaveMedicalField
+              typeLabel={leaveTypeOptions.find((o) => o.value === leaveType)?.label || 'This Leave Type'}
+              needed={needsMedical}
+              minDays={medicalMinDays}
+              allowLater={medicalMayWait}
+              files={medicalFiles}
+              onFiles={setMedicalFiles}
+              later={medicalLater}
+              onLater={setMedicalLater}
+              disabled={submitting}
+            />
+          )}
+
           <div className="flex items-start gap-2 text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5">
             <UserCheck className="w-3.5 h-3.5 shrink-0 mt-0.5 text-blue-600" />
             <span>
@@ -487,7 +524,7 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
           </div>
 
           {error && (
-            <div className="flex items-center gap-2 text-xs px-3 py-2.5 rounded-xl bg-rose-50 text-rose-700">
+            <div role="alert" className="flex items-center gap-2 text-xs px-3 py-2.5 rounded-xl bg-rose-50 text-rose-700">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               <span>{error}</span>
             </div>

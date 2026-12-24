@@ -343,7 +343,12 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     ["count_off_days", "TINYINT(1) NOT NULL DEFAULT 1"],
     // Joiner & Probation rules (LeaveJoiner.ts, Leave Manage layer "joiner_rules"): both off by default.
     ["probation_mode", "VARCHAR(10) NOT NULL DEFAULT 'full'"],
-    ["joiner_prorata", "TINYINT(1) NOT NULL DEFAULT 0"]
+    ["joiner_prorata", "TINYINT(1) NOT NULL DEFAULT 0"],
+    // Medical certificate / prescription (leaveFiles.ts): off | optional |
+    // required (from medical_file_min_days days). Off until HR turns it on.
+    ["medical_file_mode", "VARCHAR(10) NOT NULL DEFAULT 'off'"],
+    ["medical_file_min_days", "INT NOT NULL DEFAULT 3"],
+    ["medical_file_allow_later", "TINYINT(1) NOT NULL DEFAULT 1"]
   ] as [string, string][]) {
     try {
       await dbPool.query(`ALTER TABLE leave_category_policies ADD COLUMN ${col} ${def}`);
@@ -2643,6 +2648,24 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
       )`
     )
     .catch((err: any) => console.warn("⚠️ Could not ensure leave_application_letters table exists: " + err.message));
+  // The applicant's medical certificate / prescription (leaveFiles.ts), up to
+  // 3 per application. medical_file_later = sent with "I'll add it later".
+  await dbPool.query(`ALTER TABLE leave_applications ADD COLUMN medical_file_later TINYINT(1) NOT NULL DEFAULT 0`).catch(() => {});
+  await dbPool
+    .query(
+      `CREATE TABLE IF NOT EXISTS leave_application_files (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        leave_application_id INT NOT NULL,
+        file_name VARCHAR(255) NOT NULL,
+        file_mimetype VARCHAR(100) NOT NULL,
+        file_data MEDIUMBLOB NOT NULL,
+        uploaded_by INT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_leave_application_files_leave (leave_application_id),
+        FOREIGN KEY (leave_application_id) REFERENCES leave_applications(id) ON DELETE CASCADE
+      )`
+    )
+    .catch((err: any) => console.warn("⚠️ Could not ensure leave_application_files table exists: " + err.message));
   try {
     await dbPool.query(`ALTER TABLE leave_applications ADD COLUMN reliever_id INT NULL`);
   } catch (err: any) {

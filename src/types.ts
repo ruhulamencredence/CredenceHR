@@ -1181,6 +1181,12 @@ export interface LeaveCategoryPolicy {
   // true = weekends and holidays inside a leave come off the balance too
   // (every calendar day); false = only the applicant's working days do.
   count_off_days?: boolean;
+  // Medical certificate / prescription: not asked, optional, or needed when
+  // the leave is medical_file_min_days days or more ("I'll add it later"
+  // allowed or not).
+  medical_file_mode?: 'off' | 'optional' | 'required';
+  medical_file_min_days?: number;
+  medical_file_allow_later?: boolean;
   // Joiner & Probation rules (Leave Manage layer "joiner_rules"); off by default.
   probation_mode?: 'full' | 'prorata' | 'none';
   joiner_prorata?: boolean;
@@ -1329,6 +1335,10 @@ export interface LeaveApplication {
   status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'withdrawn';
   // "Apply again" after a Withdraw: the withdrawn application it replaces.
   replaces_id?: number | null;
+  // The applicant's medical certificate / prescription (own list only).
+  medical_files?: { id: number; name: string }[];
+  medical_file_later?: boolean;
+  medical_file_can_add?: boolean;
   cancelled_by_name?: string | null;
   cancelled_at?: string | null;
   cancel_reason?: string | null;

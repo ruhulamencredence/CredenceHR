@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০৯টি টেবিল, ৩৩৫৩টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩১০টি টেবিল, ৩৩৬৫টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -822,6 +822,7 @@ Unique: `unique_notice_user`(notice_id,user_id)
 | `announced_at` | datetime | হ্যাঁ |  | |
 | `reminded_at` | datetime | হ্যাঁ |  | |
 | `link_previews` | text | হ্যাঁ |  | |
+| `keep_on_board` | tinyint(1) | না | default 0 | |
 
 ### `report_email_log`
 
@@ -3910,6 +3911,18 @@ Unique: `uq_leave_accrual`(user_id,category_key,month_year)
 
 Unique: `unique_user_department`(user_id,department)
 
+### `leave_application_files`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `leave_application_id` | int(11) | না |  | FK → `leave_applications.id` |
+| `file_name` | varchar(255) | না |  | |
+| `file_mimetype` | varchar(100) | না |  | |
+| `file_data` | mediumblob | না |  | |
+| `uploaded_by` | int(11) | হ্যাঁ |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
 ### `leave_application_letters`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -3950,6 +3963,7 @@ Unique: `unique_user_department`(user_id,department)
 | `cancelled_at` | datetime | হ্যাঁ |  | |
 | `cancel_reason` | text | হ্যাঁ |  | |
 | `filed_by` | int(11) | হ্যাঁ |  | |
+| `medical_file_later` | tinyint(1) | না | default 0 | |
 | `reliever_id` | int(11) | হ্যাঁ |  | |
 | `reliever_status` | enum('pending','approved','rejected') | হ্যাঁ |  | |
 | `reliever_remarks` | text | হ্যাঁ |  | |
@@ -4070,6 +4084,9 @@ Unique: `unique_user_category`(user_id,category_id)
 | `count_off_days` | tinyint(1) | না | default 1 | |
 | `probation_mode` | varchar(10) | না | default 'full' | |
 | `joiner_prorata` | tinyint(1) | না | default 0 | |
+| `medical_file_mode` | varchar(10) | না | default 'off' | |
+| `medical_file_min_days` | int(11) | না | default 3 | |
+| `medical_file_allow_later` | tinyint(1) | না | default 1 | |
 
 Unique: `ucompany_uniq_leave_category_policy`(company_id,category_key)
 

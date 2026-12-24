@@ -273,7 +273,7 @@ export function registerApprovalDetailsRoutes(app: Express, deps: Deps) {
   }
 
   // Field list per type: [label, value] pairs (empty values are dropped).
-  async function describe(type: string, src: { row: any }, seesSalary = true) {
+  async function describe(type: string, src: { row: any }, seesSalary = true, seesMedical = true) {
     const r = src.row;
     const F = (pairs: [string, any][]) => pairs.filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== "").map(([label, value]) => ({ label, value: String(value) }));
     let title = TYPE_LABEL[type] || type;
@@ -415,6 +415,12 @@ export function registerApprovalDetailsRoutes(app: Express, deps: Deps) {
       if (r.filed_by) {
         const letter = await one("SELECT file_name FROM leave_application_letters WHERE leave_application_id = ?", [Number(r.id)]);
         if (letter) attachments = [{ label: `Employee's letter — ${letter.file_name}` }];
+      }
+      // The applicant's medical certificate / prescription (leaveFiles.ts).
+      if (seesMedical) {
+        const med: any[] = (await queryDB("SELECT id, file_name FROM leave_application_files WHERE leave_application_id = ? ORDER BY id", [Number(r.id)]).catch(() => [])) || [];
+        for (const f of med) attachments.push({ label: `Medical file — ${f.file_name}`, file: Number(f.id) });
+        if (!med.length && Number(r.medical_file_later)) fields.push({ label: "Medical file", value: "Not added yet (will be added later)" });
       }
       // Leave already taken this year of the same type — helps the decision.
       const year = String(d(r.start_date) || "").slice(0, 4);
@@ -565,6 +571,12 @@ export function registerApprovalDetailsRoutes(app: Express, deps: Deps) {
     return { type, id, src, reqRow };
   };
 
+  // A leave's medical file is private: the applicant, its approvers and the
+  // Leave module — not someone who may open the leave only as its Reliever.
+  const isLeave = (type: string) => type === "leave_application" || type === "leave_reliever" || type === "leave_direct";
+  const seesMedical = async (user: any, ok: { type: string; id: number; src: any; reqRow: any }) =>
+    !isLeave(ok.type) || Number(ok.src.row.reliever_id) !== Number(user.id) || (await mayOpen(user, ok.type, ok.id, { ...ok.src, row: { ...ok.src.row, reliever_id: null } }, ok.reqRow));
+
   app.get("/api/approval-details", authenticateToken, async (req: any, res) => {
     try {
       const ok = await read(req, res);
@@ -579,7 +591,7 @@ export function registerApprovalDetailsRoutes(app: Express, deps: Deps) {
         Number(src.row.created_by) === me ||
         hrActionPeople(src.row).has(me) ||
         (await hasModuleLayer(req.user, "payroll", "salary_amounts").catch(() => false));
-      const body = await describe(type, src, seesSalary);
+      const body = await describe(type, src, seesSalary, await seesMedical(req.user, ok));
       let tl = await timeline(reqRow);
       if (!tl && type === "hr_action") {
         const hist = parse(src.row.history_json, []);
@@ -612,8 +624,11 @@ export function registerApprovalDetailsRoutes(app: Express, deps: Deps) {
       const f = FILES[ok.type];
       if (!f) return res.status(404).json({ error: "No attachment." });
       const fileId = Number(req.query.file);
-      const row =
-        ok.type === "bill_claim" && Number.isFinite(fileId) && fileId > 0
+      const medical = isLeave(ok.type) && Number.isFinite(fileId) && fileId > 0;
+      if (medical && !(await seesMedical(req.user, ok))) return res.status(403).json({ error: "Only the applicant and the approvers can open this file." });
+      const row = medical
+        ? await one("SELECT file_data AS data, file_name AS name, file_mimetype AS mime FROM leave_application_files WHERE id = ? AND leave_application_id = ?", [fileId, ok.id])
+        : ok.type === "bill_claim" && Number.isFinite(fileId) && fileId > 0
           ? await one("SELECT file_data AS data, file_name AS name, file_mimetype AS mime FROM bill_claim_item_files WHERE id = ? AND bill_claim_id = ?", [fileId, ok.id])
           : await one(`SELECT ${f.data} AS data, ${f.name} AS name, ${f.mime} AS mime FROM ${f.table} WHERE ${f.key || "id"} = ?`, [ok.id]);
       if (!row?.data) return res.status(404).json({ error: "No attachment." });
