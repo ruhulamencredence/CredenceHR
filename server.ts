@@ -1270,6 +1270,8 @@ async function templateLayerApprovers(request: any): Promise<{ user_id: number; 
 //    with no Supervisor any more it goes to the Template's first Layer, or,
 //    without one, to "no approver" (a Superadmin decides; it moves on once a
 //    Supervisor / Template exists — rehomeAwaitingApprovals);
+//  - filed with no Supervisor, nobody has acted yet and there is one now:
+//    their Supervisor first, then the Head / Template as usual;
 //  - a Template Layer with nobody active on it: a Superadmin is told and can
 //    decide it (stuck_since); once someone active is on it again they are told.
 // Template Layers are read live, so new people on a Layer see its waiting
@@ -1353,6 +1355,32 @@ async function reconcileOneApproval(r: any): Promise<number> {
     changed++;
   }
 
+  // Filed while the employee had no Supervisor (or the old one was removed
+  // before the new one was set), so it went straight to the Head / the
+  // Template's first Layer: nobody has acted yet and there is a Supervisor
+  // now — it goes to them first. Not rides: HR may file one with no
+  // Supervisor step on purpose, and nothing on the request says so.
+  const untouched = !r.actions_json || String(r.actions_json).trim() === "[]";
+  if (!r.supervisor_step_user_id && Number(r.current_step) === 1 && untouched && r.source_type !== "vehicle_requisition" && (r.head_step_user_id || r.template_id)) {
+    const tpl: any = r.template_id ? ((await queryDB("SELECT * FROM approval_templates WHERE id = ?", [r.template_id]).catch(() => [])) || [])[0] : null;
+    const sup = tpl && Number(tpl.skip_auto_supervisor) ? null : await resolveSupervisorApprover(requester);
+    if (sup && sup !== Number(r.head_step_user_id || 0)) {
+      const head = await resolveHeadApprover(requester, sup);
+      const layers = Number(r.total_steps) - (r.head_step_user_id ? 1 : 0);
+      const total = 1 + (head ? 1 : 0) + layers;
+      const before = (await getCurrentStepApprovers(r)).map((a) => a.user_name).filter(Boolean).join(", ") || "the next approver";
+      const done: any = await queryDB(
+        "UPDATE approval_requests SET supervisor_step_user_id = ?, supervisor_pinned = 0, head_step_user_id = ?, total_steps = ?, stuck_since = NULL WHERE id = ? AND status = 'pending' AND current_step = 1 AND supervisor_step_user_id IS NULL AND adhoc_approver_id IS NULL AND actions_json = ?",
+        [sup, head, total, r.id, r.actions_json ?? "[]"]
+      );
+      if (!Number(done?.affectedRows)) return changed;
+      const who = await whoName();
+      await tell(sup, "Approval waiting on you", `${who}'s ${label} was waiting on ${before}. You are ${who}'s supervisor now, so it waits on you first.`);
+      await tellRequester("Your request moved", `Your ${label} was waiting on ${before}. It now waits on your supervisor, ${await nameOf(sup)}, first.`);
+      return changed + 1;
+    }
+  }
+
   // Waiting on the Supervisor Layer.
   if (r.supervisor_step_user_id && Number(r.current_step) === 1) {
     const stored = Number(r.supervisor_step_user_id);
@@ -1365,7 +1393,9 @@ async function reconcileOneApproval(r: any): Promise<number> {
     const why = storedGone ? `${oldName} is no longer active` : `${oldName} is no longer ${who}'s supervisor`;
     if (desired && desired !== stored) {
       const done: any = await queryDB(
-        "UPDATE approval_requests SET supervisor_step_user_id = ?, supervisor_pinned = 0 WHERE id = ? AND status = 'pending' AND current_step = 1 AND supervisor_step_user_id = ?",
+        // The new Supervisor is also the Head: they approve once, not twice.
+        `UPDATE approval_requests SET supervisor_step_user_id = ?, supervisor_pinned = 0${Number(r.head_step_user_id || 0) === desired ? ", head_step_user_id = NULL, total_steps = total_steps - 1" : ""}
+          WHERE id = ? AND status = 'pending' AND current_step = 1 AND supervisor_step_user_id = ?`,
         [desired, r.id, stored]
       );
       if (!Number(done?.affectedRows)) return changed;
