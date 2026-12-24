@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০৮টি টেবিল, ৩৩২৯টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩০৯টি টেবিল, ৩৩৫২টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -136,6 +136,32 @@ Unique: `uq_assistant_learned_q`(question)
 | `to_user_id` | int(11) | না | PK  | FK → `users.id` |
 | `sent_at` | datetime | না |  | |
 
+### `chat_deleted_archive`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `group_id` | int(11) | না | default 1 | |
+| `kind` | varchar(20) | না |  | |
+| `message_id` | int(11) | না |  | |
+| `room_id` | int(11) | না |  | logical → `chat_rooms` |
+| `room_type` | varchar(20) | হ্যাঁ |  | |
+| `room_title` | varchar(255) | হ্যাঁ |  | |
+| `room_members` | text | হ্যাঁ |  | |
+| `sender_id` | int(11) | না |  | |
+| `sender_name` | varchar(255) | হ্যাঁ |  | |
+| `sender_code` | varchar(60) | হ্যাঁ |  | |
+| `message_type` | varchar(20) | না |  | |
+| `content` | text | হ্যাঁ |  | |
+| `payload` | mediumtext | হ্যাঁ |  | |
+| `attachment_filename` | varchar(255) | হ্যাঁ |  | |
+| `attachment_mimetype` | varchar(150) | হ্যাঁ |  | |
+| `attachment_path` | varchar(500) | হ্যাঁ |  | |
+| `sent_at` | datetime | হ্যাঁ |  | |
+| `removed_by` | int(11) | হ্যাঁ |  | |
+| `removed_by_name` | varchar(255) | হ্যাঁ |  | |
+| `removed_at` | datetime | না | default current_timestamp() | |
+
 ### `chat_join_requests`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -260,6 +286,7 @@ Unique: `uniq_chat_client`(sender_id,client_id)
 | `retention_days` | int(11) | হ্যাঁ |  | |
 | `updated_by` | int(11) | হ্যাঁ |  | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+| `archive_days` | int(11) | না | default 365 | |
 
 ### `chat_poll_options`
 
@@ -2403,6 +2430,7 @@ Unique: `uniq_session_key`(session_key)
 | `chat_last_seen` | datetime | হ্যাঁ |  | |
 | `chat_hide_last_seen` | tinyint(1) | না | default 0 | |
 | `chat_receipts_off` | tinyint(1) | না | default 0 | |
+| `chat_heads_off` | tinyint(1) | না | default 0 | |
 | `group_id` | int(11) | না | default 1 | |
 | `is_platform_admin` | tinyint(1) | না | default 0 | |
 | `can_view_group_directory` | tinyint(1) | না | default 0 | |
