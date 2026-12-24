@@ -16,14 +16,20 @@
 // box, arrow, blur (pixelate), emoji, crop and rotate, with undo / redo, copy
 // and download (lib/chatPhotoEdit.ts). All on the device; the edited photo is
 // what is sent. Without the switch only Rotate is there, as before.
+// Full screen (24 Dec 2026, like WhatsApp): a tap on the photo gives it the
+// whole screen, with the tools, caption and Send floating over it; another tap
+// hides them; two fingers / a double tap zoom (photoZoom.ts); a sideways swipe
+// goes to the next photo. The shrink button, Back or Esc returns here.
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply, Users } from 'lucide-react';
+import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Reply, Users, Minimize2, EllipsisVertical } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, applyOp, editedFile, loadBitmap, renderEdits } from '../../lib/chatPhotoEdit';
 import { loadPdfjs } from '../../lib/pdfjs';
 import { useFileDrop, DropHere } from './ChatDrop';
 import { UserAvatar } from '../UserAvatar';
 import { useVideoThumb } from '../../lib/videoThumb';
+import { useBackButtonClose } from '../../lib/useBackButtonClose';
+import { usePhotoZoom } from './photoZoom';
 
 export interface AttachDraft {
   key: string;
@@ -357,7 +363,13 @@ export const ChatAttachPreview: React.FC<{
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const tooBig = drafts.filter((d) => d.file.size > MAX_BYTES);
   const selfRef = useRef<HTMLDivElement | null>(null);
-  const pane = usePaneRect(selfRef);
+  const chatBox = usePaneRect(selfRef);
+  const [fullOn, setFullOn] = useState(false);
+  const full = fullOn && !!active && !!urls.get(active.key);
+  // Full screen: only the photo is left (the buttons hidden by a tap).
+  const [bare, setBare] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const pane = full ? null : chatBox;
   // Its colours are plain hex, never bg-white/10: the glass themes (index.css) turn every bg-white/… into white
   // frosted glass, which put white letters on white here (Light Glass, 23 Dec 2026).
   const dark = !pane;
@@ -421,7 +433,8 @@ export const ChatAttachPreview: React.FC<{
   };
 
   useEffect(() => {
-    if (!textAt) captionRef.current?.focus();
+    // Full screen: the next photo doesn't bring the keyboard up over it.
+    if (!textAt && !full) captionRef.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.key]);
   useEffect(() => {
@@ -605,7 +618,19 @@ export const ChatAttachPreview: React.FC<{
     setTimeout(() => URL.revokeObjectURL(u), 4000);
   };
 
-  // Esc: leaves a tool / crop first, then closes.
+  const openFull = () => {
+    if (tool || textAt) return;
+    captionRef.current?.blur();
+    setBare(false);
+    setMoreOpen(false);
+    setFullOn(true);
+  };
+  const closeFull = () => {
+    setFullOn(false);
+    setMoreOpen(false);
+  };
+  useBackButtonClose(full, closeFull);
+  // Esc: leaves a tool / crop first, then full screen, then closes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -618,11 +643,13 @@ export const ChatAttachPreview: React.FC<{
         setTool(null);
         return;
       }
+      if (full) return closeFull();
       onCancel();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel, tool, cropRect, textAt, mentionQ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onCancel, tool, cropRect, textAt, mentionQ, full]);
 
   const add = (files: FileList | File[] | null | undefined) => {
     if (!files || !files.length) return;
@@ -713,8 +740,47 @@ export const ChatAttachPreview: React.FC<{
     return () => ro.disconnect();
   }, []);
 
+  const url = active ? urls.get(active.key) : undefined;
+  // The photo fitted inside the space, whatever its shape.
+  const fit = baseSize.w && well.w ? Math.min(well.w / baseSize.w, well.h / baseSize.h, full ? 4 : 1.5) : 0;
+  const photos = drafts.filter((d) => urls.get(d.key));
+  const photoAt = photos.findIndex((d) => d.key === active?.key);
+  const wasTyping = useRef(false);
+  const zoom = usePhotoZoom({
+    on: full && !tool,
+    resetKey: active?.key || '',
+    photo: editable ? { w: baseSize.w * fit, h: baseSize.h * fit } : { w: 0, h: 0 },
+    onTap: () => {
+      if (moreOpen) return setMoreOpen(false);
+      // A tap beside the caption being typed only closes the keyboard.
+      if (wasTyping.current) return captionRef.current?.blur();
+      setBare((b) => !b);
+    },
+    onSwipe: (step) => {
+      const to = photos[photoAt + step];
+      if (to) setActiveKey(to.key);
+    }
+  });
+
   if (!active) return null;
-  const url = urls.get(active.key);
+  // What floats over the full-screen photo, out of the way when hidden.
+  const floats = (hide = bare) => `absolute inset-x-0 z-10 transition-opacity duration-200 ${hide ? 'opacity-0 pointer-events-none invisible' : ''}`;
+  const round = (on = false) =>
+    `shrink-0 w-10 h-10 rounded-full flex items-center justify-center disabled:opacity-40 ${on ? 'bg-orange-500 text-white' : 'bg-[#15171b]/85 text-white'}`;
+  const safeTop = 'var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px))';
+  const safeBottom = 'var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))';
+  const moreItem = (label: string, icon: React.ReactNode, onClick: () => void) => (
+    <button
+      type="button"
+      onClick={() => {
+        setMoreOpen(false);
+        onClick();
+      }}
+      className="w-full flex items-center gap-3 px-4 py-2.5 text-[15px] text-white text-left hover:bg-[#33353b]"
+    >
+      {icon} {label}
+    </button>
+  );
   const btn = (on = false) =>
     `shrink-0 w-9 h-9 rounded-xl flex items-center justify-center transition-colors disabled:opacity-30 ${on ? (dark ? 'bg-[#4b4e56] text-white' : 'bg-orange-100 text-orange-700') : dark ? 'text-white/90 hover:bg-[#2b2d33]' : 'text-slate-600 hover:bg-slate-100'}`;
   const pick = (t: Tool) => {
@@ -729,11 +795,13 @@ export const ChatAttachPreview: React.FC<{
       ref={selfRef}
       role="dialog"
       aria-label={`Send files to ${roomName}`}
+      data-full={full ? '' : undefined}
       className={`fixed z-[80] flex flex-col select-none ${dark ? 'bg-black text-white' : 'bg-[#F4F5F8] text-slate-900 border-l border-slate-200'}`}
       style={pane ? { top: pane.top, left: pane.left, width: pane.width, height: pane.height } : {
               inset: 0,
-              paddingTop: 'var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px))',
-              paddingBottom: kb.open ? kb.gap : 'var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))'
+              // Full screen: the photo goes under the status bar; what floats keeps clear itself.
+              paddingTop: full ? 0 : safeTop,
+              paddingBottom: full ? 0 : kb.open ? kb.gap : safeBottom
             }}
       onPaste={(e) => {
         if (e.clipboardData?.files?.length) {
@@ -745,7 +813,48 @@ export const ChatAttachPreview: React.FC<{
     >
       {drop.over && <DropHere note="Added to what you are sending" />}
       {/* Top: close, undo / redo, the tools, copy / download */}
-      <div className={`shrink-0 flex items-center gap-1 px-3 py-2 ${dark ? '' : 'bg-white/80 border-b border-slate-200'}`}>
+      {full && (
+        <div className={`${floats()} flex items-center gap-1.5 px-2.5`} style={{ top: `calc(${safeTop} + 10px)` }} data-testid="attach-full-bar">
+          <button type="button" onClick={closeFull} className={round()} aria-label="Leave full screen" title="Leave full screen">
+            <Minimize2 className="w-[18px] h-[18px]" />
+          </button>
+          <span className="flex-1" />
+          {canRotate(active.file) && (
+            <button type="button" onClick={rotate} className={round()} aria-label="Rotate photo" title="Rotate photo (90°)">
+              <RotateCw className="w-[18px] h-[18px]" />
+            </button>
+          )}
+          {editable && (
+            <>
+              {(
+                [
+                  ['crop', 'Crop', Crop],
+                  ['pen', 'Draw', Pencil],
+                  ['text', 'Text', Type],
+                  ['emoji', 'Emoji', Smile]
+                ] as const
+              ).map(([t, label, Icon]) => (
+                <button key={t} type="button" onClick={() => pick(t)} className={round(tool === t)} aria-label={label} title={label}>
+                  <Icon className="w-[18px] h-[18px]" />
+                </button>
+              ))}
+              <button type="button" onClick={() => setMoreOpen(!moreOpen)} className={round(tool === 'box' || tool === 'arrow' || tool === 'blur')} aria-label="More tools" aria-expanded={moreOpen} title="More tools">
+                <EllipsisVertical className="w-[18px] h-[18px]" />
+              </button>
+              {moreOpen && (
+                <div className="absolute right-2.5 top-12 w-48 py-1.5 rounded-2xl overflow-hidden bg-[#1f2024] border border-[#3d3f46] shadow-xl" data-testid="attach-full-more">
+                  {moreItem('Box', <Square className="w-[18px] h-[18px]" />, () => pick('box'))}
+                  {moreItem('Arrow', <MoveUpRight className="w-[18px] h-[18px]" />, () => pick('arrow'))}
+                  {moreItem('Blur', <Grid3x3 className="w-[18px] h-[18px]" />, () => pick('blur'))}
+                  {moreItem('Copy', <Copy className="w-[18px] h-[18px]" />, () => void copy())}
+                  {moreItem('Download', <Download className="w-[18px] h-[18px]" />, () => void download())}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      <div className={full ? 'hidden' : `shrink-0 flex items-center gap-1 px-3 py-2 ${dark ? '' : 'bg-white/80 border-b border-slate-200'}`}>
         <button type="button" onClick={onCancel} className={btn()} aria-label="Close — the files stay as a draft" title="Close — the files stay as a draft">
           <X className="w-5 h-5" />
         </button>
@@ -807,8 +916,23 @@ export const ChatAttachPreview: React.FC<{
 
       {/* The tool's options: colours and widths, emoji, crop */}
       {/* Always the same height, so picking a tool never moves the photo. */}
-      {editable && !(!pane && kb.open && !tool && !sayTo) && (
-        <div className={`shrink-0 h-11 flex items-center justify-center gap-2 px-3 overflow-x-auto ${dark ? '' : 'bg-white/60'}`}>
+      {editable && (full ? !!tool || canUndo || canRedo : !(!pane && kb.open && !tool && !sayTo)) && (
+        <div
+          className={full ? `${floats()} h-12 flex items-center gap-2 px-2.5 overflow-x-auto [scrollbar-width:none]` : `shrink-0 h-11 flex items-center justify-center gap-2 px-3 overflow-x-auto ${dark ? '' : 'bg-white/60'}`}
+          style={full ? { top: `calc(${safeTop} + 56px)`, zIndex: 9 } : undefined}
+        >
+          {full && (canUndo || canRedo) && (
+            <>
+              <button type="button" onClick={undo} disabled={!canUndo} className={round()} aria-label="Undo" title="Undo">
+                <Undo2 className="w-[18px] h-[18px]" />
+              </button>
+              <button type="button" onClick={redoOne} disabled={!canRedo} className={round()} aria-label="Redo" title="Redo">
+                <Redo2 className="w-[18px] h-[18px]" />
+              </button>
+            </>
+          )}
+          {/* On their own plate over the photo; the plate isn't there in the small view. */}
+          <div className={full ? (tool && tool !== 'blur' ? 'shrink-0 flex items-center gap-2 px-3 h-11 rounded-full bg-[#15171b]/85' : 'hidden') : 'contents'}>
           {!tool && sayTo && <span className={`text-sm truncate ${dark ? 'text-white/80' : 'text-slate-600'}`}>Send to <b className="font-semibold">{roomName}</b></span>}
           {!tool && !sayTo && <span className={`text-xs ${dark ? 'text-white/60' : 'text-slate-400'}`}>Pick a tool above to draw, write, box, blur or crop</span>}
           {showStyle &&
@@ -842,20 +966,27 @@ export const ChatAttachPreview: React.FC<{
             </>
           )}
           {(tool === 'text' || tool === 'emoji') && <span className={`text-xs ${dark ? 'text-white/70' : 'text-slate-500'}`}>Tap the photo where it goes</span>}
+          </div>
         </div>
       )}
 
       {/* The file */}
-      <div className="flex-1 min-h-0 flex flex-col px-3 sm:px-6 pt-2">
-        <div ref={wellRef} className="relative flex-1 min-h-[48px] flex items-center justify-center overflow-hidden">
+      <div className={full ? 'absolute inset-0 flex flex-col' : 'flex-1 min-h-0 flex flex-col px-3 sm:px-6 pt-2'}>
+        <div
+          ref={wellRef}
+          data-testid="attach-photo-well"
+          className={`relative flex-1 min-h-[48px] flex items-center justify-center overflow-hidden ${url && !full && !tool ? 'cursor-zoom-in' : ''}`}
+          style={full ? { touchAction: 'none' } : undefined}
+          onClick={url && !full ? openFull : undefined}
+          onPointerDownCapture={() => {
+            wasTyping.current = document.activeElement === captionRef.current;
+          }}
+          {...zoom.bind}
+        >
           {url && editable ? (
             <div
               className="relative flex"
-              style={(() => {
-                // The photo fitted inside the space, whatever its shape.
-                const k = baseSize.w && well.w ? Math.min(well.w / baseSize.w, well.h / baseSize.h, 1.5) : 0;
-                return k ? { width: Math.floor(baseSize.w * k), height: Math.floor(baseSize.h * k) } : { width: 1, height: 1 };
-              })()}
+              style={fit ? { width: Math.floor(baseSize.w * fit), height: Math.floor(baseSize.h * fit), transform: zoom.transform || undefined } : { width: 1, height: 1 }}
             >
               <canvas
                 ref={viewRef}
@@ -888,10 +1019,17 @@ export const ChatAttachPreview: React.FC<{
               src={url}
               alt={active.file.name}
               data-testid="attach-preview-photo"
-              className={`object-contain transition-transform duration-200 shadow-[0_6px_24px_rgba(0,0,0,0.18)] ${(active.rotation || 0) % 180 ? '' : 'max-w-full max-h-full'}`}
+              draggable={false}
+              className={`object-contain ${full ? 'shrink-0 max-w-none' : `transition-transform duration-200 shadow-[0_6px_24px_rgba(0,0,0,0.18)] ${(active.rotation || 0) % 180 ? '' : 'max-w-full max-h-full'}`}`}
               style={{
-                transform: active.rotation ? `rotate(${active.rotation}deg)` : undefined,
-                ...((active.rotation || 0) % 180 && well.w ? { maxWidth: well.h, maxHeight: well.w } : {})
+                transform: `${zoom.transform} ${active.rotation ? `rotate(${active.rotation}deg)` : ''}`.trim() || undefined,
+                ...(full
+                  ? (active.rotation || 0) % 180
+                    ? { width: well.h, height: well.w }
+                    : { width: well.w, height: well.h }
+                  : (active.rotation || 0) % 180 && well.w
+                    ? { maxWidth: well.h, maxHeight: well.w }
+                    : {})
               }}
             />
           ) : pdfOf(active.key) ? (
@@ -909,7 +1047,7 @@ export const ChatAttachPreview: React.FC<{
             </div>
           )}
         </div>
-        {!tight && <FileCard
+        {!tight && !full && <FileCard
           file={active.file}
           dark={dark}
           index={drafts.length > 1 ? drafts.findIndex((d) => d.key === active.key) + 1 : 0}
@@ -918,11 +1056,17 @@ export const ChatAttachPreview: React.FC<{
           onRename={renameActive}
           onAddToCaption={addNameToCaption}
         />}
-        {active.file.size > MAX_BYTES && <p className="shrink-0 text-xs text-red-500 text-center">This file is over 50 MB — remove it to send the rest.</p>}
+        {active.file.size > MAX_BYTES && !full && <p className="shrink-0 text-xs text-red-500 text-center">This file is over 50 MB — remove it to send the rest.</p>}
       </div>
 
       {/* The message being replied to, then the caption */}
-      <div className="shrink-0 w-full max-w-2xl mx-auto px-3 pt-2 space-y-1.5">
+      {/* Full screen: caption and Send side by side over the photo (not while a tool is used). */}
+      <div
+        className={full ? `${floats(bare || !!tool)} flex items-end gap-2 px-2.5 max-w-2xl mx-auto` : 'contents'}
+        style={full ? { bottom: kb.open ? kb.gap + 10 : `calc(${safeBottom} + 46px)` } : undefined}
+        data-testid="attach-bottom"
+      >
+      <div className={full ? 'flex-1 min-w-0 space-y-1.5' : 'shrink-0 w-full max-w-2xl mx-auto px-3 pt-2 space-y-1.5'}>
         {replyTo && (
           <div className={`flex items-start gap-2 rounded-xl border-l-4 border-orange-500 px-3 py-1.5 text-xs ${dark ? 'bg-[#1f2024] text-white/80' : 'bg-white text-slate-600'}`}>
             <Reply className="w-3.5 h-3.5 mt-0.5 shrink-0" />
@@ -984,8 +1128,8 @@ export const ChatAttachPreview: React.FC<{
       </div>
 
       {/* Every file in this batch, + to add more, Send */}
-      <div className="shrink-0 flex items-center gap-3 px-3 sm:px-6 pt-2 pb-4">
-        <div className="flex-1 min-w-0 flex gap-2 overflow-x-auto px-1.5 py-2 -my-1 sm:justify-center">
+      <div className={full ? 'shrink-0' : 'shrink-0 flex items-center gap-3 px-3 sm:px-6 pt-2 pb-4'}>
+        <div className={full ? 'hidden' : 'flex-1 min-w-0 flex gap-2 overflow-x-auto px-1.5 py-2 -my-1 sm:justify-center'}>
           {drafts.map((d) => {
             const u = urls.get(d.key);
             const on = d.key === active.key;
@@ -1062,6 +1206,13 @@ export const ChatAttachPreview: React.FC<{
           )}
         </div>
       </div>
+      </div>
+      {full && !kb.open && (
+        <div className={`${floats(bare || !!tool)} flex justify-between px-3 max-w-2xl mx-auto pointer-events-none`} style={{ bottom: `calc(${safeBottom} + 12px)` }}>
+          <span className="min-w-0 truncate rounded-full bg-[#15171b]/85 text-white text-[13px] px-3 py-1">{roomName}</span>
+          {photos.length > 1 && <span className="shrink-0 rounded-full bg-[#15171b]/85 text-white text-[13px] px-3 py-1">{photoAt + 1} / {photos.length}</span>}
+        </div>
+      )}
     </div>
   );
 };
