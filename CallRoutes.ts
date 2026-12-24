@@ -360,7 +360,7 @@ export function setupCallSocket(io: SocketIOServer, deps: { queryDB: QueryDB }) 
     try {
       const message = await insertChatMessage(queryDB, { roomId: c.roomId, senderId: c.callerId, messageType: "text", content: text });
       io.to(`room:${c.roomId}`).emit("receive_message", message);
-      void notifyNewMessage(queryDB, message);
+      void notifyNewMessage(queryDB, message, text.includes("Missed "));
     } catch {
       // The call itself already happened; the log line is best-effort.
     }

@@ -231,13 +231,15 @@ export const ChatRoomMenu: React.FC<{
   onClose: () => void;
   // After any change: reload the rooms.
   onChanged: () => void;
+  // The chat was just archived: say that its notifications stop.
+  onArchived?: () => void;
   // Delete / Exit took the chat away from the screen.
   onGone: (roomId: number) => void;
   // Clear chat emptied it (starred messages stay).
   onCleared: (roomId: number) => void;
   userId: number;
   header?: ChatHeaderActions;
-}> = ({ token, room, roomName, anchor, pinnedCount, lists, onCreateList, onClose, onChanged, onGone, onCleared, userId, header }) => {
+}> = ({ token, room, roomName, anchor, pinnedCount, lists, onCreateList, onClose, onChanged, onArchived, onGone, onCleared, userId, header }) => {
   const [showLists, setShowLists] = useState(false);
   const [showMute, setShowMute] = useState(false);
   const [newList, setNewList] = useState<string | null>(null);
@@ -268,11 +270,12 @@ export const ChatRoomMenu: React.FC<{
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const prefs = async (body: any) => {
+  const prefs = async (body: any, then?: () => void) => {
     try {
       await call(token, `/api/chat/rooms/${room.id}/prefs`, 'PUT', body);
       onChanged();
       onClose();
+      then?.();
     } catch (e: any) {
       setErr(e.message);
     }
@@ -389,7 +392,7 @@ export const ChatRoomMenu: React.FC<{
           )}
           {!header && (
           <>
-          <button type="button" className={item} onClick={() => prefs({ archived: !room.archived })}>
+          <button type="button" className={item} onClick={() => prefs({ archived: !room.archived }, room.archived ? undefined : onArchived)}>
             {room.archived ? <ArchiveRestore className={ic} /> : <Archive className={ic} />} {room.archived ? 'Unarchive chat' : 'Archive chat'}
           </button>
           {!room.archived && (

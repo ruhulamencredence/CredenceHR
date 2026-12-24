@@ -50,6 +50,7 @@ import { ensureLoginGuardSchema } from "./LoginGuard";
 import { maskDatabaseErrors, apiNotFoundAndErrors } from "./ApiErrors";
 import { ensureFeedbackSchema, registerFeedbackRoutes } from "./FeedbackRoutes";
 import { ensureChatReportSchema, registerChatReportRoutes } from "./ChatReportRoutes";
+import { ensureChatStickerSchema, registerChatStickerRoutes } from "./ChatStickerRoutes";
 import { ensureFingerprintSchema, registerFingerprintRoutes } from "./FingerprintRoutes";
 import { ensureSchemaMigrations } from "./schemaMigrations";
 import { renameConveyanceClaimToBillClaim } from "./billClaimRename";
@@ -345,6 +346,7 @@ async function initDB() {
     await ensureFeedbackSchema(dbPool);
     // Report a message to HR (ChatReportRoutes.ts).
     await ensureChatReportSchema(dbPool);
+    await ensureChatStickerSchema(dbPool);
     // Settings & Administration -> Manage Extension change log (ExtensionRoutes.ts).
     await ensureExtensionSchema(dbPool);
     await ensureFingerprintSchema(dbPool);
@@ -588,8 +590,9 @@ const DUTY_ROSTER_LAYER_KEYS = ["read", "roster_manage", "ot_approve", "guard_po
 const BREAK_LAYER_KEYS = ["read", "break_manage"] as const;
 // User Feedback: "feedback_resolve" = mark a piece of feedback Done / Pending again.
 const FEEDBACK_LAYER_KEYS = ["read", "feedback_resolve"] as const;
-// Chat Reports: "report_resolve" = close / dismiss / reopen a reported message (explicit only).
-const CHAT_REPORT_LAYER_KEYS = ["read", "report_resolve"] as const;
+// Chat Reports: "report_resolve" = close / dismiss / reopen a reported message, "manage_stickers" = the Stickers tab
+// (add a Chat sticker, turn one on / off). Both explicit only.
+const CHAT_REPORT_LAYER_KEYS = ["read", "report_resolve", "manage_stickers"] as const;
 // Management Dashboard: one layer per part of the page, so an account sees
 // only the parts it is given (ManagementDashboardRoutes.ts leaves the rest
 // out of the reply). "md_money" (Salary cost, Money out) is explicit-only;
@@ -3452,7 +3455,7 @@ async function startServer() {
   // on for a module is never a silent regression; a Superadmin only actually
   // restricts anything once they explicitly save a narrower set in the
   // Module Access modal.
-  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete" | "md_approve" | "ext_add" | "ext_edit" | "ext_delete" | "api_service" | "api_client") =>
+  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "manage_stickers" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete" | "md_approve" | "ext_add" | "ext_edit" | "ext_delete" | "api_service" | "api_client") =>
     async (req: any, res: any, next: any) => {
       if (!req.user) return res.status(401).json({ error: "Access token required" });
       if (req.user.onb) return res.status(403).json({ error: "Admin access required" });
@@ -4386,6 +4389,7 @@ async function startServer() {
   // Self Service -> Give feedback; Admin Panel -> User Feedback (FeedbackRoutes.ts).
   registerFeedbackRoutes(app, { authenticateToken, requireAdmin, requireSuperAdmin, requireModule, requireModuleLayer, hasModuleLayer, queryDB });
   // Chat -> report a message; Admin Panel -> Chat Reports (ChatReportRoutes.ts).
+  registerChatStickerRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, hasModuleLayer, queryDB });
   registerChatReportRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, hasModuleLayer, queryDB });
   // Settings & Administration -> Manage Extension (module "manage_extension").
   registerExtensionRoutes(app, { authenticateToken, requireAdmin, requireModuleLayer, hasModuleLayer, queryDB, onChanged: clearEmployeeDirectoryCache });

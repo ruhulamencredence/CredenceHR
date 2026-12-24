@@ -1168,6 +1168,7 @@ Mail Administration → Internal delivery → **"A colleague not using Credence 
 WhatsApp-এর মতো, প্রত্যেকের নিজের — অন্য কারো chat-এ কিছু বদলায় না, Chat module যাঁর আছে তিনিই পান (নতুন permission নেই, `requireChat` আর room-এর সদস্য হওয়া যাচাই)। Computer-এ chat-এর সারির উপর mouse নিলে ⌄ (বা right-click), ফোনে সারি আধা সেকেন্ড চেপে ধরলে নিচ থেকে liquid-glass sheet (`src/components/chat/ChatListActions.tsx`):
 
 - **Archive / Unarchive** — তালিকার উপরে "Archived" সারিতে যায় — ১৫ ডিসেম্বর থেকে লেখা **Archived (N)**, N = কয়টা chat (group বা একজনের) archive-এ; ডানে সবুজ গোলে archive-এর সব chat মিলিয়ে **না-পড়া মেসেজের মোট সংখ্যা** (শুধু "Mark as unread" করা chat ১ ধরা হয়, ৯৯-এর বেশি হলে 99+), না-পড়া না থাকলে গোল দেখায় না। আগে ডানে না-পড়া chat-এর সংখ্যা, না থাকলে মোট chat দেখাত, নতুন মেসেজ এলেও সেখানেই থাকে; search করলে archive-এর chat-ও পাওয়া যায়। Archive করলে Pin ওঠে।
+- **Archive করলে notification বন্ধ (২৪ ডিসেম্বর):** archive করা chat-এ সাধারণ মেসেজ বা reaction এলে push, desktop notification বা ভাসমান chat head আসে না, আর icon-এর না-পড়া সংখ্যায় যোগ হয় না (Archived সারির সংখ্যায় থাকে)। তবু আসে: group-এ @mention / @all, নিজের মেসেজে reply, আর call ও missed call। Chat-টা mute-ও থাকলে mute-এর নিয়মই চলে (শুধু @mention)। `PushNotificationService.ts` `hearsSql`, `notifyNewMessage`, `GET /api/chat/unread-count`, `ChatHead.tsx`।
 - **Pin / Unpin** — তালিকার উপরে, পাশে 📌, সর্বোচ্চ ১০টা (server-ও আটকায়; ১৫ ডিসেম্বর পর্যন্ত ৩টা ছিল)। Chat-এর ভেতরে message pin আগের মতো ৩টা।
 - **Mark as unread / read** — সবুজ বিন্দু; chat খুললে (`POST /api/chat/rooms/:id/read`) নিজে থেকে মোছে।
 - **Favorites আর নিজের List** — উপরের chip: All · Unread · Favorites · নিজের list-গুলো · "+ List"; "Add to list"-এ টিক দিয়ে যোগ / বাদ, সেখানেই "New list"। List মুছলে chat থাকে। প্রতিজনের সর্বোচ্চ ২০টা list, একই নাম দুবার নয়।
@@ -2080,6 +2081,13 @@ Chat-এ ছবি খুললে viewer-এর উপরের সারিত
 - Message box-এর emoji আর message-এর reaction-এর "+" একই বাক্স (`src/components/chat/EmojiPicker.tsx`), WhatsApp-এর মতো সাজানো: উপরে group-এর দাগ-আঁকা icon (যে group দেখা যাচ্ছে তার নিচে দাগ, scroll-এর সাথে সরে), তারপর search, এক সারিতে ৮টা বড় emoji। Recent এক সারি, এই device-এই মনে রাখা হয়। Computer-এ reaction-এর বাক্স খুললে message-এর কাজের মেনু সরে যায়, আবার "+" চাপলে ফেরে। Emoji-র ছবি device-এর নিজের, তাই Windows, Android ও iPhone-এ একটু আলাদা দেখায়।
 
 - **ফোনে emoji keyboard-এর জায়গায় বসে** (`src/lib/useEmojiDock.ts`): message box নড়ে না, 😊 বোতাম ⌨ হয়ে যায়, cursor লেখার ঘরেই থাকে (`inputMode="none"`)। জায়গাটা শেষবার দেখা keyboard-এর সমান উঁচু, এই device-এ মনে রাখা (`chr_kb_room`)। এক সারিতে ৯টা, ভাগগুলো নিচে, 🔍 চাপলে তবেই search, ⌫ চেপে ধরে রাখলে পরপর মোছে। Back চাপলে আগে search, তারপর emoji, তারপর chat বন্ধ হয়। Computer, tablet, dashboard-এর ছোট chat জানালা আর reaction-এর "+"-এ আগের বাক্সই।
+
+- **পুরো তালিকা (২৪ ডিসেম্বর):** আগের ৬৮৮টার জায়গায় ১,৯২২টা, ৯টা ভাগে (`src/lib/emojiFull.json`, `src/lib/emoji.ts`)। আলাদা file, Chat খোলার একটু পরে নামে, তাই app-এর প্রথম পাতা ভারী হয় না। এই device যেটা আঁকতে পারে না (পুরনো ফোন, Windows-এ দেশের পতাকা), সেটা তালিকায় আসে না; পরীক্ষাটা সপ্তাহে একবার। খোঁজা যায় ইংরেজি ও বাংলায়। চেপে ধরলে (computer-এ right-click-ও) ৩৩১টা emoji-র গায়ের রঙ আসে; বাছা রঙ এই device-এ মনে থাকে। ছবি পাঠানোর আগের edit-এ ১৬টার পাশে **+** চাপলে একই তালিকা।
+
+## Chat — অফিসের sticker (২৪ ডিসেম্বর)
+
+- **পাঠানো:** emoji বাক্সের **Stickers** পাতায় চাপলেই চলে যায় (`message_type = 'sticker'`, `payload.stickerId`), bubble ছাড়া দেখায়। Chat যাঁদের আছে সবাই পাঠাতে পারেন। যেখানে শুধু লেখা দেখানো হয় (notification, উত্তর, report, archive), সেখানে "Sticker: নাম"। Forward করা যায়; message edit করার সময় Stickers পাতা থাকে না।
+- **রাখা:** Admin Panel → Chat Reports → **Stickers** (`ChatStickersAdmin.tsx`, `ChatStickerRoutes.ts`), layer `manage_stickers`। PNG / WebP ১ MB পর্যন্ত, server ৩৮৪ px WebP বানিয়ে `chat_stickers`-এ রাখে। মোছা যায় না, বন্ধ করা যায়: তখন আর পাঠানো যায় না, আগের chat-এ থাকে। শুরুর ৮টা `ChatStickerSeeds.ts`-এ, আমাদের নিজের আঁকা।
 
 ## Chat — ছোট মেনু বাইরে চাপলে বন্ধ (২৩ ডিসেম্বর)
 

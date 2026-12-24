@@ -2,11 +2,11 @@
 // the right a small picture — the photo, a PDF's first page or a video's frame. In the bubble, above the message box
 // while a reply is written, and in the preview before files are sent.
 import React from 'react';
-import { FileText, Image as ImageIcon, Mic, Play, Video } from 'lucide-react';
+import { FileText, Image as ImageIcon, Mic, Play, Sticker, Video } from 'lucide-react';
 import type { Quote } from '../../lib/chatQuote';
 import { useChatThumbUrl } from './ChatImageViewer';
 
-const ICONS: Record<string, typeof ImageIcon> = { image: ImageIcon, video: Video, audio: Mic, file: FileText };
+const ICONS: Record<string, typeof ImageIcon> = { image: ImageIcon, video: Video, audio: Mic, file: FileText, sticker: Sticker };
 
 export const QuoteWords: React.FC<{ quote: Quote; lines?: string }> = ({ quote, lines = 'line-clamp-3' }) => {
   const Icon = quote.type ? ICONS[quote.type] : undefined;

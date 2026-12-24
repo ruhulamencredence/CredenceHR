@@ -49,7 +49,7 @@
 | Duty Roster | `duty_roster` | `read` See shifts and roster<br>🔒`roster_manage` Set shifts and roster<br>🔒`ot_approve` OT Approval<br>🔒`guard_posts` Guard posts & relief |
 | Break Time | `break_time` | `read` See break report<br>🔒`break_manage` Break rules, end forgotten breaks |
 | User Feedback | `user_feedback` | `read` See feedback<br>🔒`feedback_resolve` Mark feedback Done / Pending |
-| Chat Reports | `chat_reports` | `read` See reported messages<br>🔒`report_resolve` Resolve / dismiss / reopen reports |
+| Chat Reports | `chat_reports` | `read` See reported messages<br>🔒`report_resolve` Resolve / dismiss / reopen reports<br>🔒`manage_stickers` Manage stickers (add, turn on / off) |
 | Assistant Insights | `assistant_insights` | শুধু মডিউলের অনুমতি (layer নেই) |
 | Manage Extension | `manage_extension` | `read` View<br>🔒`ext_add` Add<br>🔒`ext_edit` Edit / Update<br>🔒`ext_delete` Delete<br>`office_view` Office numbers — View (Reception, Kitchen… not a person)<br>🔒`office_manage` Office numbers — Add / Edit / Delete |
 | Developer Options | `developer_options` | 🔒`api_service` API Service (partner apps we serve, their keys and logs)<br>🔒`api_client` API Client (partner APIs we call, their keys) |

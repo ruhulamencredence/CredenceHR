@@ -27,7 +27,7 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
@@ -54,6 +54,9 @@ import { ChatInstallSheet } from './chat/ChatInstallSheet';
 import { isChatAppWindow, takeInstallParam } from '../lib/chatInstall';
 import { attachDraftCount, getAttachDrafts, loadAttachDraftIndex, saveAttachDrafts, useAttachDraftsVersion } from '../lib/chatAttachDrafts';
 import { EmojiPicker } from './chat/EmojiPicker';
+import { StickerImage } from './chat/StickerImage';
+import { stickerIdOf, stickerName, type Sticker } from '../lib/chatStickers';
+import { loadEmoji } from '../lib/emoji';
 import { VoiceNote } from './chat/VoiceNote';
 import { ChatApprovals, useApprovalCount } from './chat/ChatApprovals';
 import { AttachMenu, ScheduleComposer, useScheduled, PollComposer, LocationComposer, ContactComposer, PollBubble, LocationCard, ContactCard, type RichKind } from './chat/ChatRich';
@@ -63,6 +66,7 @@ import { NoticesPopup, useChatNotices, unreadNotices } from './chat/ChatNotices'
 import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage, addPreparing } from '../lib/chatOutbox';
 import { PendingFile, UploadLine } from './chat/ChatUploads';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
+import { onKeyboardResize } from '../lib/keyboardResize';
 import { useEmojiDock } from '../lib/useEmojiDock';
 import { useTapOutsideClose } from '../lib/useTapOutsideClose';
 import { confirmDialog } from '../lib/confirmDialog';
@@ -118,6 +122,7 @@ function roomPreview(room: ChatRoom, meId: number): [React.ComponentType<{ class
     case 'poll': return [BarChart3, text || 'Poll'];
     case 'location': return [MapPin, 'Location'];
     case 'contact': return [UserRound, text.replace(/^👤\s*/u, '') || 'Contact'];
+    case 'sticker': return [StickerIcon, stickerName(text)];
     case 'image': return [ImageIcon, text || 'Photo'];
     case 'video': return [Video, text || `Video${long(room.last_message_seconds)}`];
     case 'audio': return [Mic, `Voice message${long(Number(/-(\d{1,5})s\.\w+$/.exec(name)?.[1]))}`];
@@ -139,6 +144,7 @@ const HitIcon: React.FC<{ m: ChatMessage }> = ({ m }) => {
     poll: [BarChart3, 'Poll'],
     location: [MapPin, 'Location'],
     contact: [UserRound, 'Contact'],
+    sticker: [StickerIcon, 'Sticker'],
     file: /\.(xlsx?|xlsm|csv)$/.test(n) ? [FileSpreadsheet, 'Excel file'] : /\.(zip|rar|7z)$/.test(n) ? [FileArchive, 'Zip file'] : [FileText, /\.pdf$/.test(n) ? 'PDF file' : 'File']
   };
   const it = by[m.message_type];
@@ -176,7 +182,7 @@ const memberSub = (m: ChatRoomMember) => [m.employee_code, m.designation, m.depa
 const MEMBERS_PAGE = 50;
 
 // "😂😂" / "🎉" / "👍🏻": how many emoji make up the whole message (1–3), else 0.
-const EMOJI_ONLY = /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)+$/u;
+const EMOJI_ONLY = /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?[\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)+$/u;
 function emojiOnlyCount(text: string | null | undefined): number {
   const t = (text || '').replace(/\s+/g, '');
   if (!t || t.length > 40 || !EMOJI_ONLY.test(t)) return 0;
@@ -1312,6 +1318,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     requestAnimationFrame(() => messageInputRef.current?.setSelectionRange(pos, pos));
   };
 
+  // The office's stickers beside the emoji: one tap sends it. Not while a message is being edited.
+  const stickerSend =
+    activeRoomId && !editing
+      ? {
+          token,
+          onSend: (s: Sticker) => {
+            sendRich(activeRoomId, { messageType: 'sticker', body: { stickerId: s.id }, label: `Sticker: ${s.name}` }, replyTo);
+            setReplyTo(null);
+            setEmojiOpen(false);
+          }
+        }
+      : undefined;
+  // The emoji list comes down quietly once Chat is open, so the picker opens at once.
+  useEffect(() => {
+    const t = setTimeout(() => void loadEmoji().catch(() => {}), 2500);
+    return () => clearTimeout(t);
+  }, []);
+
   // ⌫ beside the emoji: the marked text, or the one letter / emoji before the cursor (an emoji can be several characters).
   const deleteBeforeCaret = () => {
     const el = messageInputRef.current;
@@ -1712,9 +1736,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         // Plugin unavailable — the .chat-shell layout above is still the primary fix.
       }
     })();
+    // Letters to emoji in the phone's keyboard: taller, still open. The messages keep their last line where it was.
+    const offResize = onKeyboardResize((h) => {
+      const el = messagesContainerRef.current;
+      const fromEnd = el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0;
+      setKeyboardHeight(h);
+      requestAnimationFrame(() => {
+        if (el) el.scrollTop = el.scrollHeight - el.clientHeight - fromEnd;
+      });
+    });
     return () => {
       willShowHandle?.remove();
       willHideHandle?.remove();
+      offResize();
     };
   }, [scrollMessagesToBottom]);
 
@@ -2509,6 +2543,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const runNext = joins(msg, nextShown) && !(unreadMark && unreadMark.roomId === activeRoomId && nextShown?.id === unreadFirstId);
                 // One to three emoji and nothing else: shown big, without a bubble.
                 const jumbo = !unsent && !album && msg.message_type === 'text' && !msg.reply_to_id && !msg.is_forwarded && !isAutoReply(msg) ? emojiOnlyCount(msg.content) : 0;
+                // A sticker on its own has no bubble either (with a quote or "Forwarded" above it, it does).
+                const sticker = !unsent && msg.message_type === 'sticker';
+                const bare = !!jumbo || (sticker && !msg.reply_to_id && !msg.is_forwarded);
                 // Plain text: the time and ticks sit at the end of the last line
                 // (a gap is kept for them) instead of on a line of their own.
                 // The words under a photo, video or file do the same, a little below it (WhatsApp's way), and wrap at its width.
@@ -2668,7 +2705,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         onTouchEnd={cancelPress}
                         onTouchMove={cancelPress}
                         className={`group relative text-[15px] leading-[1.38] md:text-[14.2px] md:leading-5 text-slate-900 select-none md:select-text ${
-                          jumbo
+                          bare
                             ? 'px-1 py-0.5 border border-transparent'
                             : `${media ? `p-1.5 ${mediaText ? 'min-w-[220px]' : ''}` : 'px-3 py-1.5'} rounded-[18px] border ${bubbleCorners} ${
                                 isMe
@@ -2677,7 +2714,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               }`
                         }`}
                         // Own bubbles: one flat accent tint over white (no shade), so a patterned wallpaper doesn't show through.
-                        style={isMe && !jumbo ? { background: 'linear-gradient(rgba(var(--g-accent-rgb,127,0,255),0.14), rgba(var(--g-accent-rgb,127,0,255),0.14)), #ffffff' } : undefined}
+                        style={isMe && !bare ? { background: 'linear-gradient(rgba(var(--g-accent-rgb,127,0,255),0.14), rgba(var(--g-accent-rgb,127,0,255),0.14)), #ffffff' } : undefined}
                       >
                         <button
                           type="button"
@@ -2690,7 +2727,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           // the pointer is on the message, like WhatsApp.
                           className="hidden md:flex absolute z-10 top-1 right-1 w-6 h-6 items-center justify-center rounded-full text-slate-500 opacity-0 group-hover:opacity-100 focus:opacity-100"
                           style={{
-                            background: isMe && !jumbo ? 'linear-gradient(rgba(var(--g-accent-rgb,127,0,255),0.14), rgba(var(--g-accent-rgb,127,0,255),0.14)), #ffffff' : '#ffffff'
+                            background: isMe && !bare ? 'linear-gradient(rgba(var(--g-accent-rgb,127,0,255),0.14), rgba(var(--g-accent-rgb,127,0,255),0.14)), #ffffff' : '#ffffff'
                           }}
                           aria-label="Message menu"
                           title="React, reply, delete"
@@ -2784,7 +2821,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               />
                             )}
                             {msg._pending && msg.attachment_filename && <PendingFile msg={msg} onCancel={() => cancelSend(msg.client_id!)} />}
-                            {stat.content && !['poll', 'location', 'contact'].includes(msg.message_type) && (
+                            {sticker && <StickerImage token={token} id={stickerIdOf(msg.payload)} name={stickerName(msg.content)} className="w-[124px] h-[124px]" />}
+                            {stat.content && !['poll', 'location', 'contact', 'sticker'].includes(msg.message_type) && (
                               jumbo ? (
                                 <p data-testid="chat-jumbo-emoji" className={`chat-emoji leading-tight ${jumbo === 1 ? 'text-[48px]' : jumbo === 2 ? 'text-[40px]' : 'text-[34px]'}`}>{stat.content.trim()}</p>
                               ) : (
@@ -2803,7 +2841,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         )}
                         <div
                           className={`flex justify-end items-center gap-1 text-[11px] ${
-                            jumbo
+                            bare
                               ? 'mt-0.5 text-slate-500 bg-white/80 rounded-full px-1.5 py-px w-fit ml-auto'
                               : inlineMeta
                                 ? `absolute right-3 ${mediaText ? 'bottom-2' : 'bottom-1.5'} text-slate-500`
@@ -3231,8 +3269,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <button type="button" onClick={() => setShowArchived(false)} className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-200/60" aria-label="Back to chats">
                 <ArrowLeft className="w-4 h-4 text-slate-600" />
               </button>
-              <span className="text-sm font-bold text-slate-800">Archived</span>
-              <span className="ml-auto text-[11px] text-slate-500">Stay here when new messages come</span>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-800">Archived</div>
+                <div className="text-[11px] leading-snug text-slate-500" data-testid="chat-archived-note">
+                  No notifications for new messages here, except mentions, replies to you and calls.
+                </div>
+              </div>
             </div>
           )}
           {listTab !== 'calls' && !showArchived && !roomSearch.trim() && archivedRooms.length > 0 && (
@@ -3544,6 +3586,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             onCreateList={chatLists.create}
             onClose={() => setRowMenu(null)}
             onChanged={fetchRooms}
+            onArchived={() => {
+              setToast('Chat archived. Its notifications are off now.');
+              setTimeout(() => setToast(''), 4000);
+            }}
             onGone={(id) => {
               if (activeRoomId === id) {
                 setActiveRoomId(null);
@@ -4165,7 +4211,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   {emojiOpen && (
                     <div ref={emojiBoxRef} className="absolute bottom-full left-2 mb-2 z-20 w-[23rem] max-w-[calc(100%-1rem)]">
                       <div className="liquid-glass liquid-glass-in rounded-[24px]">
-                        <EmojiPicker className="rounded-[23px] bg-white/80 p-3" onPick={insertEmoji} />
+                        <EmojiPicker className="rounded-[23px] bg-white/80 p-3" onPick={insertEmoji} stickers={stickerSend} />
                       </div>
                     </div>
                   )}
@@ -5049,7 +5095,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           className="absolute inset-x-0 bottom-0 z-[5] bg-white border-t border-slate-200 rounded-t-2xl overflow-hidden"
           style={{ height: emojiDock.pad, paddingBottom: emojiDock.covered || undefined }}
         >
-          <EmojiPicker dock={{ searching: emojiDock.searching, setSearching: emojiDock.setSearch, onDelete: deleteBeforeCaret }} className="h-full" onPick={insertEmoji} />
+          <EmojiPicker dock={{ searching: emojiDock.searching, setSearching: emojiDock.setSearch, onDelete: deleteBeforeCaret }} className="h-full" onPick={insertEmoji} stickers={stickerSend} />
         </div>
       )}
       {docViewer && <ChatDocViewer token={token} item={docViewer} actions={viewerActions} onClose={() => setDocViewer(null)} />}

@@ -2046,3 +2046,7 @@ html[data-dark] .chat-away { background: rgba(251, 146, 60, .22); color: #fdba74
 .call-bg {
   background: radial-gradient(120% 60% at 50% 0%, rgba(244, 121, 32, 0.28), rgba(244, 121, 32, 0) 70%), #1b1512;
 }
+
+/* The skin tones over the emoji (EmojiPicker.tsx): solid in every theme, so the emoji under it don't show through. */
+.chat-emoji-skins { background: #ffffff; }
+html[data-dark] .chat-emoji-skins { background: #43464d; }

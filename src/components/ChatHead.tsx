@@ -135,6 +135,10 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean; o
       const rooms: ChatRoom[] | null = await dedupedFetchJson(apiUrl('/api/chat/rooms'), token);
       const room = Array.isArray(rooms) ? rooms.find((r) => r.id === m.room_id) : undefined;
       if (!room || isMuted(room) || room.notify_mode === 'mentions') return;
+      // An archived chat is quiet, as for the push (PushNotificationService.ts): only a mention, a reply to me, a missed call.
+      const text = String(m.content || '');
+      const forMe = m.reply_to_sender_id === user.id || (room.type !== 'direct' && (text.includes(`@${user.name}`) || /@all\b/i.test(text))) || text.startsWith('📞 Missed ');
+      if (room.archived && !forMe) return;
       if (openRef.current || document.querySelector('.chat-shell')) return;
       const who = m.sender_name || 'New message';
       setPopped(true);

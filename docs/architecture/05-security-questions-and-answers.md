@@ -575,3 +575,6 @@ Module Access-এ যার "Extension numbers" switch চালু, আর Supe
 
 **প্রশ্ন: ছুটির আবেদনে দেওয়া prescription কারা দেখতে পারেন?**
 উত্তর: আবেদনকারী নিজে, ঐ আবেদনের approver, আর Superadmin / Approvals / Leave Applications module-এর HR। Reliever আবেদন দেখেন, কিন্তু file নয়। অন্য কেউ link জানলেও server 403 বা 404 দেয়।
+
+**প্রশ্ন: Chat-এ "APPROVED" sticker পাঠালে কি কোনো আবেদন অনুমোদন হয়ে যায়?**
+উত্তর: না, sticker শুধু একটা ছবি। অনুমোদন হয় শুধু Approvals থেকে, approver নিজের account দিয়ে করলে। Sticker কে রাখবেন সেটা আলাদা অনুমতি (**Manage stickers**); ভুল বোঝার ভয় থাকলে Admin Panel → Chat Reports → Stickers থেকে ওটা বন্ধ করা যায়।
