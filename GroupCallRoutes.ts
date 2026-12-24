@@ -91,7 +91,7 @@ export function setupGroupCallSocket(io: SocketIOServer, deps: { queryDB: QueryD
     try {
       const message = await insertChatMessage(queryDB, { roomId, senderId, messageType: "text", content: text });
       io.to(`room:${roomId}`).emit("receive_message", message);
-      if (push) void notifyNewMessage(queryDB, message);
+      if (push) void notifyNewMessage(queryDB, message, text.includes("Missed "));
     } catch {
       // the call itself goes on; this line is a nicety
     }

@@ -127,7 +127,8 @@ export function namesInText(content: string, members: { id: any; name: string }[
   return out;
 }
 
-export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], message: any): Promise<void> {
+// `missedCall`: a missed call's line — told also in an archived chat.
+export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], message: any, missedCall = false): Promise<void> {
   try {
     if (message.message_type === "system") return;
     const roomRows = await queryDB("SELECT type, title FROM chat_rooms WHERE id = ?", [message.room_id]);
@@ -173,7 +174,9 @@ export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], messag
         sender: String(message.sender_name || ""),
         senderId: String(message.sender_id || ""),
         text: String(bodyText || "")
-      }
+      },
+      // An archived chat is quiet, except for a missed call and a reply to this member's own message.
+      missedCall ? "all" : message.reply_to_sender_id ? [Number(message.reply_to_sender_id)] : []
     );
   } catch {
     // Best-effort — see sendPushToRoomMembers; a push failure never affects
@@ -183,7 +186,7 @@ export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], messag
 
 /**
  * A push to the AUTHOR of a message when someone reacts to it (Module Access -> Chat: notification options, off by
- * default). Skips: own message, a muted chat, a "Mentions only" chat, an author without the switch or without Chat, and
+ * default). Skips: own message, a muted, archived or "Mentions only" chat, an author without the switch or without Chat, and
  * the same person reacting to the same message again within 10 minutes (taking it off and putting it back is not news).
  * Best-effort — never affects the reaction itself. Exported for the test.
  */
@@ -200,7 +203,7 @@ export async function notifyReaction(queryDB: (sql: string, params?: any[]) => P
         JOIN chat_room_members m ON m.user_id = u.id AND m.room_id = ?
         LEFT JOIN chat_room_settings st ON st.user_id = u.id AND st.room_id = m.room_id
        WHERE u.id = ? AND (u.role = 'superadmin' OR (COALESCE(u.can_use_chat, 1) <> 0 AND u.can_use_chat_notify_options = 1))
-         AND COALESCE(st.muted_until, '1970-01-01') <= NOW() AND COALESCE(st.notify_mode, 'all') = 'all'`,
+         AND COALESCE(st.muted_until, '1970-01-01') <= NOW() AND COALESCE(st.notify_mode, 'all') = 'all' AND COALESCE(st.archived, 0) = 0`,
       [msg.room_id, authorId]
     )) || [];
     if (!rows.length) return false;
@@ -1508,11 +1511,11 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
          STRAIGHT_JOIN chat_messages cm ON cm.room_id = rm.room_id AND cm.id > COALESCE(rr.last_read_message_id, 0)
          WHERE rm.user_id = ? AND cm.sender_id != ? AND cm.deleted_at IS NULL AND cm.message_type <> 'system'
            AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
-           AND NOT EXISTS (SELECT 1 FROM chat_room_settings st WHERE st.user_id = rm.user_id AND st.room_id = cm.room_id AND st.muted_until > NOW())
+           AND NOT EXISTS (SELECT 1 FROM chat_room_settings st WHERE st.user_id = rm.user_id AND st.room_id = cm.room_id AND (st.muted_until > NOW() OR st.archived = 1))
            AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = rm.user_id)`,
         [userId, userId, userId]
       );
-      // Muted chats keep their own unread number in the list but don't add to the bell.
+      // Muted and archived chats keep their own unread number in the list but don't add to the bell.
       res.json({ count: Number(rows[0]?.count || 0) });
     } catch (err: any) {
       res.status(500).json({ error: err.message });

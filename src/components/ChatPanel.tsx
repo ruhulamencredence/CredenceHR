@@ -3242,8 +3242,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <button type="button" onClick={() => setShowArchived(false)} className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-200/60" aria-label="Back to chats">
                 <ArrowLeft className="w-4 h-4 text-slate-600" />
               </button>
-              <span className="text-sm font-bold text-slate-800">Archived</span>
-              <span className="ml-auto text-[11px] text-slate-500">Stay here when new messages come</span>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-800">Archived</div>
+                <div className="text-[11px] leading-snug text-slate-500" data-testid="chat-archived-note">
+                  No notifications for new messages here, except mentions, replies to you and calls.
+                </div>
+              </div>
             </div>
           )}
           {listTab !== 'calls' && !showArchived && !roomSearch.trim() && archivedRooms.length > 0 && (
@@ -3555,6 +3559,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             onCreateList={chatLists.create}
             onClose={() => setRowMenu(null)}
             onChanged={fetchRooms}
+            onArchived={() => {
+              setToast('Chat archived. Its notifications are off now.');
+              setTimeout(() => setToast(''), 4000);
+            }}
             onGone={(id) => {
               if (activeRoomId === id) {
                 setActiveRoomId(null);

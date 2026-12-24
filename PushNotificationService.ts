@@ -205,6 +205,20 @@ async function sendSplit(
 // A chat set to "Mentions only" (chat_room_settings.notify_mode) alerts only for @mentions, like a mute for the rest.
 const NOT_MUTED =
   "NOT EXISTS (SELECT 1 FROM chat_room_settings st WHERE st.user_id = m.user_id AND st.room_id = m.room_id AND (st.muted_until > NOW() OR st.notify_mode = 'mentions'))";
+// A chat this member archived is quiet too (24 Dec 2026, like WhatsApp): only an @mention, a reply to their own
+// message or a missed call still alerts. The unread number stays on the Archived row.
+const NOT_ARCHIVED =
+  "NOT EXISTS (SELECT 1 FROM chat_room_settings sa WHERE sa.user_id = m.user_id AND sa.room_id = m.room_id AND sa.archived = 1)";
+// `always`: past a mute and the archive (@mentioned). `pastArchive`: past the archive only (a reply to them), or
+// "all" (a missed call); a chat that is also muted stays quiet.
+function hearsSql(always: number[], pastArchive: number[] | "all"): { sql: string; params: number[] } {
+  const marks = (ids: number[]) => ids.map(() => "?").join(",");
+  const orIn = (cond: string, ids: number[]) => (ids.length ? `(${cond} OR m.user_id IN (${marks(ids)}))` : cond);
+  const muted = orIn(NOT_MUTED, always);
+  if (pastArchive === "all") return { sql: muted, params: always };
+  const past = [...always, ...pastArchive];
+  return { sql: `${muted} AND ${orIn(NOT_ARCHIVED, past)}`, params: [...always, ...past] };
+}
 
 // Every phone of the chat's members that should hear about a new message (not the sender, Chat still on, not muted
 // unless @mentioned), with whether it gets the app-drawn notification. Exported for the test.
@@ -212,17 +226,17 @@ export async function roomTokenRows(
   queryDB: (sql: string, params?: any[]) => Promise<any>,
   roomId: number,
   excludeUserId: number,
-  alwaysUserIds: number[] = []
+  alwaysUserIds: number[] = [],
+  pastArchive: number[] | "all" = []
 ): Promise<ChatTokenRow[]> {
-  const always = alwaysUserIds.filter((n) => Number.isFinite(n));
-  const notMuted = always.length ? `(${NOT_MUTED} OR m.user_id IN (${always.map(() => "?").join(",")}))` : NOT_MUTED;
+  const hears = hearsSql(alwaysUserIds.filter((n) => Number.isFinite(n)), pastArchive);
   return (
     (await queryDB(
       `SELECT t.token, t.native_chat, ${RICH_OK_SQL} AS rich_ok, ${BUBBLE_OK_SQL} AS bubble_ok FROM chat_push_tokens t
        JOIN chat_room_members m ON m.user_id = t.user_id AND m.room_id = ?
        JOIN users u ON u.id = t.user_id
-       WHERE t.user_id != ? AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0) AND ${notMuted}`,
-      [roomId, excludeUserId, ...always]
+       WHERE t.user_id != ? AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0) AND ${hears.sql}`,
+      [roomId, excludeUserId, ...hears.params]
     )) || []
   );
 }
@@ -237,15 +251,17 @@ export async function sendPushToRoomMembers(
   // @mentioned members: told even when they muted the chat (like WhatsApp).
   alwaysUserIds: number[] = [],
   // Extra fields for phones that draw the notification themselves (richChatData).
-  rich: Record<string, string> = {}
+  rich: Record<string, string> = {},
+  // Members told even though they archived the chat (see hearsSql).
+  pastArchive: number[] | "all" = []
 ): Promise<void> {
   const always = alwaysUserIds.filter((n) => Number.isFinite(n));
-  const notMuted = always.length ? `(${NOT_MUTED} OR m.user_id IN (${always.map(() => "?").join(",")}))` : NOT_MUTED;
+  const hears = hearsSql(always, pastArchive);
   // Browsers too (desktop notifications) — with or without Firebase.
   // Only members who still have Chat (users.can_use_chat).
   void queryDB(
-    "SELECT m.user_id FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0) AND " + notMuted,
-    [roomId, ...always]
+    "SELECT m.user_id FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND (u.role = 'superadmin' OR COALESCE(u.can_use_chat, 1) <> 0) AND " + hears.sql,
+    [roomId, ...hears.params]
   )
     .then((members: any[]) =>
       sendWebPushToUserIds(
@@ -261,7 +277,7 @@ export async function sendPushToRoomMembers(
   const app = getFirebaseApp();
   if (!app) return;
   try {
-    const rows = await roomTokenRows(queryDB, roomId, excludeUserId, always);
+    const rows = await roomTokenRows(queryDB, roomId, excludeUserId, always, pastArchive);
     if (rows.length === 0) return;
     await sendSplit(app, queryDB, rows, title, body, data, rich);
   } catch (err: any) {
