@@ -1,6 +1,8 @@
 // The photo on the full-screen send page (ChatAttachPreview.tsx): two fingers
 // or a double tap zoom it, one finger moves the zoomed photo; not zoomed, a
 // tap shows / hides the buttons and a sideways swipe goes to the next photo.
+// While a drawing tool is used (`draw`), one finger is the tool's and two
+// fingers zoom and move the photo under it.
 // Only what is seen changes — the photo that is sent is always whole.
 import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
@@ -15,7 +17,7 @@ interface View {
 }
 const WHOLE: View = { s: 1, x: 0, y: 0 };
 
-export function usePhotoZoom(o: { on: boolean; resetKey: string; photo: { w: number; h: number }; onTap: () => void; onSwipe: (step: 1 | -1) => void }) {
+export function usePhotoZoom(o: { on: boolean; resetKey: string; photo: { w: number; h: number }; box: React.RefObject<HTMLElement | null>; draw: boolean; onMany: () => void; onTap: () => void; onSwipe: (step: 1 | -1) => void }) {
   const [view, setView] = useState<View>(WHOLE);
   const cur = useRef(view);
   const opts = useRef(o);
@@ -70,7 +72,7 @@ export function usePhotoZoom(o: { on: boolean; resetKey: string; photo: { w: num
     const st = start.current;
     if (points.current.size) return mark();
     start.current = null;
-    if (!st || cancelled || st.many) return;
+    if (!st || cancelled || st.many || opts.current.draw) return;
     const dx = e.clientX - st.x;
     const dy = e.clientY - st.y;
     if (st.moved) {
@@ -98,8 +100,10 @@ export function usePhotoZoom(o: { on: boolean; resetKey: string; photo: { w: num
     ? {
         onPointerDown: (e: React.PointerEvent) => {
           if (e.pointerType === 'mouse' && e.button !== 0) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
+          // The tool keeps its own hold on the finger that draws.
+          if (!opts.current.draw) e.currentTarget.setPointerCapture(e.pointerId);
           points.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (points.current.size === 2) opts.current.onMany();
           mark();
         },
         onPointerMove: (e: React.PointerEvent) => {
@@ -113,6 +117,7 @@ export function usePhotoZoom(o: { on: boolean; resetKey: string; photo: { w: num
             const my = (a.y + b.y) / 2;
             return around(st.view, (st.view.s * Math.hypot(a.x - b.x, a.y - b.y)) / (st.dist || 1), st.x, st.y, box, mx - st.x, my - st.y);
           }
+          if (opts.current.draw) return;
           if (!st.moved && Math.hypot(a.x - st.x, a.y - st.y) < 8) return;
           st.moved = true;
           if (st.view.s > 1) set({ s: st.view.s, x: st.view.x + a.x - st.x, y: st.view.y + a.y - st.y }, box);
@@ -122,5 +127,9 @@ export function usePhotoZoom(o: { on: boolean; resetKey: string; photo: { w: num
         onWheel: (e: React.WheelEvent) => around(cur.current, cur.current.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())
       }
     : {};
-  return { bind, transform: view.s > 1 ? `translate(${view.x}px, ${view.y}px) scale(${view.s})` : '' };
+  const zoomBy = (k: number) => {
+    const box = opts.current.box.current?.getBoundingClientRect();
+    if (box) around(cur.current, cur.current.s * k, box.left + box.width / 2, box.top + box.height / 2, box);
+  };
+  return { bind, scale: view.s, zoomBy, touching: () => points.current.size, transform: view.s > 1 ? `translate(${view.x}px, ${view.y}px) scale(${view.s})` : '' };
 }

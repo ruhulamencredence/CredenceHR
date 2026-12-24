@@ -2004,6 +2004,9 @@ input.chat-list-search.chat-list-search.chat-list-search:focus { background: #ff
   .chat-scroll::-webkit-scrollbar-thumb:hover { background-color: rgba(100, 116, 139, .7); }
 }
 html[data-dark] input.chat-list-search.chat-list-search.chat-list-search { background: rgba(255, 255, 255, .08) !important; }
+/* Chat -> text typed on a photo: only its letters show, in every theme. */
+input.attach-photo-text.attach-photo-text.attach-photo-text { background: transparent !important; box-shadow: none !important; border: 0 !important; backdrop-filter: none !important; paint-order: stroke fill; }
+input.attach-photo-text::placeholder { color: inherit; opacity: .6; -webkit-text-stroke: 0; }
 /* Chat -> Calls: a missed call's name and arrow. */
 .call-missed { color: #e11d48; }
 html[data-dark] .call-missed { color: #fb7185; }

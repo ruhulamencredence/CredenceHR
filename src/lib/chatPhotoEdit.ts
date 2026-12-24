@@ -16,6 +16,11 @@ export type EditOp =
 
 export const EDIT_COLORS = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#3b82f6', '#111827', '#ffffff'];
 // Stroke widths as a fraction of the picture's width: thin / medium / thick.
+// Letter height as a fraction of the picture's width: smallest, largest, at first.
+export const TEXT_SIZE = { min: 0.015, max: 0.25, start: 0.05 };
+export const TEXT_FONT = 'Inter, "Noto Sans Bengali", "Hind Siliguri", system-ui, sans-serif';
+/** The outline that keeps a colour readable on any photo. */
+export const textEdge = (c: string) => (c === '#ffffff' || c === '#facc15' ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.9)');
 export const EDIT_WIDTHS = [0.004, 0.008, 0.014];
 // The longest side the edited photo is drawn at (keeps big phone photos quick).
 const MAX_SIDE = 2560;
@@ -118,12 +123,12 @@ export function applyOp(c: HTMLCanvasElement, op: EditOp): HTMLCanvasElement {
     g.drawImage(t, 0, 0, t.width, t.height, rx, ry, rw, rh);
   } else if (op.t === 'text') {
     const size = Math.max(10, op.s * W);
-    g.font = `${op.emoji ? '' : 'bold '}${size}px Inter, "Noto Sans Bengali", "Hind Siliguri", system-ui, sans-serif`;
+    g.font = `${op.emoji ? '' : 'bold '}${size}px ${TEXT_FONT}`;
     g.textBaseline = 'middle';
     g.textAlign = 'center';
     if (!op.emoji) {
       g.lineWidth = Math.max(2, size / 7);
-      g.strokeStyle = op.c === '#ffffff' || op.c === '#facc15' ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.9)';
+      g.strokeStyle = textEdge(op.c);
       g.strokeText(op.text, op.x * W, op.y * H);
       g.fillStyle = op.c;
     }
@@ -131,6 +136,26 @@ export function applyOp(c: HTMLCanvasElement, op: EditOp): HTMLCanvasElement {
   }
   g.restore();
   return c;
+}
+
+/** The text step under a point of the picture as it is now (its place in the list), or -1.
+ *  Texts from before a later rotate / crop are part of the picture by then. */
+export function textStepAt(ops: EditOp[], c: HTMLCanvasElement, x: number, y: number): number {
+  const g = c.getContext('2d')!;
+  for (let i = ops.length - 1; i >= 0; i--) {
+    const op = ops[i];
+    if (op.t === 'rotate' || op.t === 'crop') return -1;
+    if (op.t !== 'text' || op.emoji) continue;
+    const size = Math.max(10, op.s * c.width);
+    g.save();
+    g.font = `bold ${size}px ${TEXT_FONT}`;
+    const w = g.measureText(op.text).width;
+    g.restore();
+    // A small text still gets a finger's room.
+    const room = c.width * 0.02;
+    if (Math.abs(x - op.x) * c.width <= w / 2 + room && Math.abs(y - op.y) * c.height <= size * 0.6 + room) return i;
+  }
+  return -1;
 }
 
 /** The photo with every step drawn on it. */
