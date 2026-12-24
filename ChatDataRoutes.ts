@@ -11,10 +11,15 @@
 //             with its group, expired or erased by the retention period (enforced in ChatRoutes.ts).
 //   export    the messages of one chat, or sent by one person, for a date range, as CSV or JSON — needs a
 //             written reason and is logged.
+//   archive   copies of deleted, edited and disappeared messages (ChatArchive.ts), for one chat or one person at a
+//             time, only with a written reason; every look and every opened file is logged.
 //   audit     who did what, when, why.
 // Every route is Superadmin-only (requireSuperAdmin); nothing here is reachable by an Admin without it.
 
 import type { Express } from "express";
+import fs from "fs";
+import { resolveChatPath } from "./chatFiles";
+import { ARCHIVE_KINDS, archivePreview, sweepChatArchive } from "./ChatArchive";
 import { chatAudit, retentionPreview, runChatRetention, HOLD_MESSAGE as _HOLD } from "./ChatRoutes";
 
 interface Deps {
@@ -217,6 +222,136 @@ export function registerChatDataRoutes(app: Express, { authenticateToken, requir
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", `attachment; filename="chat-export-${stamp}.csv"`);
       res.send("﻿" + [head.join(","), ...out.map((o: any) => head.map((h) => csvCell(o[h])).join(","))].join("\r\n"));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ---- deleted message archive ----------------------------------------------
+  const archiveDaysOf = (v: any) => {
+    const n = Number(v);
+    return v !== "" && v != null && Number.isInteger(n) && (n === 0 || (n >= 30 && n <= 3650)) ? n : null;
+  };
+  const DAYS_ERROR = "Choose between 30 and 3650 days, or keep no copies.";
+  app.get("/api/chat-data/archive", ...gate, async (_req: any, res: any) => {
+    try {
+      const pol: any = ((await queryDB("SELECT archive_days FROM chat_policy WHERE id = 1")) || [])[0] || {};
+      const t: any = ((await queryDB("SELECT COUNT(*) AS n, MIN(removed_at) AS oldest FROM chat_deleted_archive")) || [])[0] || {};
+      // What to look in: chats and people that have copies (names and counts only, never content).
+      const [chats, people]: any[][] = await Promise.all([
+        queryDB(
+          `SELECT room_id, MAX(room_type) AS type, MAX(room_title) AS title, MAX(room_members) AS members, COUNT(*) AS n, MAX(kind = 'group_deleted') AS gone
+             FROM chat_deleted_archive GROUP BY room_id ORDER BY MAX(removed_at) DESC LIMIT 1000`
+        ),
+        queryDB("SELECT sender_id, MAX(sender_name) AS name, MAX(sender_code) AS code, COUNT(*) AS n FROM chat_deleted_archive GROUP BY sender_id ORDER BY name LIMIT 5000")
+      ]);
+      res.json({
+        days: Number(pol.archive_days ?? 365),
+        total: Number(t.n || 0),
+        oldest: t.oldest || null,
+        chats: (chats || []).map((c) => ({ id: Number(c.room_id), type: c.type, name: c.type === "direct" ? String(c.members || "").slice(0, 200) : c.title || "Group", copies: Number(c.n), group_deleted: !!Number(c.gone) })),
+        people: (people || []).map((p) => ({ id: Number(p.sender_id), name: p.name || "(account removed)", code: p.code || null, copies: Number(p.n) }))
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.get("/api/chat-data/archive/preview", ...gate, async (req: any, res: any) => {
+    try {
+      const days = archiveDaysOf(req.query.days);
+      if (days === null) return res.status(400).json({ error: DAYS_ERROR });
+      res.json(await archivePreview(queryDB, days));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  // { days, reason, confirmCopies }: how long copies stay (0 = none, and the ones there are erased).
+  app.put("/api/chat-data/archive/policy", ...gate, async (req: any, res: any) => {
+    try {
+      const days = archiveDaysOf(req.body?.days);
+      if (days === null) return res.status(400).json({ error: DAYS_ERROR });
+      const reason = String(req.body?.reason || "").trim();
+      if (reason.length < 10 || reason.length > 500) return res.status(400).json({ error: "Write the reason for this decision (10 to 500 letters) — it is logged." });
+      const prev = await archivePreview(queryDB, days);
+      if (Number(req.body?.confirmCopies) !== prev.copies) return res.status(409).json({ error: "The number of copies this would erase has changed — look at it again.", wouldErase: prev, code: "CONFIRM_MISMATCH" });
+      const before: any = ((await queryDB("SELECT archive_days FROM chat_policy WHERE id = 1")) || [])[0];
+      await queryDB("UPDATE chat_policy SET archive_days = ? WHERE id = 1", [days]);
+      const erased = await sweepChatArchive(queryDB);
+      await chatAudit(queryDB, req.user.id, "archive_policy_changed", null, { from: before?.archive_days ?? null, to: days, erased, reason });
+      res.json({ success: true, days, erased });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  const whyOf = (v: any) => {
+    const reason = String(v || "").trim();
+    return reason.length >= 10 && reason.length <= 500 ? reason : null;
+  };
+  const WHY_ERROR = "Write why you need to see this (10 to 500 letters) — it is logged.";
+  // { roomId | userId, from, to (days it was deleted / edited), kind?, reason, offset }. POST: the reason never
+  // sits in a URL. Logged before anything is shown.
+  const ARCHIVE_PAGE = 50;
+  app.post("/api/chat-data/archive/search", ...gate, async (req: any, res: any) => {
+    try {
+      const b = req.body || {};
+      const roomId = b.roomId ? Number(b.roomId) : null;
+      const userId = b.userId ? Number(b.userId) : null;
+      if ((!roomId && !userId) || (roomId && userId)) return res.status(400).json({ error: "Pick one chat, or one person." });
+      if (!isDate(b.from) || !isDate(b.to) || b.from > b.to) return res.status(400).json({ error: "Give the dates (from – to)." });
+      const reason = whyOf(b.reason);
+      if (!reason) return res.status(400).json({ error: WHY_ERROR });
+      const kind = ARCHIVE_KINDS.includes(b.kind) ? b.kind : null;
+      const offset = Math.max(0, Math.floor(Number(b.offset)) || 0);
+      const where = `${roomId ? "a.room_id" : "a.sender_id"} = ? AND a.removed_at >= ? AND a.removed_at < DATE_ADD(?, INTERVAL 1 DAY)${kind ? " AND a.kind = ?" : ""}`;
+      const params = [roomId || userId, b.from, b.to, ...(kind ? [kind] : [])];
+      const total = Number((((await queryDB(`SELECT COUNT(*) AS n FROM chat_deleted_archive a WHERE ${where}`, params)) || [])[0] || {}).n || 0);
+      await queryDB("INSERT INTO chat_audit (actor_id, action, room_id, detail) VALUES (?, 'archive_viewed', ?, ?)", [
+        req.user.id,
+        roomId,
+        JSON.stringify({ roomId, userId, from: b.from, to: b.to, kind, found: total, offset, reason })
+      ]);
+      const rows: any[] = (await queryDB(`SELECT a.* FROM chat_deleted_archive a WHERE ${where} ORDER BY a.removed_at DESC, a.id DESC LIMIT ${ARCHIVE_PAGE} OFFSET ${offset}`, params)) || [];
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        total,
+        rows: rows.map((r) => ({
+          id: Number(r.id),
+          kind: r.kind,
+          chat: r.room_type === "direct" ? String(r.room_members || "").slice(0, 200) : r.room_title || "Group",
+          sender: r.sender_name || "(account removed)",
+          sender_code: r.sender_code || null,
+          type: r.message_type,
+          text: r.content || "",
+          details: r.payload || "",
+          file: r.attachment_filename || null,
+          mimetype: r.attachment_mimetype || null,
+          has_file: !!r.attachment_path,
+          sent_at: r.sent_at,
+          removed_at: r.removed_at,
+          removed_by: r.removed_by_name || null
+        }))
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+  app.post("/api/chat-data/archive/:id/file", ...gate, async (req: any, res: any) => {
+    try {
+      const reason = whyOf(req.body?.reason);
+      if (!reason) return res.status(400).json({ error: WHY_ERROR });
+      const r: any = ((await queryDB("SELECT id, room_id, message_id, sender_id, attachment_path, attachment_filename, attachment_mimetype FROM chat_deleted_archive WHERE id = ?", [Number(req.params.id)])) || [])[0];
+      const full = r?.attachment_path ? resolveChatPath(r.attachment_path) : null;
+      if (!full || !fs.existsSync(full)) return res.status(404).json({ error: "The file is not on the server any more." });
+      await queryDB("INSERT INTO chat_audit (actor_id, action, room_id, detail) VALUES (?, 'archive_file_opened', ?, ?)", [
+        req.user.id,
+        r.room_id,
+        JSON.stringify({ messageId: Number(r.message_id), userId: Number(r.sender_id), file: r.attachment_filename, reason })
+      ]);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Content-Type", r.attachment_mimetype || "application/octet-stream");
+      res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(r.attachment_filename || "file")}"`);
+      res.sendFile(full, { dotfiles: "deny", cacheControl: false, lastModified: false });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

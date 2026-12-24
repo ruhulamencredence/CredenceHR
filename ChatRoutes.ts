@@ -52,6 +52,7 @@ import jwt from "jsonwebtoken";
 import { sendPushToRoomMembers, sendPushToUserIds } from "./PushNotificationService";
 import { accountOnboarding } from "./OnboardingSelfServiceRoutes";
 import { fetchLinkPreview, checkUrl, linkHash, type LinkPreview } from "./LinkPreviewService";
+import { HELD_SQL, archiveChatMessages, ensureChatArchiveSchema, sweepChatArchive } from "./ChatArchive";
 import { saveChatFile, resolveChatPath, removeChatFileIfUnused, moveOldChatAttachments, streamToChatTemp, adoptChatTempFile, sweepChatTemp, UploadTooBig } from "./chatFiles";
 import fs from "fs";
 import crypto from "crypto";
@@ -511,6 +512,8 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         KEY idx_chat_audit_time (created_at)
       ) DEFAULT CHARSET=utf8mb4
     `);
+    // Copies of deleted / edited messages, for an audit (ChatArchive.ts).
+    await ensureChatArchiveSchema(dbPool);
     // Messages written now to be sent later (message_type 'text' when sent).
     // status: pending -> sending -> sent | failed | cancelled.
     await dbPool.query(`
@@ -1126,7 +1129,6 @@ export async function roomOnHold(queryDB: ChatRouteDeps["queryDB"], roomId: numb
   return rows.length > 0;
 }
 export const HOLD_MESSAGE = "This chat is under a legal hold — messages in it cannot be deleted or changed for everyone.";
-const HELD_SQL = "SELECT room_id FROM chat_legal_holds WHERE released_at IS NULL";
 
 // The linked-group sync, set once the routes are registered (so a test or another module can run it).
 export const linkedGroupSync: { run: ((roomId: number) => Promise<{ added: number; removed: number } | null>) | null } = { run: null };
@@ -1148,7 +1150,10 @@ export async function retentionPreview(queryDB: ChatRouteDeps["queryDB"], days: 
 export async function runChatRetention(queryDB: ChatRouteDeps["queryDB"], actorId: number | null): Promise<{ messages: number; rooms: number }> {
   const pol: any = ((await queryDB("SELECT retention_days FROM chat_policy WHERE id = 1").catch(() => [])) || [])[0];
   const days = Number(pol?.retention_days || 0);
-  if (!days) return { messages: 0, rooms: 0 };
+  if (!days) {
+    await sweepChatArchive(queryDB);
+    return { messages: 0, rooms: 0 };
+  }
   let total = 0;
   const rooms = new Set<number>();
   for (let round = 0; round < 40; round++) {
@@ -1162,6 +1167,8 @@ export async function runChatRetention(queryDB: ChatRouteDeps["queryDB"], actorI
     }
     total += batch.length;
   }
+  // Copies of deleted messages follow the same period.
+  await sweepChatArchive(queryDB);
   if (total) await chatAudit(queryDB, actorId, "retention_run", null, { days, messages: total, rooms: rooms.size, by: actorId ? "superadmin" : "daily job" });
   return { messages: total, rooms: rooms.size };
 }
@@ -2183,6 +2190,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (room.type === "direct") return res.status(400).json({ error: "A one-to-one chat can't be deleted for everyone." });
       if (!(await isRoomAdmin(queryDB, roomId, req.user))) return res.status(403).json({ error: "Only an admin of this group can delete it." });
       if (await roomOnHold(queryDB, roomId)) return res.status(409).json({ error: HOLD_MESSAGE, code: "LEGAL_HOLD" });
+      await archiveChatMessages(queryDB, { roomId }, "group_deleted", req.user);
       const files: any[] = (await queryDB("SELECT DISTINCT attachment_path FROM chat_messages WHERE room_id = ? AND attachment_path IS NOT NULL", [roomId])) || [];
       // Tell everyone in it first (their sockets leave right after).
       io.to(`room:${roomId}`).emit("room_deleted", { roomId });
@@ -2250,6 +2258,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!content) return res.status(400).json({ error: "The message can't be empty." });
       if (content.length > MAX_CHAT_TEXT) return res.status(400).json({ error: TOO_LONG, code: "TOO_LONG" });
       if (content === String(msg.content || "")) return res.json({ unchanged: true });
+      await archiveChatMessages(queryDB, { ids: [Number(msg.id)] }, "edited", req.user);
       await queryDB("UPDATE chat_messages SET content = ?, edited_at = NOW() WHERE id = ?", [content, msg.id]);
       const [updated] = await loadMessages(queryDB, "cm.id = ?", [msg.id]);
       io.to(`room:${msg.room_id}`).emit("message_edited", { roomId: msg.room_id, messageId: msg.id, content: updated.content, edited_at: updated.edited_at });
@@ -2491,12 +2500,13 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (own && !asAdmin && Date.now() - new Date(msg.created_at).getTime() > UNSEND_WINDOW_MS) {
         return res.status(400).json({ error: "Too late to delete for everyone (48 hours) — you can still delete it for yourself." });
       }
+      await archiveChatMessages(queryDB, { ids: [Number(msg.id)] }, "deleted", req.user);
       const filePath: any = ((await queryDB("SELECT attachment_path FROM chat_messages WHERE id = ?", [msg.id])) || [])[0]?.attachment_path;
       await queryDB(
         "UPDATE chat_messages SET unsent_at = NOW(), unsent_by = ?, content = NULL, attachment_data = NULL, attachment_path = NULL, attachment_filename = NULL, attachment_mimetype = NULL WHERE id = ?",
         [req.user.id, msg.id]
       );
-      // The file goes too, unless a forwarded copy still shows it.
+      // The file goes too, unless a forwarded copy or the deleted message archive still has it.
       await removeChatFileIfUnused(queryDB, filePath);
       await queryDB("DELETE FROM chat_message_reactions WHERE message_id = ?", [msg.id]);
       const unpinned: any = await queryDB("DELETE FROM chat_pinned_messages WHERE message_id = ?", [msg.id]);
@@ -3778,6 +3788,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         const gone: any[] = (await queryDB(`SELECT id, attachment_path FROM chat_messages WHERE expires_at IS NOT NULL AND expires_at <= NOW() AND deleted_at IS NULL AND room_id NOT IN (${HELD_SQL}) LIMIT 500`)) || [];
         if (!gone.length) return;
         const ids = gone.map((g) => Number(g.id));
+        await archiveChatMessages(queryDB, { ids }, "disappeared", null);
         await queryDB(
           `UPDATE chat_messages SET deleted_at = NOW(), content = NULL, attachment_path = NULL, attachment_data = NULL WHERE id IN (${ids.map(() => "?").join(",")})`,
           ids
@@ -3787,7 +3798,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         // tried again next round
       }
     };
-    // The retention period (Admin Panel -> Chat Data): checked every 6 hours; does nothing unless a period is set.
+    // The retention period (Admin Panel -> Chat Data): checked every 6 hours, with the deleted message archive's own period; no message is erased unless a period is set.
     setInterval(() => void runChatRetention(queryDB, null).catch(() => {}), 6 * 3600 * 1000).unref?.();
     setTimeout(() => void runChatRetention(queryDB, null).catch(() => {}), 90 * 1000).unref?.();
     setInterval(() => void sweep(), 5 * 60 * 1000).unref?.();

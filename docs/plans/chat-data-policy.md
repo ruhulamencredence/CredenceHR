@@ -164,6 +164,7 @@ Admin Panel -> **Chat Data** (Superadmin only; `ChatDataPanel.tsx`, `ChatDataRou
 
 | Option in this document | State |
 |---|---|
+| Copies of deleted messages | **Built (24 Dec 2026), on, 1 year.** Unsend, Edit, Disappearing and Group delete leave a copy in `chat_deleted_archive`; read only under Chat Data -> Deleted messages (Superadmin, one chat or person, written reason, logged). The "erased for good" rows above now mean: gone for the chat, and gone from the server when the copy's period ends |
 | B (retention period) | **Built, off by default.** Choose a period (30–3650 days); the page shows how many messages it would erase and the number must be confirmed; daily job (every 6 h) + "Erase now"; holds are never touched; logged. |
 | C4 (legal hold flag) | **Built.** Place / lift with a reason; a held chat refuses Unsend, Edit for everyone, group delete, disappearing messages, retention; "Delete for me" still works. |
 | C2 (Superadmin export with a log) | **Built, one person.** Reason required, CSV / JSON of one chat or one person for a date range, formulas defused, logged. **The second approver is NOT built** — keep it as a written procedure until it is wanted. |
