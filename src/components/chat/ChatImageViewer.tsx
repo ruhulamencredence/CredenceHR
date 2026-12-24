@@ -210,7 +210,9 @@ const Slide: React.FC<{
   id: number;
   active: boolean;
   rot: number;
-}> = React.memo(({ token, id, active, rot }) => {
+  // Zoomed: the photo may run on below its box, where the thumbnails were.
+  loose: boolean;
+}> = React.memo(({ token, id, active, rot, loose }) => {
   const url = useChatImageUrl(token, id);
   // Turned sideways, the photo fits the box with width and height swapped.
   const boxRef = useRef<HTMLDivElement>(null);
@@ -224,7 +226,7 @@ const Slide: React.FC<{
   }, [rot]);
   const side = rot % 180 !== 0 && box.w > 0;
   return (
-    <div ref={boxRef} className="w-full h-full shrink-0 flex items-center justify-center overflow-hidden px-2">
+    <div ref={boxRef} className={`w-full h-full shrink-0 flex items-center justify-center px-2 ${loose ? '' : 'overflow-hidden'}`}>
       {url ? (
         <img
           src={url}
@@ -302,6 +304,7 @@ export const ChatImageViewer: React.FC<{
   const remove = (id: number) => setGone((g) => [...g, id]);
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const footRef = useRef<HTMLDivElement>(null); // caption + thumbnails
   const rotRef = useRef(0);
   rotRef.current = rot;
   const photoEl = () => stageRef.current?.querySelector('img[data-active-photo]') as HTMLImageElement | null;
@@ -316,9 +319,11 @@ export const ChatImageViewer: React.FC<{
     const h = (side ? el.offsetWidth : el.offsetHeight) * s;
     const mx = Math.max(0, (w - stage.clientWidth) / 2);
     const my = Math.max(0, (h - stage.clientHeight) / 2);
+    // Zoomed, the caption and thumbnails are hidden and the photo has their room too: its lower edge stops at the screen's.
+    const up = Math.max(0, my - (footRef.current?.offsetHeight || 0));
     return {
       x: Math.min(mx, Math.max(-mx, x)),
-      y: Math.min(my, Math.max(-my, y))
+      y: Math.min(my, Math.max(-up, y))
     };
   };
   // Write the zoom onto the photo. animate: a short ease (double-tap, buttons);
@@ -861,13 +866,14 @@ export const ChatImageViewer: React.FC<{
 
       {/* The photos side by side; the track slides to the current one. */}
       <div
-        className="relative flex-1 min-h-0 overflow-hidden"
+        className={`relative flex-1 min-h-0 ${zoomed ? '' : 'overflow-hidden'}`}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
         ref={stageRef}
         onPointerDown={(e) => (pointerKind.current = e.pointerType)}
         onDoubleClick={(e) => {
+          if (pointerKind.current === 'touch') return; // onTouchEnd has already done this double tap
           if ((e.target as HTMLElement).closest('[data-viewer-photo]')) toggleZoom(e.clientX, e.clientY);
         }}
         onMouseDown={(e) => {
@@ -894,11 +900,11 @@ export const ChatImageViewer: React.FC<{
           if (e.detail > 1) return;
           onClose();
         }}
-        style={{ touchAction: 'none', cursor: zoomed ? 'grab' : 'zoom-in' }}
+        style={{ touchAction: 'none', cursor: zoomed ? 'grab' : 'zoom-in', clipPath: zoomed ? 'inset(0 0 -100vh 0)' : undefined }}
       >
         <div className="flex h-full" style={trackStyle} data-testid="chat-viewer-track">
           {images.map((im, i) => (
-            <Slide key={im.id} token={token} id={im.id} active={i === index} rot={i === index ? rot : 0} />
+            <Slide key={im.id} token={token} id={im.id} active={i === index} rot={i === index ? rot : 0} loose={i === index && zoomed} />
           ))}
         </div>
         {many && index > 0 && (
@@ -923,38 +929,41 @@ export const ChatImageViewer: React.FC<{
         )}
       </div>
 
-      {/* The words sent with this photo. */}
-      {!!cur.caption?.trim() && (
-        <div
-          data-testid="chat-viewer-caption"
-          className="shrink-0 max-h-[22vh] overflow-y-auto px-4 pt-3 pb-1 text-center text-[15px] leading-snug text-slate-800 border-t border-slate-100 whitespace-pre-wrap break-words select-text"
-          style={
-            many
-              ? undefined
-              : {
-                  paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)'
-                }
-          }
-        >
-          {cur.caption}
-        </div>
-      )}
+      {/* Caption and thumbnails: out of the way while zoomed (24 Dec 2026). They keep their place, so the spot zoomed at doesn't jump. */}
+      <div ref={footRef} data-testid="chat-viewer-foot" className={`relative shrink-0 min-w-0 transition-[opacity,visibility] duration-200 ${zoomed ? 'opacity-0 invisible' : ''}`}>
+        {/* The words sent with this photo. */}
+        {!!cur.caption?.trim() && (
+          <div
+            data-testid="chat-viewer-caption"
+            className="shrink-0 max-h-[22vh] overflow-y-auto px-4 pt-3 pb-1 text-center text-[15px] leading-snug text-slate-800 border-t border-slate-100 whitespace-pre-wrap break-words select-text"
+            style={
+              many
+                ? undefined
+                : {
+                    paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)'
+                  }
+            }
+          >
+            {cur.caption}
+          </div>
+        )}
 
-      {/* Every photo of the conversation: a full-width strip from the left, the one shown framed in green. */}
-      {many && (
-        <div
-          ref={stripRef}
-          data-testid="chat-viewer-strip"
-          className="flex gap-2.5 overflow-x-auto no-scrollbar px-3 md:px-4 pt-3 shrink-0 justify-start border-t border-slate-200 bg-white"
-          style={{
-            paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)'
-          }}
-        >
-          {images.map((im, i) => (
-            <Thumb key={im.id} token={token} id={im.id} on={i === index} onClick={() => go(i)} />
-          ))}
-        </div>
-      )}
+        {/* Every photo of the conversation: a full-width strip from the left, the one shown framed in green. */}
+        {many && (
+          <div
+            ref={stripRef}
+            data-testid="chat-viewer-strip"
+            className="flex gap-2.5 overflow-x-auto no-scrollbar px-3 md:px-4 pt-3 shrink-0 justify-start border-t border-slate-200 bg-white"
+            style={{
+              paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)'
+            }}
+          >
+            {images.map((im, i) => (
+              <Thumb key={im.id} token={token} id={im.id} on={i === index} onClick={() => go(i)} />
+            ))}
+          </div>
+        )}
+      </div>
       {marking && (
         <ChatPhotoMarkup
           src={marking}
