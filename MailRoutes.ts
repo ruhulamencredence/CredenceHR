@@ -388,8 +388,6 @@ export async function ensureMailSchema(dbPool: any): Promise<void> {
     ) DEFAULT CHARSET=utf8mb4`
   );
   await run("users.can_use_mail_groups", "ALTER TABLE users ADD COLUMN can_use_mail_groups TINYINT(1) NOT NULL DEFAULT 0", ["ER_DUP_FIELDNAME"]);
-  // Print a mail (the reader's printer button) — off by default, per account.
-  await run("users.can_print_mail", "ALTER TABLE users ADD COLUMN can_print_mail TINYINT(1) NOT NULL DEFAULT 0", ["ER_DUP_FIELDNAME"]);
   // My folders: the person's own folders, real folders on their mail server
   // (also seen in Outlook / the phone's mail app). Part of Credence Mail —
   // whoever has Mail has them. A message in one has folder_role "f:<id>" and
@@ -1719,7 +1717,6 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
         ourDomains: enabled ? (await systemSettings()).domains : [],
         canDirectory: enabled && (await hasDirectory(req.user)),
         canMyGroups: enabled && (await hasMyGroups(Number(req.user.id))),
-        canPrint: enabled && (await hasPrint(Number(req.user.id))),
         canFolders: enabled && (await hasFolders(Number(req.user.id))),
         accounts: enabled ? (await accountsOf(uid(req))).map(publicAccount) : []
       });
@@ -2157,10 +2154,6 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
   async function hasMyGroups(userId: number): Promise<boolean> {
     const rows: any[] = (await queryDB("SELECT role, can_use_mail_groups FROM users WHERE id = ?", [userId]).catch(() => [])) || [];
     return rows[0]?.role === "superadmin" || !!Number(rows[0]?.can_use_mail_groups);
-  }
-  async function hasPrint(userId: number): Promise<boolean> {
-    const rows: any[] = (await queryDB("SELECT role, can_print_mail FROM users WHERE id = ?", [userId]).catch(() => [])) || [];
-    return rows[0]?.role === "superadmin" || !!Number(rows[0]?.can_print_mail);
   }
   const myGroupOut = (r: any) => ({ id: Number(r.id), name: String(r.name || ""), members: parseJson<string[]>(r.members_json, []) });
   app.get(
