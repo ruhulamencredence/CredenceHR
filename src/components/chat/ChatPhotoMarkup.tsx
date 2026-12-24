@@ -28,7 +28,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Download, Hand, Highlighter, Minus, Pencil, Plus, Redo2, RotateCw, Send, Smile, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, Copy, Download, Hand, Highlighter, Minus, Pencil, Plus, Redo2, RotateCw, Send, Smile, Square, Type, Undo2, X } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
@@ -382,7 +382,8 @@ export const ChatPhotoMarkup: React.FC<{
   };
 
   const onDown = (e: React.PointerEvent) => {
-    if (!img) return;
+    setMenu(null);
+    if (!img || e.button > 0) return; // the right button opens the menu, it draws nothing
     zoom.bind.onPointerDown?.(e);
     if (hand || zoom.touching() > 1) return;
     setEmojiOpen(false);
@@ -518,7 +519,7 @@ export const ChatPhotoMarkup: React.FC<{
   }, []);
 
   // The marked photo, turned as on screen.
-  const exportBlob = (): Promise<Blob | null> => {
+  const exportBlob = (type = 'image/jpeg'): Promise<Blob | null> => {
     if (!img) return Promise.resolve(null);
     const { iw, ih } = dims();
     const out = document.createElement('canvas');
@@ -532,7 +533,7 @@ export const ChatPhotoMarkup: React.FC<{
     g.translate(-iw / 2, -ih / 2);
     g.drawImage(img, 0, 0, iw, ih);
     for (const m of marks) paint(g, m);
-    return new Promise((res) => out.toBlob((b) => res(b), 'image/jpeg', 0.9));
+    return new Promise((res) => out.toBlob((b) => res(b), type, 0.9));
   };
   const fileName = `${name.replace(/\.[a-z0-9]+$/i, '') || 'photo'}-marked.jpg`;
 
@@ -556,6 +557,32 @@ export const ChatPhotoMarkup: React.FC<{
       setBusy(false);
     }
   };
+  // Copy: the marked photo alone, to paste in a chat or anywhere. (The browser's own "Copy image" took the
+  // whole drawing area, with the empty room beside the photo — white bars once pasted; so right-click has our menu.)
+  const canCopy = typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write;
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [note, setNote] = useState('');
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(''), 2200);
+    return () => clearTimeout(t);
+  }, [note]);
+  const copy = async () => {
+    setMenu(null);
+    if (!canCopy || !img || busy || typing) return;
+    try {
+      // Given as a promise, so the copy still counts as part of the click.
+      const png = exportBlob('image/png').then((b) => b || Promise.reject(new Error('no picture')));
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      setNote('Photo copied');
+    } catch {
+      setNote('Could not copy the photo');
+    }
+  };
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
+  const copyRef = useRef(copy);
+  copyRef.current = copy;
   const close = async () => {
     const what = marks.length ? (caption.trim() ? 'marks and caption' : 'marks') : 'caption';
     if ((marks.length || caption.trim()) && !(await confirmDialog(`Discard your ${what}? The photo itself is not changed.`, { title: `Discard ${what}`, confirmLabel: 'Discard', tone: 'danger' }))) return;
@@ -573,6 +600,7 @@ export const ChatPhotoMarkup: React.FC<{
       if (document.querySelector('.liquid-glass-backdrop')) return;
       // Typing a label: its own box handles Enter / Esc / Ctrl+Z.
       if ((e.target as HTMLElement)?.dataset?.markupTyping) return;
+      if (e.key === 'Escape' && menuRef.current) return setMenu(null);
       if (e.key === 'Escape' && emojiRef.current) return setEmojiOpen(false);
       // Writing the caption: its own Ctrl+Z; Esc leaves the box.
       if (e.target === captionRef.current) {
@@ -593,6 +621,9 @@ export const ChatPhotoMarkup: React.FC<{
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         redoRef.current();
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        void copyRef.current();
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -630,6 +661,11 @@ export const ChatPhotoMarkup: React.FC<{
         <button type="button" onClick={redo} disabled={!undone.length} aria-label="Redo" title="Redo (Ctrl+Y)" className={iconBtn}>
           <Redo2 className="w-5 h-5" />
         </button>
+        {canCopy && (
+          <button type="button" onClick={() => void copy()} disabled={!img || busy} aria-label="Copy" title="Copy the photo (Ctrl+C)" className={iconBtn}>
+            <Copy className="w-5 h-5" />
+          </button>
+        )}
         <button type="button" onClick={() => void download()} disabled={!img || busy} aria-label="Download" title="Download" className={iconBtn}>
           <Download className="w-5 h-5" />
         </button>
@@ -640,6 +676,13 @@ export const ChatPhotoMarkup: React.FC<{
           ref={canvasRef}
           className="absolute inset-0 w-full h-full"
           style={{ cursor: hand ? 'grab' : tool === 'text' ? 'text' : 'default', touchAction: 'none' }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            // A long press on a phone is a mark being drawn, not a menu.
+            if (!img || typing || (e.nativeEvent as PointerEvent).pointerType === 'touch') return;
+            const b = boxRef.current!.getBoundingClientRect();
+            setMenu({ x: Math.max(0, Math.min(e.clientX - b.left, b.width - 190)), y: Math.max(0, Math.min(e.clientY - b.top, b.height - 100)) });
+          }}
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
@@ -649,6 +692,31 @@ export const ChatPhotoMarkup: React.FC<{
             placeDot();
           }}
         />
+        {menu && (
+          <div role="menu" data-testid="markup-menu" className="absolute z-20 w-[182px] rounded-2xl p-1.5 bg-[#1f2024] border border-[#3d3f46] text-[#ffffff] text-sm shadow-xl" style={{ left: menu.x, top: menu.y }}>
+            {canCopy && (
+              <button type="button" role="menuitem" onClick={() => void copy()} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#3a3e46]">
+                <Copy className="w-4 h-4" /> Copy photo
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                void download();
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[#3a3e46]"
+            >
+              <Download className="w-4 h-4" /> Download
+            </button>
+          </div>
+        )}
+        {note && (
+          <span role="status" className="pointer-events-none absolute z-20 top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#ffffff] text-[#0f172a] px-4 py-1.5 text-xs font-semibold shadow-lg">
+            {note}
+          </span>
+        )}
         <span ref={dotRef} data-testid="markup-dot" aria-hidden="true" className="pointer-events-none absolute" style={{ display: 'none' }} />
         <span ref={tagRef} data-testid="markup-size-tag" className="pointer-events-none absolute whitespace-nowrap rounded-full bg-[#0f1115]/90 text-[#ffffff] px-2.5 py-0.5 text-xs font-semibold" style={{ display: 'none' }} />
         {img && (
