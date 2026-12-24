@@ -1782,6 +1782,8 @@ html[data-lglass] .gsidebar :is([class*="bg-white/15"], [class*="bg-white/20"]) 
 html[data-lglass] .gsidebar input[type="text"] { color: #334155 !important; background-color: rgba(255,255,255,.6) !important; box-shadow: inset 0 0 0 1px rgba(15,23,42,.06) !important; }
 html[data-lglass] .gsidebar input[type="text"]::placeholder { color: #94a3b8 !important; }
 html[data-lglass] .gsidebar svg[class*="text-white"] { color: #64748b !important; }
+/* The red counts keep their white number (the slate rule above made it dark on red; Dark's made it grey). */
+html:is([data-lglass], [data-dark]) .gsidebar [class*="text-white"]:is([class*="from-rose-"], [class*="bg-rose-"], [class*="bg-red-"]) { color: #ffffff !important; }
 /* The sidebar's search results (the full column's dropdown and the minimized
    column's popup): frosted white with slate text, not the dark purple panel
    (its text had turned slate above, so it was dark on dark). */
