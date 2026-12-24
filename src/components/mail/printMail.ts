@@ -3,8 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Credence Mail -> Print (Module Access -> "Mail: Print", users.can_print_mail): the mails open on the screen on paper (or "Save as
-// PDF"): subject, From / To / Cc / Date, the text and the names of the attachments. Built in a hidden sandboxed frame (no scripts;
+// Credence Mail -> Print (everyone with Credence Mail): the mails open on the screen on paper (or "Save as PDF"): subject, From / To / Cc / Date, the text and the names of the attachments. Built in a hidden sandboxed frame (no scripts;
 // allow-modals only lets the print window open). Each mail sits in its own shadow root, so one mail's styles can't touch another.
 
 import { Capacitor } from '@capacitor/core';

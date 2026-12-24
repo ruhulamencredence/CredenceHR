@@ -252,7 +252,7 @@ export const MailReader: React.FC<{
   onTrustSender?: (email: string) => void;
   // My folders on: "Move to folder" in the toolbar.
   canFolders?: boolean;
-  // "Mail: Print" (users.can_print_mail).
+  // Print: everyone, for their own mail (no switch of its own — the user's decision, 24 Dec 2026).
   canPrint?: boolean;
 }> = ({ token, thread, folder, error, readOnly, onBack, onAction, picturesOk, onTrustSender, canFolders, canPrint }) => {
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
