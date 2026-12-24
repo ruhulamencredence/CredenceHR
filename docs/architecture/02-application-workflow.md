@@ -403,6 +403,14 @@ flowchart TD
   GEN -. প্রতিটি লেখা .-> LOG[(payroll_access_log)]
 ```
 
+**হিসাবের নিয়ম (২৪ ডিসেম্বর):**
+
+- **Bank / MFS / Cash ভাগ** (`PayrollPaymentSplit.ts`): run বানানোর সময়ের account আর শতাংশ `payroll_payment_splits`-এ থাকে, কিন্তু টাকার অঙ্ক Paid হওয়া পর্যন্ত সব সময় run-এর এখনকার net salary থেকে আসে (Edit বা MD-র correction-এর পরেও)। ভাগ ১০০% হলে শেষ account পয়সার গরমিল নেয়; ১০০%-এর কম হলে বাকি অংশ Payment Sheet / voucher-এ "No account set" আর Top Sheet-এ Bank কলামে আসে।
+- **ঋণের কিস্তি** (`LoanPlan.ts` `loanCutFor`): অন্য মাসের তৈরি কিন্তু এখনো Paid হয়নি এমন বেতন যা কাটছে, তা কাটা ধরেই এই মাসের কিস্তি ঠিক হয়, তাই ঋণের বেশি কাটে না।
+- **বেতনের পরে মঞ্জুর ছুটি** (`cutDaysUnderLeave`): শুধু যে কর্মদিবসে হাজিরা ছিল না সেগুলোর টাকা ফেরত আসে (সাপ্তাহিক / সরকারি ছুটি বা কাজে আসা দিন নয়); Half day = ০.৫।
+- **বেতন কাঠামো:** salary month-এর নিজের শেষ দিন পর্যন্ত কার্যকর কাঠামো (২৬ তারিখে শুরু হলে ২৫ তারিখ পর্যন্ত)।
+- **run মুছলে** তার bonus আবার `pending_bonuses`-এ ফেরত যায়, তাই আবার চালালে bonus হারায় না।
+
 **HR আর Accounts-এর ভাগ (১ ডিসেম্বর, `PayrollRunDrafts.ts`):** Run Payroll দুই ভাগে —
 - **HR** ("Payroll", `read`): ধাপ ১ Select Month, ধাপ ২ Attendance & Leave → **Submit to Accounts**। দিনগুলো `payroll_run_drafts`-এ মাস ধরে জমা থাকে (কোম্পানি-প্রতি এক সারি; status submitted / returned / done); Accounts Submit না করা পর্যন্ত HR বদলে আবার পাঠাতে পারে। `POST /api/payroll/run-drafts`।
 - **Accounts** (নতুন layer **"Run Payroll — Adjustments, Calculate & Submit"**, `payroll_calculate`): Payroll Dashboard-এ "… is ready to calculate" দেখে খোলে — ধাপ ৩ Adjustments (OT, Bonus, Fine; HR-এর দিন শুধু দেখা), ধাপ ৪ Preview & Calculate, ধাপ ৫ Submit। ভুল থাকলে **Return to HR** (কারণ লিখতে হয়, `POST /api/payroll/run-drafts/:month/return`) — HR Dashboard-এ "… was returned to HR" আর Run Payroll খুললে note সহ ধাপ ২। Submit-এর পর মাস done, তারপর আগের মতো HR Director → MD → Accounts Pay।

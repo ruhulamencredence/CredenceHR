@@ -49,7 +49,8 @@
 // (payroll_access_log). Actions are logged on the server for every write to
 // /api/payroll/*; the page reports the pages / tabs it opens.
 
-import { installmentFor, logLoanEvent } from "./LoanPlan";
+import { allocateRecovery, logLoanEvent } from "./LoanPlan";
+import { loadRunSplits, syncPaymentSplits } from "./PayrollPaymentSplit";
 import express, { type Express } from "express";
 import fs from "fs";
 import type { AlertType } from "./Alerts";
@@ -272,28 +273,13 @@ export async function settlePaidPayroll(
     [userId, payment?.date || null, payment?.reference || null, payment?.method || null, payroll.id]
   );
   if (done && done.affectedRows === 0) return false;
-  let remainingToRecover = money(Number(payroll.advance_deduction) || 0);
+  // The Bank / MFS amounts kept with a paid salary are its net salary's.
+  await syncPaymentSplits(queryDB, Number(payroll.id), money(payroll.net_salary)).catch((e: any) => console.warn("⚠️ payment split of payroll #" + payroll.id + ": " + e.message));
+  const remainingToRecover = money(Number(payroll.advance_deduction) || 0);
   if (remainingToRecover > 0) {
     const advances: any[] = await queryDB("SELECT * FROM employee_advances WHERE employee_id = ? AND status = 'active' ORDER BY created_at ASC", [payroll.employee_id]);
-    // What was taken from this salary is credited in full: first to each
-    // loan by its plan for this month (LoanPlan.ts installmentFor — what the
-    // salary was worked out with), then anything left over (the plan was
-    // changed after the salary was made) to the oldest loans still owing.
-    const credit = new Map<number, number>();
-    const owing = (adv: any) => money(Number(adv.total_amount) - Number(adv.paid_amount) - (credit.get(Number(adv.id)) || 0));
-    for (const pass of [1, 2]) {
-      for (const adv of advances) {
-        if (remainingToRecover <= 0) break;
-        if ((adv.disbursement_status || "paid") !== "paid") continue;
-        const outstanding = owing(adv);
-        if (outstanding <= 0) continue;
-        const want = pass === 1 ? installmentFor(adv, String(payroll.month_year || "")) : outstanding;
-        const recover = money(Math.min(want, outstanding, remainingToRecover));
-        if (recover <= 0) continue;
-        credit.set(Number(adv.id), money((credit.get(Number(adv.id)) || 0) + recover));
-        remainingToRecover = money(remainingToRecover - recover);
-      }
-    }
+    // What was taken from this salary is credited in full (LoanPlan.ts).
+    const credit = allocateRecovery(advances, String(payroll.month_year || ""), remainingToRecover, new Map());
     for (const adv of advances) {
       const recover = credit.get(Number(adv.id)) || 0;
       if (recover <= 0) continue;
@@ -1335,17 +1321,17 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       const prevMonth = `${mo === 1 ? y - 1 : y}-${String(mo === 1 ? 12 : mo - 1).padStart(2, "0")}`;
       const prev: any[] = (await queryDB("SELECT employee_id, net_salary FROM payrolls WHERE month_year = ?", [prevMonth])) || [];
       const prevNet = new Map<number, number>(prev.map((r: any) => [Number(r.employee_id), money(r.net_salary)]));
-      const splits: any[] = runs.length
-        ? await queryDB(`SELECT * FROM payroll_payment_splits WHERE payroll_id IN (${runs.map(() => "?").join(",")}) ORDER BY id ASC`, runs.map((r) => r.id)).catch(() => [])
-        : [];
-      const paidTo = (id: number) =>
-        splits
-          .filter((s: any) => Number(s.payroll_id) === Number(id))
-          .map((s: any) => {
-            const where = s.account_type === "mfs" ? s.provider || s.account_label || "MFS" : s.account_type === "cash" ? "Cash" : s.bank_name || s.account_label || "Bank";
-            return `${where}${s.account_number ? ` ${s.account_number}` : ""}`;
-          })
-          .join(" + ");
+      const splits = await loadRunSplits(queryDB, runs);
+      const paidTo = (id: number) => {
+        const mine = splits.get(Number(id));
+        if (!mine) return "";
+        const to = mine.splits.map((s) => {
+          const where = s.account_type === "mfs" ? s.provider || s.account_label || "MFS" : s.account_type === "cash" ? "Cash" : s.bank_name || s.account_label || "Bank";
+          return `${where}${s.account_number ? ` ${s.account_number}` : ""}`;
+        });
+        if (mine.rest > 0) to.push("rest: no account set");
+        return to.join(" + ");
+      };
       const fines = await finesByRun(queryDB, runs.map((r: any) => Number(r.id)), true);
       const rows = runs.map((r: any) => {
         const last = prevNet.get(Number(r.employee_id));
@@ -1419,7 +1405,7 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       const inList = ids.map(() => "?").join(",");
       const [branches, splits, lines] = await Promise.all([
         queryDB("SELECT id, branch_name FROM branches").catch(() => []),
-        ids.length ? queryDB(`SELECT * FROM payroll_payment_splits WHERE payroll_id IN (${inList})`, ids).catch(() => []) : [],
+        loadRunSplits(queryDB, runs),
         ids.length ? queryDB(`SELECT payroll_id, source, kind, amount FROM payroll_line_items WHERE payroll_id IN (${inList})`, ids).catch(() => []) : []
       ]);
       const branchName = new Map<number, string>(((branches as any[]) || []).map((b: any) => [Number(b.id), String(b.branch_name || "")]));
@@ -1429,15 +1415,19 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       const pay = new Map<number, { bank: number; card: number; cash: number; mfs: number }>();
       for (const r of runs) pay.set(Number(r.id), { bank: 0, card: 0, cash: 0, mfs: 0 });
       const withSplit = new Set<number>();
-      for (const sp of (splits as any[]) || []) {
-        const p = pay.get(Number(sp.payroll_id));
+      for (const [id, mine] of splits) {
+        const p = pay.get(id);
         if (!p) continue;
-        withSplit.add(Number(sp.payroll_id));
-        const amt = money(sp.amount);
-        if (sp.account_type === "cash") p.cash += amt;
-        else if (sp.account_type === "mfs") p.mfs += amt;
-        else if (/card/i.test(`${sp.account_label || ""} ${sp.bank_name || ""}`)) p.card += amt;
-        else p.bank += amt;
+        withSplit.add(id);
+        for (const sp of mine.splits) {
+          const amt = money(sp.amount);
+          if (sp.account_type === "cash") p.cash += amt;
+          else if (sp.account_type === "mfs") p.mfs += amt;
+          else if (/card/i.test(`${sp.account_label || ""} ${sp.bank_name || ""}`)) p.card += amt;
+          else p.bank += amt;
+        }
+        // The part no account covers: with Bank, like a salary with no account.
+        p.bank += mine.rest;
       }
       // Arrear lines (Allowance & Adjustment -> Arrear) apart from the other extra pay.
       const arrear = new Map<number, number>();
@@ -1703,12 +1693,11 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
       const month = String(req.params.month);
       if (!MONTH_RE.test(month)) return bad(res, "Choose a month.");
       const runs = await monthRuns(month);
-      const splits: any[] = runs.length
-        ? await queryDB(`SELECT * FROM payroll_payment_splits WHERE payroll_id IN (${runs.map(() => "?").join(",")}) ORDER BY id ASC`, runs.map((r) => r.id)).catch(() => [])
-        : [];
+      const splits = await loadRunSplits(queryDB, runs);
       const rows: any[] = [];
       for (const r of runs) {
-        const mine = splits.filter((s: any) => Number(s.payroll_id) === Number(r.id));
+        const split = splits.get(Number(r.id));
+        const mine = split?.splits || [];
         const base = {
           employee_name: r.employee_name,
           employee_code: r.employee_code,
@@ -1728,6 +1717,8 @@ export function registerPayrollApprovalRoutes(app: Express, deps: PayrollApprova
             amount: money(s.amount)
           });
         }
+        // Accounts under 100%: the rest is on the sheet too, without an account.
+        if (split && split.rest > 0) rows.push({ ...base, account_type: "", bank: "No account set", branch: "", account_number: "", amount: split.rest });
       }
       res.json({ month_year: month, rows });
     } catch (err: any) {

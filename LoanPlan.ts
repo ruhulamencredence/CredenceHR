@@ -88,6 +88,66 @@ export function installmentFor(adv: any, monthYear: string, paidSoFar?: number):
 }
 
 /**
+ * Which loans a salary's cut of `amount` pays back: first each loan by its
+ * plan for that month, then what is left over (the plan was changed after
+ * the salary was made) on the oldest loans still owing. `paid` (loan id ->
+ * paid so far) is moved on; returns loan id -> credited.
+ */
+export function allocateRecovery(advances: any[], monthYear: string, amount: number, paid: Map<number, number>): Map<number, number> {
+  const credit = new Map<number, number>();
+  let left = money(amount);
+  for (const pass of [1, 2]) {
+    for (const adv of advances) {
+      if (left <= 0) break;
+      if ((adv.disbursement_status || "paid") !== "paid") continue;
+      const id = Number(adv.id);
+      const paidSoFar = paid.get(id) ?? money(adv.paid_amount);
+      const owing = money(Number(adv.total_amount) - paidSoFar);
+      if (owing <= 0) continue;
+      const want = pass === 1 ? installmentFor(adv, monthYear, paidSoFar) : owing;
+      const take = money(Math.min(want, owing, left));
+      if (take <= 0) continue;
+      credit.set(id, money((credit.get(id) || 0) + take));
+      paid.set(id, money(paidSoFar + take));
+      left = money(left - take);
+    }
+  }
+  return credit;
+}
+
+/**
+ * What one month's salary takes for the employee's loans. A loan only moves
+ * when a salary is Paid, so what other months' salaries (made, not paid yet)
+ * already take is counted as taken — else two months made before the first
+ * is paid would both take the same last installment.
+ */
+export async function loanCutFor(queryDB: QueryDB, employeeId: number, monthYear: string): Promise<{ total: number; loan: number }> {
+  const advances: any[] =
+    (await queryDB("SELECT * FROM employee_advances WHERE employee_id = ? AND status = 'active' ORDER BY created_at ASC", [employeeId])) || [];
+  if (!advances.length) return { total: 0, loan: 0 };
+  const runs: any[] = ((await queryDB("SELECT * FROM payrolls WHERE employee_id = ?", [employeeId])) || [])
+    .filter((r: any) => r.payment_status !== "paid" && money(r.advance_deduction) > 0)
+    .sort((a: any, b: any) => String(a.month_year).localeCompare(String(b.month_year)));
+  const paid = new Map<number, number>();
+  const others = new Map<number, number>();
+  for (const r of runs) {
+    // This month's own run (being edited) takes its turn, but isn't counted.
+    const credit = allocateRecovery(advances, String(r.month_year), money(r.advance_deduction), paid);
+    if (String(r.month_year) === monthYear) continue;
+    for (const [id, amt] of credit) others.set(id, money((others.get(id) || 0) + amt));
+  }
+  let total = 0;
+  let loan = 0;
+  for (const adv of advances) {
+    const inst = installmentFor(adv, monthYear, money(Number(adv.paid_amount) + (others.get(Number(adv.id)) || 0)));
+    if (inst <= 0) continue;
+    total += inst;
+    if (adv.kind === "loan") loan += inst;
+  }
+  return { total: money(total), loan: money(loan) };
+}
+
+/**
  * The months still to come and what each takes, from `fromMonth`, until the
  * balance is covered (at most 60 months). `unscheduled` = what the plan
  * doesn't cover (a custom schedule that adds up to less than the balance).
