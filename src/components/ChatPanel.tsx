@@ -63,6 +63,7 @@ import { NoticesPopup, useChatNotices, unreadNotices } from './chat/ChatNotices'
 import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage, addPreparing } from '../lib/chatOutbox';
 import { PendingFile, UploadLine } from './chat/ChatUploads';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
+import { onKeyboardResize } from '../lib/keyboardResize';
 import { useEmojiDock } from '../lib/useEmojiDock';
 import { useTapOutsideClose } from '../lib/useTapOutsideClose';
 import { confirmDialog } from '../lib/confirmDialog';
@@ -1712,9 +1713,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         // Plugin unavailable — the .chat-shell layout above is still the primary fix.
       }
     })();
+    // Letters to emoji in the phone's keyboard: taller, still open. The messages keep their last line where it was.
+    const offResize = onKeyboardResize((h) => {
+      const el = messagesContainerRef.current;
+      const fromEnd = el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0;
+      setKeyboardHeight(h);
+      requestAnimationFrame(() => {
+        if (el) el.scrollTop = el.scrollHeight - el.clientHeight - fromEnd;
+      });
+    });
     return () => {
       willShowHandle?.remove();
       willHideHandle?.remove();
+      offResize();
     };
   }, [scrollMessagesToBottom]);
 

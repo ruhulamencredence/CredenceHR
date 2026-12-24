@@ -42,6 +42,8 @@ public class AppActivity extends BridgeActivity {
     // of guessing the URL.
     private String appServerUrl;
     private WebView webView;
+    // The open keyboard's height in px (0 = closed), see reportKeyboardResize.
+    private int openKeyboardPx = 0;
 
     // Microphone / camera for the page (chat calls in CallLayer.tsx, voice
     // messages on the web path). Capacitor's own BridgeWebChromeClient also
@@ -515,9 +517,26 @@ public class AppActivity extends BridgeActivity {
                 + "document.documentElement.style.setProperty('--native-safe-area-inset-bottom','"
                 + bottomCssPx + "px');";
             webView.evaluateJavascript(js, null);
+            reportKeyboardResize(insets, density);
             return insets;
         });
         ViewCompat.requestApplyInsets(webView);
+    }
+
+    // The Keyboard plugin tells the page when the keyboard opens and closes, but
+    // not when an open one changes height (letters to emoji, the suggestion
+    // strip): Android runs no animation for that. The message box then stayed
+    // behind the taller keyboard. The page listens in src/lib/keyboardResize.ts.
+    private void reportKeyboardResize(WindowInsetsCompat insets, float density) {
+        boolean open = insets.isVisible(WindowInsetsCompat.Type.ime());
+        int px = open ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
+        int before = openKeyboardPx;
+        openKeyboardPx = px;
+        if (before == 0 || px == 0 || px == before || density <= 0) return;
+        webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('credence-keyboard-resize',{detail:" + Math.round(px / density) + "}));",
+            null
+        );
     }
 
     // Behind the phone's navigation bar (the page now ends above it): white,

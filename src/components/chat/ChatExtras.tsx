@@ -504,9 +504,12 @@ export const MessageMenu: React.FC<{
   return (
     <Popup title="Message" icon={<Smile className="w-4 h-4" />} size="md" onClose={busy ? () => {} : onClose}>
       <div className="space-y-3 text-left">
-        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600 line-clamp-2">
-          <span className="font-semibold text-slate-800">{mine ? 'You' : msg.sender_name}: </span>
-          {preview}
+        {/* line-clamp on an inner box: with padding on the same box, the next line showed through the bottom padding. */}
+        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600">
+          <div className="line-clamp-2">
+            <span className="font-semibold text-slate-800">{mine ? 'You' : msg.sender_name}: </span>
+            {preview}
+          </div>
         </div>
         {reactionBar}
         {moreBox}
@@ -943,7 +946,7 @@ export const ForwardPopup: React.FC<{
       }
     >
       <div className="space-y-3 text-left">
-        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600 line-clamp-2">{msgs && msgs.length > 1 ? `${msgs.length} messages · ${preview}` : preview}</div>
+        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600"><div className="line-clamp-2">{msgs && msgs.length > 1 ? `${msgs.length} messages · ${preview}` : preview}</div></div>
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input className={`${inputCls.replace('text-sm', 'text-base sm:text-sm')} pl-9`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats, people, ID or department" />
@@ -1021,7 +1024,7 @@ export const ReportPopup: React.FC<{ token: string; msg: ChatMessage; onClose: (
       }
     >
       <div className="space-y-3 text-left">
-        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600 line-clamp-3">{msg.sender_name}: {pinPreview(msg)}</div>
+        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600"><div className="line-clamp-3">{msg.sender_name}: {pinPreview(msg)}</div></div>
         <label className="block text-xs font-semibold text-slate-600">
           What is wrong?
           <select data-testid="report-category" className={`${inputCls} mt-1`} value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -1087,7 +1090,7 @@ export const PinPopup: React.FC<{ token: string; msg: ChatMessage; pinnedCount: 
       }
     >
       <div className="space-y-3 text-left">
-        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600 line-clamp-2">{pinPreview(msg)}</div>
+        <div className="liquid-glass-inset rounded-[20px] px-3 py-2 text-xs text-slate-600"><div className="line-clamp-2">{pinPreview(msg)}</div></div>
         <p className="text-xs text-slate-600">Choose how long the pin lasts. Everyone in the chat sees it at the top; you can unpin it any time.</p>
         <div className="liquid-glass-inset rounded-[20px] divide-y divide-slate-200/60">
           {([['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days']] as const).map(([k, label]) => (

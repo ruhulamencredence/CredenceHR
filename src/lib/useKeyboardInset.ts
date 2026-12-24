@@ -5,6 +5,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { onKeyboardResize } from './keyboardResize';
 
 // The on-screen keyboard's height in the mobile app (0 on the web and while
 // it's closed). Some Android WebViews never shrink the page when the keyboard
@@ -30,6 +31,7 @@ if (Capacitor.isNativePlatform()) {
       fullHeight = window.innerHeight;
     } else if (!openNow) fullHeight = Math.max(fullHeight, window.innerHeight);
   });
+  onKeyboardResize((h) => { openNow = h; });
   import('@capacitor/keyboard')
     .then(({ Keyboard }) =>
       Promise.all([
@@ -57,7 +59,9 @@ export function useKeyboardInset(carry = false): number {
         // Plugin unavailable — the scroll-into-view below still helps.
       }
     })();
+    const offResize = onKeyboardResize(setHeight);
     return () => {
+      offResize();
       show?.remove();
       hide?.remove();
     };

@@ -17,6 +17,7 @@
 // alone. keyboardScrollFix.ts then scrolls the
 // focused field into the space that is left.
 import { Capacitor } from '@capacitor/core';
+import { onKeyboardResize } from './keyboardResize';
 
 export function installKeyboardInsetVar(): () => void {
   const root = document.documentElement;
@@ -49,7 +50,7 @@ export function installKeyboardInsetVar(): () => void {
         // plugin unavailable — popups behave as before
       }
     })();
-    cleanups.push(() => {
+    cleanups.push(onKeyboardResize(apply), () => {
       alive = false;
     });
   } else {
