@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, MessageSquareText, Phone, Mail, Briefcase, Building2, IdCard, Users, Shield, Trash2, Loader2, MapPin } from 'lucide-react';
+import { X, MessageSquareText, Phone, PhoneCall, Mail, Briefcase, Building2, IdCard, Users, Shield, Trash2, Loader2, MapPin } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
 import { UserAvatar } from '../UserAvatar';
 
@@ -9,6 +9,7 @@ interface Person {
   about: string;
   email: string;
   phone: string;
+  extension_no?: string;
   designation: string;
   department: string;
   branch: string;
@@ -72,6 +73,7 @@ export const MemberSheet: React.FC<{
         [<Building2 className="w-4 h-4" />, person.department, 'Department'],
         [<MapPin className="w-4 h-4" />, person.branch, 'Branch'],
         [<Phone className="w-4 h-4" />, person.phone, 'Office phone'],
+        [<PhoneCall className="w-4 h-4" />, person.extension_no || '', 'Office extension'],
         [<Mail className="w-4 h-4" />, person.email, 'Email']
       ].filter((r) => r[1]) as [React.ReactNode, string, string?][])
     : [];

@@ -17,7 +17,7 @@
 import { THEME_CHANGE_EVENT } from '../../lib/stoneTheme';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Flag, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, MessageSquareText, UserRound } from 'lucide-react';
+import { Flag, PhoneCall, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, MessageSquareText, UserRound } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { ForwardIcon } from './ForwardIcon';
@@ -606,7 +606,7 @@ export interface ChatProfile {
     link_id?: number | null;
   };
   links?: { message_id: number; url: string; created_at: string; sender_name: string }[];
-  person: null | { id: number; name: string; username: string; about: string; email: string; phone: string; designation: string; department: string; branch: string; employee_id: string };
+  person: null | { id: number; name: string; username: string; about: string; email: string; phone: string; extension_no?: string; designation: string; department: string; branch: string; employee_id: string };
   commonGroups: { id: number; type: string; title: string | null }[];
   media: { id: number; message_type: 'image' | 'file' | 'audio' | 'video'; attachment_filename: string | null; content?: string | null; created_at: string; sender_id?: number; sender_name: string }[];
   starredCount?: number;
@@ -637,7 +637,8 @@ export const PersonDetails: React.FC<{ person: NonNullable<ChatProfile['person']
     [<Building2 className="w-4 h-4" />, person.branch, null],
     [<IdCard className="w-4 h-4" />, person.employee_id ? `ID ${person.employee_id}` : '', null],
     [<Mail className="w-4 h-4" />, person.email, person.email ? `mailto:${person.email}` : null],
-    [<Phone className="w-4 h-4" />, person.phone, person.phone ? `tel:${person.phone}` : null]
+    [<Phone className="w-4 h-4" />, person.phone, person.phone ? `tel:${person.phone}` : null],
+    [<PhoneCall className="w-4 h-4" />, person.extension_no ? `Ext. ${person.extension_no}` : '', null]
   ];
   return (
     <div className="px-4 py-3 space-y-2">

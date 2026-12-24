@@ -693,7 +693,7 @@ async function personCard(queryDB: ChatRouteDeps["queryDB"], userId: number, vie
   const other = ((await queryDB("SELECT id, name, email, username, chat_about FROM users WHERE id = ?", [userId])) || [])[0];
   if (!other) return { person: null, commonGroups: [] };
   const emp = ((await queryDB(
-    "/*unscoped*/ SELECT designation, department, email, phone, branch, employee_id FROM all_employees WHERE user_id = ? ORDER BY is_active DESC LIMIT 1",
+    "/*unscoped*/ SELECT designation, department, email, phone, extension_no, branch, employee_id FROM all_employees WHERE user_id = ? ORDER BY is_active DESC LIMIT 1",
     [other.id]
   ).catch(() => [])) || [])[0];
   const person = {
@@ -704,6 +704,8 @@ async function personCard(queryDB: ChatRouteDeps["queryDB"], userId: number, vie
     email: emp?.email || other.email || "",
     // Office Contact No. only; the personal mobile stays in Employees.
     phone: emp?.phone || "",
+    // Office desk extension(s), as in the Employee Directory.
+    extension_no: String(emp?.extension_no || "").split(",").map((x) => x.trim()).filter(Boolean).join(", "),
     designation: emp?.designation || "",
     department: emp?.department || "",
     branch: emp?.branch || "",
