@@ -113,7 +113,8 @@ type FlagKey =
   | 'can_email_reports'
   | 'can_view_my_ot'
   | 'can_approve_team_ot'
-  | 'can_view_team_checkinout';
+  | 'can_view_team_checkinout'
+  | 'can_view_extension_list';
 
 // The Head of a Department, or the Supervisor of one of its teams
 // (DepartmentTeams.ts) — their Department is pre-ticked the first time.
@@ -207,6 +208,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_view_mobile_bill', label: 'My SIM & Bill', desc: 'Their SIMs, limits and bills.', section: 'claims', endpoint: 'mobile-bill-access' },
 
   { key: 'can_use_tracking', label: 'Live location tracking', desc: 'Their phone shares its location while on duty.', section: 'employees', endpoint: null },
+  { key: 'can_view_extension_list', label: 'Extension numbers', desc: 'An "Extension numbers" button in Employee Directory: every office’s desk phone extensions in one list, with search and PDF. Read-only.', section: 'employees', endpoint: 'extension-list-access' },
   { key: 'can_view_service_book', label: 'My Service Book', desc: 'Their own service record, read only.', section: 'employees', endpoint: 'service-book-access' },
 
   { key: 'can_request_items', label: 'Request SIM / ID Card', desc: 'Ask HR for a company SIM or an ID card (new, lost, damaged).', section: 'hr', endpoint: 'request-items-access' },

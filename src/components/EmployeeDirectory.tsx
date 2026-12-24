@@ -19,6 +19,7 @@ import { apiUrl } from '../lib/api';
 import { Spinner } from './Spinner';
 import { fetchPhoto } from './UserAvatar';
 import { ModulePath } from './ModulePath';
+import { ExtensionListPopup } from './ExtensionListPopup';
 import { usePhoneHeaderTitle } from '../lib/headerPageTitle';
 import { registerHeaderSearch, unregisterHeaderSearch, setHeaderSearchBarHidden } from '../lib/headerSearch';
 
@@ -427,6 +428,9 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({ token, use
   const [currentPage, setCurrentPage] = useState(1);
 
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeDirectoryEntry | null>(null);
+  // Every office's extensions in one list (Module Access -> Extension numbers).
+  const canExtensions = user.role === 'superadmin' || !!user.can_view_extension_list;
+  const [extensionsOpen, setExtensionsOpen] = useState(false);
 
   // Department filter as a searchable dropdown — plain <select> forces a
   // long alphabetical scroll on a phone; this lets someone type a few
@@ -673,6 +677,16 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({ token, use
             </div>
 
             {/* Stats */}
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {canExtensions && (
+                <button
+                  type="button"
+                  onClick={() => setExtensionsOpen(true)}
+                  className="flex items-center justify-center gap-1.5 py-2 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow-sm transition-all text-sm whitespace-nowrap"
+                >
+                  <PhoneCall className="w-4 h-4" /> Extension numbers
+                </button>
+              )}
             <div className="grid grid-cols-3 gap-2 sm:gap-3">
               <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-center min-w-[84px]">
                 <p className="text-base font-bold text-slate-900">{employees.length}</p>
@@ -686,6 +700,7 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({ token, use
                 <p className="text-base font-bold text-emerald-600">{activeCount}</p>
                 <p className="text-[10px] uppercase tracking-wider text-slate-500">Active</p>
               </div>
+            </div>
             </div>
           </div>
 
@@ -728,6 +743,15 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({ token, use
                 to narrow a long roster down to one team while on mobile. A
                 searchable dropdown (instead of a plain <select>) so a long
                 department list doesn't force a blind scroll. */}
+            {canExtensions && (
+                <button
+                  type="button"
+                  onClick={() => setExtensionsOpen(true)}
+                  className="flex sm:hidden items-center justify-center gap-1.5 py-2 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow-sm transition-all text-sm whitespace-nowrap"
+                >
+                  <PhoneCall className="w-4 h-4" /> Extension numbers
+                </button>
+            )}
             {/* Phone: departments as a sideways-scrolling row of chips, with
                 how many people each has. */}
             <div className="sm:hidden -mx-1 px-1 flex gap-2 overflow-x-auto gsidebar-no-scrollbar pb-1" role="tablist" aria-label="Department">
@@ -1146,6 +1170,8 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({ token, use
           </div>
         </div>
       </div>
+
+      {extensionsOpen && canExtensions && <ExtensionListPopup token={token} onClose={() => setExtensionsOpen(false)} />}
 
       {selectedEmployee && (
         <EmployeeContactCard

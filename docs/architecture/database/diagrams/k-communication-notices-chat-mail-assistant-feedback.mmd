@@ -69,6 +69,15 @@ erDiagram
     int to_user_id PK,FK
     datetime sent_at
   }
+  chat_deleted_archive {
+    int id PK
+    int room_id FK
+    int group_id
+    varchar kind
+    int message_id
+    varchar room_type
+    varchar room_title
+  }
   chat_join_requests {
     int id PK
     int room_id FK
@@ -133,6 +142,7 @@ erDiagram
   chat_policy {
     tinyint id PK
     int retention_days
+    int archive_days
   }
   chat_poll_options {
     int id PK
@@ -438,6 +448,7 @@ erDiagram
   users ||--o{ chat_auto_reply : "user_id"
   users ||--o{ chat_auto_reply_sent : "to_user_id"
   users ||--o{ chat_auto_reply_sent : "user_id"
+  chat_rooms ||..o{ chat_deleted_archive : "room_id"
   chat_rooms ||--o{ chat_join_requests : "room_id"
   users ||--o{ chat_join_requests : "user_id"
   chat_rooms ||--o{ chat_legal_holds : "room_id"

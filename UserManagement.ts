@@ -511,7 +511,7 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
   app.get("/api/users", authenticateToken, requireAdmin, requireModule("users"), async (req: any, res) => {
     try {
       const users = await queryDB(
-        "SELECT id, name, email, username, role, created_at, last_login_lat, last_login_lng, last_login_at, can_edit_delivery_date, can_job_edit, can_use_attendance, can_view_login_location, can_access_user_panel, can_manage_leave, can_view_movement_claims, can_view_bill_claims, can_use_tracking, can_view_budget_module, can_view_leave_summary, can_view_timesheet, can_view_leave_application, can_view_my_leave, can_use_calls, can_use_disappearing, can_send_chat_video, can_use_link_preview, can_translate_chat, can_mention_all_chat, can_use_chat_bubbles, can_select_chat_messages, can_view_chat_albums, can_use_chat_notify_options, can_report_chat_messages, can_use_chat_join_controls, can_use_chat_linked_groups, can_summarize_chat, can_transcribe_chat, can_use_chat_threads, can_view_chat_notices, can_use_chat_groups_filter, can_view_chat_communities, can_share_screen, can_use_call_extras, can_add_call_people, can_share_to_chat, can_use_chat_privacy, can_use_chat_notes, can_use_chat_auto_reply, can_edit_chat_photos, can_message_group_members, can_schedule_chat_message, can_use_chat_approvals, can_send_chat_contact, can_send_chat_location, can_send_chat_poll, can_use_chat, can_use_mail, can_view_mail_directory, can_use_mail_groups, can_receive_material, can_return_dispatch, can_give_feedback, can_use_fingerprint, can_view_roster, can_view_my_ot, can_approve_team_ot, can_view_team_checkinout, can_take_break, can_save_ride_places, can_update_check_out, can_add_adhoc_approver, can_view_approval_history, can_use_assistant_voice, can_sign_documents, can_view_payslip, can_request_items, can_email_reports, can_view_group_dashboard, can_view_tasks, can_view_mobile_bill, can_view_service_book, can_view_loan_request, can_view_targets, can_use_ai_assistant, can_handle_assistant_support, can_export_assistant_reports, can_grant_module_access, attendance_project_id, is_blocked, blocked_reason, blocked_at FROM users ORDER BY created_at DESC"
+        "SELECT id, name, email, username, role, created_at, last_login_lat, last_login_lng, last_login_at, can_edit_delivery_date, can_job_edit, can_use_attendance, can_view_login_location, can_access_user_panel, can_manage_leave, can_view_movement_claims, can_view_bill_claims, can_use_tracking, can_view_budget_module, can_view_leave_summary, can_view_timesheet, can_view_leave_application, can_view_my_leave, can_use_calls, can_use_disappearing, can_send_chat_video, can_use_link_preview, can_translate_chat, can_mention_all_chat, can_use_chat_bubbles, can_select_chat_messages, can_view_chat_albums, can_use_chat_notify_options, can_report_chat_messages, can_use_chat_join_controls, can_use_chat_linked_groups, can_summarize_chat, can_transcribe_chat, can_use_chat_threads, can_view_chat_notices, can_use_chat_groups_filter, can_view_chat_communities, can_share_screen, can_use_call_extras, can_add_call_people, can_share_to_chat, can_use_chat_privacy, can_use_chat_notes, can_use_chat_auto_reply, can_edit_chat_photos, can_message_group_members, can_schedule_chat_message, can_use_chat_approvals, can_send_chat_contact, can_send_chat_location, can_send_chat_poll, can_use_chat, can_use_mail, can_view_mail_directory, can_use_mail_groups, can_receive_material, can_return_dispatch, can_give_feedback, can_use_fingerprint, can_view_roster, can_view_my_ot, can_approve_team_ot, can_view_team_checkinout, can_take_break, can_save_ride_places, can_update_check_out, can_add_adhoc_approver, can_view_approval_history, can_view_extension_list, can_use_assistant_voice, can_sign_documents, can_view_payslip, can_request_items, can_email_reports, can_view_group_dashboard, can_view_tasks, can_view_mobile_bill, can_view_service_book, can_view_loan_request, can_view_targets, can_use_ai_assistant, can_handle_assistant_support, can_export_assistant_reports, can_grant_module_access, attendance_project_id, is_blocked, blocked_reason, blocked_at FROM users ORDER BY created_at DESC"
       );
       // Attach each Admin's module_permissions so the Superadmin's "Module Access"
       // UI has them without a separate round trip per row. Only role='admin' rows
@@ -687,6 +687,7 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
         can_update_check_out: u.role === "superadmin" ? true : !!Number(u.can_update_check_out),
         can_add_adhoc_approver: u.role === "superadmin" ? true : !!Number(u.can_add_adhoc_approver || 0),
         can_view_approval_history: u.role === "superadmin" ? true : !!Number(u.can_view_approval_history || 0),
+        can_view_extension_list: u.role === "superadmin" ? true : !!Number(u.can_view_extension_list || 0),
         can_use_assistant_voice: u.role === "superadmin" ? true : !!Number(u.can_use_assistant_voice || 0),
         can_sign_documents: u.role === "superadmin" ? true : !!Number(u.can_sign_documents),
         can_view_payslip: u.role === "superadmin" ? true : !!Number(u.can_view_payslip),
@@ -1641,6 +1642,23 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
       }
       await queryDB("UPDATE users SET can_view_mail_directory = ? WHERE id = ?", [enabled ? 1 : 0, id]);
       res.json({ success: true, can_view_mail_directory: enabled });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Employee Directory -> Extension numbers (GET /api/extensions/list) — OFF by default, per account.
+  app.put("/api/users/:id/extension-list-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const enabled = !!req.body?.can_view_extension_list;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "Extension numbers access only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_view_extension_list = ? WHERE id = ?", [enabled ? 1 : 0, id]);
+      res.json({ success: true, can_view_extension_list: enabled });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

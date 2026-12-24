@@ -855,6 +855,12 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_use_chat_notify_options column: " + err.message);
   }
   try {
+    // Employee Directory -> Extension numbers (the whole list by office, with PDF): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_view_extension_list TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_view_extension_list column: " + err.message);
+  }
+  try {
     // Chat -> photo albums (several photos sent together show as one grid bubble; display only): OFF until given in Module Access.
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_view_chat_albums TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {

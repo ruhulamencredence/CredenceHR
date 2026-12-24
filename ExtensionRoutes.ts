@@ -200,6 +200,49 @@ export function registerExtensionRoutes(app: Express, deps: Deps) {
     }
   });
 
+  // Employee Directory -> "Extension numbers": the same list, read-only, for
+  // accounts given users.can_view_extension_list (Module Access; off by
+  // default). Only what the printed list has — active people with an
+  // extension, and the office numbers; no history, no ids, no phone numbers.
+  app.get("/api/extensions/list", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user?.role !== "superadmin") {
+        const me: any[] = (await queryDB("SELECT can_view_extension_list FROM users WHERE id = ?", [req.user.id])) || [];
+        if (!Number(me[0]?.can_view_extension_list)) return res.status(403).json({ error: "You don't have access to the extension list." });
+      }
+      const [people, office, st] = await Promise.all([
+        queryDB(
+          `SELECT e.employee_id, e.name, e.designation, e.department, e.extension_no,
+                  COALESCE(NULLIF(TRIM(e.branch), ''), br.branch_name) AS branch
+           FROM all_employees e
+           LEFT JOIN branches br ON br.id = e.branch_id
+           WHERE e.is_active = 1 AND TRIM(COALESCE(e.extension_no, '')) <> ''
+           ORDER BY e.name ASC`
+        ),
+        queryDB(
+          `SELECT br.branch_name AS branch, o.section, o.label, o.extension_no
+           FROM office_extensions o LEFT JOIN branches br ON br.id = o.branch_id
+           ORDER BY br.branch_name ASC, o.id ASC`
+        ),
+        loadSettings(queryDB).catch(() => ({} as Record<string, string>))
+      ]);
+      res.json({
+        letterhead: { name: st.company_name || "", address: st.company_address || "" },
+        people: (people || []).map((r: any) => ({
+          employee_id: r.employee_id || null,
+          name: r.name,
+          designation: r.designation || null,
+          department: r.department || null,
+          branch: r.branch || null,
+          extension_no: r.extension_no
+        })),
+        office: (office || []).map((o: any) => ({ branch: o.branch || null, section: o.section, label: o.label, extension_no: o.extension_no }))
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Could not load the extension list." });
+    }
+  });
+
   // ---- Office numbers (not a person). Registered before /:employeeId so
   // POST /api/extensions/office is not taken for an employee id.
   const OFFICE_TEXT_MAX = { section: 120, label: 160 };
