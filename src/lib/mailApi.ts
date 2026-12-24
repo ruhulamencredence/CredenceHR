@@ -97,6 +97,8 @@ export interface MailStatus {
   canDirectory?: boolean;
   // Tools -> My groups (users.can_use_mail_groups).
   canMyGroups?: boolean;
+  // Print a mail (users.can_print_mail).
+  canPrint?: boolean;
   // My folders — part of Mail: true whenever Mail is on.
   canFolders?: boolean;
 }
