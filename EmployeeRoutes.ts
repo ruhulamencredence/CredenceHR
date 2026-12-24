@@ -82,7 +82,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       // where it comes from, for the Supervisor column and its filter.
       const [line, directRows, nameRows, checkIns]: any[] = await Promise.all([
         reportingDetailByEmployee(queryDB),
-        queryDB("SELECT es.employee_id, sup.name FROM employee_supervisors es JOIN all_employees sup ON sup.id = es.supervisor_id WHERE es.is_direct = 1 ORDER BY es.id").catch(() => []),
+        queryDB("SELECT es.employee_id, sup.name FROM employee_supervisors es JOIN all_employees sup ON sup.id = es.supervisor_id WHERE es.is_direct = 1 ORDER BY es.id DESC").catch(() => []),
         queryDB("SELECT u.id, COALESCE(e.name, u.name) AS name FROM users u LEFT JOIN all_employees e ON e.user_id = u.id").catch(() => []),
         // Where each login may check in (Users -> Module Access -> Remote
         // Attendance), for the "Check-in at" column and its filter.
@@ -717,6 +717,15 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
     }
   });
 
+  // One Direct Supervisor per employee: it is who their requests go to, so
+  // saving one makes any other row an "other" supervisor (24 Dec 2026: a second
+  // Direct row left the list showing one person and the requests with another).
+  const onlyDirect = (employeeId: number, rowId: number) =>
+    queryDB("UPDATE employee_supervisors SET is_direct = 0 WHERE employee_id = ? AND id <> ? AND is_direct = 1", [employeeId, rowId]);
+  // A Direct Supervisor without a login can't receive requests: the screen says so.
+  const supervisorHasLogin = async (supId: number) =>
+    !!Number((((await queryDB("SELECT user_id FROM all_employees WHERE id = ?", [supId])) || [])[0] || {}).user_id);
+
   app.post("/api/employees/:id/supervisors", authenticateToken, requireAdmin, requireModule("employees"), async (req, res) => {
     try {
       const id = Number(req.params.id);
@@ -730,12 +739,19 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       const supExists = await queryDB("SELECT id FROM all_employees WHERE id = ?", [supId]);
       if (supExists.length === 0) return res.status(400).json({ error: "Selected supervisor was not found in the Employee list." });
 
-      const result = await queryDB(
-        "INSERT INTO employee_supervisors (employee_id, supervisor_id, effective_date, is_direct) VALUES (?, ?, ?, ?)",
-        [id, supId, effective_date && String(effective_date).trim() ? String(effective_date).trim() : null, is_direct ? 1 : 0]
-      );
-        requestApprovalReconcile();
-      res.status(201).json({ id: result.insertId });
+      const from = effective_date && String(effective_date).trim() ? String(effective_date).trim() : null;
+      // Already in the list: that row is changed, not added twice.
+      const same = await queryDB("SELECT id FROM employee_supervisors WHERE employee_id = ? AND supervisor_id = ? ORDER BY is_direct DESC, id DESC", [id, supId]);
+      let rowId = Number(same[0]?.id || 0);
+      if (rowId) {
+        await queryDB("UPDATE employee_supervisors SET effective_date = COALESCE(?, effective_date), is_direct = ? WHERE id = ?", [from, is_direct ? 1 : 0, rowId]);
+      } else {
+        const result = await queryDB("INSERT INTO employee_supervisors (employee_id, supervisor_id, effective_date, is_direct) VALUES (?, ?, ?, ?)", [id, supId, from, is_direct ? 1 : 0]);
+        rowId = Number(result.insertId);
+      }
+      if (is_direct) await onlyDirect(id, rowId);
+      requestApprovalReconcile();
+      res.status(201).json({ id: rowId, has_login: await supervisorHasLogin(supId) });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -757,8 +773,9 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
         "UPDATE employee_supervisors SET supervisor_id = ?, effective_date = ?, is_direct = ? WHERE id = ?",
         [supId, effective_date && String(effective_date).trim() ? String(effective_date).trim() : null, is_direct ? 1 : 0, rowId]
       );
-        requestApprovalReconcile();
-      res.json({ success: true });
+      if (is_direct) await onlyDirect(id, rowId);
+      requestApprovalReconcile();
+      res.json({ success: true, has_login: await supervisorHasLogin(supId) });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

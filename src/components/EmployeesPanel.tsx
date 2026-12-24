@@ -234,7 +234,7 @@ interface SupervisorFormState {
   is_direct: boolean;
 }
 
-const emptySupervisorForm: SupervisorFormState = { supervisor_id: '', effective_date: '', is_direct: false };
+const emptySupervisorForm: SupervisorFormState = { supervisor_id: '', effective_date: '', is_direct: true };
 
 // Payment tab's own small "add/edit one row" form — see
 // /api/employees/:id/payment-accounts. bank_name/branch_name apply to
@@ -450,6 +450,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const [supervisorForm, setSupervisorForm] = useState<SupervisorFormState>(emptySupervisorForm);
   const [editingSupervisorRowId, setEditingSupervisorRowId] = useState<number | null>(null);
   const [savingSupervisor, setSavingSupervisor] = useState(false);
+  // Where the requests go after the last save, said under the form.
+  const [supervisorNote, setSupervisorNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Payment tab — same "loaded on demand for the employee currently being
   // edited" shape as Supervisor above.
@@ -651,6 +653,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     setCareerDrafts([]);
     setSavedCareer(null);
     setSupervisors([]);
+    setSupervisorNote(null);
     setSupervisorForm(emptySupervisorForm);
     setEditingSupervisorRowId(null);
     setPaymentAccounts([]);
@@ -760,6 +763,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     setEditingId(null);
     setForm(emptyForm);
     setSupervisors([]);
+    setSupervisorNote(null);
     setSupervisorForm(emptySupervisorForm);
     setEditingSupervisorRowId(null);
     setPaymentAccounts([]);
@@ -784,11 +788,13 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   }, [token]);
 
   const openAddSupervisor = () => {
+    setSupervisorNote(null);
     setEditingSupervisorRowId(null);
     setSupervisorForm(emptySupervisorForm);
   };
 
   const openEditSupervisor = (row: EmployeeSupervisor) => {
+    setSupervisorNote(null);
     setEditingSupervisorRowId(row.id);
     setSupervisorForm({
       supervisor_id: String(row.supervisor_id),
@@ -806,6 +812,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
       return setMessage({ type: 'error', text: 'Select an employee as the Supervisor.' });
     }
     setSavingSupervisor(true);
+    setSupervisorNote(null);
     try {
       const url = editingSupervisorRowId
         ? apiUrl(`/api/employees/${editingId}/supervisors/${editingSupervisorRowId}`)
@@ -821,6 +828,13 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to save supervisor');
+      const who = pickerEmployees.find((x) => String(x.id) === supervisorForm.supervisor_id)?.name || 'This person';
+      if (supervisorForm.is_direct)
+        setSupervisorNote(
+          data.has_login === false
+            ? { ok: false, text: `Saved, but ${who} has no login account, so requests can't go to them yet. Open their login first.` }
+            : { ok: true, text: `Saved. New requests and the ones still waiting on the old supervisor now go to ${who}.` }
+        );
       setSupervisorForm(emptySupervisorForm);
       setEditingSupervisorRowId(null);
       fetchSupervisors(editingId);
@@ -2351,6 +2365,26 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                       />
                       Direct Supervisor
                     </label>
+                    {(() => {
+                      const now = supervisors.find((s) => s.is_direct && String(s.supervisor_id) !== supervisorForm.supervisor_id && s.id !== editingSupervisorRowId);
+                      if (!supervisorForm.is_direct)
+                        return (
+                          <p data-testid="supervisor-hint" className="text-[11px] font-semibold text-amber-700">
+                            {now ? `Not ticked: leave and other requests keep going to ${now.supervisor_name}.` : 'Not ticked: leave and other requests do not go to this person.'}
+                          </p>
+                        );
+                      return (
+                        <p data-testid="supervisor-hint" className="text-[11px] text-slate-500">
+                          Leave and other requests go to this person, the ones already waiting too.
+                          {now && supervisorForm.supervisor_id ? ` ${now.supervisor_name} stays in the list as an other supervisor — remove them there if they no longer supervise.` : ''}
+                        </p>
+                      );
+                    })()}
+                    {supervisorNote && (
+                      <p role="status" className={`text-xs font-semibold ${supervisorNote.ok ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {supervisorNote.text}
+                      </p>
+                    )}
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
