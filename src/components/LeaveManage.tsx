@@ -1616,7 +1616,7 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
                                 </label>
                               </div>
                               <p className="text-[10px] text-slate-400 mt-1">
-                                Pro-rata = the Balance Workflow's days × months left of the year ÷ 12, the joining month counted whole, to the nearest half day. Saved balances are never changed by these rules.
+                                Pro-rata = the Balance Workflow's days × months left of the Leave Year ÷ 12, the joining month counted whole, to the nearest half day. Saved balances are never changed by these rules.
                               </p>
                             </div>
                           )}

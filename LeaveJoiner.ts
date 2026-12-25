@@ -16,8 +16,16 @@
 // The rules shape the balance a person is GIVEN when they get one (a new
 // account's first balance, the year rollover) and what HR is offered on
 // Confirmation (Job Base: Probation -> anything else). Balances already saved
-// are never rewritten by them. The year is the calendar year, the same one
-// "leave used this year" and the Dashboard card use.
+// are never rewritten by them. The year is the HR Leave Year (Year Settings), the
+// same one "leave used this year" uses. Before 26 Dec 2026 it was the calendar
+// year, so a Leave Year starting 26 Dec gave everyone who had joined in the year
+// just closed a pro-rata share again.
+
+// First and last day (YYYY-MM-DD) of a Leave Year.
+export interface LeaveYearSpan {
+  start: string;
+  end: string;
+}
 
 export type ProbationMode = "full" | "prorata" | "none";
 export interface JoinerRule {
@@ -40,15 +48,14 @@ const ymdOf = (v: any): string | null => {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 };
 
-// Months of the calendar year of `asOf` from the month of `from` to December,
-// the starting month counted whole. 12 when `from` is before that year.
-export function monthsLeftFrom(from: string | null, asOf: string): number {
-  const year = Number(asOf.slice(0, 4));
-  if (!from) return 12;
-  const fy = Number(from.slice(0, 4));
-  if (fy < year) return 12;
-  if (fy > year) return 0;
-  return Math.max(0, 13 - Number(from.slice(5, 7)));
+// Calendar months from the month of `from` to the month the Leave Year ends in,
+// the starting month counted whole and never more than 12 (26–31 Dec of a year
+// that starts on 26 Dec is the whole year). 12 when `from` is before the year.
+export function monthsLeftFrom(from: string | null, year: LeaveYearSpan): number {
+  if (!from || from < year.start) return 12;
+  if (from > year.end) return 0;
+  const n = (d: string) => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
+  return Math.min(12, n(year.end) - n(from) + 1);
 }
 
 export const roundHalf = (n: number) => Math.round(n * 2) / 2;
@@ -72,13 +79,12 @@ export async function loadJoinerRules(queryDB: QueryDB): Promise<Record<JoinerKe
 
 export const joinerRulesOn = (rules: Record<JoinerKey, JoinerRule>) => JOINER_KEYS.some((k) => rules[k].probation_mode !== "full" || rules[k].joiner_prorata);
 
-// What one person is given of a Leave Type today, from the Workflow's full-year days.
-export function joinerValue(full: number, rule: JoinerRule, emp: any, today: string): number {
+// What one person is given of a Leave Type in a Leave Year, from the Workflow's full-year days.
+export function joinerValue(full: number, rule: JoinerRule, emp: any, year: LeaveYearSpan): number {
   if (!emp) return full;
-  const year = today.slice(0, 4);
   const joined = ymdOf(emp.joining_date);
-  const joinedThisYear = !!joined && joined.slice(0, 4) === year;
-  const months = joinedThisYear ? monthsLeftFrom(joined, today) : 12;
+  const joinedThisYear = !!joined && joined >= year.start && joined <= year.end;
+  const months = joinedThisYear ? monthsLeftFrom(joined, year) : 12;
   if (isProbation(emp)) {
     if (rule.probation_mode === "none") return 0;
     if (rule.probation_mode === "prorata") return prorata(full, months);

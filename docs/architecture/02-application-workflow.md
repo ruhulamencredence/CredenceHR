@@ -1758,7 +1758,7 @@ Division আর হাতে লেখা হয় না; Branch-এর ধর
 
 ## Leave: নতুন joiner, Probation ও Confirmation (২৩ নভেম্বর)
 Leave Manage-এর নতুন অংশ "Joiner & Probation" (Casual / Sick / Without Pay, ডিফল্টে বন্ধ — `LeaveJoiner.ts`)। প্রতিটি Leave Type-এ দুটি সুইচ: (১) Probation চলাকালে (`probation_mode`): সীমা নেই / pro-rata / দেওয়া হবে না, (২) বছরের মাঝে যোগ দিলে pro-rata (`joiner_prorata`)।
-- Pro-rata = Balance Workflow-এর পূর্ণ বছরের দিন × (যোগদানের মাস থেকে ডিসেম্বর, যোগদানের মাস পুরো) ÷ 12, নিকটতম আধা দিনে গোল। বছর = ক্যালেন্ডার বছর।
+- Pro-rata = Balance Workflow-এর পূর্ণ বছরের দিন × (যোগদানের মাস থেকে Leave Year-এর শেষ মাস, যোগদানের মাস পুরো, সর্বোচ্চ ১২) ÷ 12, নিকটতম আধা দিনে গোল। বছর = Year Settings-এর Leave Year (২৬ ডিসেম্বর ২০২৬-এর আগে ক্যালেন্ডার বছর ছিল, তাই ২৬ ডিসেম্বরে শুরু হলে আগের বছরে যোগ দেওয়া সবাই rollover-এ আবার pro-rata পেতেন)।
 - Probation = Employee-এর Job Base "Probation"। কর্মী Probation-এ থাকলে "না-দেওয়া" Leave Type-এর আবেদন ফেরত যায় ("isn't available during Probation")।
 - নিয়ম খাটে শুধু যখন কারও balance **দেওয়া** হয়: নতুন account-এর প্রথম balance (`ensureDefaultLeaveBalances`) ও বছর-শেষের rollover। আগে থেকে সংরক্ষিত balance, "Apply Now" বা "Set Balance in Bulk" নিয়ম দিয়ে বদলায় না।
 - Confirmation: Edit Employee-তে Job Base Probation থেকে অন্য কিছু করে Save করলে (যার Leave Manage-এর `joiner_rules` layer আছে) HR-এর সামনে popup আসে: `GET /api/leave-joiner/confirmation-preview` প্রস্তাব দেয় (Casual = পূর্ণ দিন × confirmation-মাস থেকে বাকি মাস ÷ 12, এ বছর যা নেওয়া হয়েছে তা বাদ; Probation-এ pro-rata পাওয়া Sick-এ 0)। HR সংখ্যা বদলে `POST /api/leave-joiner/confirmation-apply` চাপলে balance-এ যোগ হয় ও কর্মীর history-তে (`leave_casual_balance`) লেখা থাকে।
