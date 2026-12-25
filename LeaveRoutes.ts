@@ -273,7 +273,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     if (joinerOn) {
       for (const e of ((await queryDB("SELECT user_id, joining_date, job_base FROM all_employees WHERE user_id IS NOT NULL").catch(() => [])) as any[]) || []) joinerEmp.set(Number(e.user_id), e);
     }
-    const todayYmd = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
+    const leaveYear = await currentLeaveYear();
     const categoryIdByKey = new Map<string, number>();
     for (const key of Object.keys(customValues)) {
       categoryIdByKey.set(key, await findOrCreateCategoryByKey(key, actingUserId));
@@ -291,7 +291,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       // This person's Casual / Sick / Without Pay days, after the Joiner & Probation rules.
       const fv: Partial<Record<JoinerKey, number>> = { ...fixedValues };
       if (joinerOn && joinerRules) {
-        for (const k of JOINER_KEYS) if (fv[k] !== undefined) fv[k] = joinerValue(fv[k] as number, joinerRules[k], joinerEmp.get(userId), todayYmd);
+        for (const k of JOINER_KEYS) if (fv[k] !== undefined) fv[k] = joinerValue(fv[k] as number, joinerRules[k], joinerEmp.get(userId), leaveYear);
       }
 
       if (Object.keys(fv).length > 0) {
@@ -1261,7 +1261,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       const rules = await loadJoinerRules(queryDB);
       if (!joinerRulesOn(rules) || !emp.user_id || isProbation(emp)) return res.json({ enabled: false });
       const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
-      const months = monthsLeftFrom(today, today);
+      const months = monthsLeftFrom(today, await currentLeaveYear());
       const full = await workflowFullValues(Number(emp.user_id));
       const used = await getUsedThisYear(Number(emp.user_id));
       const items: any[] = [];
