@@ -43,6 +43,7 @@ import { RequestDetailsInline } from './RequestDetails';
 import { DashboardListSheet, type SheetRow } from './DashboardListSheet';
 import { PendingLeaveSheet } from './PendingLeaveSheet';
 import { useMyCompanies } from '../lib/company';
+import { useIsPhone } from '../lib/useScrolling';
 
 interface AdminDashboardProps {
   token: string;
@@ -289,6 +290,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
   // API): a tile, card or request for a module it doesn't hold is neither
   // shown nor sent (each API still checks on its own).
   const isSuper = user.role === 'superadmin';
+  const isPhone = useIsPhone();
   const myModules: string[] = (user.module_permissions as string[] | undefined) || [];
   const has = (...keys: string[]) => isSuper || keys.some((k) => myModules.includes(k));
   // HR reports card: HR Operations + its "quick_reports" layer (no saved
@@ -854,7 +856,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
   const maxClaimChart = Math.max(1, ...claimChartData.map((d) => Math.max(d.claimSum, d.disbursedSum)));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 max-sm:space-y-4" data-admin-dashboard>
       {/* Same pulsing skeleton style as Employee Directory (animate-pulse gray
           bars — see EmployeeDirectory.tsx's grid loading state) instead of the
           app-wide Infinity Lottie Spinner, but one placeholder per ACTUAL card
@@ -1420,7 +1422,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
               {!extras && <p className="text-xs text-slate-400 py-10 text-center">No data available.</p>}
               {extras && (
                 <div className="space-y-1">
-                  {extras.tasks.map((t) => {
+                  {/* A phone lists only what is waiting; the empty ones share one line below. */}
+                  {extras.tasks.filter((t) => !isPhone || t.count > 0).map((t) => {
                     const clickable = !!(onNavigate && t.tab && t.count > 0);
                     return (
                       <button
@@ -1453,6 +1456,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, user, onN
                       </button>
                     );
                   })}
+                  {isPhone && extras.tasks.some((t) => !(t.count > 0)) && (
+                    <p className="pt-2 text-[12px] leading-relaxed text-slate-500">
+                      <span className="font-semibold">Nothing waiting: </span>
+                      {extras.tasks.filter((t) => !(t.count > 0)).map((t) => t.label).join(' · ')}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

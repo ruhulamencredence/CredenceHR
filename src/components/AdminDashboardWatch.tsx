@@ -14,7 +14,8 @@
 // not drawn — the same rule as the module's own page.
 
 import { RequestDetailsPopup } from './RequestDetails';
-import { RowDetailCells, colsFor } from './ApprovalRowCells';
+import { RowDetailCells, colsFor, useRowDetails } from './ApprovalRowCells';
+import { useIsPhone } from '../lib/useScrolling';
 import React, { useEffect, useState } from 'react';
 import { Briefcase, ChevronRight, Clock, DoorOpen, Smartphone, UserPlus, Wallet } from 'lucide-react';
 import { apiUrl } from '../lib/api';
@@ -47,7 +48,7 @@ const tk = (n: any) => `৳${Math.round(Number(n) || 0).toLocaleString('en-IN')}
 const daysText = (d: number) => (d === 0 ? 'today' : d === 1 ? '1 day' : `${d} days`);
 const nameOf = (x: any) => (x && typeof x === 'object' ? x.name : x) || '—';
 
-const card = 'bg-white/90 border border-white rounded-[22px] p-5 shadow-[0_6px_20px_-12px_rgba(31,38,135,0.25)]';
+const card = 'bg-white/90 border border-white rounded-[22px] p-3.5 sm:p-5 shadow-[0_6px_20px_-12px_rgba(31,38,135,0.25)]';
 
 const Head: React.FC<{ icon: React.ElementType; color: string; title: string; note?: string; onOpen?: () => void }> = ({ icon: Icon, color, title, note, onOpen }) => (
   <div className="flex items-center justify-between gap-3 mb-3">
@@ -55,8 +56,10 @@ const Head: React.FC<{ icon: React.ElementType; color: string; title: string; no
       <span className="w-7 h-7 rounded-full flex items-center justify-center shrink-0" style={{ background: `${color}1A`, color }}>
         <Icon className="w-4 h-4" />
       </span>
-      <span className="truncate">{title}</span>
-      {note && <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">{note}</span>}
+      <span className="min-w-0 sm:flex sm:items-center sm:gap-2">
+        <span className="block truncate">{title}</span>
+        {note && <span className="block text-[11px] font-medium text-slate-400 sm:whitespace-nowrap">{note}</span>}
+      </span>
     </h3>
     {onOpen && (
       <button type="button" onClick={onOpen} className="text-[11px] font-semibold text-blue-600 hover:underline flex items-center gap-0.5 shrink-0">
@@ -100,6 +103,121 @@ interface Stuck {
   items: { kind: string; label: string; tab: string; id: number; requester: string; detail: string | null; layer: string; step: number | null; total_steps: number | null; approvers: string[]; since: string; days_waiting: number; requester_code?: string | null; requester_designation?: string | null; requester_department?: string | null }[];
 }
 
+// One stuck application on a phone: a card of its own (the desktop's table row
+// has five or six facts per cell, too many for a phone's "Heading value"
+// line). A tap opens the full details, so long text is cut at a few lines.
+const StuckPhoneCard: React.FC<{ token: string; it: Stuck['items'][number]; label: string; onDetails: () => void; onOpen?: () => void }> = ({ token, it, label, onDetails, onOpen }) => {
+  const { data, failed } = useRowDetails(token, it.kind, it.id);
+  const isBill = it.kind === 'bill_claim';
+  const isLeave = it.kind.startsWith('leave_');
+  const fields = (data?.fields || []).filter((f) => f.label !== 'Status' && f.value);
+  const val = (l: string) => fields.find((f) => f.label === l)?.value || '';
+  const rows = data?.table?.rows || [];
+  // What the lines above already say is not said again below them.
+  const shown = new Set<string>();
+  if (isBill) {
+    ['Amount claimed', 'Description'].forEach((l) => shown.add(l));
+    if (rows.length) ['Category', 'Claim date', 'Period'].forEach((l) => shown.add(l));
+  }
+  if (isLeave) ['Leave type', 'From', 'To', 'Days', 'Purpose'].forEach((l) => shown.add(l));
+  const rest = fields.filter((f) => !shown.has(f.label));
+  const billText = isBill && !rows.some((r) => (r[2] || '').includes(val('Description').trim())) ? val('Description') : '';
+  const files = data?.attachments.length || 0;
+  const from = val('From');
+  const to = val('To');
+  const days = val('Days');
+  return (
+    <div
+      data-stuck-card
+      className="rounded-2xl border border-slate-200/80 bg-white p-3.5 cursor-pointer active:bg-slate-50"
+      onClick={(e) => {
+        if (!(e.target as HTMLElement).closest('button, a')) onDetails();
+      }}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-[14px] font-bold text-slate-900 leading-snug break-words">{it.requester}</div>
+          <div className="text-[12px] text-slate-500 leading-snug mt-0.5 break-words">{[it.requester_code, it.requester_designation, it.requester_department].filter(Boolean).join(' · ')}</div>
+        </div>
+        <span className={`shrink-0 px-2 py-0.5 rounded-full text-[12px] font-bold whitespace-nowrap ${it.days_waiting >= 7 ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}`}>{daysText(it.days_waiting)}</span>
+      </div>
+
+      <div className="mt-2.5 rounded-xl bg-indigo-50/70 px-3 py-2 text-[12.5px] leading-snug text-slate-700 break-words">
+        Waiting on <b className="text-slate-900">{it.approvers.join(' or ') || 'no approver set'}</b>
+        <div className="text-[12px] text-slate-500 mt-0.5">
+          <span className="font-semibold text-indigo-700">
+            {it.layer}
+            {it.step && it.total_steps ? ` · ${it.step}/${it.total_steps}` : ''}
+          </span>
+          {' · '}since {shortDate(it.since)}
+        </div>
+      </div>
+
+      {!data && <p className="mt-2.5 text-[12px] text-slate-400">{failed ? 'Details could not be loaded.' : 'Loading…'}</p>}
+
+      {isBill && rows.length > 0 && (
+        <div className="mt-2.5 divide-y divide-slate-100">
+          {/* Date, Category, Description, Amount, Receipt (ApprovalDetailsRoutes.ts) */}
+          {rows.map((r, i) => (
+            <div key={i} className="py-1.5 first:pt-0">
+              <div className="flex items-start justify-between gap-3 text-[13px]">
+                <span className="min-w-0 font-semibold text-slate-800 break-words">{r[1]}</span>
+                <span className="shrink-0 font-semibold text-slate-900 tabular-nums">{r[3]}</span>
+              </div>
+              <div className="text-[12px] text-slate-500 leading-snug break-words line-clamp-3">{[shortDate(r[0]), r[4] && r[4] !== '—' ? r[4] : '', r[2] && r[2] !== '—' ? r[2] : ''].filter(Boolean).join(' · ')}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {billText && <p className="mt-1 text-[12.5px] text-slate-600 leading-snug break-words line-clamp-3">{billText}</p>}
+      {isBill && val('Amount claimed') && (
+        <div className="mt-1.5 pt-2 border-t border-slate-200 flex items-center justify-between text-[13px]">
+          <span className="text-slate-500">Amount claimed</span>
+          <b className="text-[15px] text-slate-900 tabular-nums">{val('Amount claimed')}</b>
+        </div>
+      )}
+
+      {isLeave && data && (
+        <div className="mt-2.5">
+          <div className="text-[13px] font-semibold text-slate-800">
+            {[val('Leave type'), from ? (to && to !== from ? `${shortDate(from)} – ${shortDate(to)}` : shortDate(from)) : '', days ? (/^[\d.]+$/.test(days) ? `${days} ${Number(days) === 1 ? 'day' : 'days'}` : days) : ''].filter(Boolean).join(' · ')}
+          </div>
+          {val('Purpose') && <p className="mt-0.5 text-[12.5px] text-slate-600 leading-snug break-words line-clamp-3">{val('Purpose')}</p>}
+        </div>
+      )}
+
+      {!isBill && rows.length > 0 && (
+        <ul className="mt-2.5 space-y-1 text-[12.5px] text-slate-700 leading-snug">
+          {rows.map((r, i) => (
+            <li key={i} className="break-words">{r.filter((x) => x && x !== '—').join(' · ')}</li>
+          ))}
+        </ul>
+      )}
+      {rest.length > 0 && (
+        <div className="mt-2 space-y-1">
+          {rest.map((f) => (
+            <div key={f.label} className="text-[12px] leading-snug break-words line-clamp-3">
+              <span className="text-slate-400">{f.label}: </span>
+              <span className="text-slate-700">{/^\d{4}-\d{2}-\d{2}$/.test(f.value) ? shortDate(f.value) : f.value}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <button type="button" onClick={onDetails} className="text-[12.5px] font-semibold text-blue-600">
+          {files ? `Details · 📎 ${files} file${files === 1 ? '' : 's'}` : 'Details'}
+        </button>
+        {onOpen && (
+          <button type="button" onClick={onOpen} className="inline-flex items-center gap-1 text-[12.5px] font-semibold px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700">
+            {label} <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
 // modules: the account's Admin modules (null = Superadmin, everything) — a
 // box is only asked for when its module is held, so no refused requests.
 export const AdminDashboardWatch: React.FC<{ token: string; onNavigate?: (tab: string) => void; modules?: string[] | null }> = ({ token, onNavigate, modules = null }) => {
@@ -118,6 +236,9 @@ export const AdminDashboardWatch: React.FC<{ token: string; onNavigate?: (tab: s
   // whose details popup is open.
   const [stuckKind, setStuckKind] = useState<string | null>(null);
   const [stuckOpen, setStuckOpen] = useState<{ kind: string; id: number } | null>(null);
+  // A phone shows cards, and fewer of them before "Show all".
+  const isPhone = useIsPhone();
+  const firstFew = isPhone ? 5 : 10;
   const go = (tab: string) => (onNavigate ? () => onNavigate(tab) : undefined);
 
   useEffect(() => {
@@ -193,7 +314,7 @@ export const AdminDashboardWatch: React.FC<{ token: string; onNavigate?: (tab: s
   if (!stuck && !showJoiners && !showExits && !showMoney && !showRecruit) return null;
 
   const stuckPicked = stuck ? stuck.items.filter((it) => !stuckKind || it.label === stuckKind) : [];
-  const stuckList = showAllStuck ? stuckPicked : stuckPicked.slice(0, 10);
+  const stuckList = showAllStuck ? stuckPicked : stuckPicked.slice(0, firstFew);
   // The one-row view's columns per kind (ApprovalRowCells.tsx); a Bill Claim
   // here has no bill list of its own, so it reads the details table.
   const stuckTypeKey = (kind: string) => (kind.startsWith('leave_') ? 'leave' : kind === 'bill_claim' ? 'bill_claim_view' : kind);
@@ -235,6 +356,13 @@ export const AdminDashboardWatch: React.FC<{ token: string; onNavigate?: (tab: s
                         {label}
                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">{stuck.by_kind.find((k) => k.label === label)?.count ?? list.length}</span>
                       </h4>
+                      {isPhone ? (
+                        <div className="space-y-2.5">
+                          {list.map((it) => (
+                            <StuckPhoneCard key={`${it.kind}-${it.id}`} token={token} it={it} label={label} onDetails={() => setStuckOpen({ kind: it.kind, id: it.id })} onOpen={onNavigate ? go(it.tab) : undefined} />
+                          ))}
+                        </div>
+                      ) : (
                       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                         <table className="min-w-full text-xs [&>tbody>tr>td]:border-t [&>tbody>tr>td]:border-slate-100">
                           <thead className="bg-slate-50/80 text-[10px] uppercase tracking-wider text-slate-500 text-left">
@@ -286,11 +414,12 @@ export const AdminDashboardWatch: React.FC<{ token: string; onNavigate?: (tab: s
                           </tbody>
                         </table>
                       </div>
+                      )}
                     </section>
                   );
                 })}
               </div>
-              {stuckPicked.length > 10 && (
+              {stuckPicked.length > firstFew && (
                 <button type="button" onClick={() => setShowAllStuck((v) => !v)} className="mt-2 text-[11px] font-semibold text-blue-600 hover:underline">
                   {showAllStuck ? 'Show fewer' : `Show all ${stuckPicked.length}`}
                 </button>

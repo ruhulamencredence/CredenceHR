@@ -59,7 +59,7 @@ export const AdminDashboardHrReports: React.FC<{ token: string; onNavigate?: (ta
           </button>
         )}
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 max-sm:[&>*:last-child:nth-child(odd)]:col-span-2">
         {/* Overtime shows only with its own layer (the summary leaves it out otherwise). */}
         {ORDER.filter((k) => k !== 'overtime' || !!s.overtime).map((k) => {
           const t = quickCardText(k, s);
