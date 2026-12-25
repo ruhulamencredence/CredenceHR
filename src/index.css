@@ -950,6 +950,16 @@ html[data-glow="sky"] { --glow-a: 125, 211, 252 !important; --glow-b: 165, 180, 
     border-radius: 24px !important;
     box-shadow: 0 6px 16px -10px rgba(60, 30, 10, 0.25) !important;
   }
+  /* Admin Dashboard: it is all boxes, so each stays a white card (flat ones
+     left a wide empty band around every section), with a thin inner gutter. */
+  html[data-admin-phone] main [data-admin-dashboard] .bg-white.border.border-slate-200.rounded-2xl.p-5,
+  html[data-admin-phone] main [data-admin-dashboard] .bg-white\/90.border.p-5 { padding: 14px !important; }
+  html[data-admin-phone] main [data-admin-dashboard] .bg-white.border.border-slate-200.rounded-2xl.p-5.shadow-sm {
+    background: rgba(255, 255, 255, 0.86) !important;
+    border-color: rgba(255, 255, 255, 0.9) !important;
+    border-radius: 22px !important;
+    box-shadow: 0 6px 16px -10px rgba(60, 30, 10, 0.25) !important;
+  }
   /* The box's head strip (title + buttons) loses its padding box and rule. */
   html[data-admin-phone] main .bg-white.border.border-slate-200.rounded-2xl > .p-6.border-b,
   html[data-admin-phone] main .bg-white.rounded-2xl.shadow-sm.border.border-slate-200 > .p-6.border-b,
