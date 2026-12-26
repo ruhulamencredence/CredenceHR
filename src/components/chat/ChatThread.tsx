@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Send } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
 import { ChatMessage } from '../../types';
@@ -10,7 +10,7 @@ import { timeOnly } from './ChatMessageParts';
 const label = (m: ChatMessage) =>
   m.unsent_at ? 'This message was deleted' : m.content || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'video' ? '🎥 Video' : m.message_type === 'audio' ? '🎤 Voice message' : m.message_type === 'file' ? `📎 ${m.attachment_filename || 'File'}` : m.message_type === 'poll' ? '📊 Poll' : m.message_type === 'location' ? '📍 Location' : m.message_type === 'contact' ? '👤 Contact' : '');
 
-export function ThreadSheet({ token, rootId, meId, refreshKey, onClose, onSend }: { token: string; rootId: number; meId: number; refreshKey: number; onClose: () => void; onSend: (text: string, root: ChatMessage) => void }) {
+export function ThreadSheet({ token, rootId, meId, refreshKey, onClose, onSend, words }: { token: string; rootId: number; meId: number; refreshKey: number; onClose: () => void; words: (m: ChatMessage) => React.ReactNode; onSend: (text: string, root: ChatMessage) => void }) {
   const [data, setData] = useState<{ message: ChatMessage; replies: ChatMessage[] } | null>(null);
   const [error, setError] = useState('');
   const [text, setText] = useState('');
@@ -44,7 +44,7 @@ export function ThreadSheet({ token, rootId, meId, refreshKey, onClose, onSend }
           {m.reply_to_sender_name}: {m.reply_to_content}
         </div>
       )}
-      <div className="mt-0.5 whitespace-pre-wrap break-words text-slate-800">{label(m)}</div>
+      <div className="mt-0.5 whitespace-pre-wrap break-words text-slate-800">{!m.unsent_at && m.content ? words(m) : label(m)}</div>
     </div>
   );
   return (

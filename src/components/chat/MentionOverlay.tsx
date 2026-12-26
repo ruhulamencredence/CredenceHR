@@ -4,7 +4,8 @@
 // The bold is a stroke, not a heavier font: that keeps every letter's width,
 // so the caret stays exactly where it belongs.
 import React from 'react';
-import { mentionPattern, mentionTone } from './ChatMessageParts';
+import { mentionTone } from './ChatMessageParts';
+import { mentionPattern } from '../../lib/chatMentions';
 
 // iPhone / iPad draw a textarea's text 3px further in than its padding says.
 const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));

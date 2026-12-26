@@ -60,6 +60,7 @@ import { runsBackgroundJobs } from "./jobRunner";
 import { currentAppMask } from "./AppAccess";
 import { loadBranchIndex, placeOf } from "./EmployeeFilters";
 import { autoReplyFor, ensureAutoReplySchema, registerAutoReplyRoutes } from "./ChatAutoReply";
+import { keepMentions } from "./src/lib/chatMentions";
 
 interface ChatRouteDeps {
   authenticateToken: any;
@@ -97,6 +98,9 @@ export async function mentionedIdsFor(queryDB: ChatRouteDeps["queryDB"], message
   for (const id of namesInText(String(message.content), members)) ids.add(id);
   return [...ids];
 }
+// The members of a chat, for the names in a message (src/lib/chatMentions.ts).
+const roomPeople = async (queryDB: ChatRouteDeps["queryDB"], roomId: number): Promise<{ id: number; name: string }[]> =>
+  (((await queryDB("SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?", [roomId])) as any[]) || []).map((r) => ({ id: Number(r.id), name: String(r.name || "") }));
 const tidyName = (s: any) => String(s ?? "").replace(/\s+/g, " ").trim();
 // Members whose "@Full Name" is written in the text, each name matching only if it is unique among the members.
 export function namesInText(content: string, members: { id: any; name: string }[]): number[] {
@@ -847,9 +851,10 @@ export async function insertChatMessage(
   // a message without it is just text, whatever it says.
   let payload = params.payload ?? null;
   // A text, or a file's caption (20 Dec 2026): the same @all / picked-@name rules.
-  if (!payload && ["text", "image", "video", "file", "audio"].includes(String(params.messageType)) && !params.forwarded && params.content) {
+  // A forwarded copy keeps only the picked people who are in this group too (whose profile the name opens); it is never an @all.
+  if (!payload && ["text", "image", "video", "file", "audio"].includes(String(params.messageType)) && params.content) {
     const extra: { all?: number; mentions?: number[] } = {};
-    if (ALL_TOKEN.test(params.content)) {
+    if (!params.forwarded && ALL_TOKEN.test(params.content)) {
       try {
         const room: any = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [params.roomId])) || [])[0];
         const me: any = ((await queryDB("SELECT role, can_mention_all_chat AS ok FROM users WHERE id = ?", [params.senderId])) || [])[0];
@@ -863,8 +868,7 @@ export async function insertChatMessage(
     const picked = Array.isArray(params.mentionIds) ? [...new Set((params.mentionIds as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n > 0 && n !== Number(params.senderId)))].slice(0, 50) : [];
     if (picked.length && params.content.includes("@")) {
       try {
-        const rows: any[] = (await queryDB(`SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id IN (${picked.map(() => "?").join(",")})`, [params.roomId, ...picked])) || [];
-        const kept = rows.filter((r) => tidyName(r.name) && params.content!.replace(/\s+/g, " ").includes(`@${tidyName(r.name)}`)).map((r) => Number(r.id));
+        const kept = keepMentions(params.content, await roomPeople(queryDB, params.roomId), picked);
         if (kept.length) extra.mentions = kept;
       } catch {
         /* no picked mentions */
@@ -2283,9 +2287,22 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (content.length > MAX_CHAT_TEXT) return res.status(400).json({ error: TOO_LONG, code: "TOO_LONG" });
       if (content === String(msg.content || "")) return res.json({ unchanged: true });
       await archiveChatMessages(queryDB, { ids: [Number(msg.id)] }, "edited", req.user);
-      await queryDB("UPDATE chat_messages SET content = ?, edited_at = NOW() WHERE id = ?", [content, msg.id]);
+      // The people named, by id: those already on the message and those picked while editing, as long as the name is still there.
+      const had = String(((await queryDB("SELECT payload FROM chat_messages WHERE id = ?", [msg.id])) || [])[0]?.payload || "");
+      let extra: any = {};
+      try {
+        extra = JSON.parse(had || "{}") || {};
+      } catch {
+        extra = {};
+      }
+      const added = (Array.isArray(req.body?.mentionIds) ? req.body.mentionIds : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0 && n !== Number(msg.sender_id)).slice(0, 50);
+      const before = (Array.isArray(extra.mentions) ? extra.mentions : []).map(Number).filter((n: number) => !added.includes(n));
+      const named = before.length || added.length ? keepMentions(content, await roomPeople(queryDB, Number(msg.room_id)), [...before, ...added]) : [];
+      delete extra.mentions;
+      if (named.length) extra.mentions = named;
+      await queryDB("UPDATE chat_messages SET content = ?, edited_at = NOW(), payload = ? WHERE id = ?", [content, Object.keys(extra).length ? JSON.stringify(extra) : null, msg.id]);
       const [updated] = await loadMessages(queryDB, "cm.id = ?", [msg.id]);
-      io.to(`room:${msg.room_id}`).emit("message_edited", { roomId: msg.room_id, messageId: msg.id, content: updated.content, edited_at: updated.edited_at });
+      io.to(`room:${msg.room_id}`).emit("message_edited", { roomId: msg.room_id, messageId: msg.id, content: updated.content, edited_at: updated.edited_at, payload: updated.payload ?? null });
       res.json(updated);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2315,6 +2332,14 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     if (roomIds.size > 5) return { error: "You can forward to up to 5 chats at a time." };
     return { roomIds };
   };
+  const pickedOf = (payload: any): number[] => {
+    try {
+      const p = JSON.parse(String(payload || "null"));
+      return Array.isArray(p?.mentions) ? p.mentions : [];
+    } catch {
+      return [];
+    }
+  };
   const forwardInto = async (req: any, src: any, roomId: number): Promise<boolean> => {
     if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return false;
     const message = await insertChatMessage(queryDB, {
@@ -2328,7 +2353,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       attachmentFilename: src.attachment_filename,
       // Which sticker it is.
       payload: src.message_type === "sticker" ? (typeof src.payload === "string" ? src.payload : JSON.stringify(src.payload)) : null,
-      forwarded: true
+      forwarded: true,
+      mentionIds: pickedOf(src.payload)
     });
     // A direct chat just made for this: its sockets join the room now.
     io.in(`user:${req.user.id}`).socketsJoin(`room:${roomId}`);

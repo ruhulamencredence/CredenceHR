@@ -17,7 +17,7 @@ interface Person {
 }
 
 /**
- * Group info -> tap a member (WhatsApp-style): their card — photo, name,
+ * Group info -> tap a member, or an "@Name" in a message (WhatsApp-style): their card — photo, name,
  * About, Employee ID, designation, department, office phone / email, groups in
  * common — with Message (their one-to-one chat), and for a group admin, Make /
  * Dismiss admin and Remove. GET /api/chat/rooms/:id/members/:userId/profile
@@ -28,12 +28,14 @@ export const MemberSheet: React.FC<{
   roomId: number;
   member: { user_id: number; name: string; role: 'admin' | 'member' };
   isRoomAdmin: boolean;
+  // Your own card (your name @mentioned): no Message button, no list of your groups.
+  isMe?: boolean;
   onClose: () => void;
   onMessage: () => void;
   onOpenGroup: (roomId: number) => void;
   onToggleAdmin: () => void;
   onRemove: () => void;
-}> = ({ token, roomId, member, isRoomAdmin, onClose, onMessage, onOpenGroup, onToggleAdmin, onRemove }) => {
+}> = ({ token, roomId, member, isRoomAdmin, isMe = false, onClose, onMessage, onOpenGroup, onToggleAdmin, onRemove }) => {
   const [person, setPerson] = useState<Person | null>(null);
   const [groups, setGroups] = useState<{ id: number; type: string; title: string }[]>([]);
   const [error, setError] = useState('');
@@ -92,14 +94,14 @@ export const MemberSheet: React.FC<{
             {person?.about && <p className="mt-1 text-sm text-slate-500 break-words">{person.about}</p>}
           </div>
 
-          <button
+          {!isMe && <button
             type="button"
             data-testid="member-sheet-message"
             onClick={onMessage}
             className="liquid-glass-button rounded-full w-full mt-4 py-2.5 flex items-center justify-center gap-2 text-sm font-semibold"
           >
             <MessageSquareText className="w-4 h-4" /> Message
-          </button>
+          </button>}
 
           {loading && (
             <div className="mt-4 flex justify-center text-slate-400">
@@ -120,7 +122,7 @@ export const MemberSheet: React.FC<{
               ))}
             </div>
           )}
-          {groups.length > 0 && (
+          {!isMe && groups.length > 0 && (
             <div className="mt-4">
               <div className="text-xs font-semibold text-slate-500 px-1 mb-1.5">
                 {groups.length} group{groups.length === 1 ? '' : 's'} in common
