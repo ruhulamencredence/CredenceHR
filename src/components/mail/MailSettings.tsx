@@ -134,7 +134,7 @@ const SignatureEditor: React.FC<{ token: string; sig: MailSignature; onChange: (
       {design === 'credence' && (
         <div>
           <div className={labelCls}>Preview</div>
-          <div className="rounded-2xl bg-white border border-slate-200 p-3 overflow-x-auto" dangerouslySetInnerHTML={{ __html: sanitizeMailHtml(signatureContent(sig), true).html }} />
+          <div data-rich-copy className="rounded-2xl bg-white border border-slate-200 p-3 overflow-x-auto" dangerouslySetInnerHTML={{ __html: sanitizeMailHtml(signatureContent(sig), true).html }} />
         </div>
       )}
       <div className="flex justify-end">

@@ -206,6 +206,7 @@ export const TrackingNoticeCard: React.FC<Props> = ({ notice, remaining, busy, o
             <h3 className="text-lg font-bold text-slate-900 leading-snug">{notice.title}</h3>
             <div
               className="mt-2 text-sm text-slate-700 leading-relaxed [&_p+p]:mt-2"
+              data-rich-copy
               dangerouslySetInnerHTML={{ __html: sanitizeNoticeHtml(notice.content_html) }}
             />
           </div>

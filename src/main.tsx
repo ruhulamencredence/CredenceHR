@@ -14,6 +14,7 @@ import { startBootBatch } from './lib/bootBatch.ts';
 import { applyColorMode, getSavedColorMode } from './lib/colorMode.ts';
 import { installChunkReload, retryImport } from './lib/chunkReload.ts';
 import { installAppShellUpdates } from './lib/appShell.ts';
+import { installPlainCopy } from './lib/plainCopy.ts';
 import { watchChatInstall } from './lib/chatInstall.ts';
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
 import { BootLoaderDone } from './lib/bootLoader.tsx';
@@ -84,6 +85,8 @@ void startBootBatch();
 installChunkReload();
 // The app's shell kept on the phone: switch to a new version at a safe moment.
 installAppShellUpdates();
+// Copied text pastes into Sheets / Excel in the cell's own format.
+installPlainCopy();
 
 // Applied here, before the first paint, rather than in a useEffect once
 // App has mounted — otherwise the default background gradient would flash

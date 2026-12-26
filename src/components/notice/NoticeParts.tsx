@@ -45,7 +45,7 @@ export const NoticeContent: React.FC<{ html: string; token: string; className?: 
   };
   return (
     <>
-      <div ref={ref} onClick={onClick} className={`${NOTICE_CONTENT_CLASS} [&_img]:cursor-zoom-in ${className}`} dangerouslySetInnerHTML={{ __html: clean }} />
+      <div ref={ref} data-rich-copy onClick={onClick} className={`${NOTICE_CONTENT_CLASS} [&_img]:cursor-zoom-in ${className}`} dangerouslySetInnerHTML={{ __html: clean }} />
       {zoomed && <NoticeImageZoom src={zoomed.src} alt={zoomed.alt} onClose={() => setZoomed(null)} />}
     </>
   );

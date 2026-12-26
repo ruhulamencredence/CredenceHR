@@ -27,16 +27,15 @@
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Users, Minimize2, EllipsisVertical, Minus, Move } from 'lucide-react';
+import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Minimize2, EllipsisVertical, Minus, Move } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, TEXT_FONT, TEXT_SIZE, applyOp, editedFile, loadBitmap, renderEdits, textEdge, textStepAt } from '../../lib/chatPhotoEdit';
 import { loadPdfjs } from '../../lib/pdfjs';
 import { useFileDrop, DropHere } from './ChatDrop';
 import type { Quote } from '../../lib/chatQuote';
 import { QuoteThumb, QuoteWords } from './ChatQuote';
-import { UserAvatar } from '../UserAvatar';
 import { EmojiPicker } from './EmojiPicker';
 import { useVideoThumb } from '../../lib/videoThumb';
-import { keepMentions, mentionName } from '../../lib/chatMentions';
+import { CaptionMentionList, useCaptionMentions, type CaptionPerson } from './CaptionMentions';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { usePhotoZoom } from './photoZoom';
 
@@ -433,7 +432,7 @@ export const ChatAttachPreview: React.FC<{
   replyTo?: { name: string; quote: Quote } | null;
   /** A group's other members, for @ in a caption (empty in a one-to-one chat). */
   token?: string;
-  mentionMembers?: { id: number; name: string; sub: string }[];
+  mentionMembers?: CaptionPerson[];
   /** Say who it goes to under the tools too — on a phone they take that line's room (shared from another app). */
   sayTo?: boolean;
   /** "@all" may be offered (Chat: @all in groups). */
@@ -491,39 +490,8 @@ export const ChatAttachPreview: React.FC<{
   // Typed text goes onto the photo once (Enter, leaving the box and a tap beside it can come together).
   const typing = useRef(false);
   const [textVal, setTextVal] = useState('');
-  // @ in the caption: what is typed after "@", and who was picked (draft -> ids, in the order picked).
-  const [mentionQ, setMentionQ] = useState<string | null>(null);
-  const picks = useRef(new Map<string, number[]>());
-  const mentionList = useMemo(() => {
-    if (mentionQ === null || !mentionMembers.length) return [];
-    const q = mentionQ.toLowerCase();
-    return mentionMembers.filter((m) => !q || `${m.name} ${m.sub}`.toLowerCase().includes(q)).slice(0, 8);
-  }, [mentionQ, mentionMembers]);
-  const offerAll = mentionQ !== null && canMentionAll && ('all'.startsWith(mentionQ.toLowerCase()) || 'everyone'.startsWith(mentionQ.toLowerCase()));
-  const mentionOpen = mentionQ !== null && (mentionList.length > 0 || offerAll);
-  const readMention = (el: HTMLTextAreaElement) => {
-    const before = el.value.slice(0, el.selectionStart ?? el.value.length);
-    const m = /(^|\s)@([^\s@]{0,30})$/.exec(before);
-    setMentionQ(m && mentionMembers.length ? m[2] : null);
-  };
-  const insertMention = (name: string, id?: number) => {
-    name = mentionName(name);
-    const el = captionRef.current;
-    if (!el || !active) return;
-    const caret = el.selectionStart ?? el.value.length;
-    const before = el.value.slice(0, caret).replace(/@([^\s@]{0,30})$/, `@${name} `);
-    const next = before + el.value.slice(caret);
-    if (id) {
-      // In the order picked; picked again = last (keepMentions, lib/chatMentions.ts).
-      picks.current.set(active.key, [...(picks.current.get(active.key) || []).filter((x) => x !== id), id]);
-    }
-    onChange(drafts.map((d) => (d.key === active.key ? { ...d, caption: next } : d)));
-    setMentionQ(null);
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(before.length, before.length);
-    });
-  };
+  // @ in the caption (CaptionMentions.tsx).
+  const captionNames = useCaptionMentions(captionRef, mentionMembers, canMentionAll, active?.key || '', (caption) => active && onChange(drafts.map((d) => (d.key === active.key ? { ...d, caption } : d))));
 
   useEffect(() => {
     // Full screen: the next photo doesn't bring the keyboard up over it.
@@ -754,7 +722,6 @@ export const ChatAttachPreview: React.FC<{
       if (e.key !== 'Escape') return;
       // Esc in the rename box only leaves renaming.
       if ((e.target as HTMLElement | null)?.dataset?.testid === 'attach-rename-input') return;
-      if (mentionQ !== null) return setMentionQ(null);
       if (textAt) {
         typing.current = false;
         return setTextAt(null);
@@ -770,7 +737,7 @@ export const ChatAttachPreview: React.FC<{
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onCancel, tool, cropRect, textAt, mentionQ, full]);
+  }, [onCancel, tool, cropRect, textAt, full]);
 
   const add = (files: FileList | File[] | null | undefined) => {
     if (!files || !files.length) return;
@@ -830,7 +797,7 @@ export const ChatAttachPreview: React.FC<{
     if (tooBig.length || sending) return;
     // Picked @names still in each caption, as member ids.
     const withMentions = drafts.map((d) => {
-      const ids = keepMentions(d.caption, mentionMembers, picks.current.get(d.key) || []);
+      const ids = captionNames.kept(d.caption, d.key);
       return ids.length ? { ...d, mentionIds: ids } : d;
     });
     drafts = withMentions;
@@ -1296,46 +1263,25 @@ export const ChatAttachPreview: React.FC<{
           </div>
         )}
         <div className="relative">
-        {mentionOpen && (
-          <div data-testid="caption-mention-list" className="chat-mention-list chat-scroll absolute bottom-full left-0 mb-2 bg-white solid-pop z-10 text-slate-900">
-            {offerAll && (
-              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => insertMention('all')} className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-[15px] hover:bg-slate-100">
-                <span className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><Users className="w-5 h-5" /></span>
-                <span><b>@all</b> <span className="text-slate-500">— notify everyone</span></span>
-              </button>
-            )}
-            {mentionList.map((m) => (
-              <button key={m.id} type="button" data-testid="caption-mention-option" onMouseDown={(e) => e.preventDefault()} onClick={() => insertMention(m.name, m.id)} className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-[15px] hover:bg-slate-100">
-                <UserAvatar userId={m.id} name={m.name} token={token} className="w-10 h-10 text-sm shrink-0" />
-                <span className="min-w-0">
-                  <span className="block truncate">{m.name}</span>
-                  {m.sub && <span className="block text-xs text-slate-500 truncate">{m.sub}</span>}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+        <CaptionMentionList m={captionNames} token={token} />
         <textarea
           ref={captionRef}
           rows={1}
           onFocus={() => setInCaption(true)}
-          onBlur={() => setInCaption(false)}
+          onBlur={() => {
+            setInCaption(false);
+            captionNames.close();
+          }}
           value={active.caption}
           maxLength={4000}
           onChange={(e) => {
             setCaption(e.target.value);
-            readMention(e.target);
+            captionNames.read(e.target);
           }}
-          onKeyUp={(e) => readMention(e.currentTarget)}
-          onClick={(e) => readMention(e.currentTarget)}
+          onKeyUp={(e) => /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && captionNames.read(e.currentTarget)}
+          onClick={(e) => captionNames.read(e.currentTarget)}
           onKeyDown={(e) => {
-            // With the @ list open, Enter / Tab picks the first name.
-            if (mentionOpen && (e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              if (offerAll && !mentionList.length) insertMention('all');
-              else if (mentionList[0]) insertMention(mentionList[0].name, mentionList[0].id);
-              return;
-            }
+            if (captionNames.onKey(e)) return;
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void send();

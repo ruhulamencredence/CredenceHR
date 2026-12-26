@@ -2000,6 +2000,9 @@ input.chat-list-search.chat-list-search.chat-list-search:focus { background: #ff
    (28px) stands in the left one; where that is too narrow (a phone, a small pane), others' messages move in to make room for it.
    5.5556% of what is left inside = 5% of the pane. */
 .chat-msgs { padding-inline: 12px; }
+/* A chat with few messages: they stand just above the message box, the free room over them (WhatsApp's way). safe: a long chat still scrolls
+   up to its first message. A browser too old for it keeps them at the top. */
+.chat-msgs-low { align-content: safe end; }
 .chat-msgs-group .chat-them { margin-left: 36px; }
 @media (min-width: 768px) {
   .chat-msgs { padding-inline: clamp(12px, 5%, 64px); }

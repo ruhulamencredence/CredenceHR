@@ -35,6 +35,7 @@
 // Photos come through chatAttachmentUrl (one fetch per photo, shared with the
 // bubbles, so opening the viewer doesn't download them again).
 
+import type { CaptionPerson } from './CaptionMentions';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Copy, Download, Share2, Flag, Ban, Forward, MessageSquareShare, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
@@ -258,10 +259,12 @@ export const ChatImageViewer: React.FC<{
   onClose: () => void;
   // Marked copy -> this chat as a reply to the photo. Left out when this
   // account can't send here; then Mark offers only Download.
-  onSendMarked?: (blob: Blob, filename: string, replyToId: number, caption?: string) => void;
+  onSendMarked?: (blob: Blob, filename: string, replyToId: number, caption?: string, mentionIds?: number[]) => void;
+  // @ in the marked copy's caption (ChatPhotoMarkup).
+  mentions?: { people: CaptionPerson[]; all: boolean };
   // Reply / React / Star / Pin / Forward / Show in chat / Delete… (left out: only our own tools).
   actions?: ChatViewerActions;
-}> = ({ token, images: given, startId, onClose, onSendMarked, actions }) => {
+}> = ({ token, images: given, startId, onClose, onSendMarked, mentions, actions }) => {
   // A photo deleted from here leaves the viewer at once.
   const [gone, setGone] = useState<number[]>([]);
   const images = useMemo(() => given.filter((i) => !gone.includes(i.id)), [given, gone]);
@@ -1059,10 +1062,12 @@ export const ChatImageViewer: React.FC<{
           rotation={rot}
           name={cur.filename || `chat-photo-${cur.id}`}
           onClose={() => setMarking(null)}
+          mentions={mentions}
+          token={token}
           onSend={
             onSendMarked
-              ? (blob, filename, caption) => {
-                  onSendMarked(blob, filename, cur.id, caption);
+              ? (blob, filename, caption, mentionIds) => {
+                  onSendMarked(blob, filename, cur.id, caption, mentionIds);
                   setMarking(null);
                   onClose();
                 }
