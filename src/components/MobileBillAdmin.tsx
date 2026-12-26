@@ -50,7 +50,8 @@ import {
   tk
 } from './MobileBillParts';
 import { MobileBillReports } from './MobileBillReports';
-import { SimInventoryTab, SimsFromEmployeesSheet } from './SimInventory';
+import { SimInventoryTab } from './SimInventory';
+import { SimMatchSheet, matchTodo } from './SimMatchSheet';
 import { confirmDialog } from '../lib/confirmDialog';
 import { LoadingBlock } from './LoadingBlock';
 
@@ -748,10 +749,10 @@ const SimsTab: React.FC<{ token: string }> = ({ token }) => {
   const [giving, setGiving] = useState(false);
   const openSim = (x: MbSim | 'new', give = false) => { setGiving(give); setEditing(x); };
   const [importing, setImporting] = useState(false);
-  // "From Employees": office SIMs from Employees -> Contact No.
-  const [fromEmployees, setFromEmployees] = useState(false);
+  // "Match with Employees": the SIM list against Employees -> Contact No.
+  const [matching, setMatching] = useState(false);
+  const [todo, setTodo] = useState(0);
   const [error, setError] = useState('');
-  const [note, setNote] = useState('');
 
   const load = useCallback(() => {
     mbApi<MbSim[]>(token, '/api/mobile-bill/sims')
@@ -759,6 +760,9 @@ const SimsTab: React.FC<{ token: string }> = ({ token }) => {
       .catch((e) => setError(e.message));
     mbApi<Meta>(token, '/api/mobile-bill/meta')
       .then(setMeta)
+      .catch(() => {});
+    mbApi<{ summary: Record<string, number> }>(token, '/api/mobile-bill/match')
+      .then((d) => setTodo(matchTodo(d.summary)))
       .catch(() => {});
   }, [token]);
   useEffect(() => {
@@ -805,8 +809,9 @@ const SimsTab: React.FC<{ token: string }> = ({ token }) => {
           <option value="inactive">Turned off</option>
           <option value="">All</option>
         </select>
-        <button type="button" className={btnLight} onClick={() => setFromEmployees(true)} title="Office SIMs from each employee's Contact No. — preview first">
-          <Users className="w-3.5 h-3.5" /> From Employees
+        <button type="button" className={btnLight} onClick={() => setMatching(true)} title="Compare the SIM list with each employee's Contact No.">
+          <Users className="w-3.5 h-3.5" /> Match with Employees
+          {todo > 0 && <span className="rounded-full bg-amber-100 text-amber-800 px-1.5 text-[10px] font-bold">{todo}</span>}
         </button>
         <button type="button" className={btnLight} onClick={() => setImporting(true)}>
           <Upload className="w-3.5 h-3.5" /> Import list
@@ -816,7 +821,6 @@ const SimsTab: React.FC<{ token: string }> = ({ token }) => {
         </button>
       </div>
       {error && <p className="text-sm text-rose-600">{error}</p>}
-      {note && <p className="text-sm text-emerald-700">{note}</p>}
       {status === 'unassigned' && (
         <div className="rounded-2xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-xs text-teal-900">
           <div className="font-bold text-sm mb-1.5">These SIMs are in stock — not given to anyone. To give one to an employee:</div>
@@ -828,17 +832,7 @@ const SimsTab: React.FC<{ token: string }> = ({ token }) => {
           <div className="mt-1.5 text-teal-800/80">The SIM then leaves stock and shows under the employee (and in their My SIM &amp; Bill). To take it back later: Edit → Given to: Nobody.</div>
         </div>
       )}
-      {fromEmployees && (
-        <SimsFromEmployeesSheet
-          token={token}
-          onClose={() => setFromEmployees(false)}
-          onDone={(n) => {
-            setFromEmployees(false);
-            setNote(`${n} SIM${n === 1 ? '' : 's'} added from Employees.`);
-            load();
-          }}
-        />
-      )}
+      {matching && <SimMatchSheet token={token} onClose={() => setMatching(false)} onChanged={load} />}
       {!sims ? (
         <LoadingBlock />
       ) : (

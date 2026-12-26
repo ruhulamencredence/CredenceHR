@@ -686,3 +686,5 @@ CredenceHR / Credence Chat icon যেটা চাপা হয় সেটা
 - যোগ করা বা চালু-বন্ধ করতে Chat Reports module-এর আলাদা layer `manage_stickers` লাগে (explicit only, শুরুতে শুধু Superadmin)। শুধু এই layer থাকলে report-এর তালিকা দেখা যায় না: `/api/chat-reports` এখন `read` বা `report_resolve` layer-ও যাচাই করে।
 - Server file-এর ভেতর দেখে ধরন ঠিক করে (শুধু PNG / WebP, ১ MB), তারপর ছবিটা নতুন করে আঁকে; SVG বা অন্য কিছু ঢোকে না, আসল file-এর বাড়তি তথ্যও থাকে না। যোগ ও চালু-বন্ধ `chat_audit`-এ লেখা হয়।
 - পাঠানোর সময় client শুধু id দেয়; নাম server নিজে বসায়, বন্ধ sticker 404। ছবি দেখতে sign-in ও Chat লাগে।
+
+**Contact No. ↔ SIM (২৬ ডিসেম্বর):** Employees module-এর account Contact No. save করলে stock-এর SIM সেই কর্মীর হতে পারে, আর Mobile Bill-এর account SIM দিলে / ফেরত নিলে Contact No. বদলাতে পারে — দুটোই শুধু ওই একটা নম্বরের জন্য, আর লগে কে করেছেন থাকে। কারো হাতে থাকা SIM এভাবে সরানো যায় না। `GET /api/employees/contact-sim` limit বা bill দেখায় না, শুধু নম্বরটা কার কাছে।

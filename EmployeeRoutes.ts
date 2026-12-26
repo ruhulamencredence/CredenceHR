@@ -16,6 +16,7 @@ import { createAlert } from "./Alerts";
 import { isSeparatedJobStatus } from "./AccountBlock";
 import { EMPLOYEE_BOOL_FIELDS } from "./memoryDbFallback";
 import bcrypt from "bcryptjs";
+import { contactSimStatus, linkContactToSim } from "./SimContactLink";
 import { logExtensionChange } from "./ExtensionRoutes";
 import { clearEmployeeDirectoryCache } from "./EmployeeDirectoryRoutes";
 import type { Express } from "express";
@@ -546,7 +547,17 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
         if (await logExtensionChange(queryDB, Number(result.insertId), null, ext[0]?.extension_no, Number(req.user?.id) || null, "New Employee")) clearEmployeeDirectoryCache();
       }
       if (!newUserId && orphanLogin && (await autoLinkByEmployeeId(queryDB, Number(result.insertId)))) newUserId = orphanLogin;
-      res.status(201).json({ id: result.insertId, user_id: newUserId, project_ids: grantedProjectIds, module_keys: grantedModuleKeys });
+      const simGiven = await linkContactToSim(queryDB, Number(result.insertId), Number(req.user?.id) || null);
+      res.status(201).json({ id: result.insertId, sim_given: simGiven, user_id: newUserId, project_ids: grantedProjectIds, module_keys: grantedModuleKeys });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Under Contact No. in the form: is this number a SIM in SIM Management, and whose.
+  app.get("/api/employees/contact-sim", authenticateToken, requireAdmin, requireModule("employees"), async (req: any, res) => {
+    try {
+      res.json(await contactSimStatus(queryDB, String(req.query.phone || "").slice(0, 60), Number(req.query.employee_id) || null));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -660,7 +671,8 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       await syncEmployeeLoginId(queryDB, id, existing[0].employee_id);
       // No login yet, and one has this Employee ID as its Login ID: link it.
       if (!existing[0].user_id) await autoLinkByEmployeeId(queryDB, id);
-      res.json({ success: true });
+      const simGiven = await linkContactToSim(queryDB, id, Number(req.user?.id) || null);
+      res.json({ success: true, sim_given: simGiven });
     } catch (err: any) {
       if (askedForChoice(res, err)) return;
       res.status(500).json({ error: err.message });

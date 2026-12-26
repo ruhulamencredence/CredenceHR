@@ -37,6 +37,7 @@
 // correction writes them. Historical rows don't open approval requests.
 
 import { syncDivision } from "./BranchDivision";
+import { linkContactToSim } from "./SimContactLink";
 import type { Express } from "express";
 import bcrypt from "bcryptjs";
 import { applyAccessTemplate, ensureDefaultAccessTemplate } from "./AccessTemplateDefaults";
@@ -950,6 +951,7 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
             }).catch(() => undefined);
             await queryDB(`UPDATE all_employees SET ${changed.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...changed.map((k) => set[k]), Number(existing.id)]);
             await syncDivision(queryDB, { employeeIds: [Number(existing.id)] }).catch(() => {});
+            if (changed.includes("phone")) await linkContactToSim(queryDB, Number(existing.id), Number(ctx.user.id) || null);
             if (changed.includes("extension_no")) await logExtensionChange(queryDB, Number(existing.id), existing.extension_no, set.extension_no, Number(ctx.user.id) || null, "Data Import");
           }
           await createLogin(Number(existing.id));
@@ -981,6 +983,7 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
           const r = await queryDB(`INSERT INTO all_employees (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`, vals);
           ctx.byCode.set(codeKey, { id: r.insertId, employee_id: code, ...set, ...(relink ? { user_id: relink.id } : {}) });
           await syncDivision(queryDB, { employeeIds: [Number(r.insertId)] }).catch(() => {});
+          if (set.phone) await linkContactToSim(queryDB, Number(r.insertId), Number(ctx.user.id) || null);
           if (set.extension_no) await logExtensionChange(queryDB, Number(r.insertId), null, set.extension_no, Number(ctx.user.id) || null, "Data Import");
           await createLogin(Number(r.insertId));
           await addPayment(Number(r.insertId));
