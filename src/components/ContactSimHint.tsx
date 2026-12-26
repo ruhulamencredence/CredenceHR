@@ -42,8 +42,10 @@ export const ContactSimHint: React.FC<{ token: string; phone: string; employeeId
     invalid: ['text-slate-400', ''],
     empty: ['text-slate-400', '']
   };
-  const [cls, text] = line[st.state];
   const mine = st.state === 'theirs' ? [] : st.their_sims;
+  // They already hold a SIM: a second one isn't given by itself.
+  if (mine.length) line.stock = ['text-amber-700', 'This SIM is in stock, but they already have another — settle it in SIMs → Match with Employees.'];
+  const [cls, text] = line[st.state];
   if (!text && !mine.length) return null;
   return (
     <p className={`text-[11px] mt-1 ${mine.length ? 'text-amber-700' : cls}`} data-contact-sim={st.state}>

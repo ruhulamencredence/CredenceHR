@@ -9,7 +9,9 @@
 //   Contact No. saved  -> a SIM in stock with that number is given to them.
 //                         A SIM someone else holds is never moved by itself,
 //                         and a number not in the SIM list never becomes a
-//                         SIM by itself (it may be a personal one).
+//                         SIM by itself (it may be a personal one). Someone
+//                         who already holds a SIM never gets a second one by
+//                         itself: which number is right, HR says.
 //   SIM given / moved  -> an empty Contact No. gets the number.
 //   SIM taken back     -> the Contact No. that was this number becomes their
 //                         other SIM, or empty.
@@ -131,6 +133,8 @@ export async function linkContactToSim(q: Q, employeeId: number, actorId: number
     const sim = await simOf(q, phone);
     if (!sim || sim.employee_id || sim.status !== "active") return null;
     if (await sharedWith(q, phone, employeeId)) return null;
+    const mine: any[] = (await q("SELECT id FROM mobile_sims WHERE employee_id = ? AND status = 'active' LIMIT 1", [employeeId])) || [];
+    if (mine.length) return null;
     return (await giveSim(q, sim, emp, null, actorId)) ? phone : null;
   } catch (err: any) {
     console.warn("⚠️ Could not link Contact No. to its SIM: " + err.message);
@@ -220,13 +224,13 @@ export async function matchRows(q: Q): Promise<any[]> {
     else if ((count.get(phone) || 0) > 1) add("shared", "The same Contact No. is on more than one employee — correct it in Employees");
     else if (sim?.employee_id) add("other", `The SIM list says ${byId.get(Number(sim.employee_id))?.name || "someone else"} has it`);
     else if (sim && sim.status !== "active") add("other", "This SIM is turned off in the SIM list");
+    else if (mine.length) add("differ", `The SIM list says their SIM is ${mine.join(", ")}${sim ? `; ${phone} is in stock` : ""}`);
     else if (sim) {
       const lim = sim.limit_source === "custom" ? out.limit_amount : limitOf(e.employment_category);
       out.limit_amount = lim;
       if (lim == null) add("no_limit", `No limit for ${type} and no default — set one under Limits`);
       else add("give", "In stock — will be given to them");
-    } else if (mine.length) add("differ", `The SIM list says their SIM is ${mine.join(", ")}`);
-    else if (!out.operator) add("invalid", "Operator not known from the number");
+    } else if (!out.operator) add("invalid", "Operator not known from the number");
     else {
       out.limit_amount = limitOf(e.employment_category);
       if (out.limit_amount == null) add("no_limit", `No limit for ${type} and no default — set one under Limits`);
@@ -265,8 +269,21 @@ export async function applyMatches(q: Q, wanted: string[], actorId: number | nul
   return done;
 }
 
+// The SIMs they had before (their_sims) go back to stock.
+async function takeBack(q: Q, r: any, actorId: number | null) {
+  for (const n of r.their_sims as string[]) {
+    const sim = await simOf(q, n);
+    const u: any = await q("UPDATE mobile_sims SET employee_id = NULL WHERE id = ? AND employee_id = ?", [sim?.id ?? 0, r.employee_id]);
+    if (!Number(u?.affectedRows)) continue;
+    await recordSimHolder(q, Number(sim.id), null, sim.duty_location || null);
+    await logSim(q, Number(sim.id), "assigned", `Taken back from ${r.name}.`, actorId);
+  }
+}
+
 // One row HR decides: "use_sim" = the SIM list is right (Contact No. becomes
-// their SIM's number), "use_contact" = Contact No. is right (the SIM becomes theirs).
+// their SIM's number), "use_contact" = the Contact No. is theirs too (that
+// SIM becomes theirs as well), "replace" = only the Contact No. is theirs
+// (they get that SIM, the one they had goes back to stock).
 export async function resolveMatch(q: Q, employeeId: number, action: string, actorId: number | null): Promise<string | null> {
   const r = (await matchRows(q)).find((x) => x.employee_id === employeeId);
   if (!r || !["differ", "other"].includes(r.status)) return "This one has changed meanwhile — reload the list.";
@@ -275,16 +292,19 @@ export async function resolveMatch(q: Q, employeeId: number, action: string, act
     await setContactNo(q, emp, r.their_sims[0] || null, actorId);
     return null;
   }
-  if (action !== "use_contact") return "action must be use_sim or use_contact.";
-  if (r.status === "differ") {
+  if (action !== "use_contact" && !(action === "replace" && r.status === "differ")) return "action must be use_sim, use_contact or replace.";
+  const sim = await simOf(q, r.phone_number);
+  if (!sim) {
     if (!r.operator) return "Operator not known from the number.";
     r.limit_amount = await typeLimitOf(q, emp.employment_category);
     if (r.limit_amount == null) return "No limit is set for this employee's type and no default limit either — set one under Limits.";
     await addSim(q, r, actorId);
+    if (action === "replace") await takeBack(q, r, actorId);
     return null;
   }
-  const sim = await simOf(q, r.phone_number);
   if (sim.status !== "active") return "This SIM is turned off — turn it on under SIMs first.";
   const from = await employeeOf(q, sim.employee_id);
-  return (await giveSim(q, sim, emp, from, actorId)) ? null : "This one has changed meanwhile — reload the list.";
+  if (!(await giveSim(q, sim, emp, from, actorId))) return "This one has changed meanwhile — reload the list.";
+  if (action === "replace") await takeBack(q, r, actorId);
+  return null;
 }
