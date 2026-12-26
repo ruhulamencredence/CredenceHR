@@ -1093,11 +1093,106 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
   // -------------------------------------------------------------------------
   // Sync: new mail by UID, folder by folder
   // -------------------------------------------------------------------------
+  // A mail moved to another folder in Outlook / webmail / on the phone comes in again from its new
+  // folder; the row of its old place would stay, and the mail showed twice (26 Dec 2026). Asks the
+  // server which of the same mail's places are still there and keeps one row: the older one (its own
+  // labels, files and tasks), at the new place. A mail that really is in two folders stays in both.
+  // `newIds`: the rows this sync brought in; the account's older ones are looked through once per
+  // server start. Runs with no folder open. Returns the rows that turned out to be a moved mail.
+  const movedLookedAt = new Set<number>();
+  async function mergeMoved(a: any, c: ImapFlow, folders: Record<string, string>, newIds: number[]): Promise<Set<number>> {
+    const accountId = Number(a.id);
+    const whole = !movedLookedAt.has(accountId);
+    movedLookedAt.add(accountId);
+    const settled = new Set<number>();
+    if (!whole && !newIds.length) return settled;
+    const rows: any[] =
+      (await queryDB(
+        `SELECT m.id, m.folder_role, m.uid, m.message_id, m.subject, m.from_email, m.labels_json, m.is_read, m.is_starred
+           FROM mail_messages m
+           JOIN (SELECT DISTINCT message_id FROM mail_messages WHERE account_id = ? AND message_id IS NOT NULL AND message_id <> ''${whole ? "" : ` AND id IN (${newIds.map(() => "?").join(",")})`}
+                  ${whole ? "GROUP BY message_id HAVING COUNT(*) > 1" : ""}) d ON d.message_id = m.message_id
+          WHERE m.account_id = ? AND m.folder_role IS NOT NULL ORDER BY m.id ASC`,
+        whole ? [accountId, accountId] : [accountId, ...newIds, accountId]
+      )) || [];
+    const groups = new Map<string, any[]>();
+    for (const r of rows) {
+      const k = JSON.stringify([r.message_id, r.subject, r.from_email]);
+      groups.set(k, [...(groups.get(k) || []), r]);
+    }
+    const twice = [...groups.values()].filter((g) => g.length > 1 && g.some((r) => r.uid));
+    if (!twice.length) return settled;
+    // Which of their numbers the server still has, folder by folder (only folders it could answer for).
+    const there = new Map<string, Set<number>>();
+    for (const role of new Set(twice.flat().filter((r) => r.uid).map((r) => String(r.folder_role)))) {
+      if (!folders[role]) continue;
+      const st: any = ((await queryDB("SELECT uidvalidity FROM mail_folder_state WHERE account_id = ? AND role = ?", [accountId, role])) || [])[0];
+      let lock: any;
+      try {
+        lock = await c.getMailboxLock(folders[role]);
+      } catch (e) {
+        if (!c.usable) throw e;
+        continue;
+      }
+      try {
+        if (!st || Number(st.uidvalidity) !== Number((c.mailbox as any)?.uidValidity || 0)) continue;
+        const uids = twice.flat().filter((r) => r.uid && String(r.folder_role) === role).map((r) => Number(r.uid));
+        const have = new Set<number>();
+        let sure = true;
+        for (let i = 0; i < uids.length && sure; i += 200) {
+          const hits: any = await c.search({ uid: uids.slice(i, i + 200).join(",") }, { uid: true });
+          if (Array.isArray(hits)) for (const n of hits) have.add(Number(n));
+          else sure = false;
+        }
+        if (sure) there.set(role, have);
+      } finally {
+        lock.release();
+      }
+    }
+    const isPlace = (l: string) => ["Inbox", "Sent", "Spam", "Trash", "Archive"].includes(l) || /^Folder:\d+$/.test(l);
+    for (const g of twice) {
+      const known = g.filter((r) => r.uid && there.has(String(r.folder_role)));
+      const present = known.filter((r) => there.get(String(r.folder_role))!.has(Number(r.uid)));
+      if (!present.length) continue;
+      const now = present[present.length - 1];
+      const gone = [
+        ...known.filter((r) => !present.includes(r)),
+        // Moved from here on a server that didn't say the new number: the folder's own sync brought it in again.
+        ...g.filter((r) => !r.uid && folderIdOf(r.folder_role) && r.folder_role === now.folder_role)
+      ].sort((x, y) => Number(x.id) - Number(y.id));
+      if (!gone.length) continue;
+      const keep = Number(gone[0].id) < Number(now.id) ? gone[0] : now;
+      const drop = [now, ...gone].filter((r) => r !== keep).map((r) => Number(r.id));
+      const marks = drop.map(() => "?").join(",");
+      const own: any[] = (await queryDB("SELECT 1 FROM mail_files WHERE message_id = ? LIMIT 1", [Number(keep.id)])) || [];
+      if (!own.length) await queryDB("UPDATE mail_files SET message_id = ? WHERE message_id = ?", [Number(keep.id), drop[0]]);
+      await queryDB(`DELETE FROM mail_files WHERE message_id IN (${marks})`, drop);
+      for (const t of ["mail_tasks", "mail_events"]) await queryDB(`UPDATE ${t} SET email_id = ? WHERE email_id IN (${marks})`, [Number(keep.id), ...drop]).catch(() => undefined);
+      await queryDB(`DELETE FROM mail_messages WHERE id IN (${marks})`, drop);
+      if (keep !== now) {
+        const place = parseJson<string[]>(now.labels_json, []);
+        const labels = [...new Set([...place, ...parseJson<string[]>(keep.labels_json, []).filter((l) => !isPlace(l))])];
+        await queryDB("UPDATE mail_messages SET folder_role = ?, uid = ?, labels_json = ?, is_read = ?, is_starred = ? WHERE id = ?", [
+          now.folder_role,
+          Number(now.uid),
+          JSON.stringify(labels),
+          Number(now.is_read),
+          Number(now.is_starred),
+          Number(keep.id)
+        ]);
+      }
+      settled.add(Number(now.id));
+      for (const id of drop) settled.add(id);
+    }
+    return settled;
+  }
+
   async function syncAccount(a: any, roles?: string[]): Promise<{ inbox: number; sent: number; junk: number; folders: number; fresh: any[] }> {
     if (isInternalBox(a)) return { inbox: 0, sent: 0, junk: 0, folders: 0, fresh: [] };
     return withAccountLock(Number(a.id), () =>
       withImap(a, async (c) => {
         const out = { inbox: 0, sent: 0, junk: 0, folders: 0, fresh: [] as any[] };
+        const newIds: number[] = [];
         const folders = await allFoldersOf(a, c);
         // A full sync covers the person's own folders too.
         for (const role of roles || [...SYNC_ROLES, ...Object.keys(folders).filter((k) => folderIdOf(k))]) {
@@ -1160,6 +1255,7 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
                   else await queryDB("UPDATE mail_messages SET labels_json = ? WHERE id = ?", [JSON.stringify(row.labels.filter((l: string) => l !== ruled).concat("Inbox")), row.id]);
                 }
                 if (row) {
+                  newIds.push(Number(row.id));
                   if (folderIdOf(role)) out.folders++;
                   else (out as any)[role]++;
                   if (role === "inbox" && !firstTime && row.labels.includes("Inbox")) out.fresh.push(row);
@@ -1198,6 +1294,13 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
             lock.release();
           }
         }
+        // Moved elsewhere: one mail, not two — and not news either.
+        const moved = await mergeMoved(a, c, folders, newIds).catch((e: any) => {
+          console.warn("⚠️ Credence Mail: moved mails:", e?.message);
+          movedLookedAt.delete(Number(a.id)); // look through them again next time
+          return new Set<number>();
+        });
+        if (moved.size) out.fresh = out.fresh.filter((r) => !moved.has(Number(r.id)));
         await queryDB("UPDATE mail_accounts SET last_sync_at = UTC_TIMESTAMP(), last_error = NULL WHERE id = ?", [Number(a.id)]);
         a.last_error = null;
         return out;
