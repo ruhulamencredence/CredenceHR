@@ -1059,6 +1059,9 @@ export interface User {
   can_use_chat_notes?: boolean;
   // Chat -> auto reply (ChatAutoReply.ts; off until given).
   can_use_chat_auto_reply?: boolean;
+  // Chat -> audio files played in the chat, and quick replies (ChatQuickReplies.ts); both off until given.
+  can_send_chat_audio?: boolean;
+  can_use_chat_quick_replies?: boolean;
   // Chat -> edit photos before sending (draw, text, box, blur, crop).
   can_edit_chat_photos?: boolean;
   can_message_group_members?: boolean;

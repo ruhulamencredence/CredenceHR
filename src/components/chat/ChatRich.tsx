@@ -11,7 +11,7 @@
 //     LocationCard (a small map and an "Open map" link) and ContactCard.
 // Seeing and answering them needs no switch.
 import React, { useEffect, useRef, useState } from 'react';
-import { BarChart3, Check, MapPin, Paperclip, Phone, Mail, Plus, Trash2, UserRound, Loader2, MessageSquare, CalendarClock } from 'lucide-react';
+import { BarChart3, Check, FileText, Headphones, Images, MapPin, Phone, Mail, Plus, Trash2, UserRound, Loader2, MessageSquare, CalendarClock, Zap } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { SearchSelect } from '../Combobox';
 import { UserAvatar } from '../UserAvatar';
@@ -19,7 +19,7 @@ import { apiUrl } from '../../lib/api';
 import { getCurrentCoords } from '../../lib/currentCoords';
 import type { ChatDirectoryUser, ChatMessage, ChatPoll } from '../../types';
 
-export type RichKind = 'poll' | 'location' | 'contact' | 'schedule';
+export type RichKind = 'poll' | 'location' | 'contact' | 'schedule' | 'quick';
 type Rich = { messageType: 'poll' | 'location' | 'contact'; body: Record<string, unknown>; label: string };
 
 // ---- the 📎 menu -------------------------------------------------------------
@@ -29,10 +29,13 @@ export const AttachMenu: React.FC<{
   canContact: boolean;
   canSchedule?: boolean;
   scheduledCount?: number;
-  onFiles: () => void;
+  canVideo?: boolean;
+  canAudio?: boolean;
+  canQuick?: boolean;
+  onFiles: (kind: 'document' | 'photos' | 'audio') => void;
   onPick: (k: RichKind) => void;
   onClose: () => void;
-}> = ({ canPoll, canLocation, canContact, canSchedule, scheduledCount, onFiles, onPick, onClose }) => {
+}> = ({ canPoll, canLocation, canContact, canSchedule, scheduledCount, canVideo, canAudio, canQuick, onFiles, onPick, onClose }) => {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const away = (ev: Event) => {
@@ -51,22 +54,28 @@ export const AttachMenu: React.FC<{
       document.removeEventListener('keydown', esc);
     };
   }, [onClose]);
-  const item = (key: string, icon: React.ReactNode, label: string, run: () => void) => (
-    <button key={key} type="button" data-testid={`attach-${key}`} onClick={() => { onClose(); run(); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-slate-800 hover:bg-black/5 text-left">
-      <span className="w-8 h-8 rounded-full liquid-glass-inset flex items-center justify-center">{icon}</span>
-      {label}
+  const item = (key: string, icon: React.ReactNode, label: string, run: () => void, sub?: string) => (
+    <button key={key} type="button" data-testid={`attach-${key}`} onClick={() => { onClose(); run(); }} className="w-full flex items-center gap-3 px-3 py-1.5 rounded-xl text-sm text-slate-800 hover:bg-black/5 text-left">
+      <span className="w-8 h-8 rounded-full liquid-glass-inset flex items-center justify-center shrink-0">{icon}</span>
+      <span className="min-w-0">
+        <span className="block">{label}</span>
+        {sub && <span className="block text-[11px] leading-4 text-slate-500">{sub}</span>}
+      </span>
     </button>
   );
   return (
     <div ref={ref} className="absolute bottom-full left-2 mb-2 z-20 w-60 max-w-[calc(100%-1rem)]" data-testid="attach-menu">
       {/* solid-pop: near solid, so the messages behind don't show through the
           words (inside the dashboard's chat window the glass blur doesn't take). */}
-      <div className="liquid-glass liquid-glass-in solid-pop rounded-[24px] p-2">
-        {item('files', <Paperclip className="w-4 h-4" />, 'Photos & files', onFiles)}
-        {canPoll && item('poll', <BarChart3 className="w-4 h-4" />, 'Poll', () => onPick('poll'))}
-        {canLocation && item('location', <MapPin className="w-4 h-4" />, 'Location', () => onPick('location'))}
-        {canContact && item('contact', <UserRound className="w-4 h-4" />, 'Contact', () => onPick('contact'))}
-        {canSchedule && item('schedule', <CalendarClock className="w-4 h-4" />, scheduledCount ? `Schedule message (${scheduledCount})` : 'Schedule message', () => onPick('schedule'))}
+      <div className="liquid-glass liquid-glass-in solid-pop rounded-[24px] p-2 max-h-[60dvh] overflow-y-auto chat-scroll">
+        {item('document', <FileText className="w-4 h-4 text-violet-600" />, 'Document', () => onFiles('document'), 'Any file · photos in full quality')}
+        {item('files', <Images className="w-4 h-4 text-blue-600" />, canVideo ? 'Photos & videos' : 'Photos', () => onFiles('photos'), 'Photos are made smaller')}
+        {canAudio && item('audio', <Headphones className="w-4 h-4 text-orange-600" />, 'Audio', () => onFiles('audio'))}
+        {canPoll && item('poll', <BarChart3 className="w-4 h-4 text-amber-600" />, 'Poll', () => onPick('poll'))}
+        {canLocation && item('location', <MapPin className="w-4 h-4 text-green-600" />, 'Location', () => onPick('location'))}
+        {canContact && item('contact', <UserRound className="w-4 h-4 text-sky-600" />, 'Contact', () => onPick('contact'))}
+        {canSchedule && item('schedule', <CalendarClock className="w-4 h-4 text-indigo-600" />, scheduledCount ? `Schedule message (${scheduledCount})` : 'Schedule message', () => onPick('schedule'))}
+        {canQuick && item('quick', <Zap className="w-4 h-4 text-yellow-600" />, 'Quick replies', () => onPick('quick'))}
       </div>
     </div>
   );
