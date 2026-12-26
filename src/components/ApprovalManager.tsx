@@ -1,6 +1,6 @@
 import { activePeople } from '../lib/activePeople';
 import { RequestDetailsInline } from './RequestDetails';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ShieldCheck, ArrowRight, CheckCircle2, XCircle, Clock, Settings2, X, GripVertical, Trash2, Plus, AlertCircle, ChevronDown, Search
@@ -12,6 +12,7 @@ import { Spinner } from './Spinner';
 import { confirmDialog } from '../lib/confirmDialog';
 import { ClaimChangesNotice, ReclaimTick, ReturnButton } from './ClaimReviewBits';
 import { LoadingBlock } from './LoadingBlock';
+import { ageBand, daysWaiting, requestTypeLabel, type AgeBand, type QueueGroup, type QueueSort } from '../lib/approvalQueue';
 
 import { SearchSelect } from './Combobox';
 import { personLabel } from '../lib/personLabel';
@@ -64,40 +65,12 @@ const StatusPill: React.FC<{ status: ApprovalRequest['status'] }> = ({ status })
 // required for a Check In/Out Check In/Out. Any Admin/Superadmin granted the
 // "approvals" module can see the queue and act at their own step; only a
 // Superadmin can edit the chain itself.
-// ---- Queue: request type names, how long each has waited, Group by / Sort ----
-export const requestTypeLabel = (r: ApprovalRequest): string =>
-  r.source_type === 'attendance'
-    ? 'Remote Attendance'
-    : r.source_type === 'bill_claim'
-      ? 'Bill Claim'
-      : r.source_type === 'attendance_correction'
-        ? 'Attendance Correction'
-        : r.source_type === 'leave_application'
-          ? 'Leave Application'
-          : r.source_type === 'asset_requisition'
-            ? 'Asset Requisition'
-            : r.source_type === 'vehicle_requisition'
-              ? 'Vehicle Requisition'
-              : r.source_type === 'mobile_limit_request'
-                ? 'Mobile Limit Request'
-                : r.source_type === 'advance_request'
-                  ? 'Loan / Advance Request'
-                  : 'Check In/Out';
-const daysWaiting = (r: ApprovalRequest) => Math.max(0, Math.floor((Date.now() - new Date(r.created_at).getTime()) / 86400000));
-type AgeBand = 'old' | 'mid' | 'today';
-const ageBand = (r: ApprovalRequest): AgeBand => (daysWaiting(r) >= 3 ? 'old' : daysWaiting(r) >= 1 ? 'mid' : 'today');
-const AGE_LABEL: Record<AgeBand, string> = { old: 'Waiting 3+ days', mid: '1–2 days', today: 'Today' };
-const AGE_ORDER = ['Waiting 3+ days', '1–2 days', 'Today', 'Decided'];
 const AGE_CLS: Record<AgeBand, string> = { old: 'text-rose-600', mid: 'text-amber-600', today: 'text-emerald-600' };
 const ageText = (r: ApprovalRequest) => (daysWaiting(r) === 0 ? 'Today' : daysWaiting(r) === 1 ? '1 day' : `${daysWaiting(r)} days`);
-type QueueGroup = 'type' | 'who' | 'dept' | 'waiting' | 'age' | 'none';
-type QueueSort = 'old' | 'new' | 'amount' | 'name';
-const SORTERS: Record<QueueSort, (a: ApprovalRequest, b: ApprovalRequest) => number> = {
-  old: (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
-  new: (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-  amount: (a, b) => (Number(b.source_amount) || 0) - (Number(a.source_amount) || 0),
-  name: (a, b) => String(a.requested_by_name || '').localeCompare(String(b.requested_by_name || ''))
-};
+type QuickItem = { id: number; source_type: ApprovalRequest['source_type']; requested_by_name: string | null; claim_version?: number };
+// One group of the queue: totals over all of it, and the rows loaded so far.
+type Group = { key: string; count: number; old: number; money: number; quick: QuickItem[]; rows: ApprovalRequest[] };
+type Queue = { total: number; types: [string, number][]; groups: Group[] };
 const QUEUE_PREFS = 'chr_approval_queue_view';
 const readPrefs = (): { groupBy?: QueueGroup; sortBy?: QueueSort; details?: boolean } => {
   try {
@@ -114,7 +87,11 @@ export const ApprovalManager: React.FC<ApprovalManagerProps> = ({ token, user, u
   // Set once the chain has loaded, so "No approval chain configured yet"
   // doesn't flash up while it's still being fetched.
   const [chainLoaded, setChainLoaded] = useState(false);
-  const [requests, setRequests] = useState<ApprovalRequest[]>([]);
+  // The server searches, groups and sorts the whole queue and sends only the
+  // rows shown (GET /api/approvals?queue=1); "Show more" brings a group's next.
+  const [queue, setQueue] = useState<Queue | null>(null);
+  const requests = (queue?.groups || []).flatMap((g) => g.rows);
+  const [moreBusy, setMoreBusy] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [view, setView] = useState<'mine' | 'all'>('mine');
   const [statusFilter, setStatusFilter] = useState<'' | 'pending' | 'approved' | 'rejected'>('');
@@ -126,7 +103,8 @@ export const ApprovalManager: React.FC<ApprovalManagerProps> = ({ token, user, u
   const [sortBy, setSortBy] = useState<QueueSort>(() => readPrefs().sortBy || 'old');
   // Each request's details card; folded by default so a long list scans.
   const [showDetails, setShowDetails] = useState<boolean>(() => !!readPrefs().details);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // Groups folded or opened by hand; the rest are open when their rows came.
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
   useEffect(() => {
     try {
       localStorage.setItem(QUEUE_PREFS, JSON.stringify({ groupBy, sortBy, details: showDetails }));
@@ -167,18 +145,66 @@ export const ApprovalManager: React.FC<ApprovalManagerProps> = ({ token, user, u
     }
   };
 
-  const fetchRequests = async () => {
+  const queueParams = () => {
+    const params = new URLSearchParams({ queue: '1', group: groupBy, sort: sortBy });
+    if (view === 'mine') params.set('mine', 'true');
+    else if (statusFilter) params.set('status', statusFilter);
+    if (search.trim()) params.set('q', search.trim());
+    if (types.length) params.set('types', JSON.stringify(types));
+    return params;
+  };
+  // Only the newest answer counts (typing, or switching views, quickly).
+  const askId = useRef(0);
+  // keep: after a decision — the same groups stay loaded as far as they were.
+  const fetchRequests = async (keep = true) => {
+    const ask = ++askId.current;
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      if (view === 'mine') params.set('mine', 'true');
-      if (statusFilter) params.set('status', statusFilter);
+      const params = queueParams();
+      if (keep && queue) {
+        const take: Record<string, number> = {};
+        queue.groups.forEach((g) => {
+          if (g.rows.length > 20) take[g.key] = g.rows.length;
+          else if (g.rows.length && folded[g.key] === false) take[g.key] = 20;
+        });
+        if (Object.keys(take).length) params.set('take', JSON.stringify(take));
+      }
       const res = await fetch(apiUrl(`/api/approvals?${params.toString()}`), { headers: { Authorization: `Bearer ${token}` } });
-      if (res.ok) setRequests(await res.json());
+      const data = await res.json().catch(() => ({}));
+      if (ask !== askId.current) return;
+      if (res.ok) setQueue(data);
+      else setMessage({ type: 'error', text: data.error || "Couldn't load the requests." });
     } catch (err) {
+      if (ask !== askId.current) return;
       console.error('Failed to load approval requests', err);
+      setMessage({ type: 'error', text: "Couldn't reach the server. Please try again." });
     } finally {
-      setLoading(false);
+      if (ask === askId.current) setLoading(false);
+    }
+  };
+  const loadMore = async (g: Group) => {
+    const ask = askId.current;
+    setMoreBusy(g.key);
+    try {
+      const params = queueParams();
+      params.set('only', g.key);
+      params.set('offset', String(g.rows.length));
+      const res = await fetch(apiUrl(`/api/approvals?${params.toString()}`), { headers: { Authorization: `Bearer ${token}` } });
+      const data = await res.json().catch(() => ({}));
+      if (ask !== askId.current) return;
+      if (!res.ok) throw new Error(data.error);
+      // Decided by someone else meanwhile: the counts are old, ask again.
+      if (!data.rows?.length) return void fetchRequests();
+      setQueue((prev) =>
+        prev && {
+          ...prev,
+          groups: prev.groups.map((x) => (x.key === g.key ? { ...x, rows: [...x.rows, ...(data.rows as ApprovalRequest[]).filter((r) => !x.rows.some((y) => y.id === r.id))] } : x))
+        }
+      );
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err?.message || "Couldn't reach the server. Please try again." });
+    } finally {
+      setMoreBusy(null);
     }
   };
 
@@ -187,15 +213,24 @@ export const ApprovalManager: React.FC<ApprovalManagerProps> = ({ token, user, u
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Another view starts afresh; another search, chip, group or sort keeps the
+  // old rows (dimmed) until the new ones come.
+  const lastView = useRef('');
+  const lastSearch = useRef('');
   useEffect(() => {
-    fetchRequests();
+    const v = `${view}|${statusFilter}`;
+    if (lastView.current !== v) setQueue(null);
+    lastView.current = v;
+    const typing = lastSearch.current !== search;
+    lastSearch.current = search;
+    askId.current++; // whatever is on its way is for the old choice
+    const t = setTimeout(() => void fetchRequests(false), typing ? 300 : 0);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, statusFilter]);
+  }, [view, statusFilter, groupBy, sortBy, types, search]);
+  useEffect(() => setFolded({}), [view, statusFilter, groupBy]);
 
   const userMap = new Map<number, User>(users.map((u) => [u.id, u]));
-  // The three amount columns only mean anything for a Bill Claim —
-  // left out when none is listed, so Remote Attendance rows aren't squeezed.
-  const hasClaims = requests.some((r) => r.source_type === 'bill_claim');
   // Only Admins/Superadmins are eligible to be added to the chain.
   const eligibleApprovers = activePeople(users.filter((u) => u.role === 'admin' || u.role === 'superadmin'));
 
@@ -322,63 +357,14 @@ export const ApprovalManager: React.FC<ApprovalManagerProps> = ({ token, user, u
   };
 
   // ---- Search, type chips, Group by and Sort (the choices stay on this computer) ----
-  const typeOf = (r: ApprovalRequest) => requestTypeLabel(r);
-  const typeCounts = new Map<string, number>();
-  requests.forEach((r) => typeCounts.set(typeOf(r), (typeCounts.get(typeOf(r)) || 0) + 1));
-  const needle = search.trim().toLowerCase();
-  const shown = requests
-    .filter((r) => !types.length || types.includes(typeOf(r)))
-    .filter(
-      (r) =>
-        !needle ||
-        [typeOf(r), r.source_label, r.source_category, r.requested_by_name, r.requested_by_code, r.requested_by_designation, r.requested_by_department, r.current_approver_name]
-          .join(' ')
-          .toLowerCase()
-          .includes(needle)
-    )
-    .sort(SORTERS[sortBy]);
-  const groupKey = (r: ApprovalRequest): string =>
-    groupBy === 'type'
-      ? typeOf(r)
-      : groupBy === 'who'
-        ? `${r.requested_by_name || `User #${r.requested_by}`}${r.requested_by_code ? ` · ${r.requested_by_code}` : ''}`
-        : groupBy === 'dept'
-          ? r.requested_by_department || 'No department'
-          : groupBy === 'waiting'
-            ? r.status === 'pending'
-              ? r.current_approver_name || 'No approver set'
-              : 'Decided'
-            : r.status !== 'pending'
-              ? 'Decided'
-              : AGE_LABEL[ageBand(r)];
-  const groupMap = new Map<string, ApprovalRequest[]>();
-  shown.forEach((r) => groupMap.set(groupKey(r), [...(groupMap.get(groupKey(r)) || []), r]));
-  const groups = [...groupMap.entries()].sort((a, b) =>
-    groupBy === 'age'
-      ? AGE_ORDER.indexOf(a[0]) - AGE_ORDER.indexOf(b[0])
-      : Math.max(...b[1].map(daysWaiting)) - Math.max(...a[1].map(daysWaiting)) || a[0].localeCompare(b[0])
-  );
-  const toggleGroup = (k: string) =>
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (next.has(k)) next.delete(k);
-      else next.add(k);
-      return next;
-    });
-  // "Approve all" on a group: only the ones this account may decide and that
-  // need nothing else filled in (Bill Claim's last Layer — Bill / Approved
-  // Amount / voucher —, the Vehicle and Asset steps that assign or hand out).
-  const canQuickApprove = (r: ApprovalRequest) => {
-    if (r.status !== 'pending' || Number(r.awaiting_approver) === 1) return false;
-    if (!(isSuperAdmin || (r.current_approver_ids || []).includes(user.id))) return false;
-    if (r.conveyance_disburser_step) return false;
-    const last = Number(r.current_step) >= Number(r.total_steps);
-    if (r.source_type === 'bill_claim' && last) return false;
-    if ((r.source_type === 'vehicle_requisition' || r.source_type === 'asset_requisition') && last) return false;
-    return true;
+  const isOpen = (g: Group) => (folded[g.key] == null ? g.rows.length > 0 : !folded[g.key]);
+  const toggleGroup = (g: Group) => {
+    const open = isOpen(g);
+    setFolded((prev) => ({ ...prev, [g.key]: open }));
+    if (!open && !g.rows.length) void loadMore(g);
   };
   const [bulkBusy, setBulkBusy] = useState(false);
-  const approveAll = async (group: string, list: ApprovalRequest[]) => {
+  const approveAll = async (group: string, list: QuickItem[]) => {
     if (!(await confirmDialog(`Approve all ${list.length} in "${group}"?\n\nEach one moves to its next Layer (or is finished) exactly as if you approved it on its own.`))) return;
     setBulkBusy(true);
     setMessage(null);
@@ -395,7 +381,7 @@ export const ApprovalManager: React.FC<ApprovalManagerProps> = ({ token, user, u
         if (!res.ok) throw new Error(data.error || 'failed');
         done++;
       } catch (err: any) {
-        failed.push(`${r.requested_by_name || 'Request'} (${typeOf(r)}): ${err.message}`);
+        failed.push(`${r.requested_by_name || 'Request'} (${requestTypeLabel(r)}): ${err.message}`);
       }
     }
     setBulkBusy(false);
@@ -787,9 +773,9 @@ export const ApprovalManager: React.FC<ApprovalManagerProps> = ({ token, user, u
               {showDetails ? 'Hide details' : 'Show details'}
             </button>
           </div>
-          {typeCounts.size > 1 && (
+          {queue && queue.types.length > 1 && (
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Request type">
-              {[['', requests.length] as [string, number], ...[...typeCounts.entries()].sort((a, b) => b[1] - a[1])].map(([t, n]) => {
+              {[['', queue.total] as [string, number], ...queue.types].map(([t, n]) => {
                 const on = t ? types.includes(t) : types.length === 0;
                 return (
                   <button
@@ -822,49 +808,71 @@ export const ApprovalManager: React.FC<ApprovalManagerProps> = ({ token, user, u
         )}
       </div>
 
-      <div className="overflow-x-auto">
-        {loading ? (
-          <LoadingBlock />
-        ) : requests.length === 0 ? (
+      <div className={`overflow-x-auto transition-opacity ${loading && queue ? 'opacity-60' : ''}`} aria-busy={loading}>
+        {!queue ? (
+          loading ? (
+            <LoadingBlock />
+          ) : (
+            <div className="p-10 text-center">
+              <button type="button" onClick={() => void fetchRequests(false)} className="text-xs font-semibold px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">
+                Try again
+              </button>
+            </div>
+          )
+        ) : queue.total === 0 ? (
           <div className="p-10 text-center text-sm text-slate-400">
             {view === 'mine' ? "Nothing is waiting on you right now." : 'No approval requests yet.'}
           </div>
         ) : (
           <div>
-            {groupBy === 'none'
-              ? tableOf(shown)
-              : groups.map(([k, list]) => {
-                  const open = !collapsed.has(k);
-                  const old = list.filter((r) => r.status === 'pending' && ageBand(r) === 'old').length;
-                  const money = list.reduce((t, r) => t + (r.source_type === 'bill_claim' || r.source_type === 'advance_request' ? Number(r.source_amount) || 0 : 0), 0);
-                  const quick = list.filter(canQuickApprove);
-                  return (
-                    <div key={k} className="border-t border-slate-200 first:border-t-0">
-                      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-50">
-                        <button type="button" onClick={() => toggleGroup(k)} aria-expanded={open} className="flex items-center gap-2 text-left min-w-0 flex-1">
-                          <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${open ? '' : '-rotate-90'}`} />
-                          <span className="text-sm font-bold text-slate-900 truncate">{k}</span>
-                          <span className="text-xs text-slate-500">{list.length}</span>
+            {queue.groups.map((g) => {
+              const open = isOpen(g);
+              const left = g.count - g.rows.length;
+              return (
+                <div key={g.key || 'all'} className="border-t border-slate-200 first:border-t-0">
+                  {g.key && (
+                    <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-50">
+                      <button type="button" onClick={() => toggleGroup(g)} aria-expanded={open} className="flex items-center gap-2 text-left min-w-0 flex-1">
+                        <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${open ? '' : '-rotate-90'}`} />
+                        <span className="text-sm font-bold text-slate-900 truncate">{g.key}</span>
+                        <span className="text-xs text-slate-500">{g.count}</span>
+                      </button>
+                      {g.old > 0 && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">{g.old} waiting 3+ days</span>}
+                      {g.money > 0 && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">৳{g.money.toLocaleString('en-US')}</span>}
+                      {g.quick.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={bulkBusy || loading}
+                          onClick={() => void approveAll(g.key, g.quick)}
+                          className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                          title="Approve the ones here that need nothing else filled in"
+                        >
+                          ✓ Approve all {g.quick.length}
                         </button>
-                        {old > 0 && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">{old} waiting 3+ days</span>}
-                        {money > 0 && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">৳{money.toLocaleString('en-US')}</span>}
-                        {quick.length > 0 && (
-                          <button
-                            type="button"
-                            disabled={bulkBusy}
-                            onClick={() => void approveAll(k, quick)}
-                            className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
-                            title="Approve the ones here that need nothing else filled in"
-                          >
-                            ✓ Approve all {quick.length}
-                          </button>
-                        )}
-                      </div>
-                      {open && tableOf(list)}
+                      )}
                     </div>
-                  );
-                })}
-            {shown.length === 0 && <div className="p-10 text-center text-sm text-slate-400">Nothing matches this search or these filters.</div>}
+                  )}
+                  {open && g.rows.length > 0 && tableOf(g.rows)}
+                  {open && left > 0 && (
+                    <div className="flex items-center justify-center gap-3 px-4 py-3 border-t border-slate-100">
+                      <span className="text-xs text-slate-500">
+                        Showing {g.rows.length} of {g.count}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={moreBusy !== null || loading}
+                        onClick={() => void loadMore(g)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        {moreBusy === g.key && <Spinner size={12} />}
+                        Show {Math.min(50, left)} more
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {queue.groups.length === 0 && <div className="p-10 text-center text-sm text-slate-400">Nothing matches this search or these filters.</div>}
           </div>
         )}
       </div>
