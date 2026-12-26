@@ -20,7 +20,9 @@
 // 24 Dec 2026, evening: the tools are one small bar of icons beside the photo (its right edge, as in Lightshot);
 // on a phone one row under it. On a computer its last button moves it: at the side, under
 // the photo or at the top (this device remembers it). Eraser: rubs out marks, never the photo; one click on a mark
-// (or rubbing over a label) takes the whole mark away. Undo brings it back. The colours and the size open from its round colour button, Undo / Redo sit in it.
+// (or rubbing over a label) takes the whole mark away. Undo brings it back. The colours and the size open from its round colour button.
+// 26 Dec 2026: with room, the zoom sits in that bar and Undo / Redo in the title's row; a phone keeps Undo / Redo in the
+// bar and the zoom beside the photo.
 // Full screen (as when attaching a photo): the photo takes the whole window; the buttons, the caption and Send float
 // over it and step aside while a mark is being drawn. The shrink button, Back or Esc returns.
 // At the end: send the marked copy into the same chat (as a reply to the
@@ -794,15 +796,25 @@ export const ChatPhotoMarkup: React.FC<{
 
   // The bar of tools.
   const barBtn = (on: boolean) =>
-    `${room ? 'w-[42px] h-[42px] rounded-[15px] shrink-0 [@media(max-height:759px)]:h-[34px]' : 'flex-1 min-w-[27px] max-w-9 h-10 rounded-[13px]'} flex items-center justify-center disabled:opacity-40 ${on ? 'bg-[var(--g-accent,#f97316)] text-[#ffffff]' : 'text-[#ffffff] hover:bg-[#3a3e46]'}`;
+    `${room ? 'w-[42px] h-[42px] rounded-[15px] shrink-0 [@media(max-height:759px)]:h-[34px] [@media(max-height:679px)]:!h-7' : 'flex-1 min-w-[27px] max-w-9 h-10 rounded-[13px]'} flex items-center justify-center disabled:opacity-40 ${on ? 'bg-[var(--g-accent,#f97316)] text-[#ffffff]' : 'text-[#ffffff] hover:bg-[#3a3e46]'}`;
   const named = (label: string) => ({
     onPointerEnter: (e: React.PointerEvent<HTMLElement>) => void (room && e.pointerType === 'mouse' && setTip({ label, at: wide ? e.currentTarget.offsetTop + e.currentTarget.offsetHeight / 2 : e.currentTarget.offsetLeft + e.currentTarget.offsetWidth / 2 })),
     onPointerLeave: () => setTip(null)
   });
   const rule = <span aria-hidden="true" className={`bg-[#4a4d55] shrink-0 ${wide ? 'h-px mx-2 my-1' : 'w-px my-2 mx-0.5'}`} />;
+  const undoRedo = (cls: string) => (
+    <>
+      <button type="button" onClick={undo} disabled={!marks.length} aria-label="Undo" title="Undo (Ctrl+Z)" className={cls}>
+        <Undo2 className="w-5 h-5" />
+      </button>
+      <button type="button" onClick={redo} disabled={!undone.length} aria-label="Redo" title="Redo (Ctrl+Y)" className={cls}>
+        <Redo2 className="w-5 h-5" />
+      </button>
+    </>
+  );
   const bar = (
     <div className={`relative max-w-full max-h-full flex ${room ? '' : 'w-full justify-center'}`} data-testid="markup-bar">
-      <div role="toolbar" aria-label="Marking tools" aria-orientation={wide ? 'vertical' : 'horizontal'} className={`flex rounded-[22px] bg-[#24272d] border border-[#3d3f46] shadow-xl no-scrollbar ${wide ? 'flex-col gap-[3px] p-1.5 overflow-y-auto' : `overflow-x-auto ${room ? 'gap-[3px] p-1.5' : 'flex-1 max-w-[400px] p-1'}`}`}>
+      <div role="toolbar" aria-label="Marking tools" aria-orientation={wide ? 'vertical' : 'horizontal'} className={`flex rounded-[22px] bg-[#24272d] border border-[#3d3f46] shadow-xl no-scrollbar ${wide ? 'flex-col gap-[3px] [@media(max-height:679px)]:gap-px p-1.5 overflow-y-auto' : `overflow-x-auto ${room ? 'gap-[3px] p-1.5' : 'flex-1 max-w-[400px] p-1'}`}`}>
         {TOOLS.map(({ k, label, Icon }) => (
           <button
             key={k}
@@ -827,12 +839,29 @@ export const ChatPhotoMarkup: React.FC<{
           </button>
         </span>
         {rule}
-        <button type="button" onClick={undo} disabled={!marks.length} aria-label="Undo" {...named('Undo (Ctrl+Z)')} className={barBtn(false)}>
-          <Undo2 className="w-5 h-5" />
-        </button>
-        <button type="button" onClick={redo} disabled={!undone.length} aria-label="Redo" {...named('Redo (Ctrl+Y)')} className={barBtn(false)}>
-          <Redo2 className="w-5 h-5" />
-        </button>
+        {room ? (
+          // Always the same buttons, so + stays under the mouse while it is pressed.
+          <span {...keepsTyping} data-testid="markup-zoom" className={`flex items-center gap-[3px] [@media(max-height:679px)]:gap-px shrink-0 ${wide ? 'flex-col' : 'flex-row-reverse'}`}>
+            <button type="button" onClick={() => zoom.zoomBy(1.4)} disabled={!img || zoom.scale >= 5} aria-label="Zoom in" {...named('Zoom in (Ctrl + mouse wheel)')} className={barBtn(false)}>
+              <Plus className="w-5 h-5" />
+            </button>
+            <button type="button" onClick={() => zoom.zoomBy(0.01)} disabled={!img} aria-label="Whole photo" {...named('Whole photo')} className="w-[42px] h-6 rounded-lg text-[11px] font-semibold tabular-nums text-[#ffffff] hover:bg-[#3a3e46]">
+              {Math.round(zoom.scale * 100)}%
+            </button>
+            <button type="button" onClick={() => zoom.zoomBy(1 / 1.4)} disabled={zoom.scale <= 1} aria-label="Zoom out" {...named('Zoom out')} className={barBtn(false)}>
+              <Minus className="w-5 h-5" />
+            </button>
+          </span>
+        ) : (
+          undoRedo(barBtn(false))
+        )}
+        {room && (
+          <span {...keepsTyping} className="flex shrink-0">
+            <button type="button" onClick={() => setHandOn((v) => !v)} disabled={zoom.scale <= 1} aria-pressed={hand} aria-label="Move the photo" {...named('Move the photo (hold Space and drag)')} className={barBtn(hand)}>
+              <Hand className="w-5 h-5" />
+            </button>
+          </span>
+        )}
         {room && (
           <>
             {rule}
@@ -899,9 +928,9 @@ export const ChatPhotoMarkup: React.FC<{
       )}
     </div>
   );
-  // Beside the photo, or in the bar's own row when that is under the photo.
-  const zoomCtl = img && (
-          <div data-testid="markup-zoom" {...keepsTyping} className={`z-10 flex items-center transition-opacity ${full && drawing ? 'opacity-0' : ''} rounded-full bg-[#1f2024]/90 border border-[#3d3f46] text-[#ffffff] ${wide || onTop ? `absolute left-3 flex-row-reverse ${full && onSend ? 'bottom-[76px] min-[1050px]:bottom-3' : 'bottom-3'}` : room && place === 'bottom' ? 'shrink-0 flex-row-reverse min-[920px]:absolute min-[920px]:right-0 min-[920px]:top-1/2 min-[920px]:-translate-y-1/2' : 'absolute right-3 top-1/2 -translate-y-1/2 flex-col'}`}>
+  // A phone: beside the photo (with room it is in the bar).
+  const zoomCtl = img && !room && (
+          <div data-testid="markup-zoom" {...keepsTyping} className={`z-10 flex items-center transition-opacity ${full && drawing ? 'opacity-0' : ''} rounded-full bg-[#1f2024]/90 border border-[#3d3f46] text-[#ffffff] absolute right-3 top-1/2 -translate-y-1/2 flex-col`}>
             <button type="button" onClick={() => zoom.zoomBy(1.4)} disabled={zoom.scale >= 5} aria-label="Zoom in" title="Zoom in (Ctrl + mouse wheel, or two fingers)" className="w-11 h-11 flex items-center justify-center disabled:opacity-40">
               <Plus className="w-5 h-5" />
             </button>
@@ -912,7 +941,7 @@ export const ChatPhotoMarkup: React.FC<{
               <Minus className="w-5 h-5" />
             </button>
             {zoom.scale > 1 && (
-              <button type="button" onClick={() => setHandOn((v) => !v)} aria-pressed={hand} aria-label="Move the photo" title="Move the photo (hold Space and drag)" className={`w-9 h-9 ${room ? 'ml-1' : 'mb-1'} rounded-full flex items-center justify-center ${hand ? 'bg-[#ffffff] text-[#0f172a]' : ''}`}>
+              <button type="button" onClick={() => setHandOn((v) => !v)} aria-pressed={hand} aria-label="Move the photo" title="Move the photo (hold Space and drag)" className={`w-9 h-9 mb-1 rounded-full flex items-center justify-center ${hand ? 'bg-[#ffffff] text-[#0f172a]' : ''}`}>
                 <Hand className="w-5 h-5" />
               </button>
             )}
@@ -942,6 +971,7 @@ export const ChatPhotoMarkup: React.FC<{
           </button>
         )}
         <p className="flex-1 min-w-0 text-sm font-semibold truncate px-1">{full ? '' : 'Mark on photo'}</p>
+        {room && undoRedo(iconBtn)}
         {!full && (
           <button
             type="button"
@@ -973,8 +1003,8 @@ export const ChatPhotoMarkup: React.FC<{
 
       {/* At the top: in the title's row when there is room for both, else a row under it. */}
       {onTop && (
-        <div className="relative z-20 shrink-0 flex justify-center px-3 pb-2 min-[1050px]:h-0 min-[1050px]:p-0 min-[1050px]:pointer-events-none">
-          <div className="pointer-events-auto min-w-0 flex min-[1050px]:absolute min-[1050px]:bottom-0.5">{bar}</div>
+        <div className="relative z-20 shrink-0 flex justify-center px-3 pb-2 min-[1240px]:h-0 min-[1240px]:p-0 min-[1240px]:pointer-events-none">
+          <div className="pointer-events-auto min-w-0 flex min-[1240px]:absolute min-[1240px]:bottom-0.5">{bar}</div>
         </div>
       )}
       </div>
@@ -1027,7 +1057,7 @@ export const ChatPhotoMarkup: React.FC<{
         )}
         <span ref={dotRef} data-testid="markup-dot" aria-hidden="true" className="pointer-events-none absolute" style={{ display: 'none' }} />
         <span ref={tagRef} data-testid="markup-size-tag" className="pointer-events-none absolute whitespace-nowrap rounded-full bg-[#0f1115]/90 text-[#ffffff] px-2.5 py-0.5 text-xs font-semibold" style={{ display: 'none' }} />
-        {!(room && place === 'bottom') && zoomCtl}
+        {zoomCtl}
         {typing && img && (() => {
           const at = toScreen(typing.q);
           const d = window.devicePixelRatio || 1;
@@ -1087,7 +1117,6 @@ export const ChatPhotoMarkup: React.FC<{
         {!wide && !onTop && !onlyCaption && (
           <div className="relative flex items-center justify-center gap-2">
             {bar}
-            {room && zoomCtl}
           </div>
         )}
         {onSend && (
