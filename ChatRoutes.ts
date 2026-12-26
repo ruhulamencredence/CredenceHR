@@ -59,6 +59,7 @@ import crypto from "crypto";
 import { runsBackgroundJobs } from "./jobRunner";
 import { currentAppMask } from "./AppAccess";
 import { loadBranchIndex, placeOf } from "./EmployeeFilters";
+import { registerSelectChatsRoutes } from "./ChatSelectChats";
 import { ensureQuickRepliesSchema, registerQuickReplyRoutes } from "./ChatQuickReplies";
 import { autoReplyFor, ensureAutoReplySchema, registerAutoReplyRoutes } from "./ChatAutoReply";
 import { keepMentions } from "./src/lib/chatMentions";
@@ -2819,6 +2820,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         [req.user.id, roomId]
       );
       const row = ((await queryDB("SELECT muted_until FROM chat_room_settings WHERE user_id = ? AND room_id = ?", [req.user.id, roomId])) || [])[0];
+      io.to(`user:${Number(req.user.id)}`).emit("my_rooms_changed");
       res.json({ muted_until: row?.muted_until || null });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2871,6 +2873,23 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // Favorites, Delete chat and the account's own lists. Nothing here
   // changes anything for the other people in the chat.
   const MAX_PINS = 10;
+  // These chats are read up to their newest message (the others get their ticks). Only those with something new.
+  const markRoomsRead = async (userId: number, roomIds: number[]) => {
+    if (!roomIds.length) return;
+    const q = roomIds.map(() => "?").join(",");
+    const newest: any[] = (await queryDB(`SELECT room_id, MAX(id) AS last_id FROM chat_messages WHERE room_id IN (${q}) GROUP BY room_id`, roomIds)) || [];
+    const reads: any[] = (await queryDB(`SELECT room_id, last_read_message_id FROM chat_room_reads WHERE user_id = ? AND room_id IN (${q})`, [userId, ...roomIds])) || [];
+    const readTo = new Map(reads.map((r) => [Number(r.room_id), Number(r.last_read_message_id || 0)]));
+    for (const r of newest) {
+      if (Number(r.last_id) <= (readTo.get(Number(r.room_id)) || 0)) continue;
+      await upsertRead(queryDB, Number(r.room_id), userId, Number(r.last_id));
+      await emitRead(io, queryDB, Number(r.room_id), userId, Number(r.last_id));
+    }
+  };
+  registerSelectChatsRoutes(app, {
+    authenticateToken, requireChat, queryDB, muteFor: MUTE_FOR, maxPins: MAX_PINS, markRead: markRoomsRead,
+    changed: (userId) => io.to(`user:${userId}`).emit("my_rooms_changed"),
+  });
   const ensureSettings = (userId: number, roomId: number) =>
     queryDB("INSERT IGNORE INTO chat_room_settings (user_id, room_id) VALUES (?, ?)", [userId, roomId]);
   // Body: any of { archived, pinned, marked_unread, favorite } (true / false).
@@ -2897,8 +2916,12 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         await queryDB(`UPDATE chat_room_settings SET archived = ?${b.archived ? ", pinned_at = NULL" : ""} WHERE user_id = ? AND room_id = ?`, [b.archived ? 1 : 0, userId, roomId]);
       if (typeof b.marked_unread === "boolean")
         await queryDB("UPDATE chat_room_settings SET marked_unread = ? WHERE user_id = ? AND room_id = ?", [b.marked_unread ? 1 : 0, userId, roomId]);
+      // "Mark as read" also for messages really not read yet (before, only the "Mark as unread" dot went away).
+      if (b.marked_unread === false) await markRoomsRead(userId, [roomId]);
       if (typeof b.favorite === "boolean")
         await queryDB("UPDATE chat_room_settings SET favorite = ? WHERE user_id = ? AND room_id = ?", [b.favorite ? 1 : 0, userId, roomId]);
+      // This account's other windows and devices show it too.
+      io.to(`user:${Number(req.user.id)}`).emit("my_rooms_changed");
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2983,6 +3006,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!(await ownList(listId, req.user.id))) return res.status(404).json({ error: "List not found." });
       if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
       await queryDB("INSERT IGNORE INTO chat_list_rooms (list_id, room_id) VALUES (?, ?)", [listId, roomId]);
+      io.to(`user:${Number(req.user.id)}`).emit("my_rooms_changed");
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2993,6 +3017,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const listId = Number(req.params.listId);
       if (!(await ownList(listId, req.user.id))) return res.status(404).json({ error: "List not found." });
       await queryDB("DELETE FROM chat_list_rooms WHERE list_id = ? AND room_id = ?", [listId, Number(req.params.id)]);
+      io.to(`user:${Number(req.user.id)}`).emit("my_rooms_changed");
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });

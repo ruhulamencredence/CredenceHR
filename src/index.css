@@ -2027,6 +2027,8 @@ textarea.markup-caption.markup-caption.markup-caption { background: transparent 
 /* Chat -> Calls: a missed call's name and arrow. */
 .call-missed { color: #e11d48; }
 html[data-dark] .call-missed { color: #fb7185; }
+.chat-row-picked { background: color-mix(in srgb, var(--g-accent, #7f00ff) 9%, transparent); }
+html[data-dark] .chat-row-picked { background: color-mix(in srgb, var(--g-accent, #7f00ff) 22%, transparent); }
 html[data-dark] .chat-chip-on { background: color-mix(in srgb, var(--g-accent, #7f00ff) 38%, transparent); color: #fff; }
 html[data-dark] .chat-mention-list { border-color: rgba(255, 255, 255, .1); }
 html[data-dark] .chat-drop { background: #26292e; color: #e5e7eb; }

@@ -29,9 +29,10 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Music, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, CheckSquare, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Music, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
 import { QuickRepliesPopup, SlashReplyList, useQuickReplies, useSlashReplies } from './chat/ChatQuickReplies';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
+import { SelectActions, SelectBar, SelectBox, selectAction } from './chat/ChatSelectChats';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
 import { useFileDrop, useNoStrayDrop, DropHere } from './chat/ChatDrop';
@@ -326,6 +327,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const infoActionBtn = 'flex flex-col items-center gap-1 w-[76px] py-2.5 rounded-2xl border border-slate-200 text-violet-600 hover:bg-violet-50 text-xs font-medium';
   const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean; x: number; y: number }>({ timer: null, fired: false, x: 0, y: 0 });
   useBackButtonClose(showArchived && !rowMenu, () => setShowArchived(false));
+  // ⋮ -> Select chats: the ticked chats (null = not selecting). Another tab, or in / out of Archived, ends it.
+  const canSelectChats = user.role === 'superadmin' || !!user.can_select_chats;
+  const [pickedIds, setPickedIds] = useChatState<number[] | null>(null);
+  const picking = pickedIds !== null && canSelectChats;
+  useEffect(() => setPickedIds(null), [listTab, showArchived]);
   const [newMenuOpen, setNewMenuOpen] = useChatState(false);
   const newMenuRef = useRef<HTMLDivElement>(null);
   useTapOutsideClose(newMenuOpen, newMenuRef, () => setNewMenuOpen(false));
@@ -742,6 +748,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Targeting this container specifically makes that structurally
   // impossible: it can never move anything outside itself.
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const roomSearchRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   // Chat's own camera (chat/ChatCamera.tsx): tap for photo, hold for video.
@@ -1154,6 +1161,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       if (roomId === activeRoomIdRef.current) setProfileTick((t) => t + 1);
     };
     socket.on('room_updated', onRoomUpdated);
+    // Favorites, archive, pin, mute or a list changed on another device or window of mine.
+    socket.on('my_rooms_changed', fetchRooms);
     const onGroupCall = (d: { roomId: number; callId: string | null; kind?: 'audio' | 'video'; count?: number }) => {
       if (d.roomId !== activeRoomIdRef.current) return;
       setGroupCall(d.callId ? { callId: d.callId, kind: d.kind || 'audio', count: d.count || 0 } : null);
@@ -1258,6 +1267,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       socket.off('members_changed', onMembersChanged);
       socket.off('join_requests_changed', onJoinRequests);
       socket.off('room_updated', onRoomUpdated);
+      socket.off('my_rooms_changed', fetchRooms);
       socket.off('gcall:room', onGroupCall);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2314,9 +2324,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             return !!p && inPlaces(p, roomPlaces) && (!roomDepts.length || roomDepts.includes((p.department || '').trim()));
           })
         : byTab;
-    // Archived chats only in the Archived view (a search finds them too);
-    // the filter chip; pinned chats on top (first pinned first).
-    const byArchive = byDept.filter((r) => (q ? true : showArchived ? !!r.archived : !r.archived));
+    // Archived chats only in the Archived view, but a search finds them too, and Favorites and the account's own lists
+    // show every chat put there (one that was archived seemed not to have been added). They say "Archived".
+    // Then the filter chip; pinned chats on top (first pinned first).
+    const chosen = chip === 'favorites' || chip.startsWith('list:');
+    const byArchive = byDept.filter((r) => (q || (chosen && !showArchived) ? true : showArchived ? !!r.archived : !r.archived));
     const byChip = showArchived ? byArchive : byArchive.filter((r) => chipMatches(r, chip));
     const found = q ? byChip.filter((r) => roomDisplayName(r, user.id).toLowerCase().includes(q) || (!!r.is_self && 'my notes message yourself'.includes(q))) : byChip;
     // "My notes" (message yourself) stays on top, like WhatsApp's own chat, then the pinned chats.
@@ -2324,6 +2336,44 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       ? found
       : [...found.filter((r) => r.is_self), ...found.filter((r) => !r.is_self && r.pinned), ...found.filter((r) => !r.is_self && !r.pinned)];
   }, [rooms, roomSearch, user.id, listTab, roomDepts, roomPlaces, directory, showArchived, chip]);
+  // Only ticked chats that are on the screen count: nothing happens to a chat a filter has hidden.
+  const picked = picking ? filteredRooms.filter((r) => pickedIds!.includes(r.id)) : [];
+  const toggleAll = () => setPickedIds(picked.length === filteredRooms.length ? [] : filteredRooms.map((r) => r.id));
+  const showToast = (text: string) => {
+    setToast(text);
+    setTimeout(() => setToast(''), 4000);
+  };
+  const selectActions = (phone: boolean) => (
+    <SelectActions
+      token={token}
+      phone={phone}
+      picked={picked}
+      pinnedCount={pinnedCount}
+      lists={chatLists.lists}
+      onCreateList={chatLists.create}
+      onDone={(message) => {
+        setPickedIds(null);
+        showToast(message);
+        void fetchRooms();
+      }}
+      onCleared={(ids) => {
+        if (activeRoomId && ids.includes(activeRoomId)) setMessages((prev) => prev.filter((m) => m.starred));
+      }}
+    />
+  );
+  const anyUnread = rooms.some(isUnread);
+  const markAllRead = async () => {
+    setListMenuOpen(false);
+    const n = rooms.filter(isUnread).length;
+    if (!(await confirmDialog(`Mark ${n === 1 ? 'the 1 unread chat' : `all ${n} unread chats`} as read? People who wrote to you see that you read their messages.`, { confirmLabel: 'Mark all as read' }))) return;
+    try {
+      await selectAction(token, { action: 'read_all' });
+      showToast('All chats marked as read.');
+      void fetchRooms();
+    } catch (e: any) {
+      showToast(e.message);
+    }
+  };
   const archivedRooms = rooms.filter((r) => r.archived);
   const archivedUnread = archivedRooms.filter(isUnread).length;
   // The Archived row (15 Dec 2026): "Archived (N)" = how many chats are archived; the badge on the right = all
@@ -3144,6 +3194,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <button type="button" onClick={() => { setListMenuOpen(false); setStarredFor({ roomId: null }); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
                     <Star className="w-4 h-4 text-slate-500" /> Starred messages
                   </button>
+                  {canSelectChats && listTab !== 'calls' && (
+                    <>
+                      <button type="button" disabled={!filteredRooms.length} onClick={() => { setListMenuOpen(false); setPickedIds([]); }} data-testid="chat-select-chats" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60 disabled:opacity-40">
+                        <CheckSquare className="w-4 h-4 text-slate-500" /> Select chats
+                      </button>
+                      <button type="button" disabled={!anyUnread} onClick={() => void markAllRead()} data-testid="chat-mark-all-read" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60 disabled:opacity-40">
+                        <CheckCheck className="w-4 h-4 text-slate-500" /> Mark all as read
+                      </button>
+                    </>
+                  )}
                   <button type="button" onClick={() => { setListMenuOpen(false); setShowMyAbout(true); }} aria-label="My chat profile" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left text-slate-800 hover:bg-white/60">
                     <UserRound className="w-4 h-4 text-slate-500" /> My chat profile
                   </button>
@@ -3219,7 +3279,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             )}
           </div>
         </div>
-        <div className="px-3 pt-2 pb-2.5" data-testid="chat-list-top">
+        {picking && (
+          <SelectBar count={picked.length} allOn={filteredRooms.length > 0 && picked.length === filteredRooms.length} onAll={toggleAll} onClose={() => setPickedIds(null)}>
+            {!phoneList && selectActions(false)}
+          </SelectBar>
+        )}
+        {/* While selecting, the search and filters stay only if they are in use (they say what "Select all" takes). */}
+        <div className={picking && !roomSearch && !roomDepts.length && !roomPlaces.length && (phoneList || chip === 'all') ? 'hidden' : 'px-3 pt-2 pb-2.5'} data-testid="chat-list-top">
           {(() => {
             // Head Office / Project and Department fold behind the ⧉ button in the search box (they took four rows).
             const canFilter = listTab !== 'groups' && listTab !== 'calls' && (directory.some((d) => d.place) || directory.some((d) => d.department));
@@ -3233,12 +3299,35 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 <div className="relative">
                   <Search className="w-[18px] h-[18px] text-slate-500 absolute left-4 top-1/2 -translate-y-1/2 z-[1]" />
                   <input
+                    ref={roomSearchRef}
                     type="text"
                     value={roomSearch}
                     onChange={(e) => setRoomSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Escape' || !roomSearch) return;
+                      e.stopPropagation();
+                      setRoomSearch('');
+                    }}
                     placeholder={listTab === 'calls' ? 'Search calls…' : 'Search chats...'}
-                    className={`chat-list-search w-full h-10 pl-11 ${canFilter ? 'pr-12' : 'pr-4'} rounded-full text-[15px] focus:outline-none`}
+                    className={`chat-list-search w-full h-10 pl-11 ${canFilter ? (roomSearch ? 'pr-[76px]' : 'pr-12') : roomSearch ? 'pr-11' : 'pr-4'} rounded-full text-[15px] focus:outline-none`}
                   />
+                  {roomSearch && (
+                    <button
+                      type="button"
+                      // The box keeps the cursor, to type something else at once.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setRoomSearch('');
+                        roomSearchRef.current?.focus();
+                      }}
+                      aria-label="Clear search"
+                      title="Clear"
+                      data-testid="chat-list-search-clear"
+                      className={`absolute ${canFilter ? 'right-10' : 'right-1.5'} top-1/2 -translate-y-1/2 z-[1] p-1.5 rounded-full text-slate-500 hover:bg-slate-200/70`}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                   {canFilter && (
                     <button
                       type="button"
@@ -3293,7 +3382,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         {autoReply.info?.active && <AutoReplyBar info={autoReply.info} onEdit={() => setShowAutoReply(true)} onOff={() => autoReply.save({ enabled: false })} />}
         <div className={`chat-scroll flex-1 overflow-y-auto ${phoneList ? 'chat-list-fade pb-44' : ''}`}>
           {/* A phone: the chips go up with the list, only the search stays. */}
-          {phoneList && listChips && <div className="px-3 pb-2.5 -mt-2.5">{listChips}</div>}
+          {phoneList && listChips && <div className={`px-3 pb-2.5 ${picking ? '-mt-3' : '-mt-2.5'}`}>{listChips}</div>}
           {listTab === 'calls' && canCall && callSetupMissing(callSetup) && (
             <button
               type="button"
@@ -3331,7 +3420,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </div>
             </div>
           )}
-          {listTab !== 'calls' && !showArchived && !roomSearch.trim() && archivedRooms.length > 0 && (
+          {listTab !== 'calls' && !showArchived && !picking && !roomSearch.trim() && archivedRooms.length > 0 && (
             <button type="button" onClick={() => setShowArchived(true)} className="w-full flex items-center gap-3 px-4 py-2.5 border-b border-slate-100 hover:bg-slate-50 text-left">
               <span className="w-11 flex justify-center shrink-0">
                 <Archive className="w-5 h-5 text-slate-500" />
@@ -3393,17 +3482,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     longPress.current.fired = false;
                     return;
                   }
+                  if (picking) {
+                    setPickedIds((ids) => (ids?.includes(room.id) ? ids.filter((x) => x !== room.id) : [...(ids || []), room.id]));
+                    return;
+                  }
                   openRoom(room.id);
                 }}
+                role={picking ? 'checkbox' : undefined}
+                aria-checked={picking ? pickedIds!.includes(room.id) : undefined}
                 // Computer: right-click opens the chat's menu.
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  if (picking) return;
                   setRowMenu({ room, anchor: new DOMRect(e.clientX, e.clientY, 0, 0) });
                 }}
                 // Phone: hold the chat for half a second.
                 onTouchStart={(e) => {
                   const t = e.touches[0];
                   longPress.current.fired = false;
+                  if (picking) return;
                   longPress.current.x = t.clientX;
                   longPress.current.y = t.clientY;
                   if (longPress.current.timer) clearTimeout(longPress.current.timer);
@@ -3423,9 +3520,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   if (longPress.current.timer) clearTimeout(longPress.current.timer);
                 }}
                 className={`group/row w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 border-b border-slate-50 text-left select-none ${
-                  activeRoomId === room.id ? 'bg-blue-50' : ''
+                  picking ? (pickedIds!.includes(room.id) ? 'chat-row-picked' : '') : activeRoomId === room.id ? 'bg-blue-50' : ''
                 }`}
               >
+                {picking && <SelectBox on={pickedIds!.includes(room.id)} />}
                 <div className="relative shrink-0">
                   {room.type !== 'direct' && !!Number(room.has_avatar) ? (
                     <GroupAvatar token={token} room={room} color={avatarColor(name)} className="w-12 h-12" />
@@ -3467,6 +3565,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       )}
                     </span>
                     <span className="shrink-0 flex items-center gap-1">
+                      {room.archived && !showArchived && <span className="text-[11px] text-slate-500 border border-slate-200 rounded px-1 leading-4" data-testid="chat-row-archived">Archived</span>}
                       {isMuted(room) && <BellOff className="w-3.5 h-3.5 text-slate-400" aria-label="Muted" />}
                       {room.pinned && !showArchived && <Pin className="w-3.5 h-3.5 text-slate-400 rotate-45" aria-label="Pinned" />}
                       {room.unread_count > 0 && (
@@ -3478,7 +3577,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         <span className={`w-3 h-3 rounded-full ${isMuted(room) ? 'bg-slate-400' : 'bg-emerald-500'}`} aria-label="Marked as unread" />
                       )}
                       {/* Computer: the chat's menu, shown on hover. */}
-                      <span
+                      {!picking && <span
                         role="button"
                         tabIndex={0}
                         aria-label={`Options for ${name}`}
@@ -3498,7 +3597,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         }`}
                       >
                         <ChevronDown className="w-3.5 h-3.5" />
-                      </span>
+                      </span>}
                     </span>
                   </div>
                 </div>
@@ -3506,7 +3605,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             );
           })}
 
-          {listTab !== 'calls' && roomSearch.trim().length >= 2 && (
+          {listTab !== 'calls' && !picking && roomSearch.trim().length >= 2 && (
             <div className="border-t border-slate-100" data-testid="chat-global-search">
               <div className="px-4 pt-3 pb-1 flex items-center gap-1.5">
                 {(['messages', 'files', 'links'] as const).map((k) => (
@@ -3660,7 +3759,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         {/* Phone bottom bar (full-screen Chat only): a floating bar as wide as the screen — Chats / Groups / Calls / Community /
             You, each with its name, unread chats and missed calls counted — and the new-chat button above it on the right.
             Out of the way while the keyboard is up (.chat-nav-wrap, index.css). */}
-        {variant === 'fullscreen' && (
+        {phoneList && picking && (
+          <div className="chat-nav-wrap absolute z-20 left-0 right-0 bottom-0 px-3 pb-[calc(0.75rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] pointer-events-none">
+            {selectActions(true)}
+          </div>
+        )}
+        {variant === 'fullscreen' && !(phoneList && picking) && (
           <div className="chat-nav-wrap md:hidden absolute z-20 left-0 right-0 bottom-0 px-3 pb-[calc(0.75rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] flex flex-col-reverse items-end gap-3.5 pointer-events-none">
             <div className="chat-nav solid-pop pointer-events-auto w-full flex items-center px-1.5 h-16 rounded-full bg-white" data-testid="chat-nav">
               {([
