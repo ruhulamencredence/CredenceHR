@@ -1304,6 +1304,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // hand, asks which one (lib/chatMentions.ts). Needs the same switch as the card itself.
   const [mentionChoice, setMentionChoice] = useChatState<ChatRoomMember[] | null>(null);
   useBackButtonClose(!!mentionChoice, () => setMentionChoice(null));
+  // The sender's name or photo beside a message in a group -> the same card, with the same switch. Someone who has left
+  // the group has no card (it is for members), so their name stays plain text.
+  const senderLink = (msg: ChatMessage): (() => void) | undefined => {
+    if (!canMessageMember || !activeRoom || activeRoom.type === 'direct' || membersRoomId !== activeRoom.id) return undefined;
+    const m = members.find((x) => x.user_id === msg.sender_id);
+    return m && (() => setMemberSheet(m));
+  };
   const mentionLink = (msg: ChatMessage) => (name: string) => {
     if (!canMessageMember || !activeRoom || activeRoom.type === 'direct' || membersRoomId !== activeRoom.id) return null;
     const who = mentionTargets(name, msg, members.map((m) => ({ id: m.user_id, name: m.name || '', m }))).map((x) => x.m);
@@ -2701,6 +2708,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   setReplyTo(msg);
                   messageInputRef.current?.focus();
                 };
+                const openSender = isMe || runPrev ? undefined : senderLink(msg);
                 return (
                   <div
                     key={msg.id}
@@ -2751,7 +2759,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   >
                     {/* A group: whose message it is, in the space on the left — once for a run, like the name. */}
                     {!isMe && activeRoom.type !== 'direct' && !runPrev && (
-                      <span className="absolute top-0 -left-9" aria-hidden="true" data-testid="chat-row-avatar">
+                      <span className={`absolute top-0 -left-9 ${openSender ? 'cursor-pointer' : ''}`} aria-hidden="true" onClick={openSender} data-testid="chat-row-avatar">
                         <UserAvatar userId={msg.sender_id} name={msg.sender_name} token={token} className="w-7 h-7 text-[10px]" />
                       </span>
                     )}
@@ -2776,7 +2784,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     )}
                     <div data-swipe className={`max-w-[82%] md:max-w-md flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                       {!isMe && activeRoom.type !== 'direct' && !runPrev && (
-                        <div className="text-xs font-medium text-slate-500 ml-1 mb-0.5">{msg.sender_name}</div>
+                        openSender ? (
+                          <button type="button" onClick={openSender} title={`About ${msg.sender_name}`} data-testid="chat-row-sender" className="max-w-full truncate text-left text-xs font-medium text-slate-500 ml-1 mb-0.5 hover:underline">
+                            {msg.sender_name}
+                          </button>
+                        ) : (
+                          <div className="text-xs font-medium text-slate-500 ml-1 mb-0.5">{msg.sender_name}</div>
+                        )
                       )}
                       <div
                         // Words marked in this message, then right-click: the browser's own menu, whose Copy takes just
