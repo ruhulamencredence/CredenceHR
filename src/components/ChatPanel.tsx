@@ -21,6 +21,8 @@ import { ChatDocViewer, type ChatDocItem } from './chat/ChatDocViewer';
 import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
 import { MemberSheet } from './chat/MemberSheet';
+import { MentionChooser } from './chat/MentionChooser';
+import { keepMentions, mentionName, mentionTargets } from '../lib/chatMentions';
 import { ForwardIcon } from './chat/ForwardIcon';
 import { MultiSelectFilter } from './MultiSelectFilter';
 import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
@@ -75,7 +77,7 @@ import { enableWebPush, webPushPermission } from '../lib/webPush';
 import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
 import { loadCachedRooms, saveCachedRooms, cachedMessages, cacheMessages, forgetCachedMessages } from '../lib/chatCache';
-import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, mentionName, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
+import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
 import { ShareToChat, SendFilesTo } from './chat/ShareToChat';
 import { ChatWelcome } from './chat/ChatWelcome';
 import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
@@ -1171,8 +1173,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: 'This message was deleted', last_message_type: 'text', last_message_unsent: true, last_message_filename: null, last_message_state: null } : r)));
     };
     socket.on('receive_message', onReceive);
-    const onEdited = ({ roomId, messageId, content, edited_at }: { roomId: number; messageId: number; content: string; edited_at: string }) => {
-      if (roomId === activeRoomIdRef.current) patchMessage(messageId, { content, edited_at });
+    const onEdited = ({ roomId, messageId, content, edited_at, payload }: { roomId: number; messageId: number; content: string; edited_at: string; payload?: string | null }) => {
+      if (roomId === activeRoomIdRef.current) patchMessage(messageId, { content, edited_at, ...(payload !== undefined ? { payload } : {}) });
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: content } : r)));
     };
     // A photo's small copy / a PDF's first page, drawn by the sender after the message went out.
@@ -1283,6 +1285,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   };
   // Group info -> a member: their card (chat/MemberSheet.tsx), and the admin actions on them.
   const [memberSheet, setMemberSheet] = useChatState<ChatRoomMember | null>(null);
+  useBackButtonClose(!!memberSheet, () => setMemberSheet(null));
+  // "@Name" in a message -> that person's card. By the id kept on the message; a name two members share, typed by
+  // hand, asks which one (lib/chatMentions.ts). Needs the same switch as the card itself.
+  const [mentionChoice, setMentionChoice] = useChatState<ChatRoomMember[] | null>(null);
+  useBackButtonClose(!!mentionChoice, () => setMentionChoice(null));
+  const mentionLink = (msg: ChatMessage) => (name: string) => {
+    if (!canMessageMember || !activeRoom || activeRoom.type === 'direct' || membersRoomId !== activeRoom.id) return null;
+    const who = mentionTargets(name, msg, members.map((m) => ({ id: m.user_id, name: m.name || '', m }))).map((x) => x.m);
+    if (!who.length) return null;
+    return () => {
+      // The finger that opened the message menu by a long press is not a tap on the name.
+      if (menuMsg) return;
+      if (who.length === 1) setMemberSheet(who[0]);
+      else setMentionChoice(who);
+    };
+  };
   const toggleMemberAdmin = async (m: ChatRoomMember) => {
     if (!activeRoomId) return;
     await fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/members/${m.user_id}`), {
@@ -1856,14 +1874,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     if (boxNamesRef.current && messageInputRef.current) boxNamesRef.current.scrollTop = messageInputRef.current.scrollTop;
   });
 
-  // Who was picked from the @ list, by id (name -> ids). Sent with the message so two people with one name are told apart.
-  const mentionPicksRef = useRef<Map<string, number>>(new Map());
+  // Who was picked from the @ list, by id, in order. Sent with the message so two people with one name are told apart.
+  const mentionPicksRef = useRef<number[]>([]);
   // The message box had the keyboard when Send was pressed: give it back after sending.
   const keepTypingRef = useRef(false);
   const insertMention = useCallback(
     (name: string, id?: number) => {
       name = mentionName(name);
-      if (id) mentionPicksRef.current.set(name + '#' + id, id);
+      // Picked again = last (keepMentions keeps the last pick of a name written once).
+      if (id) mentionPicksRef.current = [...mentionPicksRef.current.filter((x) => x !== id), id];
       const input = messageInputRef.current;
       const cursorPos = input?.selectionStart ?? messageInput.length;
       const before = messageInput.slice(0, cursorPos);
@@ -1886,17 +1905,20 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     // The server refuses a longer message (ChatRoutes.ts MAX_CHAT_TEXT); the counter under the box says so.
     if (content.length > CHAT_TEXT_MAX) return;
     setSending(true);
+    // Picked @names still in the text, as member ids.
+    const mentionIds = keepMentions(content, members.map((m) => ({ id: m.user_id, name: m.name || '' })), mentionPicksRef.current);
     if (editing) {
       setEditError('');
       fetch(apiUrl(`/api/chat/messages/${editing.id}/edit`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ content })
+        body: JSON.stringify({ content, ...(mentionIds.length ? { mentionIds } : {}) })
       })
         .then(async (res) => {
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || 'Could not edit the message');
-          if (!data.unchanged) setMessages((prev) => prev.map((m) => (m.id === editing.id ? { ...m, content: data.content, edited_at: data.edited_at } : m)));
+          mentionPicksRef.current = mentionPicksRef.current.filter((x) => !mentionIds.includes(x));
+          if (!data.unchanged) setMessages((prev) => prev.map((m) => (m.id === editing.id ? { ...m, content: data.content, edited_at: data.edited_at, payload: data.payload } : m)));
           setEditing(null);
           setMessageInput(editStashRef.current);
         })
@@ -1906,15 +1928,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     }
     // Into the outbox: it shows at once with a clock, goes when it can, and is
     // never lost (lib/chatOutbox.ts). The box clears straight away.
-    // Picked @names still in the text, as member ids.
-    const mentionIds = [...new Set([...mentionPicksRef.current.entries()].filter(([k]) => content.includes('@' + k.slice(0, k.lastIndexOf('#')))).map(([, id]) => id))];
-    mentionPicksRef.current = new Map();
+    mentionPicksRef.current = [];
     sendText(activeRoomId, content, replyTo, mentionIds);
     setSending(false);
     setMessageInput('');
     setReplyTo(null);
     setMentionQuery(null);
-  }, [messageInput, activeRoomId, sending, replyTo, token, editing]);
+  }, [messageInput, activeRoomId, sending, replyTo, token, editing, members]);
 
   // Message box grows with its content (now a <textarea>, so Enter can make
   // a new line instead of always sending — see the onKeyDown below) up to a
@@ -2831,7 +2851,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                   // w-0 min-w-full: takes the attachment's width instead of widening the bubble past it.
                                   className={`whitespace-pre-wrap break-words ${mediaText ? 'w-0 min-w-full px-1.5 pt-1.5 pb-0.5' : ''}`}
                                 >
-                                  {renderMessageContent(stat.content, members, messageMentionsAll(stat))}
+                                  {renderMessageContent(stat.content, members, messageMentionsAll(stat), mentionLink(stat))}
                                   {inlineMeta && <span aria-hidden className="inline-block" style={{ width: (isMe ? 76 : 57) + (stat.edited_at ? 40 : 0) + (msg.starred ? 16 : 0) + (msg.expires_at ? 16 : 0) }} />}
                                 </p>
                               )
@@ -4814,34 +4834,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         />
       )}
 
-      {memberSheet && activeRoom && activeRoom.type !== 'direct' && (
-        <MemberSheet
-          token={token}
-          roomId={activeRoom.id}
-          member={memberSheet}
-          isRoomAdmin={isRoomAdmin}
-          onClose={() => setMemberSheet(null)}
-          onMessage={() => {
-            const id = memberSheet.user_id;
-            setMemberSheet(null);
-            setShowInfoPanel(false);
-            void openDirectWith(id);
-          }}
-          onOpenGroup={(id) => {
-            setMemberSheet(null);
-            setShowInfoPanel(false);
-            void openRoom(id);
-          }}
-          onToggleAdmin={() => {
-            const m = memberSheet;
-            setMemberSheet({ ...m, role: m.role === 'admin' ? 'member' : 'admin' });
-            void toggleMemberAdmin(m);
-          }}
-          onRemove={async () => {
-            if (await removeMember(memberSheet)) setMemberSheet(null);
-          }}
-        />
-      )}
       {/* Message menu: react, reply, copy, delete for me / for everyone. */}
       {menuMsg && activeRoom && (
         <MessageMenu
@@ -4901,6 +4893,50 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           refreshKey={messages.reduce((a, m) => Math.max(a, m.id), 0)}
           onClose={() => setThreadRootId(null)}
           onSend={(text, root) => sendText(activeRoomId, text, root)}
+          words={(m) => renderMessageContent(m.content || '', members, messageMentionsAll(m), mentionLink(m))}
+        />
+      )}
+      {/* After the thread popup: a name tapped there opens its card on top. */}
+      {memberSheet && activeRoom && activeRoom.type !== 'direct' && (
+        <MemberSheet
+          token={token}
+          roomId={activeRoom.id}
+          member={memberSheet}
+          isRoomAdmin={isRoomAdmin && memberSheet.user_id !== user.id}
+          isMe={memberSheet.user_id === user.id}
+          onClose={() => setMemberSheet(null)}
+          onMessage={() => {
+            const id = memberSheet.user_id;
+            setMemberSheet(null);
+            setThreadRootId(null);
+            setShowInfoPanel(false);
+            void openDirectWith(id);
+          }}
+          onOpenGroup={(id) => {
+            setMemberSheet(null);
+            setThreadRootId(null);
+            setShowInfoPanel(false);
+            void openRoom(id);
+          }}
+          onToggleAdmin={() => {
+            const m = memberSheet;
+            setMemberSheet({ ...m, role: m.role === 'admin' ? 'member' : 'admin' });
+            void toggleMemberAdmin(m);
+          }}
+          onRemove={async () => {
+            if (await removeMember(memberSheet)) setMemberSheet(null);
+          }}
+        />
+      )}
+      {mentionChoice && activeRoom && (
+        <MentionChooser
+          token={token}
+          people={mentionChoice}
+          onClose={() => setMentionChoice(null)}
+          onPick={(m) => {
+            setMentionChoice(null);
+            setMemberSheet(m);
+          }}
         />
       )}
       {whoMsg && (

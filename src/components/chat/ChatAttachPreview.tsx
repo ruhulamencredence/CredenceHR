@@ -36,6 +36,7 @@ import { QuoteThumb, QuoteWords } from './ChatQuote';
 import { UserAvatar } from '../UserAvatar';
 import { EmojiPicker } from './EmojiPicker';
 import { useVideoThumb } from '../../lib/videoThumb';
+import { keepMentions, mentionName } from '../../lib/chatMentions';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { usePhotoZoom } from './photoZoom';
 
@@ -490,9 +491,9 @@ export const ChatAttachPreview: React.FC<{
   // Typed text goes onto the photo once (Enter, leaving the box and a tap beside it can come together).
   const typing = useRef(false);
   const [textVal, setTextVal] = useState('');
-  // @ in the caption: what is typed after "@", and who was picked (draft -> name -> id).
+  // @ in the caption: what is typed after "@", and who was picked (draft -> ids, in the order picked).
   const [mentionQ, setMentionQ] = useState<string | null>(null);
-  const picks = useRef(new Map<string, Map<string, number>>());
+  const picks = useRef(new Map<string, number[]>());
   const mentionList = useMemo(() => {
     if (mentionQ === null || !mentionMembers.length) return [];
     const q = mentionQ.toLowerCase();
@@ -506,15 +507,15 @@ export const ChatAttachPreview: React.FC<{
     setMentionQ(m && mentionMembers.length ? m[2] : null);
   };
   const insertMention = (name: string, id?: number) => {
+    name = mentionName(name);
     const el = captionRef.current;
     if (!el || !active) return;
     const caret = el.selectionStart ?? el.value.length;
     const before = el.value.slice(0, caret).replace(/@([^\s@]{0,30})$/, `@${name} `);
     const next = before + el.value.slice(caret);
     if (id) {
-      const mp = picks.current.get(active.key) || new Map<string, number>();
-      mp.set(name, id);
-      picks.current.set(active.key, mp);
+      // In the order picked; picked again = last (keepMentions, lib/chatMentions.ts).
+      picks.current.set(active.key, [...(picks.current.get(active.key) || []).filter((x) => x !== id), id]);
     }
     onChange(drafts.map((d) => (d.key === active.key ? { ...d, caption: next } : d)));
     setMentionQ(null);
@@ -829,9 +830,8 @@ export const ChatAttachPreview: React.FC<{
     if (tooBig.length || sending) return;
     // Picked @names still in each caption, as member ids.
     const withMentions = drafts.map((d) => {
-      const mp = picks.current.get(d.key);
-      const ids = mp ? [...mp.entries()].filter(([n]) => d.caption.includes(`@${n}`)).map(([, id]) => id) : [];
-      return ids.length ? { ...d, mentionIds: [...new Set(ids)] } : d;
+      const ids = keepMentions(d.caption, mentionMembers, picks.current.get(d.key) || []);
+      return ids.length ? { ...d, mentionIds: ids } : d;
     });
     drafts = withMentions;
     if (!drafts.some((d) => d.rotation || (d.ops && d.ops.length))) return onSend(drafts);
