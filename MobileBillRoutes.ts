@@ -30,6 +30,7 @@
 // a SIM (LINKED_TABLES).
 
 import { recordSimHolder } from "./SimInventory";
+import { applyMatches, matchRows, matchSummary, resolveMatch, syncContactFromSim } from "./SimContactLink";
 import type { Express } from "express";
 import type { AlertType } from "./Alerts";
 
@@ -215,7 +216,7 @@ interface LimitChange {
   for_month?: string | null;
 }
 
-async function logSim(queryDB: QueryDB, simId: number, action: string, message: string, actorId: number | null, change?: LimitChange) {
+export async function logSim(queryDB: QueryDB, simId: number, action: string, message: string, actorId: number | null, change?: LimitChange) {
   try {
     if (change) {
       await queryDB(
@@ -633,6 +634,8 @@ export function registerMobileBillRoutes(app: Express, deps: MobileBillRouteDeps
         new_limit: f.limit,
         change_kind: "added"
       });
+      // Employees -> Contact No. follows the SIM (SimContactLink.ts).
+      await syncContactFromSim(queryDB, null, { phone: f.phone, employeeId: f.employeeId, active: f.status === "active" }, Number(req.user.id));
       if (f.emp?.user_id) {
         await createAlert(queryDB, {
           userId: f.emp.user_id,
@@ -664,6 +667,12 @@ export function registerMobileBillRoutes(app: Express, deps: MobileBillRouteDeps
       if (old.employee_id !== f.employeeId || (old.duty_location || null) !== (f.dutyLocation || null)) {
         await recordSimHolder(queryDB, id, f.emp ? { id: f.emp.id, name: f.emp.name } : null, f.dutyLocation);
       }
+      await syncContactFromSim(
+        queryDB,
+        { phone: old.phone_number, employeeId: old.employee_id },
+        { phone: f.phone, employeeId: f.employeeId, active: f.status === "active" },
+        actor
+      );
       if (old.employee_id !== f.employeeId) {
         await logSim(queryDB, id, "assigned", f.emp ? `Given to ${f.emp.name}${old.employee ? ` (was ${old.employee.name})` : ""}.` : `Taken back from ${old.employee?.name || "the employee"}.`, actor);
         if (f.emp?.user_id) {
@@ -752,6 +761,7 @@ export function registerMobileBillRoutes(app: Express, deps: MobileBillRouteDeps
             [r.phone_number, r.operator, r.employee_id, r.duty_location, r.limit_amount, r.limit_source, req.user.id]
           );
           await recordSimHolder(queryDB, Number(ins.insertId), r.employee_id ? { id: Number(r.employee_id), name: r.employee_name } : null, r.duty_location);
+          if (r.employee_id) await syncContactFromSim(queryDB, null, { phone: r.phone_number, employeeId: Number(r.employee_id), active: true }, Number(req.user.id));
           await logSim(queryDB, Number(ins.insertId), "added", `Imported${r.employee_name ? ` for ${r.employee_name}` : ""}, limit ৳${r.limit_amount}.`, Number(req.user.id), {
             old_limit: null,
             new_limit: Number(r.limit_amount),
@@ -765,69 +775,32 @@ export function registerMobileBillRoutes(app: Express, deps: MobileBillRouteDeps
     }
   });
 
-  // Office SIMs from the Employees' own "Contact No." (all_employees.phone):
-  // every active employee's office number not yet in the SIM list becomes a
-  // SIM given to them, operator from the number, limit from their employee
-  // type (Limits), duty location = their Branch. dry_run (default) only
-  // shows what would happen; numbers already listed are never changed.
-  app.post("/api/mobile-bill/sims/from-employees", authenticateToken, hrOnly, async (req: any, res: any) => {
+  // SIMs -> Match with Employees: the SIM list against Employees -> Contact
+  // No. (SimContactLink.ts). GET only shows; POST does the ticked kinds that
+  // have one clear answer; /:id is one row where HR says which side is right.
+  app.get("/api/mobile-bill/match", authenticateToken, hrOnly, async (_req: any, res: any) => {
     try {
-      const dryRun = req.body?.dry_run !== false;
-      const [emps, pols, sims, raw]: any[] = await Promise.all([
-        employees(),
-        policies(),
-        loadSims(),
-        queryDB("SELECT id, phone FROM all_employees WHERE is_active = 1 AND phone IS NOT NULL AND TRIM(phone) <> ''")
-      ]);
-      const empById = new Map<number, any>(emps.map((e: any) => [e.id, e]));
-      const simByPhone = new Map<string, any>(sims.map((x: any) => [x.phone_number, x]));
-      const people = (raw || []).map((r: any) => ({ emp: empById.get(Number(r.id)), raw: String(r.phone), phone: normalizeMobile(r.phone) })).filter((r: any) => r.emp);
-      const count = new Map<string, number>();
-      for (const r of people) if (r.phone) count.set(r.phone, (count.get(r.phone) || 0) + 1);
-      const rows = people
-        .map((r: any) => {
-          const out: any = {
-            employee_id: r.emp.id,
-            employee_code: r.emp.employee_code,
-            name: r.emp.name,
-            department: r.emp.department,
-            phone_number: r.phone || r.raw,
-            duty_location: r.emp.work_station || null
-          };
-          const have = r.phone ? simByPhone.get(r.phone) : null;
-          if (!r.phone) return { ...out, status: "invalid", note: "Not a mobile number (01XXXXXXXXX)" };
-          if ((count.get(r.phone) || 0) > 1) return { ...out, status: "shared", note: "The same number is on more than one employee" };
-          if (have && have.employee_id === r.emp.id) return { ...out, status: "already", note: "Already in the SIM list for them" };
-          if (have) return { ...out, status: "other", note: have.employee ? `In the SIM list for ${have.employee.name}` : "In the SIM list, not given to anyone" };
-          out.operator = operatorOf(r.phone);
-          out.limit_amount = typeLimit(pols, r.emp.employee_type);
-          if (!out.operator) return { ...out, status: "invalid", note: "Operator not known from the number" };
-          if (out.limit_amount == null) return { ...out, status: "no_limit", note: `No limit for ${r.emp.employee_type ? `"${r.emp.employee_type}"` : "their employee type"} and no default — set one under Limits` };
-          return { ...out, status: "new", note: null };
-        })
-        .sort((a: any, b: any) => String(a.status).localeCompare(String(b.status)) || String(a.name).localeCompare(String(b.name)));
-      const add = rows.filter((r: any) => r.status === "new");
-      if (!dryRun) {
-        for (const r of add) {
-          const ins: any = await queryDB(
-            "INSERT INTO mobile_sims (phone_number, operator, employee_id, duty_location, limit_amount, limit_source, status, created_by) VALUES (?, ?, ?, ?, ?, 'type', 'active', ?)",
-            [r.phone_number, r.operator, r.employee_id, r.duty_location, r.limit_amount, req.user.id]
-          );
-          const simId = Number(ins.insertId);
-          await recordSimHolder(queryDB, simId, { id: r.employee_id, name: r.name }, r.duty_location);
-          await logSim(queryDB, simId, "added", `From Employees (Contact No.) for ${r.name}, limit ৳${r.limit_amount}.`, Number(req.user.id), {
-            old_limit: null,
-            new_limit: Number(r.limit_amount),
-            change_kind: "added"
-          });
-        }
-      }
-      const by = (st: string) => rows.filter((r: any) => r.status === st).length;
-      res.json({
-        dry_run: dryRun,
-        summary: { new: add.length, already: by("already"), other: by("other"), shared: by("shared"), invalid: by("invalid"), no_limit: by("no_limit") },
-        rows
-      });
+      const rows = await matchRows(queryDB);
+      res.json({ summary: matchSummary(rows), rows });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/mobile-bill/match", authenticateToken, hrOnly, async (req: any, res: any) => {
+    try {
+      const statuses: string[] = Array.isArray(req.body?.statuses) ? req.body.statuses.map(String) : [];
+      res.json({ done: await applyMatches(queryDB, statuses, Number(req.user.id)) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/mobile-bill/match/:id(\\d+)", authenticateToken, hrOnly, async (req: any, res: any) => {
+    try {
+      const error = await resolveMatch(queryDB, Number(req.params.id), String(req.body?.action || ""), Number(req.user.id));
+      if (error) return res.status(400).json({ error });
+      res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

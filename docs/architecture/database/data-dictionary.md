@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩১১টি টেবিল, ৩৩৭৩টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩১২টি টেবিল, ৩৩৮৫টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -3947,6 +3947,21 @@ Unique: `unique_user_department`(user_id,department)
 | `uploaded_by` | int(11) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
+### `leave_application_year_days`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `leave_application_id` | int(11) | না |  | FK → `leave_applications.id` |
+| `leave_year` | int(11) | না |  | |
+| `source` | varchar(10) | না |  | |
+| `snapshot_id` | int(11) | হ্যাঁ |  | |
+| `days` | decimal(5,1) | না |  | |
+| `returned_at` | timestamp | হ্যাঁ |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+Unique: `uq_layd`(leave_application_id,leave_year)
+
 ### `leave_applications`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -3994,6 +4009,9 @@ Unique: `unique_user_department`(user_id,department)
 | `label` | varchar(150) | হ্যাঁ |  | |
 | `balance` | decimal(6,1) | না | default 0.0 | |
 | `taken_days` | decimal(6,1) | না | default 0.0 | |
+| `booked_next` | decimal(6,1) | না | default 0.0 | |
+| `late_days` | decimal(6,1) | না | default 0.0 | |
+| `carry_max` | decimal(6,1) | হ্যাঁ |  | |
 
 Unique: `uq_lbsr`(snapshot_id,user_id,balance_key)
 
@@ -4011,6 +4029,7 @@ Unique: `uq_lbsr`(snapshot_id,user_id,balance_key)
 | `note` | varchar(255) | হ্যাঁ |  | |
 | `account_count` | int(11) | না | default 0 | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `late_ready` | tinyint(1) | না | default 0 | |
 
 ### `leave_balance_workflow_items`
 

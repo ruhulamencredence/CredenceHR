@@ -582,3 +582,7 @@ Module Access-এ যার "Extension numbers" switch চালু, আর Supe
 
 **প্রশ্ন: Chat-এ "APPROVED" sticker পাঠালে কি কোনো আবেদন অনুমোদন হয়ে যায়?**
 উত্তর: না, sticker শুধু একটা ছবি। অনুমোদন হয় শুধু Approvals থেকে, approver নিজের account দিয়ে করলে। Sticker কে রাখবেন সেটা আলাদা অনুমতি (**Manage stickers**); ভুল বোঝার ভয় থাকলে Admin Panel → Chat Reports → Stickers থেকে ওটা বন্ধ করা যায়।
+
+**Employees-এর account কি Contact No. বদলে অন্যের SIM নিয়ে নিতে পারে?**
+
+উত্তর: না। শুধু stock-এ থাকা (কাউকে না দেওয়া) চালু SIM যুক্ত হয়। অন্যের SIM সরাতে Mobile Bill module লাগে, আর প্রতিটা বদল SIM-এর activity log-এ থাকে (`SimContactLink.ts`)।

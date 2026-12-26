@@ -1129,6 +1129,12 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <p><strong>Employees-এ Check-in project (২১ ডিসেম্বর):</strong> Employees তালিকায় প্রতিটা login কোথায় Check In করতে পারে (project-এর নাম ও তারিখ) দেখায়। এর জন্য Employees module যথেষ্ট, কারণ project-এর নাম Employees-এর Branch তথ্যের মতোই প্রতিষ্ঠানের ভেতরের তথ্য। বদলানো যায় শুধু আগের API দিয়েই (<code>PUT /api/users/:id/attendance-projects</code>, <code>PUT /api/users/attendance-projects/bulk</code>), যা Users module + <code>edit_add</code> চায় এবং Admin অন্য Admin বা Superadmin-কে বদলাতে পারেন না (<code>guardTarget</code>)। UI-তে editor, টিক আর bulk বার একই অনুমতি ছাড়া দেখায় না। শুধু Employees আছে এমন account PUT করলে 403 পায় (পরীক্ষা করা হয়েছে)।</p>
 </li>
 </ul>
+<h2 id="leave-year">ভুল Leave Year থেকে কাটা ছুটি ঠিক করা (২৬ ডিসেম্বর)</h2>
+<ul>
+<li><code>GET</code> ও <code>POST /api/leave-year-fixes</code> (<code>LeaveRoutes.ts</code>) দুটোতেই <code>requireLeaveManager</code> + layer <code>requireLeaveManagerLayer("fix_leave_year")</code>। Layer-টা explicit-only: ব্যালেন্স বদলায়, তাই আগে থেকে Leave Manage থাকা account নিজে থেকে পায় না, Superadmin টিক দেন। UI-ও একই layer দেখে।</li>
+<li>Client শুধু আবেদনের id পাঠায়; দিন, বছর ও ব্যালেন্স server নিজে বের করে, শুধু সেই তালিকায় থাকা আবেদনেই কাজ করে। <code>leave_application_year_days</code>-এর unique key থাকায় দুবার চাপলেও একবারই বদলায়।</li>
+<li>আবেদনের দিন কোন বছর থেকে কাটবে তাও server ঠিক করে; বন্ধ বছরের ব্যালেন্স শর্তসহ UPDATE-এ কমে, তাই একসাথে অনেক আবেদনেও বাকির বেশি কাটে না।</li>
+</ul>
 <h2 id="medical-file">ছুটির medical file (২৪ ডিসেম্বর)</h2>
 <ul>
 <li>চিকিৎসার কাগজ ব্যক্তিগত। খুলতে পারেন শুধু আবেদনকারী (<code>GET /api/leave-applications/:id/medical-files/:fileId</code>, নিজের না হলে 404), ঐ আবেদনের approver, আর Superadmin / Approvals / Leave Applications module (<code>/api/approval-details/file</code>)। শুধু <strong>Reliever</strong> হিসেবে যিনি আবেদন দেখেন তিনি file দেখেন না (তালিকায়ও আসে না, সরাসরি চাইলে 403)।</li>
@@ -1140,4 +1146,5 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <li>যোগ করা বা চালু-বন্ধ করতে Chat Reports module-এর আলাদা layer <code>manage_stickers</code> লাগে (explicit only, শুরুতে শুধু Superadmin)। শুধু এই layer থাকলে report-এর তালিকা দেখা যায় না: <code>/api/chat-reports</code> এখন <code>read</code> বা <code>report_resolve</code> layer-ও যাচাই করে।</li>
 <li>Server file-এর ভেতর দেখে ধরন ঠিক করে (শুধু PNG / WebP, ১ MB), তারপর ছবিটা নতুন করে আঁকে; SVG বা অন্য কিছু ঢোকে না, আসল file-এর বাড়তি তথ্যও থাকে না। যোগ ও চালু-বন্ধ <code>chat_audit</code>-এ লেখা হয়।</li>
 <li>পাঠানোর সময় client শুধু id দেয়; নাম server নিজে বসায়, বন্ধ sticker 404। ছবি দেখতে sign-in ও Chat লাগে।</li>
-</ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+</ul>
+<p><strong>Contact No. ↔ SIM (২৬ ডিসেম্বর):</strong> Employees module-এর account Contact No. save করলে stock-এর SIM সেই কর্মীর হতে পারে, আর Mobile Bill-এর account SIM দিলে / ফেরত নিলে Contact No. বদলাতে পারে — দুটোই শুধু ওই একটা নম্বরের জন্য, আর লগে কে করেছেন থাকে। কারো হাতে থাকা SIM এভাবে সরানো যায় না। <code>GET /api/employees/contact-sim</code> limit বা bill দেখায় না, শুধু নম্বরটা কার কাছে।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

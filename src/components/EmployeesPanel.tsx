@@ -19,6 +19,7 @@ import { passwordProblem, PASSWORD_HINT } from '../lib/passwordPolicy';
 import { useMyCompanies } from '../lib/company';
 
 import { DateInput } from './DateInput';
+import { ContactSimHint } from './ContactSimHint';
 import { TransferForm } from './TransferForm';
 import { SearchSelect, Combobox } from './Combobox';
 import { EmployeeTeamCard, SupervisorSourceTag } from './EmployeeTeamCard';
@@ -1080,7 +1081,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
       setMessage({
         type: careerNote.includes('not saved') ? 'error' : 'success',
-        text: (editingId ? 'Employee updated.' : form.create_login ? 'Employee added with a login account.' : 'Employee added.') + careerNote
+        text: (editingId ? 'Employee updated.' : form.create_login ? 'Employee added with a login account.' : 'Employee added.') + (data.sim_given ? ` The SIM ${data.sim_given} is now theirs in SIM Management too.` : '') + careerNote
       });
       // Probation -> confirmed: offer HR the Leave days to add (only to an account with the Joiner & Probation layer).
       const wasProbation = !!editingId && loadedJobBase.trim().toLowerCase() === 'probation';
@@ -1934,6 +1935,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                     placeholder="e.g. 01877772209"
                     className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
                   />
+                  <ContactSimHint token={token} phone={form.phone} employeeId={editingId} onUse={(n) => setForm((f) => ({ ...f, phone: n }))} />
                 </div>
                 <div>
                   <label htmlFor="emp-extension-no" className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Extension No.</label>
