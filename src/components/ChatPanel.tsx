@@ -742,6 +742,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Targeting this container specifically makes that structurally
   // impossible: it can never move anything outside itself.
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const roomSearchRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   // Chat's own camera (chat/ChatCamera.tsx): tap for photo, hold for video.
@@ -3233,12 +3234,35 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 <div className="relative">
                   <Search className="w-[18px] h-[18px] text-slate-500 absolute left-4 top-1/2 -translate-y-1/2 z-[1]" />
                   <input
+                    ref={roomSearchRef}
                     type="text"
                     value={roomSearch}
                     onChange={(e) => setRoomSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Escape' || !roomSearch) return;
+                      e.stopPropagation();
+                      setRoomSearch('');
+                    }}
                     placeholder={listTab === 'calls' ? 'Search calls…' : 'Search chats...'}
-                    className={`chat-list-search w-full h-10 pl-11 ${canFilter ? 'pr-12' : 'pr-4'} rounded-full text-[15px] focus:outline-none`}
+                    className={`chat-list-search w-full h-10 pl-11 ${canFilter ? (roomSearch ? 'pr-[76px]' : 'pr-12') : roomSearch ? 'pr-11' : 'pr-4'} rounded-full text-[15px] focus:outline-none`}
                   />
+                  {roomSearch && (
+                    <button
+                      type="button"
+                      // The box keeps the cursor, to type something else at once.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setRoomSearch('');
+                        roomSearchRef.current?.focus();
+                      }}
+                      aria-label="Clear search"
+                      title="Clear"
+                      data-testid="chat-list-search-clear"
+                      className={`absolute ${canFilter ? 'right-10' : 'right-1.5'} top-1/2 -translate-y-1/2 z-[1] p-1.5 rounded-full text-slate-500 hover:bg-slate-200/70`}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                   {canFilter && (
                     <button
                       type="button"
