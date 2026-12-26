@@ -29,7 +29,8 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
+import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Music, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
+import { QuickRepliesPopup, SlashReplyList, useQuickReplies, useSlashReplies } from './chat/ChatQuickReplies';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
 import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
@@ -59,7 +60,7 @@ import { EmojiPicker } from './chat/EmojiPicker';
 import { StickerImage } from './chat/StickerImage';
 import { stickerIdOf, stickerName, type Sticker } from '../lib/chatStickers';
 import { loadEmoji } from '../lib/emoji';
-import { VoiceNote } from './chat/VoiceNote';
+import { AudioFile, VoiceNote } from './chat/VoiceNote';
 import { ChatApprovals, useApprovalCount } from './chat/ChatApprovals';
 import { AttachMenu, ScheduleComposer, useScheduled, PollComposer, LocationComposer, ContactComposer, PollBubble, LocationCard, ContactCard, type RichKind } from './chat/ChatRich';
 import { ThreadSheet } from './chat/ChatThread';
@@ -77,7 +78,7 @@ import { enableWebPush, webPushPermission } from '../lib/webPush';
 import { isIOSDevice, isStandalone } from './AddToHomeScreen';
 import { openAttachment } from '../lib/openAttachment';
 import { loadCachedRooms, saveCachedRooms, cachedMessages, cacheMessages, forgetCachedMessages } from '../lib/chatCache';
-import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
+import { timeOnly, dayKey, dayLabel, listTimeLabel, formatRecordingTime, roomDisplayName, CHAT_ATTACH_ACCEPT, CHAT_ATTACH_ACCEPT_VIDEO, CHAT_AUDIO_ACCEPT, CHAT_PHOTO_ACCEPT, isAudioFile, isVideoFile, avatarColor, CHAT_TEXT_MAX, firstLink, messageMentionsAll, renderMessageContent, LinkPreviewCard, VideoAttachment, AttachmentImage, buildAlbums } from './chat/ChatMessageParts';
 import { ShareToChat, SendFilesTo } from './chat/ShareToChat';
 import { ChatWelcome } from './chat/ChatWelcome';
 import { type ChatPlace, PLACE_NAME, inPlaces, PlaceChips, deptOptionsOf, MemberPickerModal, NewRoomModal, LinkGroupModal } from './chat/NewChatModals';
@@ -128,7 +129,7 @@ function roomPreview(room: ChatRoom, meId: number): [React.ComponentType<{ class
     case 'image': return [ImageIcon, text || 'Photo'];
     case 'video': return [Video, text || `Video${long(room.last_message_seconds)}`];
     case 'audio': return [Mic, `Voice message${long(Number(/-(\d{1,5})s\.\w+$/.exec(name)?.[1]))}`];
-    case 'file': return [FileText, text || name || 'File'];
+    case 'file': return [isAudioFile({ name }) ? Music : FileText, text || name || 'File'];
   }
   // A call's record (CallRoutes.ts logCall).
   const call = /^📞\s*(.+)$/su.exec(text);
@@ -147,7 +148,7 @@ const HitIcon: React.FC<{ m: ChatMessage }> = ({ m }) => {
     location: [MapPin, 'Location'],
     contact: [UserRound, 'Contact'],
     sticker: [StickerIcon, 'Sticker'],
-    file: /\.(xlsx?|xlsm|csv)$/.test(n) ? [FileSpreadsheet, 'Excel file'] : /\.(zip|rar|7z)$/.test(n) ? [FileArchive, 'Zip file'] : [FileText, /\.pdf$/.test(n) ? 'PDF file' : 'File']
+    file: isAudioFile({ name: n }) ? [Music, 'Audio file'] : /\.(xlsx?|xlsm|csv)$/.test(n) ? [FileSpreadsheet, 'Excel file'] : /\.(zip|rar|7z)$/.test(n) ? [FileArchive, 'Zip file'] : [FileText, /\.pdf$/.test(n) ? 'PDF file' : 'File']
   };
   const it = by[m.message_type];
   if (!it) return null;
@@ -773,6 +774,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Poll / location / contact card: each its own switch (Module Access -> Chat); the 📎 menu lists only what is allowed.
   const canPoll = user.role === 'superadmin' || !!user.can_send_chat_poll;
   const canLocation = user.role === 'superadmin' || !!user.can_send_chat_location;
+  // An audio file that plays in the chat, and quick replies: each its own switch too.
+  const canAudio = user.role === 'superadmin' || !!user.can_send_chat_audio;
+  const canQuick = user.role === 'superadmin' || !!user.can_use_chat_quick_replies;
+  const quick = useQuickReplies(token, canQuick);
   const canContact = user.role === 'superadmin' || !!user.can_send_chat_contact;
   // "Message <name>" on someone's message in a group (Module Access -> Chat: message a group member).
   const canMessageMember = user.role === 'superadmin' || !!user.can_message_group_members;
@@ -847,7 +852,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useEffect(() => void reloadPrivacy(), [reloadPrivacy]);
   // "last seen …" in a one-to-one chat's header (only while the other is not online).
   const [lastSeen, setLastSeen] = useChatState<{ userId: number; at: string | null } | null>(null);
-  const anyRich = canPoll || canLocation || canContact || canSchedule;
   const [scheduled, reloadScheduled] = useScheduled(token, canSchedule, getChatSocket());
   // The Approvals button (Module Access -> Chat: approvals): own pending approvals, decided here.
   const canApprovals = user.role === 'superadmin' || !!user.can_use_chat_approvals;
@@ -1814,6 +1818,26 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     [activeRoomId, activeRoom?.type]
   );
 
+  // A quick reply goes into the box, to be sent or changed first (chat/ChatQuickReplies.tsx).
+  const putInBox = (text: string) => {
+    handleTyping(text, text.length);
+    requestAnimationFrame(() => {
+      messageInputRef.current?.focus({ preventScroll: true });
+      messageInputRef.current?.setSelectionRange(text.length, text.length);
+    });
+  };
+  const slash = useSlashReplies(canQuick && !editing && !!activeRoomId, quick.items, messageInput, putInBox);
+  // 📎 -> Document / Photos / Audio: one chooser, told what to offer just before it opens.
+  const pickKindRef = useRef<'document' | 'photos' | 'audio'>('photos');
+  const pickFiles = (kind: 'document' | 'photos' | 'audio') => {
+    const el = fileInputRef.current;
+    if (!el) return;
+    pickKindRef.current = kind;
+    if (kind === 'document') el.removeAttribute('accept');
+    else el.accept = kind === 'audio' ? CHAT_AUDIO_ACCEPT : canSendVideo ? `${CHAT_PHOTO_ACCEPT},video/*` : CHAT_PHOTO_ACCEPT;
+    el.click();
+  };
+
   // Candidates shown in the @mention dropdown — every room member (besides
   // yourself) whose name contains what's typed after "@" so far.
   // "@all": offered only to an account with "Chat: @all in groups", in a group of three or more.
@@ -1991,7 +2015,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // chat / page keeps them — the bar above the box opens them again.
   const [attachDrafts, setAttachDrafts] = useChatState<AttachDraft[] | null>(null);
   const [attachOpen, setAttachOpen] = useChatState(false);
-  const openAttach = useCallback((files: FileList | File[] | null | undefined) => {
+  const openAttach = useCallback((files: FileList | File[] | null | undefined, asFile = false) => {
     if (!files || !files.length) return;
     // Read the files now: the picker's FileList empties once its value is reset.
     let list = Array.from(files);
@@ -2001,7 +2025,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setTimeout(() => setToast(''), 3000);
       if (!list.length) return;
     }
-    const drafts = toDrafts(list);
+    const drafts = toDrafts(list, asFile);
     setAttachDrafts((prev) => [...(prev || []), ...drafts].slice(0, MAX_ATTACH_FILES));
     setAttachOpen(true);
   }, [canSendVideo]);
@@ -2020,11 +2044,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       addPreparing(roomId, left);
       try {
         for (let i = 0; i < drafts.length; i++) {
-          const { file, caption, mentionIds } = drafts[i];
+          const { file, caption, mentionIds, asFile } = drafts[i];
           const ok = await uploadAttachmentMessage({
             mentionIds,
             blob: file,
-            messageType: file.type.startsWith('image/') ? 'image' : isVideoFile(file) ? 'video' : 'file',
+            messageType: file.type.startsWith('image/') && !asFile ? 'image' : isVideoFile(file) ? 'video' : 'file',
             filename: file.name,
             mimetype: file.type,
             caption,
@@ -2832,7 +2856,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             {msg.message_type === 'contact' && <ContactCard msg={msg} token={token} meId={user.id} onMessage={(uid) => void openDirectWith(uid)} />}
                             {msg.message_type === 'video' && msg.has_attachment && <VideoAttachment token={token} messageId={msg.id} filename={msg.attachment_filename} hasThumb={msg.has_thumb} seconds={msg.file_seconds} bytes={msg.file_bytes} mine={isMe} />}
                             {msg.message_type === 'audio' && msg.has_attachment && <VoiceNote token={token} messageId={msg.id} mine={isMe} />}
-                            {msg.message_type === 'file' && msg.has_attachment && (
+                            {/* An audio file from someone with the "Chat: audio files" switch (the server keeps its audio type only then). */}
+                            {msg.message_type === 'file' && msg.has_attachment && msg.attachment_mimetype?.startsWith('audio/') && (
+                              <AudioFile token={token} messageId={msg.id} mine={isMe} name={msg.attachment_filename || 'Audio'} bytes={msg.file_bytes} />
+                            )}
+                            {msg.message_type === 'file' && msg.has_attachment && !msg.attachment_mimetype?.startsWith('audio/') && (
                               // WhatsApp-style card; a PDF shows its first page (chat/ChatFileCard.tsx).
                               <ChatFileCard
                                 token={token}
@@ -4166,14 +4194,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 </>
               ) : (
                 <>
+                  {canQuick && <SlashReplyList s={slash} onManage={() => { slash.close(); setRichComposer('quick'); }} />}
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept={attachAccept}
+                    data-testid="chat-file-input"
                     multiple
                     className="hidden"
                     onChange={(e) => {
-                      openAttach(e.target.files);
+                      openAttach(e.target.files, pickKindRef.current === 'document');
                       e.target.value = '';
                     }}
                   />
@@ -4184,7 +4213,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       canContact={canContact}
                       canSchedule={canSchedule}
                       scheduledCount={scheduled.length}
-                      onFiles={() => fileInputRef.current?.click()}
+                      canVideo={canSendVideo}
+                      canAudio={canAudio}
+                      canQuick={canQuick}
+                      onFiles={pickFiles}
                       onPick={setRichComposer}
                       onClose={() => setAttachMenuOpen(false)}
                     />
@@ -4193,11 +4225,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     type="button"
                     data-attach-toggle
                     aria-label="Attach"
-                    aria-expanded={anyRich ? attachMenuOpen : undefined}
+                    aria-expanded={attachMenuOpen}
                     onClick={() => {
                       closeEmojiDock();
-                      if (anyRich) setAttachMenuOpen((v) => !v);
-                      else fileInputRef.current?.click();
+                      setAttachMenuOpen((v) => !v);
                     }}
                     className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0"
                   >
@@ -4263,7 +4294,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     onChange={(e) => handleTyping(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing) return;
-                      if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches) && mentionKey(e)) return;
+                      if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches) && (mentionKey(e) || slash.onKey(e))) return;
                       if (e.key !== 'Enter') return;
                       // A computer: Enter sends, Ctrl/Cmd+Enter (or Shift+Enter)
                       // starts a new line. A phone / the app keeps its
@@ -4966,6 +4997,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {showApprovals && <ChatApprovals token={token} onClose={() => setShowApprovals(false)} onChanged={reloadApprovalCount} />}
       {richComposer === 'schedule' && activeRoomId && activeRoom && (
         <ScheduleComposer token={token} roomId={activeRoomId} roomName={roomDisplayName(activeRoom, user.id)} initialText={messageInput} items={scheduled} onReload={reloadScheduled} onScheduled={() => setMessageInput('')} onClose={() => setRichComposer(null)} />
+      )}
+      {richComposer === 'quick' && canQuick && (
+        <QuickRepliesPopup
+          items={quick.items}
+          call={quick.call}
+          onUse={(text) => {
+            setRichComposer(null);
+            putInBox(/^\/\S*$/.test(messageInput) || !messageInput.trim() ? text : `${messageInput.trimEnd()} ${text}`);
+          }}
+          onClose={() => setRichComposer(null)}
+        />
       )}
       {richComposer === 'poll' && activeRoomId && <PollComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}
       {richComposer === 'location' && activeRoomId && <LocationComposer onClose={() => setRichComposer(null)} onSend={(r) => sendRich(activeRoomId, r, replyTo)} />}

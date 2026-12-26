@@ -395,12 +395,12 @@ export async function sendVideoThumb(messageId: number, video: Blob) {
   }
 }
 
-async function sendThumb(messageId: number, photo: Blob) {
+async function sendThumb(messageId: number, photo: Blob, asFile = false) {
   try {
     const { chatThumbOf } = await import('./imageCompress');
     const t = await chatThumbOf(photo);
     if (!t) return;
-    await fetch(apiUrl(`/api/chat/messages/${messageId}/thumb`), { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` }, body: t });
+    await fetch(apiUrl(`/api/chat/messages/${messageId}/thumb${asFile ? `?bytes=${photo.size}` : ''}`), { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` }, body: t });
   } catch {
     // no small copy — the bubble shows the full photo
   }
@@ -476,6 +476,8 @@ async function transmit(it: OutboxItem) {
     sentWatchers.forEach((w) => w(message));
     // A photo: send its small copy for the bubbles (best effort — without it the full photo is shown).
     if (it.kind === 'file' && it.messageType === 'image' && it.blob && message?.id) void sendThumb(message.id, it.blob);
+    // A photo sent as a document: the original goes as it is, with a small copy for its card.
+    if (it.kind === 'file' && it.messageType === 'file' && it.blob && message?.id && it.blob.type.startsWith('image/')) void sendThumb(message.id, it.blob, true);
     if (it.kind === 'file' && it.messageType === 'video' && it.blob && message?.id) void sendVideoThumb(message.id, it.blob);
     // A PDF: its first page and page count, for the bubble's card (best effort).
     if (it.kind === 'file' && it.messageType === 'file' && it.blob && message?.id && (it.mimetype === 'application/pdf' || /\.pdf$/i.test(it.filename || ''))) void sendPdfThumb(message.id, it.blob);

@@ -77,6 +77,10 @@ export function initialsOf(name: string): string {
 export const CHAT_ATTACH_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.zip';
 // What the 📎 picker offers to someone who may send videos (Module Access -> Chat: send videos).
 export const CHAT_ATTACH_ACCEPT_VIDEO = CHAT_ATTACH_ACCEPT + ',video/*';
+// 📎 -> Photos & videos, and 📎 -> Audio. (📎 -> Document takes any file.)
+export const CHAT_PHOTO_ACCEPT = 'image/*';
+export const CHAT_AUDIO_ACCEPT = 'audio/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.flac';
+export const isAudioFile = (f: { type?: string; name: string }) => !!f.type?.startsWith('audio/') || /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i.test(f.name);
 export const isVideoFile = (f: File) => f.type.startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv|avi|3gp)$/i.test(f.name);
 
 // --g-av-2…8 are set only by a theme that recolours avatars (Stone & Olive).

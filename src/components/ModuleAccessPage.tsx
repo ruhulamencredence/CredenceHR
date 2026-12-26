@@ -84,6 +84,8 @@ type FlagKey =
   | 'can_use_chat_privacy'
   | 'can_use_chat_notes'
   | 'can_use_chat_auto_reply'
+  | 'can_send_chat_audio'
+  | 'can_use_chat_quick_replies'
   | 'can_edit_chat_photos'
   | 'can_share_to_chat'
   | 'can_message_group_members'
@@ -149,6 +151,8 @@ const FLAGS: FlagDef[] = [
   { key: 'can_schedule_chat_message', label: 'Chat: schedule messages', desc: 'May write a text message now and have it sent later, at a time they choose (up to 90 days ahead), in a chat they are in. They can see and cancel their own pending ones.', section: 'general', endpoint: 'chat-schedule-access', parent: 'can_use_chat' , defaultOn: true },
   { key: 'can_use_chat_privacy', label: 'Chat: last seen & privacy', desc: 'Shows when people were last online (only between accounts that both have this), and lets them hide their own last seen and turn off read receipts (then they do not see others’ read ticks either). Without it Chat shows Online / Offline and read ticks as before.', section: 'general', endpoint: 'chat-privacy-access', parent: 'can_use_chat' },
   { key: 'can_use_chat_auto_reply', label: 'Chat: auto reply', desc: 'An away message sent for them in one-to-one chats, once a day per person: while on approved leave, between dates, outside office hours, or until turned off. The other person sees "Auto reply" and the last day away, never the kind of leave. Never in groups.', section: 'general', endpoint: 'chat-auto-reply-access', parent: 'can_use_chat' },
+  { key: 'can_send_chat_audio', label: 'Chat: audio files', desc: 'An Audio choice in the 📎 menu: pick an mp3, m4a or other audio file, and everyone in the chat can play it there. Without it an audio file can still go as an ordinary file to download. Voice messages (the microphone) are not part of this.', section: 'general', endpoint: 'chat-audio-access', parent: 'can_use_chat' },
+  { key: 'can_use_chat_quick_replies', label: 'Chat: quick replies', desc: 'Messages they send often, saved under a short name: typing / in a chat lists them, and picking one puts it in the message box to send or change. Each person\'s own; nobody else sees them.', section: 'general', endpoint: 'chat-quick-replies-access', parent: 'can_use_chat' },
   { key: 'can_use_chat_notes', label: 'Chat: message yourself', desc: 'A "My notes" chat (আমার নোট) at the top of Chats, like WhatsApp\'s own chat: keep text, photos, files, voice notes and links for yourself, and forward messages into it. Only you can see it; no calls or notifications.', section: 'general', endpoint: 'chat-notes-access', parent: 'can_use_chat' },
   { key: 'can_edit_chat_photos', label: 'Chat: edit photos before sending', desc: 'In the photo preview before sending: draw, write text, put a box or arrow, blur a part (a phone number, an amount), crop and rotate, with undo / redo. All done on their own device; the edited photo is what is sent. Without it only Rotate is there, as before.', section: 'general', endpoint: 'chat-photo-edit-access', parent: 'can_use_chat' },
   { key: 'can_share_to_chat', label: 'Chat: share from phone', desc: 'Android app: "Credence Chat" shows in the phone\'s own Share list (Gallery, File Manager, a browser…). Photos, videos and files go to up to 5 chats with a caption; a text or link goes into the message box. Needs the newest APK. While off, Credence Chat is not in that list.', section: 'general', endpoint: 'chat-share-in-access', parent: 'can_use_chat' },

@@ -27,13 +27,14 @@
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Minimize2, EllipsisVertical, Minus, Move } from 'lucide-react';
+import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, Music, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Minimize2, EllipsisVertical, Minus, Move } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, TEXT_FONT, TEXT_SIZE, applyOp, editedFile, loadBitmap, renderEdits, textEdge, textStepAt } from '../../lib/chatPhotoEdit';
 import { loadPdfjs } from '../../lib/pdfjs';
 import { useFileDrop, DropHere } from './ChatDrop';
 import type { Quote } from '../../lib/chatQuote';
 import { QuoteThumb, QuoteWords } from './ChatQuote';
 import { EmojiPicker } from './EmojiPicker';
+import { isAudioFile } from './ChatMessageParts';
 import { useVideoThumb } from '../../lib/videoThumb';
 import { CaptionMentionList, useCaptionMentions, type CaptionPerson } from './CaptionMentions';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
@@ -49,6 +50,8 @@ export interface AttachDraft {
   ops?: EditOp[];
   /** Members picked from the @ list in the caption (worked out at Send). */
   mentionIds?: number[];
+  /** 📎 -> Document: a photo goes as the file it is, not made smaller, turned or drawn on. */
+  asFile?: boolean;
 }
 
 /** A photo that can be turned here (not a GIF — it would lose its animation — or an SVG). */
@@ -82,7 +85,7 @@ const MAX_BYTES = 50 * 1024 * 1024;
 
 let seq = 0;
 /** Turns picked / pasted / dropped files into drafts (a pasted screenshot has no real name). */
-export function toDrafts(files: FileList | File[]): AttachDraft[] {
+export function toDrafts(files: FileList | File[], asFile = false): AttachDraft[] {
   return Array.from(files).map((f) => {
     let file = f;
     if (!f.name || f.name === 'image.png') {
@@ -92,7 +95,7 @@ export function toDrafts(files: FileList | File[]): AttachDraft[] {
       file = new File([f], `Pasted image ${stamp}${seq ? ` (${seq})` : ''}.${ext}`, { type: f.type || 'image/png' });
     }
     seq += 1;
-    return { key: `a${seq}-${Date.now()}`, file, caption: '' };
+    return { key: `a${seq}-${Date.now()}`, file, caption: '', ...(asFile ? { asFile } : {}) };
   });
 }
 
@@ -101,6 +104,7 @@ const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed
 function KindIcon({ file, className }: { file: File; className?: string }) {
   const n = file.name.toLowerCase();
   if (file.type.startsWith('video/')) return <Film className={className} />;
+  if (isAudioFile(file)) return <Music className={className} />;
   if (/\.(xlsx?|csv)$/.test(n)) return <FileSpreadsheet className={className} />;
   if (/\.(zip|rar|7z)$/.test(n)) return <FileArchive className={className} />;
   if (/\.(pdf|docx?|txt|pptx?)$/.test(n)) return <FileText className={className} />;
@@ -126,6 +130,21 @@ function VideoPreview({ file }: { file: File }) {
     );
   return url ? <video src={url} poster={frame?.url} controls playsInline preload="metadata" onError={() => setFailed(true)} data-testid="attach-preview-video" className="max-w-full max-h-full bg-black" /> : null;
 }
+// The picked audio file, to hear before it is sent.
+function AudioPreview({ file }: { file: File }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  return (
+    <div className="w-full max-w-md flex flex-col items-center px-4">
+      <Music className="w-16 h-16 opacity-50 mb-5" />
+      {url && <audio src={url} controls preload="metadata" data-testid="attach-preview-audio" className="w-full" />}
+    </div>
+  );
+}
 // The small square in the strip.
 function VideoTile({ file }: { file: File }) {
   const frame = useVideoThumb(file.type.startsWith('video/') ? file : null);
@@ -142,6 +161,7 @@ const EXT_TILE: [RegExp, string][] = [
   [/^pdf$/, 'bg-red-500'],
   [/^(jpe?g|png|webp|gif|bmp|heic|heif|svg)$/, 'bg-emerald-500'],
   [/^(mp4|mov|webm|mkv|avi|3gp)$/, 'bg-violet-500'],
+  [/^(mp3|m4a|aac|wav|ogg|oga|opus|flac)$/, 'bg-orange-600'],
   [/^(xlsx?|csv)$/, 'bg-green-600'],
   [/^(docx?|txt|rtf)$/, 'bg-blue-500'],
   [/^(pptx?)$/, 'bg-orange-500'],
@@ -150,12 +170,13 @@ const EXT_TILE: [RegExp, string][] = [
 
 /** Under the preview: the file's type, its name in large type (rename it here)
  *  and a button that puts the name into the caption. */
-function FileCard({ file, dark, index, total, pages, onRename, onAddToCaption }: {
+function FileCard({ file, dark, index, total, pages, original, onRename, onAddToCaption }: {
   file: File;
   dark: boolean;
   index: number;
   total: number;
   pages?: number;
+  original?: boolean;
   onRename: (base: string) => void;
   onAddToCaption: () => void;
 }) {
@@ -215,6 +236,7 @@ function FileCard({ file, dark, index, total, pages, onRename, onAddToCaption }:
           {ext ? `${ext} · ` : ''}
           {sizeText(file.size)}
           {pages ? ` · ${pages} page${pages === 1 ? '' : 's'}` : ''}
+          {original ? <b className={dark ? 'text-emerald-400' : 'text-emerald-700'} data-testid="attach-original"> · Original quality</b> : null}
         </p>
         {!editing && (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -472,7 +494,7 @@ export const ChatAttachPreview: React.FC<{
   const [moreEmoji, setMoreEmoji] = useState<DOMRect | null>(null);
   const [redo, setRedo] = useState<Record<string, EditOp[]>>({});
   const [busy, setBusy] = useState(false);
-  const editable = !!active && canEdit && canRotate(active.file);
+  const editable = !!active && canEdit && !active.asFile && canRotate(active.file);
   const ops = useMemo(() => (active ? [...rotOps(active.rotation), ...(active.ops || [])] : []), [active]);
   const bitmaps = useRef(new Map<string, ImageBitmap>());
   const baseRef = useRef<HTMLCanvasElement | null>(null);
@@ -741,7 +763,7 @@ export const ChatAttachPreview: React.FC<{
 
   const add = (files: FileList | File[] | null | undefined) => {
     if (!files || !files.length) return;
-    const more = toDrafts(files).slice(0, Math.max(0, MAX_ATTACH_FILES - drafts.length));
+    const more = toDrafts(files, !!active?.asFile).slice(0, Math.max(0, MAX_ATTACH_FILES - drafts.length));
     if (!more.length) return;
     onChange([...drafts, ...more]);
     setActiveKey(more[0].key);
@@ -933,7 +955,7 @@ export const ChatAttachPreview: React.FC<{
             <Minimize2 className="w-[18px] h-[18px]" />
           </button>
           <span className="flex-1" />
-          {canRotate(active.file) && (
+          {!active.asFile && canRotate(active.file) && (
             <button type="button" onClick={rotate} className={round()} aria-label="Rotate photo" title="Rotate photo (90°)">
               <RotateCw className="w-[18px] h-[18px]" />
             </button>
@@ -987,7 +1009,7 @@ export const ChatAttachPreview: React.FC<{
           <p className={`text-[11px] ${dark ? 'text-white/60' : 'text-slate-500'}`}>Send to</p>
           <p className="text-sm font-semibold truncate">{roomName}</p>
         </div>
-        {url && canRotate(active.file) && (
+        {url && !active.asFile && canRotate(active.file) && (
           <div className="flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] max-sm:flex-1">
             <button type="button" onClick={rotate} className={`${btn()} max-sm:ml-auto`} aria-label="Rotate photo" title="Rotate photo (90°)">
               <RotateCw className="w-[18px] h-[18px]" />
@@ -1197,6 +1219,8 @@ export const ChatAttachPreview: React.FC<{
             <img src={pdfOf(active.key)!.url} alt={active.file.name} data-testid="attach-pdf-page" className="max-w-full max-h-full object-contain bg-white shadow-[0_6px_24px_rgba(0,0,0,0.18)]" />
           ) : active.file.type.startsWith('video/') ? (
             <VideoPreview key={active.key} file={active.file} />
+          ) : isAudioFile(active.file) ? (
+            <AudioPreview key={active.key} file={active.file} />
           ) : (
             <div className="flex flex-col items-center text-center px-6">
               <KindIcon file={active.file} className={`w-16 h-16 ${dark ? 'text-white/60' : 'text-slate-400'}`} />
@@ -1237,6 +1261,7 @@ export const ChatAttachPreview: React.FC<{
           index={drafts.length > 1 ? drafts.findIndex((d) => d.key === active.key) + 1 : 0}
           total={drafts.length}
           pages={pdfOf(active.key)?.pages}
+          original={!!active.asFile && !!urls.get(active.key)}
           onRename={renameActive}
           onAddToCaption={addNameToCaption}
         />}
@@ -1348,7 +1373,7 @@ export const ChatAttachPreview: React.FC<{
             ref={addRef}
             type="file"
             multiple
-            accept={accept}
+            accept={active.asFile ? undefined : accept}
             className="hidden"
             onChange={(e) => {
               add(e.target.files);

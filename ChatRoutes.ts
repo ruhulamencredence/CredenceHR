@@ -59,6 +59,7 @@ import crypto from "crypto";
 import { runsBackgroundJobs } from "./jobRunner";
 import { currentAppMask } from "./AppAccess";
 import { loadBranchIndex, placeOf } from "./EmployeeFilters";
+import { ensureQuickRepliesSchema, registerQuickReplyRoutes } from "./ChatQuickReplies";
 import { autoReplyFor, ensureAutoReplySchema, registerAutoReplyRoutes } from "./ChatAutoReply";
 import { keepMentions } from "./src/lib/chatMentions";
 
@@ -542,6 +543,7 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       ) DEFAULT CHARSET=utf8mb4
     `);
     await ensureAutoReplySchema(dbPool);
+    await ensureQuickRepliesSchema(dbPool);
     // What a pasted link looked like when last read (LinkPreviewService.ts): kept
     // a week (a link with nothing to show, a day) so a link is opened once, not
     // once per person who sees it.
@@ -1023,6 +1025,15 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
       r.file_seconds = t?.seconds ?? null;
       // A quoted photo always has a picture (its own when there is no small copy); a PDF or a video only with its small copy.
       r.reply_to_thumb = r._reply_file && (r.reply_to_type === "image" || (["file", "video"].includes(r.reply_to_type) && byPath.has(String(r._reply_path)))) ? 1 : 0;
+    }
+    // Any other file's size, for its card: read from the disk.
+    await Promise.all(
+      rows.map(async (r) => {
+        const f = r.message_type === "file" && !r.file_bytes && r._attachment_path ? resolveChatPath(r._attachment_path) : null;
+        if (f) r.file_bytes = (await fs.promises.stat(f).catch(() => null))?.size ?? null;
+      })
+    );
+    for (const r of rows) {
       delete r._attachment_path;
       delete r._reply_path;
       delete r._reply_file;
@@ -1298,6 +1309,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     if (await canUseChat(queryDB, Number(req.user?.id))) return next();
     res.status(403).json({ error: "Chatbox is not turned on for your account. Ask your Superadmin.", code: "CHAT_OFF" });
   };
+  registerQuickReplyRoutes(app, { authenticateToken, requireChat, queryDB });
   registerAutoReplyRoutes(app, io, { authenticateToken, requireChat, queryDB, personSql: `${CHAT_ON_SQL("u")} AND ${CHAT_PERSON_SQL("u")}` });
   // Of these accounts, the ones that have Chat.
   const withChat = async (ids: number[]): Promise<number[]> => {
@@ -2017,6 +2029,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       // A video — by its type or by what the file is — needs the Send videos
       // switch (Module Access -> Chat); the file would otherwise take server
       // disk with nothing to ask for it. Everyone can watch one.
+      // "audio" is a voice message made with the microphone; any other sound is a file (its own switch, below).
+      if (type === "audio" && attachment_filename && !/^voice-message/i.test(String(attachment_filename))) type = "file";
       let mime = String(attachment_mimetype || "").toLowerCase();
       const videoExt = /\.(mp4|m4v|mov|webm|mkv|avi|3gp)$/i.exec(String(attachment_filename || ""))?.[1]?.toLowerCase();
       // A voice message recorded in a browser is a .webm too — audio stays audio.
@@ -2031,6 +2045,18 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         const me: any[] = (await queryDB("SELECT role, can_send_chat_video FROM users WHERE id = ?", [req.user.id])) || [];
         if (me[0]?.role !== "superadmin" && !Number(me[0]?.can_send_chat_video)) {
           return res.status(403).json({ error: "Sending videos is not turned on for your account.", code: "VIDEO_NOT_ALLOWED" });
+        }
+      }
+      // An audio file (not a voice message) plays in the chat only when its sender has the "Chat: audio files" switch;
+      // from anyone else it stays what it always was, an ordinary file to download.
+      let fileMime: string | null = attachment_mimetype || null;
+      if (type === "file") {
+        const ext = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i.exec(String(attachment_filename || ""))?.[1]?.toLowerCase();
+        if (mime.startsWith("audio/") || ext) {
+          const me: any[] = (await queryDB("SELECT role, can_send_chat_audio FROM users WHERE id = ?", [req.user.id])) || [];
+          const plays = me[0]?.role === "superadmin" || !!Number(me[0]?.can_send_chat_audio);
+          if (!plays) fileMime = "application/octet-stream";
+          else if (!mime.startsWith("audio/")) fileMime = { mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", flac: "audio/flac" }[ext!] || "audio/mpeg";
         }
       }
       let attachmentBuffer: Buffer | null = null;
@@ -2049,7 +2075,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         content: content ? String(content) : null,
         attachmentBuffer,
         attachmentTmp,
-        attachmentMimetype: (type === "video" ? mime : attachment_mimetype) || null,
+        attachmentMimetype: (type === "video" ? mime : fileMime) || null,
         attachmentFilename: attachment_filename || null,
         replyToId: replyToId ? Number(replyToId) : null,
         clientId: raw ? q.clientId : req.body?.clientId,
@@ -2117,6 +2143,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   // POST /api/chat/messages/:id/thumb — the sender's browser sends the small copy of a photo it just sent
   // (JPEG, at most 300 KB — 200 KB until 15 Dec 2026, when the copy grew to 720 px). Only the sender, only a photo kept as a file, once per file.
   // A video (23 Dec 2026): one frame of it, with ?seconds= and ?bytes=.
+  // A photo sent as a document (26 Dec 2026): its small copy, for the card.
   // A PDF (20 Dec 2026): its first page drawn on the sender's device, with ?pages= and ?bytes= for the bubble's card.
   app.post(
     "/api/chat/messages/:id/thumb",
@@ -2132,14 +2159,15 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         if (!row || Number(row.sender_id) !== Number(req.user.id)) return res.status(404).json({ error: "Message not found." });
         const pdf = row.message_type === "file" && (/\.pdf$/i.test(String(row.attachment_filename || "")) || row.attachment_mimetype === "application/pdf");
         const video = row.message_type === "video";
-        if ((row.message_type !== "image" && !pdf && !video) || !row.attachment_path) return res.status(400).json({ error: "Not a photo, video or PDF." });
+        const photoFile = row.message_type === "file" && /^image\/(jpeg|png|webp|gif)$/i.test(String(row.attachment_mimetype || ""));
+        if ((row.message_type !== "image" && !pdf && !video && !photoFile) || !row.attachment_path) return res.status(400).json({ error: "Not a photo, video or PDF." });
         const int = (v: any, max: number) => {
           const n = Math.floor(Number(v));
           return Number.isFinite(n) && n > 0 && n <= max ? n : null;
         };
         const pages = pdf ? int(req.query?.pages, 100000) : null;
         const seconds = video ? int(req.query?.seconds, 24 * 60 * 60) : null;
-        const bytes = pdf || video ? int(req.query?.bytes, 60 * 1024 * 1024) : null;
+        const bytes = pdf || video || photoFile ? int(req.query?.bytes, 60 * 1024 * 1024) : null;
         const have: any[] = (await queryDB("SELECT 1 FROM chat_attachment_thumbs WHERE attachment_path = ?", [row.attachment_path])) || [];
         if (have.length) return res.json({ success: true, existed: true });
         const thumb = await saveChatFile(buf, "image/jpeg", "thumb.jpg", "image");
