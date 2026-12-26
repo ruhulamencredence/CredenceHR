@@ -2819,6 +2819,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         [req.user.id, roomId]
       );
       const row = ((await queryDB("SELECT muted_until FROM chat_room_settings WHERE user_id = ? AND room_id = ?", [req.user.id, roomId])) || [])[0];
+      io.to(`user:${Number(req.user.id)}`).emit("my_rooms_changed");
       res.json({ muted_until: row?.muted_until || null });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2899,6 +2900,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         await queryDB("UPDATE chat_room_settings SET marked_unread = ? WHERE user_id = ? AND room_id = ?", [b.marked_unread ? 1 : 0, userId, roomId]);
       if (typeof b.favorite === "boolean")
         await queryDB("UPDATE chat_room_settings SET favorite = ? WHERE user_id = ? AND room_id = ?", [b.favorite ? 1 : 0, userId, roomId]);
+      // This account's other windows and devices show it too.
+      io.to(`user:${Number(req.user.id)}`).emit("my_rooms_changed");
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2983,6 +2986,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!(await ownList(listId, req.user.id))) return res.status(404).json({ error: "List not found." });
       if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
       await queryDB("INSERT IGNORE INTO chat_list_rooms (list_id, room_id) VALUES (?, ?)", [listId, roomId]);
+      io.to(`user:${Number(req.user.id)}`).emit("my_rooms_changed");
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2993,6 +2997,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const listId = Number(req.params.listId);
       if (!(await ownList(listId, req.user.id))) return res.status(404).json({ error: "List not found." });
       await queryDB("DELETE FROM chat_list_rooms WHERE list_id = ? AND room_id = ?", [listId, Number(req.params.id)]);
+      io.to(`user:${Number(req.user.id)}`).emit("my_rooms_changed");
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });

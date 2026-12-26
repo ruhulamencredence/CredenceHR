@@ -1155,6 +1155,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       if (roomId === activeRoomIdRef.current) setProfileTick((t) => t + 1);
     };
     socket.on('room_updated', onRoomUpdated);
+    // Favorites, archive, pin, mute or a list changed on another device or window of mine.
+    socket.on('my_rooms_changed', fetchRooms);
     const onGroupCall = (d: { roomId: number; callId: string | null; kind?: 'audio' | 'video'; count?: number }) => {
       if (d.roomId !== activeRoomIdRef.current) return;
       setGroupCall(d.callId ? { callId: d.callId, kind: d.kind || 'audio', count: d.count || 0 } : null);
@@ -1259,6 +1261,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       socket.off('members_changed', onMembersChanged);
       socket.off('join_requests_changed', onJoinRequests);
       socket.off('room_updated', onRoomUpdated);
+      socket.off('my_rooms_changed', fetchRooms);
       socket.off('gcall:room', onGroupCall);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2315,9 +2318,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             return !!p && inPlaces(p, roomPlaces) && (!roomDepts.length || roomDepts.includes((p.department || '').trim()));
           })
         : byTab;
-    // Archived chats only in the Archived view (a search finds them too);
-    // the filter chip; pinned chats on top (first pinned first).
-    const byArchive = byDept.filter((r) => (q ? true : showArchived ? !!r.archived : !r.archived));
+    // Archived chats only in the Archived view, but a search finds them too, and Favorites and the account's own lists
+    // show every chat put there (one that was archived seemed not to have been added). They say "Archived".
+    // Then the filter chip; pinned chats on top (first pinned first).
+    const chosen = chip === 'favorites' || chip.startsWith('list:');
+    const byArchive = byDept.filter((r) => (q || (chosen && !showArchived) ? true : showArchived ? !!r.archived : !r.archived));
     const byChip = showArchived ? byArchive : byArchive.filter((r) => chipMatches(r, chip));
     const found = q ? byChip.filter((r) => roomDisplayName(r, user.id).toLowerCase().includes(q) || (!!r.is_self && 'my notes message yourself'.includes(q))) : byChip;
     // "My notes" (message yourself) stays on top, like WhatsApp's own chat, then the pinned chats.
@@ -3491,6 +3496,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       )}
                     </span>
                     <span className="shrink-0 flex items-center gap-1">
+                      {room.archived && !showArchived && <span className="text-[11px] text-slate-500 border border-slate-200 rounded px-1 leading-4" data-testid="chat-row-archived">Archived</span>}
                       {isMuted(room) && <BellOff className="w-3.5 h-3.5 text-slate-400" aria-label="Muted" />}
                       {room.pinned && !showArchived && <Pin className="w-3.5 h-3.5 text-slate-400 rotate-45" aria-label="Pinned" />}
                       {room.unread_count > 0 && (
