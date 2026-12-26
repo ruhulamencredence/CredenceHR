@@ -202,7 +202,7 @@ export const ChatListChips: React.FC<{
   );
 };
 
-const mutedNow = (r: ChatRoom) => !!r.muted_until && new Date(String(r.muted_until).replace(' ', 'T')).getTime() > Date.now();
+export const mutedNow = (r: ChatRoom) => !!r.muted_until && new Date(String(r.muted_until).replace(' ', 'T')).getTime() > Date.now();
 
 // The open chat's ⋮ in its header (like WhatsApp's): these open things that
 // already live in the chat screen — the info panel, search, selecting.

@@ -1062,6 +1062,8 @@ export interface User {
   // Chat -> audio files played in the chat, and quick replies (ChatQuickReplies.ts); both off until given.
   can_send_chat_audio?: boolean;
   can_use_chat_quick_replies?: boolean;
+  // Chat list -> Select chats and Mark all as read (ChatSelectChats.ts); off until given.
+  can_select_chats?: boolean;
   // Chat -> edit photos before sending (draw, text, box, blur, crop).
   can_edit_chat_photos?: boolean;
   can_message_group_members?: boolean;
