@@ -167,7 +167,7 @@ export const BillClaimDetailModal: React.FC<BillClaimDetailModalProps> = ({ clai
               <div>{formatDate(claim.claim_date)}</div>
               {String(claim.from_date) !== String(claim.to_date) && (
                 <div className="text-xs text-slate-500 mt-1">
-                  Covers {formatDate(claim.from_date)} \u2192 {formatDate(claim.to_date)}
+                  Covers {formatDate(claim.from_date)} → {formatDate(claim.to_date)}
                 </div>
               )}
             </div>

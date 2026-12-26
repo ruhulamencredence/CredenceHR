@@ -258,7 +258,7 @@ export const BillClaimsReviewPanel: React.FC<BillClaimsReviewPanelProps> = ({ to
                         <div className="text-xs text-slate-500 mt-0.5">
                           {formatDate(c.claim_date)}
                           {String(c.from_date) !== String(c.to_date) && (
-                            <span> (covers {formatDate(c.from_date)} \u2192 {formatDate(c.to_date)})</span>
+                            <span> (covers {formatDate(c.from_date)} → {formatDate(c.to_date)})</span>
                           )}
                           {' \u00b7 '}৳{Number(c.amount).toLocaleString('en-BD', { minimumFractionDigits: 2 })}
                         </div>
