@@ -31,6 +31,7 @@
 import { dhakaDate, loadPolicy, itemFilesOf } from "./BillClaimPolicy";
 import { claimChangesFor } from "./BillClaimHistory";
 import type { Express } from "express";
+import { buildQueue, QUEUE_GROUPS, QUEUE_SORTS } from "./src/lib/approvalQueue";
 import { autoStepCount, isMyTurn, loadTurnContext, onHeadStep } from "./approvalTurn";
 import type { AlertType } from "./Alerts";
 import { getMyHrActionApprovals } from "./HROperationsRoutes";
@@ -299,11 +300,21 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
 
   // Every Approval Request, newest first, with enough context (source event
   // details + who's up next) for the Admin Panel -> Approvals queue/history.
+  // ?queue=1 (the page): the whole queue is searched, grouped and sorted here,
+  // but only the rows on screen are sent — each group's first ones (`take`
+  // says how many of which group; unopened groups past the first 60 rows send
+  // none), or one group's next ones (`only` + `offset`).
+  const QUEUE_PAGE = 20;
+  const QUEUE_FIRST = 60;
   app.get("/api/approvals", authenticateToken, requireAdmin, requireModule("approvals"), async (req: any, res) => {
     try {
-      await rehomeAwaitingApprovals().catch(() => 0);
+      const queue = req.query.queue === "1";
+      const only = queue && typeof req.query.only === "string" ? req.query.only : null;
+      if (only === null) await rehomeAwaitingApprovals().catch(() => 0);
+      const mineOnly = req.query.mine === "true";
+      const status = mineOnly ? "pending" : ["pending", "approved", "rejected", "returned"].includes(String(req.query.status || "")) ? String(req.query.status) : null;
       const [requests, chain, templateStepApproverRows, projects, users] = await Promise.all([
-        queryDB("SELECT ar.*, u.name AS requested_by_name FROM approval_requests ar LEFT JOIN users u ON u.id = ar.requested_by ORDER BY ar.id DESC"),
+        queryDB(`SELECT ar.*, u.name AS requested_by_name FROM approval_requests ar LEFT JOIN users u ON u.id = ar.requested_by${status ? " WHERE ar.status = ?" : ""} ORDER BY ar.id DESC`, status ? [status] : []),
         getApprovalChain(),
         queryDB(
           `SELECT s.template_id, s.step_order, sa.user_id, u.name AS user_name
@@ -314,7 +325,8 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
         queryDB("SELECT * FROM projects"),
         queryDB("SELECT id, name, email, role, created_at FROM users")
       ]);
-      // Only the source rows these requests point at, by id — this used to
+      // Only the columns the label needs (never the attached files), and only
+      // the source rows these requests point at, by id — this used to
       // read every row of every source table (the whole attendance history,
       // every claim with its attached file), which grows without end.
       const KNOWN = ["attendance", "bill_claim", "attendance_correction", "leave_application", "asset_requisition", "vehicle_requisition", "mobile_limit_request", "advance_request"];
@@ -330,13 +342,13 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
         return out;
       };
       const [attendanceRows, claimRows, billClaimRows, attendanceCorrectionRows, leaveApplicationRows, assetRequisitionRows, vehicleRequisitionRows, mobileLimitRows, advanceRows] = await Promise.all([
-        byIds("SELECT * FROM attendance", idsOf("attendance")),
-        byIds("SELECT * FROM claims", idsOf(null)),
+        byIds("SELECT id, project_id FROM attendance", idsOf("attendance")),
+        byIds("SELECT id, purpose FROM claims", idsOf(null)),
         byIds("SELECT id, description, category, amount, approved_amount FROM bill_claims", idsOf("bill_claim")),
-        byIds("SELECT * FROM attendance_corrections", idsOf("attendance_correction")),
-        byIds("SELECT * FROM leave_applications", idsOf("leave_application")),
-        byIds("SELECT * FROM asset_requisitions", idsOf("asset_requisition")),
-        byIds("SELECT * FROM vehicle_requisitions", idsOf("vehicle_requisition")),
+        byIds("SELECT id, project_id, attendance_date FROM attendance_corrections", idsOf("attendance_correction")),
+        byIds("SELECT id, leave_type, start_date, end_date, day_count FROM leave_applications", idsOf("leave_application")),
+        byIds("SELECT id, asset_category FROM asset_requisitions", idsOf("asset_requisition")),
+        byIds("SELECT id, pickup_location, destination FROM vehicle_requisitions", idsOf("vehicle_requisition")),
         byIds("SELECT r.*, s.phone_number FROM mobile_limit_requests r LEFT JOIN mobile_sims s ON s.id = r.sim_id", idsOf("mobile_limit_request")).catch(() => []),
         byIds("SELECT * FROM advance_requests", idsOf("advance_request")).catch(() => [])
       ]);
@@ -367,9 +379,6 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
         if (!templateStepApproversMap.has(key)) templateStepApproversMap.set(key, []);
         templateStepApproversMap.get(key)!.push({ user_id: Number(r.user_id), user_name: r.user_name });
       }
-
-      const status = req.query.status ? String(req.query.status) : null;
-      const mineOnly = req.query.mine === "true";
 
       const enriched = requests
         .map((r: any) => {
@@ -446,12 +455,6 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
               if (step) currentApprovers = [{ user_id: Number(step.user_id), user_name: step.user_name }];
             }
           }
-          let actions: any[] = [];
-          try {
-            actions = JSON.parse(r.actions_json || "[]");
-          } catch {
-            actions = [];
-          }
           return {
             ...r,
             source_label: sourceLabel,
@@ -466,8 +469,7 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
               r.source_type === "bill_claim" &&
               !!r.template_id &&
               Number(r.current_step) >= Number(r.total_steps) &&
-              disburserSteps.has(`${r.template_id}:${Number(r.current_step) - autoStepCount(r)}`),
-            actions
+              disburserSteps.has(`${r.template_id}:${Number(r.current_step) - autoStepCount(r)}`)
           };
         })
         .filter((r: any) => {
@@ -481,7 +483,7 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
 
       // Who asked, on the Employee record — for the Queue's search and its
       // Group by Department (ApprovalManager.tsx).
-      const shown = enriched.slice(0, 1000);
+      const shown = queue ? enriched : enriched.slice(0, 1000);
       const askers = [...new Set<number>(shown.map((r: any) => Number(r.requested_by)).filter((n: number) => n > 0))];
       const empOf = new Map<number, any>();
       if (askers.length) {
@@ -498,7 +500,73 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
         r.requested_by_designation = e?.designation || null;
         r.requested_by_department = e?.department || null;
       }
-      res.json(await attachClaimReview(shown));
+      const withActions = (r: any) => {
+        const { actions_json, ...rest } = r;
+        try {
+          return { ...rest, actions: JSON.parse(actions_json || "[]") };
+        } catch {
+          return { ...rest, actions: [] };
+        }
+      };
+      // Pages opened before this change still ask for the plain list.
+      if (!queue) return res.json(await attachClaimReview(shown.map(withActions)));
+
+      const pick = <T extends string>(v: any, all: readonly T[], d: T): T => (all.includes(v) ? (v as T) : d);
+      const parse = (v: any, d: any) => {
+        try {
+          return JSON.parse(String(v)) ?? d;
+        } catch {
+          return d;
+        }
+      };
+      const types = parse(req.query.types, []);
+      const built = buildQueue(shown as any[], {
+        q: String(req.query.q || "").slice(0, 100),
+        types: Array.isArray(types) ? types.map(String) : [],
+        group: pick(req.query.group, QUEUE_GROUPS, "type"),
+        sort: pick(req.query.sort, QUEUE_SORTS, "old"),
+        me: { id: Number(req.user.id), superadmin: req.user.role === "superadmin" }
+      });
+      const rowsOf = async (lists: any[][]) => {
+        const all = await attachClaimReview(lists.flat().map(withActions));
+        const byId = new Map<number, any>(all.map((r: any) => [Number(r.id), r]));
+        return lists.map((l) => l.map((r) => byId.get(Number(r.id))));
+      };
+      if (only !== null) {
+        const offset = Math.max(0, Number(req.query.offset) || 0);
+        const list = built.groups.find((g) => g.key === only)?.list || [];
+        return res.json({ rows: (await rowsOf([list.slice(offset, offset + 50)]))[0] });
+      }
+      const take = parse(req.query.take, {});
+      let left = QUEUE_FIRST;
+      const lists = built.groups.map((g) => {
+        const asked = Object.prototype.hasOwnProperty.call(take, g.key) ? Number(take[g.key]) || 0 : null;
+        const n = asked ?? (left > 0 ? QUEUE_PAGE : 0);
+        const list = g.list.slice(0, Math.max(0, Math.min(n, 1000)));
+        left -= Math.min(list.length, QUEUE_PAGE); // a long loaded group doesn't close the others
+        return list;
+      });
+      const rows = await rowsOf(lists);
+      // "Approve all" sends each Bill Claim's version, so it can't approve one changed meanwhile.
+      const quickClaims = built.groups.flatMap((g) => g.quick).filter((r: any) => r.source_type === "bill_claim").map((r: any) => Number(r.source_id));
+      const versions = new Map<number, number>((await byIds("SELECT id, version FROM bill_claims", quickClaims)).map((x: any) => [Number(x.id), Number(x.version || 1)]));
+      res.json({
+        total: built.total,
+        types: built.types,
+        groups: built.groups.map((g, i) => ({
+          key: g.key,
+          count: g.count,
+          old: g.old,
+          money: g.money,
+          quick: g.quick.map((r: any) => ({
+            id: Number(r.id),
+            source_type: r.source_type,
+            requested_by_name: r.requested_by_name || null,
+            ...(r.source_type === "bill_claim" ? { claim_version: versions.get(Number(r.source_id)) ?? 1 } : {})
+          })),
+          rows: rows[i]
+        }))
+      });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
