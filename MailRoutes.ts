@@ -2584,6 +2584,8 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
   // ---- My folders (part of Credence Mail) -----------------------------------
   const requireFolders = async (req: any, write: boolean) => {
     if (write && req.mailViewAs) throw bad("Read only.", 403);
+    // An admin reading someone's mailbox (requireMail checked "mail_open") sees its folders too.
+    if (req.mailViewAs) return;
     if (!(await hasFolders(uid(req)))) throw bad("Credence Mail isn't turned on for your account.", 403);
   };
   const RESERVED_FOLDERS = new Set(["inbox", "sent", "sent items", "trash", "deleted items", "spam", "junk", "drafts", "archive", "starred", "important", "scheduled", "all"]);

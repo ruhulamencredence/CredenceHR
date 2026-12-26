@@ -622,7 +622,11 @@ export const CredenceMail: React.FC<{
   setMailPhotoToken(token);
   // Groups belong to whoever's mailbox this is.
   useEffect(() => forgetMailGroups(), [viewAs?.userId]);
-  useEffect(() => () => setMailViewAs(null), []);
+  useEffect(() => {
+    setMailViewAs(viewAs ? viewAs.userId : null); // again: development runs the clean-up below once at the start
+    return () => setMailViewAs(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [status, setStatus] = useState<MailStatus | null>(null);
   const [statusError, setStatusError] = useState('');
   const [accountFilter, setAccountFilter] = useState<number | 0>(0);
@@ -703,8 +707,8 @@ export const CredenceMail: React.FC<{
   const loadStatus = useCallback(async () => {
     try {
       setStatusError('');
-      // An opened mailbox: its owner's mailboxes, no own-access check.
-      if (viewAs) setStatus({ enabled: true, serverReady: true, accounts: await mailFetch<MailAccount[]>(token, '/accounts') });
+      // An opened mailbox: its owner's mailboxes and folders (read only), no own-access check.
+      if (viewAs) setStatus({ enabled: true, serverReady: true, canFolders: true, accounts: await mailFetch<MailAccount[]>(token, '/accounts') });
       else setStatus(await mailFetch<MailStatus>(token, '/status'));
     } catch (e: any) {
       setStatusError(e.message);
