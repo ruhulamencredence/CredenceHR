@@ -12,8 +12,8 @@
 // any custom host). The password is kept encrypted (AES-256-GCM, key from
 // MAIL_ENCRYPTION_KEY — there is no built-in key). Mail is copied into
 // mail_messages by UID, folder by folder, so lists and search are fast and
-// work offline from the mail server; attachments of received mail are
-// fetched from the server only when opened.
+// work offline from the mail server; attachments of received mail
+// are kept here too as it arrives (older mail: the first time one is opened).
 //
 // Access: users.can_use_mail (Self Service switch, OFF by default, Admin
 // Panel -> Users -> Module Access); the Superadmin always has it. Every row
@@ -1044,6 +1044,9 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
       ]
     );
     if (!Number(result?.affectedRows)) return null;
+    // Our own copy of its files (26 Dec 2026): Outlook over POP3, or anyone tidying the mailbox,
+    // can take the mail off the server later. Not for Spam.
+    if (role !== "junk") await keepFiles(Number(result.insertId), files, parsed.attachments || []);
     // A rule's read / star goes to the mail server too — otherwise the next
     // sync would take the server's flags back.
     const addFlags = [...(isRead && !flags.has("\\Seen") ? ["\\Seen"] : []), ...(isStarred && !flags.has("\\Flagged") ? ["\\Flagged"] : [])];
@@ -1395,7 +1398,7 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
     }
   }
 
-  // Attachments of internal mail are kept once (mail_blobs), whichever and
+  // Attachments are kept once (mail_blobs), whichever and
   // however many mailboxes hold them.
   async function blobIds(files: { name: string; mime: string; data: Buffer }[]): Promise<number[]> {
     const ids: number[] = [];
@@ -1408,6 +1411,114 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
       ids.push(Number(r.insertId));
     }
     return ids;
+  }
+
+  // Keeps a received mail's files here, one shared copy however many mailboxes got it. `listed` is
+  // the mail's attachments_json, `parts` the parsed mail's attachments. Never stops the mail itself:
+  // a file that couldn't be kept is still read from the mail server when it is opened.
+  async function keepFiles(messageId: number, listed: any[], parts: any[]) {
+    for (const f of listed) {
+      const data = partOf(f, parts)?.content;
+      if (!Buffer.isBuffer(data) || !data.length) continue;
+      try {
+        const [blob] = await blobIds([{ name: f.name, mime: f.type, data }]);
+        await queryDB(
+          "INSERT INTO mail_files (message_id, idx, name, mime, size, data, blob_id) SELECT ?, ?, ?, ?, ?, NULL, ? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM mail_files WHERE message_id = ? AND idx = ?)",
+          [messageId, Number(f.idx), f.name, f.type, data.length, blob, messageId, Number(f.idx)]
+        );
+      } catch (e: any) {
+        console.warn("⚠️ Credence Mail: couldn't keep a copy of an attachment:", e?.message);
+      }
+    }
+  }
+  // The part of a parsed mail that a listed attachment is: same place and name, else the one with that name.
+  function partOf(f: any, parts: any[]): any | null {
+    const at = parts[Number(f.idx)];
+    const nameOf = (x: any) => String(x?.filename || x?.generatedFileName || "").slice(0, 255);
+    if (at && (!nameOf(at) || nameOf(at) === f.name)) return at;
+    return parts.find((x) => nameOf(x) === f.name) || at || null;
+  }
+
+  // The mail as the server has it now, wherever it was moved: by its number in the folder we know,
+  // then by its Message-ID there and in every other folder. null = looked everywhere, not there;
+  // a server that couldn't be asked is an error ("try again"), never "gone".
+  async function sourceOnServer(a: any, m: any): Promise<Buffer | null> {
+    const key = (v: any) => String(v || "").trim().slice(0, 500);
+    const wanted = key(m.message_id);
+    const until = Date.now() + 25_000;
+    let unsure = false;
+    const found = await withImap(a, async (c) => {
+      const sameMail = (x: any) => !!x?.source && (wanted ? key(x.envelope?.messageId) === wanted : String(x.envelope?.subject || "(no subject)").slice(0, 2000) === m.subject);
+      const look = async (path: string, no: number | null): Promise<Buffer | null> => {
+        let lock: any;
+        try {
+          lock = await c.getMailboxLock(path);
+        } catch (e) {
+          if (!c.usable) throw e;
+          return null; // the folder isn't there any more
+        }
+        try {
+          const fetch = (n: number) => c.fetchOne(String(n), { source: true, envelope: true }, { uid: true }) as Promise<any>;
+          if (no) {
+            const x = await fetch(no);
+            if (sameMail(x)) return x.source;
+          }
+          if (!wanted) return null;
+          const hits: any = await c.search({ header: { "message-id": wanted } }, { uid: true });
+          if (!Array.isArray(hits)) {
+            unsure = true;
+            return null;
+          }
+          for (const n of hits.slice(-3).reverse()) {
+            const x = await fetch(n);
+            if (sameMail(x)) return x.source;
+          }
+          return null;
+        } finally {
+          lock.release();
+        }
+      };
+      const home = m.folder_role ? (await allFoldersOf(a, c))[m.folder_role] : null;
+      if (home) {
+        const here = await look(home, Number(m.uid) || null);
+        if (here || !wanted) return here;
+      }
+      const rest = ((await c.list()) as any[]).filter((f) => f.path !== home && !f.flags?.has?.("\\Noselect") && !f.flags?.has?.("\\NonExistent"));
+      const likely = (f: any) => (f.path === "INBOX" || ["\\All", "\\Archive", "\\Trash", "\\Sent"].includes(String(f.specialUse || "")) ? 0 : 1);
+      for (const f of rest.sort((x, y) => likely(x) - likely(y))) {
+        if (Date.now() > until) {
+          unsure = true;
+          break;
+        }
+        const there = await look(f.path, null);
+        if (there) return there;
+      }
+      return null;
+    }).catch((e: any) => {
+      if (e?.status) throw e;
+      const said = imapError(e);
+      throw bad(/refused/.test(said) ? said : "Couldn't reach the mail server just now. Try again in a little while.", 503);
+    });
+    if (!found && unsure) throw bad("The mail server didn't answer for every folder. Try again in a little while.", 503);
+    return found;
+  }
+  // One look on the server per mail, though several of its files are asked for at once.
+  const partsLooking = new Map<number, Promise<any[] | null>>();
+  function partsOnServer(a: any, m: any): Promise<any[] | null> {
+    const id = Number(m.id);
+    let p = partsLooking.get(id);
+    if (!p) {
+      p = (async () => {
+        const source = await sourceOnServer(a, m);
+        if (!source) return null;
+        const parts: any[] = ((await simpleParser(source, { skipImageLinks: true } as any)) as any).attachments || [];
+        // Kept from now on, all of its files.
+        await keepFiles(id, parseJson<any[]>(m.attachments_json, []), parts);
+        return parts;
+      })().finally(() => partsLooking.delete(id));
+      partsLooking.set(id, p);
+    }
+    return p;
   }
 
   type Outgoing = {
@@ -2808,33 +2919,13 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
         [Number(m.id), idx]
       );
       if (local[0]?.data) return send(Buffer.isBuffer(local[0].data) ? local[0].data : Buffer.from(local[0].data), local[0].name, local[0].mime);
-      if (!m.uid || !m.folder_role) throw bad("This attachment is no longer available.", 404);
       const a = await accountOf(uid(req), m.account_id);
-      const content = await withImap(a, async (c) => {
-        const folders = await foldersOf(a, c);
-        const path = folders[m.folder_role];
-        if (!path) return null;
-        const lock = await c.getMailboxLock(path);
-        try {
-          let msg: any = await c.fetchOne(String(m.uid), { source: true }, { uid: true }).catch(() => null);
-          // Its number on the server can change (moved back, folder rebuilt): find it by its Message-ID.
-          if (!msg?.source && m.message_id) {
-            const found: any = await c.search({ header: { "message-id": String(m.message_id) } }, { uid: true }).catch(() => []);
-            if (Array.isArray(found) && found.length) msg = await c.fetchOne(String(found[found.length - 1]), { source: true }, { uid: true }).catch(() => null);
-          }
-          if (!msg?.source) return null;
-          const parsed: any = await simpleParser(msg.source);
-          const list: any[] = parsed.attachments || [];
-          const nameOf = (x: any) => String(x?.filename || "");
-          // Same place and name as we listed it; else the one with that name.
-          if (list[idx] && (!meta.name || nameOf(list[idx]) === meta.name)) return list[idx];
-          return list.find((x) => nameOf(x) === meta.name) || list[idx] || null;
-        } finally {
-          lock.release();
-        }
-      });
-      if (!content?.content) throw bad("This attachment is no longer on the mail server.", 404);
-      send(content.content, meta.name, meta.type);
+      if (isInternalBox(a) || (!m.uid && !m.message_id)) throw bad("This attachment is no longer available.", 404);
+      const parts = await partsOnServer(a, m);
+      if (!parts) throw bad("No longer in any folder on the mail server.", 404);
+      const part = partOf(meta, parts);
+      if (!part?.content) throw bad("This attachment is no longer available.", 404);
+      send(part.content, meta.name, meta.type);
     })
   );
 
@@ -4045,14 +4136,16 @@ export function registerMailRoutes(app: Express, io: SocketIOServer, deps: MailD
       void runSendQueue();
       setInterval(() => void runSendQueue(), Number(process.env.MAIL_SEND_QUEUE_TICK_MS || 15_000));
     }, 15_000);
-    // Shared attachments of internal mail that no mail points at any more.
-    const sweepBlobs = () =>
-      void queryDB(
+    // Files of mails that are gone, then shared copies that no mail points at any more.
+    const sweepBlobs = async () => {
+      await queryDB("DELETE f FROM mail_files f LEFT JOIN mail_messages m ON m.id = f.message_id WHERE m.id IS NULL").catch(() => undefined);
+      await queryDB(
         "DELETE b FROM mail_blobs b LEFT JOIN mail_files f ON f.blob_id = b.id WHERE f.id IS NULL AND b.created_at < UTC_TIMESTAMP() - INTERVAL 1 DAY"
       ).catch(() => undefined);
+    };
     setTimeout(() => {
-      sweepBlobs();
-      setInterval(sweepBlobs, 6 * 60 * 60_000);
+      void sweepBlobs();
+      setInterval(() => void sweepBlobs(), 6 * 60 * 60_000);
     }, 10 * 60_000);
   }
 }
