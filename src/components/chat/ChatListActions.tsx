@@ -28,6 +28,25 @@ export type ChatChip = 'all' | 'unread' | 'favorites' | 'groups' | `list:${numbe
 
 export const MAX_PINS = 10;
 
+// Each list has its own colour (.chat-tag-0 … 7 in index.css), given in the order the lists were made.
+export const listColor = (lists: ChatList[], id: number) => `chat-tag-${lists.filter((l) => l.id < id).length % 8}`;
+
+// The lists a chat is in, as small labels under its last message (like WhatsApp's): two, then "+N".
+export const ListTags: React.FC<{ lists: ChatList[]; ids: number[] | undefined }> = ({ lists, ids }) => {
+  const mine = ids?.length ? lists.filter((l) => ids.includes(l.id)) : [];
+  if (!mine.length) return null;
+  return (
+    <div className="mt-1 flex items-center gap-1 min-w-0" data-testid="chat-row-lists" title={mine.map((l) => l.name).join(', ')}>
+      {mine.slice(0, 2).map((l) => (
+        <span key={l.id} className={`chat-tag ${listColor(lists, l.id)}`}>
+          {l.name}
+        </span>
+      ))}
+      {mine.length > 2 && <span className="text-[11px] leading-4 text-slate-500 shrink-0">+{mine.length - 2}</span>}
+    </div>
+  );
+};
+
 const call = async (token: string, path: string, method: string, body?: any) => {
   const res = await fetch(apiUrl(path), {
     method,
@@ -184,7 +203,8 @@ export const ChatListChips: React.FC<{
                       }}
                       className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-sm text-slate-800 hover:bg-white/60 text-left"
                     >
-                      <span className="truncate">{l.name}</span>
+                      <span aria-hidden="true" className={`chat-tag-dot ${listColor(lists, l.id)}`} />
+                      <span className="flex-1 truncate">{l.name}</span>
                       {chip === k && <Check className="w-4 h-4 text-violet-600 shrink-0" />}
                     </button>
                   );
@@ -454,7 +474,8 @@ export const ChatRoomMenu: React.FC<{
                 <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${x ? 'border-transparent text-white' : 'border-slate-400'}`} style={x ? { background: 'var(--g-accent, #7f00ff)' } : undefined}>
                   {x && <Check className="w-3 h-3" />}
                 </span>
-                {l.name}
+                <span className="flex-1 truncate">{l.name}</span>
+                <span aria-hidden="true" className={`chat-tag-dot ${listColor(lists, l.id)}`} />
               </button>
             );
           })}

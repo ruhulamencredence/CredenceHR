@@ -2027,6 +2027,25 @@ textarea.markup-caption.markup-caption.markup-caption { background: transparent 
 /* Chat -> Calls: a missed call's name and arrow. */
 .call-missed { color: #e11d48; }
 html[data-dark] .call-missed { color: #fb7185; }
+/* A chat's lists, as labels under its last message, and the same colour as a dot in the menus. */
+.chat-tag { min-width: 0; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 5px; padding: 0 6px; font-size: 11px; line-height: 17px; font-weight: 600; background: var(--tag-bg); color: var(--tag-ink); }
+.chat-tag-dot { flex: none; width: 10px; height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--tag-ink) 55%, var(--tag-bg)); }
+.chat-tag-0 { --tag-bg: #fbd3e2; --tag-ink: #9d174d; }
+.chat-tag-1 { --tag-bg: #ffe7bf; --tag-ink: #7c4a03; }
+.chat-tag-2 { --tag-bg: #cfe8ff; --tag-ink: #0b4f86; }
+.chat-tag-3 { --tag-bg: #cdf3dc; --tag-ink: #0b5d3b; }
+.chat-tag-4 { --tag-bg: #e4dbff; --tag-ink: #4c2a9e; }
+.chat-tag-5 { --tag-bg: #ffd9d2; --tag-ink: #93260f; }
+.chat-tag-6 { --tag-bg: #c9f1f2; --tag-ink: #0c5660; }
+.chat-tag-7 { --tag-bg: #e6eac0; --tag-ink: #51580d; }
+html[data-dark] .chat-tag-0 { --tag-bg: color-mix(in srgb, #fbd3e2 24%, #1b1e23); --tag-ink: #fbd3e2; }
+html[data-dark] .chat-tag-1 { --tag-bg: color-mix(in srgb, #ffe7bf 24%, #1b1e23); --tag-ink: #ffe7bf; }
+html[data-dark] .chat-tag-2 { --tag-bg: color-mix(in srgb, #cfe8ff 24%, #1b1e23); --tag-ink: #cfe8ff; }
+html[data-dark] .chat-tag-3 { --tag-bg: color-mix(in srgb, #cdf3dc 24%, #1b1e23); --tag-ink: #cdf3dc; }
+html[data-dark] .chat-tag-4 { --tag-bg: color-mix(in srgb, #e4dbff 24%, #1b1e23); --tag-ink: #e4dbff; }
+html[data-dark] .chat-tag-5 { --tag-bg: color-mix(in srgb, #ffd9d2 24%, #1b1e23); --tag-ink: #ffd9d2; }
+html[data-dark] .chat-tag-6 { --tag-bg: color-mix(in srgb, #c9f1f2 24%, #1b1e23); --tag-ink: #c9f1f2; }
+html[data-dark] .chat-tag-7 { --tag-bg: color-mix(in srgb, #e6eac0 24%, #1b1e23); --tag-ink: #e6eac0; }
 .chat-row-picked { background: color-mix(in srgb, var(--g-accent, #7f00ff) 9%, transparent); }
 html[data-dark] .chat-row-picked { background: color-mix(in srgb, var(--g-accent, #7f00ff) 22%, transparent); }
 html[data-dark] .chat-chip-on { background: color-mix(in srgb, var(--g-accent, #7f00ff) 38%, transparent); color: #fff; }

@@ -33,7 +33,7 @@ import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, C
 import { QuickRepliesPopup, SlashReplyList, useQuickReplies, useSlashReplies } from './chat/ChatQuickReplies';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
 import { SelectActions, SelectBar, SelectBox, selectAction } from './chat/ChatSelectChats';
-import { ChatListChips, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
+import { ChatListChips, ListTags, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
 import { useFileDrop, useNoStrayDrop, DropHere } from './chat/ChatDrop';
 import { ChatListResizer, savedListWidth } from './chat/ChatListResizer';
@@ -318,6 +318,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [showArchived, setShowArchived] = useChatState(false);
   const [chip, setChip] = useChatState<ChatChip>('all');
   const chatLists = useChatLists(token);
+  const reloadListsRef = useRef(chatLists.reload);
+  reloadListsRef.current = chatLists.reload;
   const [rowMenu, setRowMenu] = useChatState<{ room: ChatRoom; anchor: DOMRect | null } | null>(null);
   // The open chat's ⋮ menu in its header (anchored to the button).
   const [headMenu, setHeadMenu] = useChatState<DOMRect | null>(null);
@@ -1162,7 +1164,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     socket.on('room_updated', onRoomUpdated);
     // Favorites, archive, pin, mute or a list changed on another device or window of mine.
-    socket.on('my_rooms_changed', fetchRooms);
+    const onMyRooms = () => {
+      void fetchRooms();
+      void reloadListsRef.current(); // a list made there has a name to show here
+    };
+    socket.on('my_rooms_changed', onMyRooms);
     const onGroupCall = (d: { roomId: number; callId: string | null; kind?: 'audio' | 'video'; count?: number }) => {
       if (d.roomId !== activeRoomIdRef.current) return;
       setGroupCall(d.callId ? { callId: d.callId, kind: d.kind || 'audio', count: d.count || 0 } : null);
@@ -1267,7 +1273,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       socket.off('members_changed', onMembersChanged);
       socket.off('join_requests_changed', onJoinRequests);
       socket.off('room_updated', onRoomUpdated);
-      socket.off('my_rooms_changed', fetchRooms);
+      socket.off('my_rooms_changed', onMyRooms);
       socket.off('gcall:room', onGroupCall);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3614,6 +3620,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       </span>}
                     </span>
                   </div>
+                  <ListTags lists={chatLists.lists} ids={room.list_ids} />
                 </div>
               </button>
             );
