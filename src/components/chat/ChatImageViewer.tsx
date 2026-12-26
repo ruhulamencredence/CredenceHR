@@ -421,7 +421,7 @@ export const ChatImageViewer: React.FC<{
     setScrub(null);
   };
 
-  // The active thumbnail stays in view.
+  // The active thumbnail stays in the middle of the strip.
   const stripRef = useRef<HTMLDivElement>(null);
   const scrubbing = scrub !== null;
   useEffect(() => {
@@ -1004,7 +1004,7 @@ export const ChatImageViewer: React.FC<{
           </div>
         )}
 
-        {/* Every photo of the conversation: a full-width strip from the left, the one shown framed in green. */}
+        {/* Every photo of the conversation: a full-width strip, the one shown framed in green and always in the middle (WhatsApp's way, 26 Dec 2026). */}
         {many && (
           <div
             data-testid="chat-viewer-line"
@@ -1041,7 +1041,8 @@ export const ChatImageViewer: React.FC<{
               stripDrag.current = { x: e.clientX, left: e.currentTarget.scrollLeft, moved: false };
             }}
             onClickCapture={(e) => stripDrag.current?.moved && e.stopPropagation()}
-            className="flex gap-2.5 overflow-x-auto no-scrollbar px-3 md:px-4 pt-3 shrink-0 justify-start bg-white"
+            // Half a screen of empty space at each end (half a thumbnail and the gap less), so the first and the last can stand in the middle too.
+            className="flex gap-2.5 overflow-x-auto no-scrollbar pt-3 shrink-0 justify-start bg-white before:content-[''] before:shrink-0 before:w-[calc(50%-38px)] md:before:w-[calc(50%-46px)] after:content-[''] after:shrink-0 after:w-[calc(50%-38px)] md:after:w-[calc(50%-46px)]"
             style={{
               paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)'
             }}
