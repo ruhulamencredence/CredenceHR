@@ -167,6 +167,12 @@ erDiagram
     varchar platform
     tinyint native_chat
   }
+  chat_quick_replies {
+    int id PK
+    int user_id FK
+    varchar shortcut
+    varchar message
+  }
   chat_reports {
     int id PK
     int room_id FK
@@ -480,6 +486,7 @@ erDiagram
   users ||..o{ chat_poll_votes : "user_id"
   chat_messages ||--o{ chat_polls : "message_id"
   users ||--o{ chat_push_tokens : "user_id"
+  users ||--o{ chat_quick_replies : "user_id"
   chat_rooms ||..o{ chat_reports : "room_id"
   chat_rooms ||--o{ chat_room_members : "room_id"
   users ||--o{ chat_room_members : "user_id"
