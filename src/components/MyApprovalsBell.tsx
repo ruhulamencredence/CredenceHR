@@ -136,7 +136,7 @@ export const MyApprovalsBell: React.FC<MyApprovalsBellProps> = ({ token }) => {
               items.map((r) => (
                 <div key={r.id} className="px-4 py-3 border-b last:border-b-0" style={{ borderColor: 'var(--g-border, #e5e7eb)' }}>
                   <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--g-accent)' }}>
-                    {REQUEST_TYPE_LABEL[r.source_type] || r.source_type} \u2014 Step {r.current_step}/{r.total_steps}
+                    {REQUEST_TYPE_LABEL[r.source_type] || r.source_type} — Step {r.current_step}/{r.total_steps}
                   </div>
                   <div className="text-sm font-medium mt-0.5" style={{ color: 'var(--g-text)' }}>
                     {r.source_label}
@@ -144,7 +144,7 @@ export const MyApprovalsBell: React.FC<MyApprovalsBellProps> = ({ token }) => {
                   </div>
                   <RequestDetailsInline token={token} type={r.source_type} id={r.source_id} />
                   <div className="text-[11px] mt-0.5" style={{ color: 'var(--g-text-muted)' }}>
-                    By {r.requested_by_name || '(account removed)'} \u2022 {formatDate(r.created_at)}
+                    By {r.requested_by_name || '(account removed)'} • {formatDate(r.created_at)}
                   </div>
                   <textarea
                     value={remarksDraft[r.id] || ''}
