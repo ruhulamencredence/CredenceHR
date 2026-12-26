@@ -3972,7 +3972,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 showFloatDay(t);
               }}
               data-testid="chat-messages"
-              className={`chat-scroll chat-msgs flex-1 min-h-0 overflow-y-auto pt-4 pb-3 space-y-2 ${activeRoom.type !== 'direct' ? 'chat-msgs-group' : ''}`}
+              className={`chat-scroll chat-msgs flex-1 min-h-0 overflow-y-auto pt-4 pb-3 space-y-2 ${loadingMessages ? '' : 'chat-msgs-low'} ${activeRoom.type !== 'direct' ? 'chat-msgs-group' : ''}`}
               onClick={(e) => {
                 // A phone (Messenger's way): a tap in the conversation that is
                 // not on a button, link or field puts the keyboard away. A
