@@ -399,6 +399,7 @@ const HELP: HelpEntry[] = [
     steps:
       "Self Service → HRM → Leave Manage → **Leave Manage** পাতার নিচের অংশে:\n" +
       "• **Year Settings:** HR-এর ছুটির বছর কবে শেষ আর কবে শুরু (যেমন ১ জানুয়ারি – ৩১ ডিসেম্বর) ঠিক করুন; নতুন বছর শুরু হলে workflow আপনা থেকে চলে।\n" +
+      "• **কোন বছর থেকে কাটে:** ছুটির তারিখ যে Leave Year-এ পড়ে, দিন সেই বছরের ব্যালেন্স থেকেই কাটে, আবেদন পরে করলেও। Reject বা Withdraw হলে সেই বছরেই ফেরে। আবেদনের form-এ দেখা যায় কোন বছরে কত বাকি।\n" +
       "• **Leave Balance Workflows:** \"General\" সবার জন্য, আর দরকার হলে পদবি (Designation) অনুযায়ী আলাদা workflow (যেমন Manager, GM) — প্রতিটা ছুটির ধরনে বছরে কত দিন। পদবির workflow সেই পদবির কর্মীদের জন্য General-এর বদলে খাটে। **\"Apply Now\"** দিয়ে সাথে সাথে ব্যালেন্স বসানো যায়।",
     nav: "self:leaveManagement", can: (c) => isSuper(c) || c.flags.can_manage_leave },
   { id: "leave_rules", title: "ছুটির নিয়ম — মাসে জমা, পরের বছরে টানা, কে আবেদন করতে পারবে (মাতৃত্বকালীন সহ)",

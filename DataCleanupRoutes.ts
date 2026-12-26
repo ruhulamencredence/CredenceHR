@@ -12,6 +12,7 @@
 // Lists go through queryDB, so they only ever show the active company's
 // records (companyScope). The removal itself runs in one transaction per
 // record on the ids that list just confirmed.
+import type { BalanceMove, LeaveYearLedger } from "./leaveYearLedger";
 import type { Express, Request, Response } from "express";
 import { companyStore } from "./companyContext";
 import { loadBranchIndex, placeOf, norm } from "./EmployeeFilters";
@@ -23,11 +24,7 @@ interface Deps {
   authenticateToken: any;
   queryDB: Query;
   withTransaction?: WithTransaction;
-  adjustLeaveTypeBalance: (
-    userId: number,
-    leaveType: string,
-    delta: number
-  ) => Promise<void>;
+  leaveYearLedger: LeaveYearLedger;
   closedPayMonthFor: (
     userId: number,
     dateStr: string
@@ -56,7 +53,8 @@ const KEEP_DAYS = 30;
 interface Snapshot {
   tables: { table: string; rows: any[]; ignore?: boolean }[];
   updates?: { table: string; id: number; set: Record<string, any> }[];
-  leave?: { user_id: number; leave_type: string; days: number };
+  // moves: which Leave Year's balance the days go back to (leaveYearLedger.ts); older batches have only days.
+  leave?: { user_id: number; leave_type: string; days: number; moves?: BalanceMove[] };
 }
 
 const enc = (v: any): any => {
@@ -101,7 +99,7 @@ export function registerDataCleanupRoutes(app: Express, deps: Deps) {
     authenticateToken,
     queryDB,
     withTransaction,
-    adjustLeaveTypeBalance,
+    leaveYearLedger,
     closedPayMonthFor,
   } = deps;
 
@@ -754,6 +752,8 @@ export function registerDataCleanupRoutes(app: Express, deps: Deps) {
       )) as any[];
       if (!la) return null;
       take("leave_applications", [la]);
+      const moves = la.status === "pending" || la.status === "approved" ? await leaveYearLedger.returnMoves(la) : [];
+      take("leave_application_year_days", (await q("SELECT * FROM leave_application_year_days WHERE leave_application_id = ?", [rid])) as any[]);
       await approvals("leave_application", [rid]);
       await q("DELETE FROM leave_applications WHERE id = ?", [rid]);
       if (la.status === "pending" || la.status === "approved")
@@ -761,6 +761,7 @@ export function registerDataCleanupRoutes(app: Express, deps: Deps) {
           user_id: Number(la.user_id),
           leave_type: String(la.leave_type),
           days: Number(la.day_count || 0),
+          moves,
         };
       return {
         snap,
@@ -1191,11 +1192,7 @@ export function registerDataCleanupRoutes(app: Express, deps: Deps) {
           removed++;
           const lv = (done as { snap: Snapshot }).snap.leave;
           if (lv && lv.days)
-            await adjustLeaveTypeBalance(
-              lv.user_id,
-              lv.leave_type,
-              lv.days
-            ).catch((e) =>
+            await leaveYearLedger.giveMoves(lv.user_id, lv.leave_type, lv.moves || []).catch((e) =>
               console.warn("Data cleanup leave refund:", e?.message)
             );
         }
@@ -1320,10 +1317,10 @@ export function registerDataCleanupRoutes(app: Express, deps: Deps) {
           }
           restored++;
           if (snap.leave?.days)
-            await adjustLeaveTypeBalance(
+            await leaveYearLedger.giveMoves(
               snap.leave.user_id,
               snap.leave.leave_type,
-              -snap.leave.days
+              (snap.leave.moves || [{ to: "current" as const, snapshot_id: null, days: snap.leave.days }]).map((m) => ({ ...m, days: -m.days }))
             ).catch(() => {});
         }
         await queryDB(

@@ -15,6 +15,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FileText, Paperclip, Search, UserPlus, X } from 'lucide-react';
 import { User } from '../types';
+import { LeaveYearNote, type LeaveYearPart } from './LeaveYearNote';
 import { apiUrl } from '../lib/api';
 import { personLabel } from '../lib/personLabel';
 import { confirmDialog } from '../lib/confirmDialog';
@@ -197,6 +198,7 @@ const BehalfForm: React.FC<{ token: string; user: User; opt: Options; onFiled: (
   const [halfDay, setHalfDay] = useState(false);
   const [days, setDays] = useState<number | null>(null);
   const [daysErr, setDaysErr] = useState<string | null>(null);
+  const [yearInfo, setYearInfo] = useState<{ years: LeaveYearPart[]; problem: string | null } | null>(null);
   const [purpose, setPurpose] = useState('');
   const [letter, setLetter] = useState<File | null>(null);
   const [mode, setMode] = useState<'route' | 'approved'>('route');
@@ -225,6 +227,7 @@ const BehalfForm: React.FC<{ token: string; user: User; opt: Options; onFiled: (
   useEffect(() => {
     setDays(null);
     setDaysErr(null);
+    setYearInfo(null);
     if (!userId || !leaveType || !start || !end) return;
     if (end < start) {
       setDaysErr("End Date can't be before Start Date.");
@@ -236,8 +239,10 @@ const BehalfForm: React.FC<{ token: string; user: User; opt: Options; onFiled: (
       .then(async (r) => ({ ok: r.ok, d: await r.json().catch(() => ({})) }))
       .then(({ ok, d }) => {
         if (off) return;
-        if (ok) setDays(Number(d.day_count));
-        else setDaysErr(d.error || null);
+        if (ok) {
+          setDays(Number(d.day_count));
+          setYearInfo({ years: Array.isArray(d.years) ? d.years : [], problem: d.problem || null });
+        } else setDaysErr(d.error || null);
       })
       .catch(() => {});
     return () => {
@@ -351,6 +356,7 @@ const BehalfForm: React.FC<{ token: string; user: User; opt: Options; onFiled: (
             )}
           </div>
         )}
+        <LeaveYearNote years={yearInfo?.years} problem={yearInfo?.problem} />
         <div className="grid grid-cols-2 gap-3">
           <Field label="Leave type">
             <SearchSelect value={leaveType} onChange={(e) => setLeaveType(e.target.value)} className={fieldCls} aria-label="Leave type">

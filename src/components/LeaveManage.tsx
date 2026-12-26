@@ -11,6 +11,7 @@ import { useAdminPhonePage } from '../lib/adminPhone';
 
 import { Combobox, SearchSelect } from './Combobox';
 import { LeaveBalanceSnapshots } from './LeaveBalanceSnapshots';
+import { LeaveYearFixes } from './LeaveYearFixes';
 import { LeaveReports, leaveReportTabs } from './LeaveReports';
 import { LeaveOnBehalf, canLeaveOnBehalf } from './LeaveOnBehalf';
 interface LeaveManageProps {
@@ -42,6 +43,8 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
   const canRules = user.role === 'superadmin' || (user.module_permission_layers?.leave_manage || []).includes('leave_rules');
   // Joiner & Probation rules (new joiner / Probation / Confirmation balance) have their own layer, off until ticked.
   const canJoiner = user.role === 'superadmin' || (user.module_permission_layers?.leave_manage || []).includes('joiner_rules');
+  // Putting right leave that came off the wrong Leave Year: its own layer, off until ticked.
+  const canFixYear = user.role === 'superadmin' || (canManageAll && (user.module_permission_layers?.leave_manage || []).includes('fix_leave_year'));
   // Taking a balance snapshot by hand: the same people as Apply Now (layer
   // workflow_manage; with no layers saved, Leave Manage's default set has it).
   const leaveLayers = user.module_permission_layers?.leave_manage || [];
@@ -1114,6 +1117,8 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
               )}
             </div>
           )}
+
+          {canFixYear && <LeaveYearFixes token={token} onFixed={() => void fetchBalances()} />}
 
           {canManageAll && <LeaveBalanceSnapshots token={token} canTake={canSnapshot} />}
 

@@ -229,7 +229,7 @@ export function registerLeaveReportRoutes(app: Express, d: Deps) {
         const prevSnap = await snapshotOf(cur.label - 1);
         const prevBal = new Map<string, number>();
         if (prevSnap && prevSnap.kind === "rollover") {
-          for (const r of ((await queryDB("SELECT user_id, balance_key, balance FROM leave_balance_snapshot_rows WHERE snapshot_id = ?", [prevSnap.id])) as any[]) || []) {
+          for (const r of ((await queryDB("SELECT user_id, balance_key, balance + booked_next - late_days AS balance FROM leave_balance_snapshot_rows WHERE snapshot_id = ?", [prevSnap.id])) as any[]) || []) {
             prevBal.set(`${Number(r.user_id)}|${r.balance_key}`, num(r.balance));
           }
         }
@@ -269,7 +269,7 @@ export function registerLeaveReportRoutes(app: Express, d: Deps) {
 
       const snap = await snapshotOf(year);
       if (!snap) return res.json({ year, live: false, snapshot: null, rows: [] });
-      const sRows: any[] = (await queryDB("SELECT user_id, balance_key, label, balance, taken_days FROM leave_balance_snapshot_rows WHERE snapshot_id = ?", [snap.id])) || [];
+      const sRows: any[] = (await queryDB("SELECT user_id, balance_key, label, balance + booked_next - late_days AS balance, taken_days + late_days AS taken_days FROM leave_balance_snapshot_rows WHERE snapshot_id = ?", [snap.id])) || [];
       const byKey = new Map<string, any>(sRows.map((r) => [`${Number(r.user_id)}|${r.balance_key}`, r]));
       const labelOf = new Map<string, string>(types.map((t) => [t.key, t.label]));
       for (const r of sRows) if (!labelOf.has(r.balance_key)) labelOf.set(r.balance_key, r.label || r.balance_key);
