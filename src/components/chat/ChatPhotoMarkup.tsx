@@ -32,6 +32,7 @@
 // screen never moves them; the export is drawn at the photo's size (longest
 // side at most 2560 px), turned the way it is on screen.
 
+import { CaptionMentionList, useCaptionMentions, type CaptionPerson } from './CaptionMentions';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Copy, Download, Eraser, Hand, Highlighter, Maximize2, Minimize2, Minus, PanelBottom, PanelRight, PanelTop, Pencil, Plus, Redo2, RotateCw, Send, Slash, Smile, Square, Type, Undo2, X } from 'lucide-react';
@@ -77,14 +78,19 @@ const PLACES: { k: Place; label: string; Icon: React.FC<{ className?: string }> 
 ];
 const WIDE = '(min-width: 768px) and (min-height: 600px)';
 
+const NOBODY: CaptionPerson[] = [];
+
 export const ChatPhotoMarkup: React.FC<{
   src: string; // object URL of the full photo
   rotation: number; // 0 / 90 / 180 / 270 as it was in the viewer
   name: string; // base for the file name
   onClose: () => void;
   // Given only when this account may send in this chat.
-  onSend?: (blob: Blob, filename: string, caption?: string) => void;
-}> = ({ src, rotation, name, onClose, onSend }) => {
+  onSend?: (blob: Blob, filename: string, caption?: string, mentionIds?: number[]) => void;
+  // @ in the caption: the group's members (none in a direct chat), and @all for whoever may.
+  mentions?: { people: CaptionPerson[]; all: boolean };
+  token?: string;
+}> = ({ src, rotation, name, onClose, onSend, mentions, token = '' }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [img, setImg] = useState<HTMLImageElement | null>(null);
@@ -104,6 +110,7 @@ export const ChatPhotoMarkup: React.FC<{
   const [busy, setBusy] = useState(false);
   const [caption, setCaption] = useState('');
   const captionRef = useRef<HTMLTextAreaElement>(null);
+  const captionNames = useCaptionMentions(captionRef, mentions?.people || NOBODY, !!mentions?.all, '', (t) => setCaption(t.slice(0, 4000)));
   const [inCaption, setInCaption] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [room, setRoom] = useState(() => window.matchMedia(WIDE).matches);
@@ -676,7 +683,7 @@ export const ChatPhotoMarkup: React.FC<{
     setBusy(true);
     try {
       const b = await exportBlob();
-      if (b) onSend(b, fileName, caption.trim() || undefined);
+      if (b) onSend(b, fileName, caption.trim() || undefined, captionNames.kept(caption));
     } finally {
       setBusy(false);
     }
@@ -1092,6 +1099,7 @@ export const ChatPhotoMarkup: React.FC<{
                 </div>
               </div>
             )}
+            <CaptionMentionList m={captionNames} token={token} />
             <div className="flex-1 min-w-0 flex items-end rounded-[23px] border border-[#3d3f46] bg-[#1f2024] focus-within:border-orange-400">
               {/* A phone has emoji on its own keyboard. */}
               <button type="button" onClick={() => setEmojiOpen((v) => !v)} aria-label="Emoji" title="Emoji" aria-expanded={emojiOpen} className="hidden md:flex w-11 h-11 items-center justify-center shrink-0 text-[#9aa3af] hover:text-[#ffffff]">
@@ -1106,9 +1114,18 @@ export const ChatPhotoMarkup: React.FC<{
                 aria-label="Caption"
                 placeholder="Add a caption…"
                 onFocus={() => setInCaption(true)}
-                onBlur={() => setInCaption(false)}
-                onChange={(e) => setCaption(e.target.value)}
+                onBlur={() => {
+                  setInCaption(false);
+                  captionNames.close();
+                }}
+                onChange={(e) => {
+                  setCaption(e.target.value);
+                  captionNames.read(e.target);
+                }}
+                onClick={(e) => captionNames.read(e.currentTarget)}
+                onKeyUp={(e) => /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && captionNames.read(e.currentTarget)}
                 onKeyDown={(e) => {
+                  if (captionNames.onKey(e)) return;
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void send();

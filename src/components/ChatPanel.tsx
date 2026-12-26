@@ -1830,6 +1830,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   }, [mentionQuery, members, user.id]);
 
   // The list from the keyboard: ↑ ↓ move, Enter / Tab pick, Esc closes. Row 0 is @all when it is offered.
+  // The same people and @all for a photo's caption (attach preview, Mark on photo).
+  const captionPeople = useMemo(
+    () => (activeRoom && activeRoom.type !== 'direct' && membersRoomId === activeRoom.id ? members.filter((m) => m.user_id !== user.id).map((m) => ({ id: m.user_id, name: m.name, sub: memberSub(m) || '' })) : []),
+    [activeRoom, membersRoomId, members, user.id]
+  );
+  const captionAll = !!activeRoom && activeRoom.type !== 'direct' && canMentionAll && members.length >= 3;
   const [mentionAt, setMentionAt] = useState(0);
   useEffect(() => setMentionAt(0), [mentionQuery]);
   const mentionListRef = useRef<HTMLDivElement>(null);
@@ -4997,8 +5003,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onSend={(d) => void sendDrafts(d)}
           canEdit={user.role === 'superadmin' || !!user.can_edit_chat_photos}
           // @ in a caption: the group's members (the same list as the message box's), and @all for whoever may.
-          mentionMembers={activeRoom.type !== 'direct' ? members.filter((m) => m.user_id !== user.id).map((m) => ({ id: m.user_id, name: m.name, sub: memberSub(m) || '' })) : []}
-          canMentionAll={activeRoom.type !== 'direct' && canMentionAll && members.length >= 3}
+          mentionMembers={captionPeople}
+          canMentionAll={captionAll}
           replyTo={
             replyTo
               ? {
@@ -5142,12 +5148,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           startId={photoViewer.startId}
           onClose={() => setPhotoViewer(null)}
           actions={viewerActions}
+          mentions={{ people: captionPeople, all: captionAll }}
           // ✎ Mark -> the marked copy goes into this chat as a reply to the photo (only where this account may send).
           onSendMarked={
             cannotSend
               ? undefined
-              : (blob, filename, replyToId, caption) =>
-                  void uploadAttachmentMessage({ blob, messageType: 'image', filename, mimetype: 'image/jpeg', replyToId, caption })
+              : (blob, filename, replyToId, caption, mentionIds) =>
+                  void uploadAttachmentMessage({ blob, messageType: 'image', filename, mimetype: 'image/jpeg', replyToId, caption, mentionIds })
           }
         />
       )}
