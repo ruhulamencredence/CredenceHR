@@ -434,7 +434,7 @@ export const layersFor = (moduleKey: AdminModuleKey) => MODULE_LAYER_OPTIONS[mod
 // allow editing Leave balances" toggle), which these layers narrow further,
 // same "no saved rows -> full access" default as everywhere else on this
 // system (see requireLeaveManagerLayer() in server.ts).
-export type LeaveManageLayerKey = 'edit_balance' | 'bulk_set_balance' | 'add_category' | 'edit_policy' | 'year_settings' | 'workflow_manage' | 'leave_rules' | 'joiner_rules' | 'behalf_apply' | 'behalf_approve' | LeaveReportLayerKey;
+export type LeaveManageLayerKey = 'edit_balance' | 'bulk_set_balance' | 'add_category' | 'edit_policy' | 'year_settings' | 'workflow_manage' | 'leave_rules' | 'joiner_rules' | 'fix_leave_year' | 'behalf_apply' | 'behalf_approve' | LeaveReportLayerKey;
 // Leave Manage -> Reports: one tick per report, all explicit-only.
 export type LeaveReportLayerKey = 'report_balance' | 'report_analysis' | 'report_summary' | 'report_approver';
 export const LEAVE_REPORT_LAYER_KEYS: LeaveReportLayerKey[] = ['report_balance', 'report_analysis', 'report_summary', 'report_approver'];
@@ -448,6 +448,7 @@ export const LEAVE_MANAGE_LAYERS: { key: LeaveManageLayerKey; label: string }[] 
   { key: 'workflow_manage', label: 'Balance Workflows' },
   { key: 'leave_rules', label: 'Leave Rules (accrual, carry-forward, eligibility)' },
   { key: 'joiner_rules', label: 'Joiner & Probation Rules (new joiner, Probation, Confirmation balance)' },
+  { key: 'fix_leave_year', label: 'Fix leave taken off the wrong Leave Year' },
   { key: 'report_balance', label: 'Reports: Employee Leave Balance' },
   { key: 'report_analysis', label: 'Reports: Employee Leave Analysis' },
   { key: 'report_summary', label: 'Reports: Leave Summary' },
@@ -456,7 +457,7 @@ export const LEAVE_MANAGE_LAYERS: { key: LeaveManageLayerKey; label: string }[] 
   { key: 'behalf_approve', label: 'Leave on Behalf: Record approved' },
 ];
 // Not part of the no-saved-layers default: it changes balances by itself, so it is ticked on purpose.
-export const LEAVE_MANAGE_EXPLICIT_ONLY: LeaveManageLayerKey[] = ['leave_rules', 'joiner_rules', ...LEAVE_REPORT_LAYER_KEYS, 'behalf_apply', 'behalf_approve'];
+export const LEAVE_MANAGE_EXPLICIT_ONLY: LeaveManageLayerKey[] = ['leave_rules', 'joiner_rules', 'fix_leave_year', ...LEAVE_REPORT_LAYER_KEYS, 'behalf_apply', 'behalf_approve'];
 
 // Global Calendar (Admin Panel -> Holidays) — one row per Weekend/Holiday
 // date. Read by every account (Timesheet needs this so a Weekend/Holiday date

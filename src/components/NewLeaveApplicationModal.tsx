@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, AlertTriangle, CheckCircle2, CalendarDays, UserCheck } from 'lucide-react';
 import { LeaveType, LeaveBalance, LeaveApprover, LeaveCategory, LeaveCategoryPolicy, LeaveApplication } from '../types';
+import { LeaveYearNote, type LeaveYearPart } from './LeaveYearNote';
 import { apiUrl } from '../lib/api';
 import { todayDateOnlyString, formatDate } from '../lib/formatDate';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
@@ -188,22 +189,23 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
     [policies, leaveType]
   );
 
+  // It also says which Leave Year the days come off and what is left there.
   // When this Leave Type's policy leaves weekends and holidays out, only the
   // server knows this person's calendar (branch group + Duty Roster), so the
   // Day Count comes from GET /api/leave-applications/day-count — the same
   // number the submit will deduct.
   const skipsOffDays = selectedPolicy.count_off_days === false;
   const countKey = `${leaveType}|${startDate}|${endDate}|${isHalfDay ? 1 : 0}`;
-  const [workingCount, setWorkingCount] = useState<{ key: string; day_count: number; off_days: string[] } | null>(null);
+  const [workingCount, setWorkingCount] = useState<{ key: string; day_count: number; off_days: string[]; years: LeaveYearPart[]; problem: string | null } | null>(null);
   useEffect(() => {
-    if (!skipsOffDays || !leaveType || !startDate || !endDate || endDate < startDate) return;
+    if (!leaveType || !startDate || !endDate || endDate < startDate) return;
     let cancelled = false;
     const t = window.setTimeout(async () => {
       try {
         const q = new URLSearchParams({ leave_type: leaveType, start_date: startDate, end_date: endDate, is_half_day: isHalfDay ? '1' : '0' });
         const res = await fetch(apiUrl(`/api/leave-applications/day-count?${q}`), { headers: authHeaders });
         const data = await res.json().catch(() => ({}));
-        if (!cancelled && res.ok) setWorkingCount({ key: countKey, day_count: Number(data.day_count) || 0, off_days: Array.isArray(data.off_days) ? data.off_days : [] });
+        if (!cancelled && res.ok) setWorkingCount({ key: countKey, day_count: Number(data.day_count) || 0, off_days: Array.isArray(data.off_days) ? data.off_days : [], years: Array.isArray(data.years) ? data.years : [], problem: data.problem || null });
       } catch {
         // Offline — the submit still counts it on the server.
       }
@@ -213,7 +215,7 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
       window.clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [skipsOffDays, countKey]);
+  }, [countKey]);
   const countReady = !skipsOffDays || workingCount?.key === countKey;
   const dayCount = skipsOffDays ? (workingCount?.key === countKey ? workingCount.day_count : 0) : calendarDayCount;
   const skippedOffDays = skipsOffDays && workingCount?.key === countKey ? workingCount.off_days.length : 0;
@@ -248,9 +250,8 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
     if (selectedPolicy.max_consecutive_days !== null && dayCount > selectedPolicy.max_consecutive_days) {
       return `This Leave Type allows at most ${selectedPolicy.max_consecutive_days} consecutive day${selectedPolicy.max_consecutive_days === 1 ? '' : 's'} per application.`;
     }
-    if (availableBalance !== null && dayCount > availableBalance) {
-      return `Day Count (${dayCount}) exceeds your remaining balance (${availableBalance}) for this Leave Type.`;
-    }
+    // The server knows which Leave Year the dates come off; it checks again on sending.
+    if (workingCount?.key === countKey && workingCount.problem) return workingCount.problem;
     if (!purpose.trim()) return 'Purpose is required.';
     if (needsReliever && !relieverId) return 'Select a Reliever.';
     if (needsMedical && !medicalFiles.length && !(medicalMayWait && medicalLater)) {
@@ -371,6 +372,8 @@ export const NewLeaveApplicationModal: React.FC<NewLeaveApplicationModalProps> =
               Half Day
             </label>
           </div>
+
+          {workingCount?.key === countKey && <LeaveYearNote years={workingCount.years} problem={workingCount.problem} />}
 
           {/* Leave Type / Day Count / extra toggles */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

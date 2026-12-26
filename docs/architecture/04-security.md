@@ -680,6 +680,12 @@ CredenceHR / Credence Chat icon যেটা চাপা হয় সেটা
 
 - **Employees-এ Check-in project (২১ ডিসেম্বর):** Employees তালিকায় প্রতিটা login কোথায় Check In করতে পারে (project-এর নাম ও তারিখ) দেখায়। এর জন্য Employees module যথেষ্ট, কারণ project-এর নাম Employees-এর Branch তথ্যের মতোই প্রতিষ্ঠানের ভেতরের তথ্য। বদলানো যায় শুধু আগের API দিয়েই (`PUT /api/users/:id/attendance-projects`, `PUT /api/users/attendance-projects/bulk`), যা Users module + `edit_add` চায় এবং Admin অন্য Admin বা Superadmin-কে বদলাতে পারেন না (`guardTarget`)। UI-তে editor, টিক আর bulk বার একই অনুমতি ছাড়া দেখায় না। শুধু Employees আছে এমন account PUT করলে 403 পায় (পরীক্ষা করা হয়েছে)।
 
+## ভুল Leave Year থেকে কাটা ছুটি ঠিক করা (২৬ ডিসেম্বর)
+
+- `GET` ও `POST /api/leave-year-fixes` (`LeaveRoutes.ts`) দুটোতেই `requireLeaveManager` + layer `requireLeaveManagerLayer("fix_leave_year")`। Layer-টা explicit-only: ব্যালেন্স বদলায়, তাই আগে থেকে Leave Manage থাকা account নিজে থেকে পায় না, Superadmin টিক দেন। UI-ও একই layer দেখে।
+- Client শুধু আবেদনের id পাঠায়; দিন, বছর ও ব্যালেন্স server নিজে বের করে, শুধু সেই তালিকায় থাকা আবেদনেই কাজ করে। `leave_application_year_days`-এর unique key থাকায় দুবার চাপলেও একবারই বদলায়।
+- আবেদনের দিন কোন বছর থেকে কাটবে তাও server ঠিক করে; বন্ধ বছরের ব্যালেন্স শর্তসহ UPDATE-এ কমে, তাই একসাথে অনেক আবেদনেও বাকির বেশি কাটে না।
+
 ## ছুটির medical file (২৪ ডিসেম্বর)
 
 - চিকিৎসার কাগজ ব্যক্তিগত। খুলতে পারেন শুধু আবেদনকারী (`GET /api/leave-applications/:id/medical-files/:fileId`, নিজের না হলে 404), ঐ আবেদনের approver, আর Superadmin / Approvals / Leave Applications module (`/api/approval-details/file`)। শুধু **Reliever** হিসেবে যিনি আবেদন দেখেন তিনি file দেখেন না (তালিকায়ও আসে না, সরাসরি চাইলে 403)।

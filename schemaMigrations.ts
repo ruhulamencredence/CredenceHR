@@ -2440,6 +2440,21 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   } catch (err: any) {
     console.warn("⚠️ Could not ensure leave balance snapshot tables exist: " + err.message);
   }
+  // Leave comes off the Leave Year it falls in (leaveYearLedger.ts): the
+  // rollover snapshot keeps what a closed year still has. late_ready: its
+  // booked_next / carry_max are filled.
+  for (const sql of [
+    "ALTER TABLE leave_balance_snapshots ADD COLUMN late_ready TINYINT(1) NOT NULL DEFAULT 0",
+    "ALTER TABLE leave_balance_snapshot_rows ADD COLUMN booked_next DECIMAL(6, 1) NOT NULL DEFAULT 0",
+    "ALTER TABLE leave_balance_snapshot_rows ADD COLUMN late_days DECIMAL(6, 1) NOT NULL DEFAULT 0",
+    "ALTER TABLE leave_balance_snapshot_rows ADD COLUMN carry_max DECIMAL(6, 1) NULL"
+  ]) {
+    try {
+      await dbPool.query(sql);
+    } catch {
+      // Already there.
+    }
+  }
   // Leave Manage -> "Year Settings" — a single row (id=1) holding the
   // recurring HR Leave Year close/start dates (MM-DD, no year component —
   // the same close/start date applies every year) and whether the year
@@ -2550,6 +2565,26 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     `);
   } catch (err: any) {
     console.warn("⚠️ Could not ensure leave_applications table exists: " + err.message);
+  }
+  // Which Leave Year each application's days came off (leaveYearLedger.ts).
+  try {
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS leave_application_year_days (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        leave_application_id INT NOT NULL,
+        leave_year INT NOT NULL,
+        source VARCHAR(10) NOT NULL,
+        snapshot_id INT NULL,
+        days DECIMAL(5, 1) NOT NULL,
+        returned_at TIMESTAMP NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_layd (leave_application_id, leave_year),
+        INDEX idx_layd_year (leave_year, source),
+        FOREIGN KEY (leave_application_id) REFERENCES leave_applications(id) ON DELETE CASCADE
+      )
+    `);
+  } catch (err: any) {
+    console.warn("⚠️ Could not ensure leave_application_year_days table exists: " + err.message);
   }
   // Widen an already-created leave_applications table (from before Approve/Reject
   // existed) with the decision columns — safe no-op if they're already there.

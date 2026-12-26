@@ -153,7 +153,7 @@ import { runsBackgroundJobs } from "./jobRunner";
 import { resolveJwtSecret } from "./JwtSecret";
 import { installWebSecurity, socketCorsOrigin } from "./WebSecurity";
 import { getStartupMarker, setStartupMarker } from "./startupOnce";
-import { refundableLeaveDays } from "./leaveYearSplit";
+import { createLeaveYearLedger } from "./leaveYearLedger";
 
 
 // Never a key written in the code: a weak or missing JWT_SECRET is replaced
@@ -644,7 +644,7 @@ const EDITLOG_LAYER_KEYS = ["read", "mpr_followup"] as const;
 // "leave_rules" (accrual, carry-forward, who may apply) changes balances by itself, so it is explicit-only:
 // left out of the no-saved-layers default (LEAVE_MANAGE_DEFAULT_LAYERS).
 // The four Reports layers (LeaveReportRoutes.ts, 19 Dec 2026) are explicit-only too.
-const LEAVE_MANAGE_LAYER_KEYS = ["edit_balance", "bulk_set_balance", "add_category", "edit_policy", "year_settings", "workflow_manage", "leave_rules", "joiner_rules", "report_balance", "report_analysis", "report_summary", "report_approver", "behalf_apply", "behalf_approve"] as const;
+const LEAVE_MANAGE_LAYER_KEYS = ["edit_balance", "bulk_set_balance", "add_category", "edit_policy", "year_settings", "workflow_manage", "leave_rules", "joiner_rules", "fix_leave_year", "report_balance", "report_analysis", "report_summary", "report_approver", "behalf_apply", "behalf_approve"] as const;
 // HR Data Import's layers: one tick per kind of data that can be imported.
 // Having a module (Employees, Leave, Payroll…) is NOT enough to import into
 // it — the account also needs the HR Data Import module and that kind's tick
@@ -655,7 +655,7 @@ const DATA_IMPORT_LAYER_KEYS = ["import_employees", "import_leave", "import_move
 // Add, Edit / Update, Delete — four separate ticks. Only "read" is in the
 // no-saved-layers default; the other three are explicit-only.
 const EXTENSION_LAYER_KEYS = ["read", "ext_add", "ext_edit", "ext_delete", "office_view", "office_manage"] as const;
-const LEAVE_MANAGE_DEFAULT_LAYERS = LEAVE_MANAGE_LAYER_KEYS.filter((k) => k !== "leave_rules" && k !== "joiner_rules" && !k.startsWith("report_") && !k.startsWith("behalf_"));
+const LEAVE_MANAGE_DEFAULT_LAYERS = LEAVE_MANAGE_LAYER_KEYS.filter((k) => k !== "leave_rules" && k !== "joiner_rules" && k !== "fix_leave_year" && !k.startsWith("report_") && !k.startsWith("behalf_"));
 // Developer Options (9 Dec 2026, DeveloperOptionsRoutes.ts): "api_service" =
 // the partner apps WE serve (App IDs, secrets, route ticks, their access logs);
 // "api_client" = the partner APIs WE call (their keys, services, test runs).
@@ -2765,6 +2765,9 @@ async function deductLeaveTypeBalance(userId: number, leaveType: string, days: n
   return true;
 }
 
+// Which Leave Year an application's days come off, and go back to.
+const leaveYearLedger = createLeaveYearLedger({ queryDB, getLeaveTypeBalance, adjustLeaveTypeBalance, deductLeaveTypeBalance });
+
 async function finalizeLeaveApplicationApproval(leaveId: number, approvedBy: number | null, remarks: string | null) {
   const rows = await queryDB("SELECT * FROM leave_applications WHERE id = ?", [leaveId]);
   if (rows.length === 0) throw new Error("Leave Application not found");
@@ -2819,12 +2822,8 @@ async function rejectLeaveApplicationRecord(leaveId: number, rejectedBy: number 
   if (application.status !== "pending") throw new Error("This Leave Application has already been reviewed.");
 
   // Leave Without Pay has no balance (nothing was taken off), so nothing goes back.
-  // Only the current Leave Year's days go back (leaveYearSplit.ts): days of
-  // an earlier year came off a balance the rollover already replaced.
-  if (application.leave_type !== "without_pay") {
-    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
-    await adjustLeaveTypeBalance(application.user_id, application.leave_type, await refundableLeaveDays(queryDB, application, today));
-  }
+  // The days go back to the Leave Year(s) they came off (leaveYearLedger.ts).
+  await leaveYearLedger.giveBack(application);
 
   await queryDB("UPDATE leave_applications SET status = 'rejected', remarks = ?, decided_by = ?, decided_at = NOW() WHERE id = ?", [
     remarks,
@@ -4136,7 +4135,7 @@ async function startServer() {
 
   // Bill Claim Policy — rules + categories the Superadmin edits (BillClaimPolicy.ts).
   registerBillClaimPolicyRoutes(app, { authenticateToken, requireBillClaimAccess, queryDB, getAdminModules, hasModuleLayer, todayInDhaka });
-  registerDataCleanupRoutes(app, { authenticateToken, queryDB, withTransaction: isMySQLConnected && dbPool ? withDbTransaction : undefined, adjustLeaveTypeBalance, closedPayMonthFor });
+  registerDataCleanupRoutes(app, { authenticateToken, queryDB, withTransaction: isMySQLConnected && dbPool ? withDbTransaction : undefined, leaveYearLedger, closedPayMonthFor });
 
   // Approve Applications / generic Approval workflow (chain config, Admin
   // approvals list+act, My Approvals list+act, Approval Templates, Template
@@ -4240,7 +4239,7 @@ async function startServer() {
     getLeaveTypeLabel,
     getLeaveTypeBalance,
     adjustLeaveTypeBalance,
-    deductLeaveTypeBalance,
+    leaveYearLedger,
     createTemplateApprovalRequest,
     finalizeLeaveApplicationApproval,
     notifyLeaveFirstApprovers
