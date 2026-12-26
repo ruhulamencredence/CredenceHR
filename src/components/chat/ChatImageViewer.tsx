@@ -20,6 +20,8 @@
 //     who can see the photo;
 //   - the photo's caption (the words sent with it) under the photo, above the
 //     strip, like WhatsApp (15 Dec 2026); long ones scroll;
+//   - the thin line over the strip has a short green piece: where in the whole row
+//     this photo is (26 Dec 2026). It can be pressed or dragged;
 //   - ✕, Esc or the phone's Back button closes it.
 // Like WhatsApp's viewer (15 Dec 2026): a light screen, the sender's picture
 // and name at the top left, ✕ at the far right, Zoom out / Zoom in, Show in
@@ -398,16 +400,39 @@ export const ChatImageViewer: React.FC<{
     for (const k of [index - 1, index + 1]) if (images[k]) void chatAttachmentUrl(token, images[k].id);
   }, [index, images, token]);
 
+  // The line over the strip, being dragged: the thumbnail it points at. The photo itself follows when the pointer rests
+  // or lets go, so the big photos don't fly past while running along the row.
+  const [scrub, setScrub] = useState<number | null>(null);
+  const scrubRest = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(scrubRest.current), []);
+  const shown = Math.min(scrub ?? index, images.length - 1);
+  const onScrub = (e: React.PointerEvent<HTMLDivElement>) => {
+    const b = e.currentTarget.getBoundingClientRect();
+    const to = Math.round(Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)) * (images.length - 1));
+    if (to === scrub) return;
+    setScrub(to);
+    window.clearTimeout(scrubRest.current);
+    scrubRest.current = window.setTimeout(() => go(to), 140);
+  };
+  const endScrub = () => {
+    if (scrub === null) return;
+    window.clearTimeout(scrubRest.current);
+    if (scrub !== index) go(scrub);
+    setScrub(null);
+  };
+
   // The active thumbnail stays in view.
   const stripRef = useRef<HTMLDivElement>(null);
+  const scrubbing = scrub !== null;
   useEffect(() => {
-    const el = stripRef.current?.children[index] as HTMLElement | undefined;
+    const el = stripRef.current?.children[shown] as HTMLElement | undefined;
     el?.scrollIntoView({
       block: 'nearest',
       inline: 'center',
-      behavior: 'smooth'
+      behavior: scrubbing ? 'auto' : 'smooth'
     });
-  }, [index]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown]);
 
   // The strip with a mouse (24 Dec 2026): the wheel turns it sideways, and it can be dragged; a drag doesn't pick a photo.
   const stripDrag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
@@ -982,6 +1007,32 @@ export const ChatImageViewer: React.FC<{
         {/* Every photo of the conversation: a full-width strip from the left, the one shown framed in green. */}
         {many && (
           <div
+            data-testid="chat-viewer-line"
+            role="slider"
+            aria-label="Photo"
+            aria-valuemin={1}
+            aria-valuemax={images.length}
+            aria-valuenow={shown + 1}
+            onPointerDown={(e) => {
+              if (e.button) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              onScrub(e);
+            }}
+            onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && onScrub(e)}
+            onPointerUp={endScrub}
+            onPointerCancel={endScrub}
+            // A 1 px line; the area that takes the finger is 25 px high.
+            className="relative z-[2] h-px shrink-0 bg-slate-200 cursor-pointer touch-none before:content-[''] before:absolute before:inset-x-0 before:-inset-y-3"
+          >
+            <span
+              aria-hidden
+              className={`pointer-events-none absolute -top-px h-[3px] w-[34px] md:w-[54px] rounded-full bg-emerald-500 ${scrubbing ? '' : 'transition-[left,transform] duration-200'}`}
+              style={{ left: `${(shown / (images.length - 1)) * 100}%`, transform: `translateX(-${(shown / (images.length - 1)) * 100}%)` }}
+            />
+          </div>
+        )}
+        {many && (
+          <div
             ref={stripRef}
             data-testid="chat-viewer-strip"
             onMouseDown={(e) => {
@@ -990,13 +1041,13 @@ export const ChatImageViewer: React.FC<{
               stripDrag.current = { x: e.clientX, left: e.currentTarget.scrollLeft, moved: false };
             }}
             onClickCapture={(e) => stripDrag.current?.moved && e.stopPropagation()}
-            className="flex gap-2.5 overflow-x-auto no-scrollbar px-3 md:px-4 pt-3 shrink-0 justify-start border-t border-slate-200 bg-white"
+            className="flex gap-2.5 overflow-x-auto no-scrollbar px-3 md:px-4 pt-3 shrink-0 justify-start bg-white"
             style={{
               paddingBottom: 'calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 0.75rem)'
             }}
           >
             {images.map((im, i) => (
-              <Thumb key={im.id} token={token} id={im.id} on={i === index} onClick={() => go(i)} />
+              <Thumb key={im.id} token={token} id={im.id} on={i === shown} onClick={() => go(i)} />
             ))}
           </div>
         )}
