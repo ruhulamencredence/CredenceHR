@@ -92,16 +92,18 @@ export const SimMatchSheet: React.FC<{ token: string; onClose: () => void; onCha
       return `${r.done} done.`;
     });
   };
-  const resolve = async (r: Row, action: 'use_sim' | 'use_contact') => {
+  const resolve = async (r: Row, action: 'use_sim' | 'use_contact' | 'replace') => {
     const mine = r.their_sims[0];
     const ask =
       action === 'use_sim'
         ? mine
           ? `Change ${r.name}'s Contact No. from ${r.phone_number} to ${mine}?`
           : `Clear ${r.name}'s Contact No. (${r.phone_number})?`
-        : r.status === 'other'
+        : action === 'replace'
+          ? `Give ${r.name} the SIM ${r.phone_number}, and take ${r.their_sims.join(', ')} back to stock?`
+          : r.status === 'other'
           ? `Move the SIM ${r.phone_number} to ${r.name}? ${r.note}.`
-          : `Add ${r.phone_number} to the SIM list as ${r.name}'s second SIM? They keep ${r.their_sims.join(', ')}.`;
+          : `Give ${r.name} the SIM ${r.phone_number} too? They keep ${r.their_sims.join(', ')}.`;
     if (!(await confirmDialog(ask, { confirmLabel: 'Yes, do it', tone: 'default' }))) return;
     await run(async () => {
       await mbApi(token, `/api/mobile-bill/match/${r.employee_id}`, 'POST', { action });
@@ -181,9 +183,14 @@ export const SimMatchSheet: React.FC<{ token: string; onClose: () => void; onCha
                               <button type="button" className={act} disabled={busy} onClick={() => void resolve(r, 'use_sim')}>
                                 {r.their_sims[0] ? `Contact No. → ${r.their_sims[0]}` : 'Clear Contact No.'}
                               </button>
+                              {r.status === 'differ' && (
+                                <button type="button" className={act} disabled={busy} onClick={() => void resolve(r, 'replace')}>
+                                  Their SIM → {r.phone_number}
+                                </button>
+                              )}
                               {!/turned off/.test(r.note) && (
                                 <button type="button" className={act} disabled={busy} onClick={() => void resolve(r, 'use_contact')}>
-                                  {r.status === 'other' ? 'Move the SIM to them' : `Add ${r.phone_number} as a 2nd SIM`}
+                                  {r.status === 'other' ? 'Move the SIM to them' : 'Both are theirs'}
                                 </button>
                               )}
                             </span>
