@@ -12,7 +12,7 @@ import { wordsOf } from '../../lib/chatFormat';
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell, BellOff, Music, Camera, Check, Eye, Copy, Link as LinkIcon, Loader2, MessageCircle, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
 import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn, Toggle } from '../mail/MailPopup';
-import { PhotoPopup } from './PersonPhoto';
+import { PHOTO_SIZE, PhotoPopup } from './PersonPhoto';
 import { PhotoCropSheet } from '../PhotoCropSheet';
 import { apiUrl } from '../../lib/api';
 import { SearchSelect } from '../Combobox';
@@ -196,7 +196,7 @@ export const GroupHeader: React.FC<{
       )}
       {viewing && (
         <PhotoPopup title={room.title || kind} label={`${kind} photo`} onClose={() => setViewing(false)}>
-          <GroupAvatar token={token} room={room} color={color} className="w-[min(78vw,420px)] h-[min(78vw,420px)]" iconClass="w-16 h-16" />
+          <GroupAvatar token={token} room={room} color={color} className={PHOTO_SIZE} iconClass="w-16 h-16" />
         </PhotoPopup>
       )}
 
