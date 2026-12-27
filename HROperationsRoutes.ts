@@ -49,7 +49,8 @@ import { fallbackServiceStatus } from "./hrServiceStatus";
 import type { Express } from "express";
 import { logUserAccess, type AccessChange } from "./UserAccessLog";
 import type { AlertType } from "./Alerts";
-import { applyDueEmployeeTransfers } from "./EmployeeTransferRoutes";
+import { applyDueEmployeeTransfers, recordEmployeeEditHistory } from "./EmployeeTransferRoutes";
+import { jobBaseLeaveChanged } from "./LeaveJobBase";
 import { applyCompanyTransfer } from "./CompanyRoutes";
 import { blockEmployeeLogin } from "./AccountBlock";
 import { isMailerConfigured, sendMail } from "./mailer";
@@ -1092,6 +1093,27 @@ async function recordTransferPart(queryDB: QueryDB, action: any, from: any, to: 
   return result?.insertId ? Number(result.insertId) : null;
 }
 
+// Job Base from an HR action: into the change history like Edit Employee, and
+// the Leave balance moves with it (LeaveJobBase.ts).
+async function setJobBase(queryDB: QueryDB, empId: number, jobBase: string, eff: string, actorId: number | null) {
+  const was: any = ((await queryDB("SELECT job_base, job_base_effective_date FROM all_employees WHERE id = ?", [empId])) || [])[0] || {};
+  const changed = String(was.job_base || "") !== String(jobBase || "");
+  if (changed) {
+    const wasEff = toDate(was.job_base_effective_date);
+    await recordEmployeeEditHistory(queryDB, {
+      employeeId: empId,
+      // The date is always written next to a new Job Base, also when it was already there.
+      before: { job_base: was.job_base, job_base_effective_date: wasEff === eff ? null : wasEff },
+      after: { job_base: jobBase, job_base_effective_date: eff },
+      trackedFields: ["job_base", "job_base_effective_date"],
+      actionBy: actorId,
+      today: eff
+    }).catch((err: any) => console.warn(`⚠️ Employee ${empId}: Job Base history not written: ` + err.message));
+  }
+  await queryDB("UPDATE all_employees SET job_base = ?, job_base_effective_date = ? WHERE id = ?", [jobBase, eff, empId]);
+  if (changed) await jobBaseLeaveChanged({ employeeId: empId, before: was.job_base, after: jobBase, effectiveDate: eff, actorId });
+}
+
 // Everything that has to wait for the Effective Date (grade, branch,
 // probation, contract, service status, separation).
 async function applyServicePart(queryDB: QueryDB, action: any, to: any, actorId: number | null) {
@@ -1105,7 +1127,7 @@ async function applyServicePart(queryDB: QueryDB, action: any, to: any, actorId:
     case "confirmation":
       service.confirmation_date = eff;
       service.service_status = "confirmed";
-      await queryDB("UPDATE all_employees SET job_base = ?, job_base_effective_date = ? WHERE id = ?", ["Permanent", eff, empId]);
+      await setJobBase(queryDB, empId, "Permanent", eff, actorId ?? (Number(action.created_by) || null));
       break;
     case "probation_extension":
       service.service_status = "probation";
@@ -1144,7 +1166,7 @@ async function applyServicePart(queryDB: QueryDB, action: any, to: any, actorId:
   if (action.action_type === "transfer") {
     if (to.unit) await queryDB("UPDATE all_employees SET unit = ? WHERE id = ?", [to.unit, empId]);
     if (to.job_status) await queryDB("UPDATE all_employees SET job_status = ?, job_status_effective_date = ? WHERE id = ?", [to.job_status, eff, empId]);
-    if (to.job_base) await queryDB("UPDATE all_employees SET job_base = ?, job_base_effective_date = ? WHERE id = ?", [to.job_base, eff, empId]);
+    if (to.job_base) await setJobBase(queryDB, empId, to.job_base, eff, actorId ?? (Number(action.created_by) || null));
     if (to.employment_category) await queryDB("UPDATE all_employees SET employment_category = ?, employment_category_effective_date = ? WHERE id = ?", [to.employment_category, eff, empId]);
     if (to.unit || to.job_status || to.job_base || to.employment_category) await queryDB("UPDATE all_employees SET status_effective_date = ? WHERE id = ?", [eff, empId]).catch(() => {});
   }

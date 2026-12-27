@@ -378,7 +378,9 @@ Attendance, Leave ও Bill Claim ভিত্তিক রিপোর্টে 
 `GET /api/branches/division-preview` ও `POST /api/branches/division-sync` চালাতে Branches মডিউল এবং Employees-এর Edit/Add layer লাগে (Superadmin সবসময়)। বোতাম UI-তেও শুধু তাদের কাছে দেখায়। প্রতিটি পরিবর্তন কর্মীর edit history-তে লেখা হয়; Branch-হীন কর্মীর কিছু বদলায় না।
 
 ## Leave Manage-এর নতুন layer "joiner_rules" (২৩ নভেম্বর)
-Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/:key/joiner-rules`) এবং Confirmation-এ balance প্রস্তাব/যোগ (`GET /api/leave-joiner/confirmation-preview`, `POST /api/leave-joiner/confirmation-apply`) চালাতে `can_manage_leave` ও Leave Manage-এর `joiner_rules` layer লাগে (Superadmin সবসময়)। layer-টি কারও balance নিজে বদলাতে পারে, তাই `leave_rules`-এর মতোই explicit-only: কোনো layer সংরক্ষিত না থাকলে ডিফল্টে পাওয়া যায় না। UI-তে সেটিং-ব্লক ও Confirmation popup শুধু layer থাকলে দেখায়; API-তেও একই আটকানো। প্রতিটি Confirmation-যোগ কর্মীর edit history-তে (কে, কত, কবে) লেখা হয়।
+Joiner & Probation নিয়ম বদলানো (`PUT /api/leave-policies/:key/joiner-rules`) এবং Job Base-এর সাথে না-মেলা balance-এর তালিকা ও Fix (`GET` / `POST /api/leave-job-base-fixes`) চালাতে `can_manage_leave` ও Leave Manage-এর `joiner_rules` layer লাগে (Superadmin সবসময়)। layer-টি কারও balance নিজে বদলাতে পারে, তাই `leave_rules`-এর মতোই explicit-only: কোনো layer সংরক্ষিত না থাকলে ডিফল্টে পাওয়া যায় না। UI-তে সেটিং-ব্লক ও তালিকা শুধু layer থাকলে দেখায়; API-তেও একই আটকানো।
+
+**২৭ ডিসেম্বর ২০২৬:** Job Base (Probation ↔ অন্য কিছু) বদলানোর অনুমতি যাঁর আছে, তাঁর Save-এ balance নিয়ম অনুযায়ী নিজে থেকে বদলায় — তিনি সংখ্যা বাছতে পারেন না। কত দিন বদলাল তা Save-এর উত্তরে শুধু `joiner_rules` layer থাকলে যায়; না থাকলে শুধু জানানো হয় যে balance বদলেছে। প্রতিটি বদল (নিজে থেকে, Fix, বা হাতে) কর্মীর edit history-তে কে, কত থেকে কত, কবে, কেন সহ থাকে।
 
 ## Self Service → My Team: মডিউল ছাড়া, শুধু নিজের লোক (২৩ নভেম্বর)
 `GET /api/my-team` ও `GET /api/my-team/:employeeId` (`MyTeamRoutes.ts`) কোনো মডিউল বা per-account সুইচের পেছনে নেই। CLAUDE.md-এর "প্রতিটি Self Service feature একটি সুইচের পেছনে" নিয়মের ব্যতিক্রম, মালিকের সিদ্ধান্তে (২৩ নভেম্বর)। ঝুঁকি কম রাখা হয়েছে এভাবে:

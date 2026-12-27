@@ -33,10 +33,16 @@ const HISTORY_FIELD_LABELS: Record<string, string> = {
   is_foreigner: 'Foreigner',
   date_of_birth: 'Date of Birth',
   job_base: 'Job Base',
+  leave_casual_balance: 'Casual balance',
+  leave_sick_balance: 'Sick balance',
+  leave_without_pay_balance: 'Leave Without Pay',
   personal_email: 'Personal Email'
 };
 // branch_id is logged alongside branch (the name) — showing both is noise.
 const HISTORY_HIDDEN_FIELDS = new Set(['branch_id']);
+
+// Why a leave balance moved (LeaveJobBase.ts): a line of text under the change, not a field of its own.
+const HISTORY_NOTE_FIELD = 'leave_balance_note';
 
 const historyFieldLabel = (field: string) =>
   HISTORY_FIELD_LABELS[field] ||
@@ -149,6 +155,8 @@ export const HistoryEntryCard: React.FC<{ entry: HistoryEntry }> = ({ entry: h }
     );
   }
 
+  const fieldRows = h.rows.filter((r) => r.field_name !== HISTORY_NOTE_FIELD);
+  const notes = h.rows.filter((r) => r.field_name === HISTORY_NOTE_FIELD);
   return (
     <li className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600 space-y-1.5">
       {employeeHeader}
@@ -156,13 +164,13 @@ export const HistoryEntryCard: React.FC<{ entry: HistoryEntry }> = ({ entry: h }
         <span className="flex items-center gap-1.5 flex-wrap">
           <span className="font-semibold text-slate-700">{historyTime(h.at) || '—'}</span>
           <span className="px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold">
-            {h.rows.length} {h.rows.length === 1 ? 'field' : 'fields'} edited
+            {fieldRows.length} {fieldRows.length === 1 ? 'field' : 'fields'} edited
           </span>
         </span>
         {h.by && <span className="text-slate-400 whitespace-nowrap">by {h.by}</span>}
       </div>
       <dl className="space-y-1">
-        {h.rows.map((r) => (
+        {fieldRows.map((r) => (
           <div key={r.id} className="grid grid-cols-[8rem_1fr] gap-2 items-baseline">
             <dt className="font-medium text-slate-500 truncate" title={historyFieldLabel(r.field_name)}>
               {historyFieldLabel(r.field_name)}
@@ -175,6 +183,9 @@ export const HistoryEntryCard: React.FC<{ entry: HistoryEntry }> = ({ entry: h }
           </div>
         ))}
       </dl>
+      {notes.map((r) => (
+        <p key={r.id} className="text-[11px] text-slate-500">{r.new_value}</p>
+      ))}
     </li>
   );
 };

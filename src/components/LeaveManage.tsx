@@ -12,6 +12,7 @@ import { useAdminPhonePage } from '../lib/adminPhone';
 import { Combobox, SearchSelect } from './Combobox';
 import { LeaveBalanceSnapshots } from './LeaveBalanceSnapshots';
 import { LeaveYearFixes } from './LeaveYearFixes';
+import { LeaveJobBaseFixes } from './LeaveJobBaseFixes';
 import { LeaveReports, leaveReportTabs } from './LeaveReports';
 import { LeaveOnBehalf, canLeaveOnBehalf } from './LeaveOnBehalf';
 interface LeaveManageProps {
@@ -144,7 +145,7 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not save the rules');
-      setPolicySuccess('Joiner & Probation rules saved. They apply to new joiners, new Probation and Confirmation from now on; saved balances are not changed.');
+      setPolicySuccess('Joiner & Probation rules saved. From now on they apply to new joiners, to a Job Base changed to or from Probation, and to Apply Now.');
     } catch (err: any) {
       setPolicyError(err.message || 'Could not save the rules');
     } finally {
@@ -1118,6 +1119,7 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
             </div>
           )}
 
+          {canJoiner && <LeaveJobBaseFixes token={token} onFixed={() => void fetchBalances()} />}
           {canFixYear && <LeaveYearFixes token={token} onFixed={() => void fetchBalances()} />}
 
           {canManageAll && <LeaveBalanceSnapshots token={token} canTake={canSnapshot} />}
@@ -1621,7 +1623,7 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
                                 </label>
                               </div>
                               <p className="text-[10px] text-slate-400 mt-1">
-                                Pro-rata = the Balance Workflow's days × months left of the Leave Year ÷ 12, the joining month counted whole, to the nearest half day. Saved balances are never changed by these rules.
+                                Pro-rata = the Balance Workflow's days × months left of the Leave Year ÷ 12, the joining month counted whole, to the nearest half day. A Job Base changed to Probation takes a "Not given" leave off, and Confirmation gives the months left; everyone else's balance stays.
                               </p>
                             </div>
                           )}
@@ -1764,7 +1766,7 @@ export const LeaveManage: React.FC<LeaveManageProps> = ({ token, user, onBack })
                     Dynamic, Designation-wise annual leave balances. "General" applies to every account; a Designation
                     workflow (e.g. Manager, GM) overrides General's balance for just its own categories, for just accounts
                     with that Designation (from the Employee Directory). Apply Now sets balances right away, same as Set
-                    Balance in Bulk above.
+                    Balance in Bulk above, by the Joiner &amp; Probation rules.
                   </p>
 
                   <div className="space-y-3">
