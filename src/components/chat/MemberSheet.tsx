@@ -19,7 +19,7 @@ interface Person {
 /**
  * Group info -> tap a member, or an "@Name" in a message (WhatsApp-style): their card — photo, name,
  * About, Employee ID, designation, department, office phone / email, groups in
- * common — with Message (their one-to-one chat), and for a group admin, Make /
+ * common — with Message (their one-to-one chat) and Call, and for a group admin, Make /
  * Dismiss admin and Remove. GET /api/chat/rooms/:id/members/:userId/profile
  * (Module Access -> Chat: message a group member; checked on the server).
  */
@@ -32,10 +32,12 @@ export const MemberSheet: React.FC<{
   isMe?: boolean;
   onClose: () => void;
   onMessage: () => void;
+  // An audio call to them; given only to an account with Calls (the server checks it, for both people).
+  onCall?: () => void;
   onOpenGroup: (roomId: number) => void;
   onToggleAdmin: () => void;
   onRemove: () => void;
-}> = ({ token, roomId, member, isRoomAdmin, isMe = false, onClose, onMessage, onOpenGroup, onToggleAdmin, onRemove }) => {
+}> = ({ token, roomId, member, isRoomAdmin, isMe = false, onClose, onMessage, onCall, onOpenGroup, onToggleAdmin, onRemove }) => {
   const [person, setPerson] = useState<Person | null>(null);
   const [groups, setGroups] = useState<{ id: number; type: string; title: string }[]>([]);
   const [error, setError] = useState('');
@@ -94,14 +96,18 @@ export const MemberSheet: React.FC<{
             {person?.about && <p className="mt-1 text-sm text-slate-500 break-words">{person.about}</p>}
           </div>
 
-          {!isMe && <button
-            type="button"
-            data-testid="member-sheet-message"
-            onClick={onMessage}
-            className="liquid-glass-button rounded-full w-full mt-4 py-2.5 flex items-center justify-center gap-2 text-sm font-semibold"
-          >
-            <MessageSquareText className="w-4 h-4" /> Message
-          </button>}
+          {!isMe && (
+            <div className="mt-4 flex gap-2">
+              <button type="button" data-testid="member-sheet-message" onClick={onMessage} className="liquid-glass-button rounded-full flex-1 py-2.5 flex items-center justify-center gap-2 text-sm font-semibold">
+                <MessageSquareText className="w-4 h-4" /> Message
+              </button>
+              {onCall && (
+                <button type="button" data-testid="member-sheet-call" onClick={onCall} className="liquid-glass-button rounded-full flex-1 py-2.5 flex items-center justify-center gap-2 text-sm font-semibold">
+                  <Phone className="w-4 h-4" /> Call
+                </button>
+              )}
+            </div>
+          )}
 
           {loading && (
             <div className="mt-4 flex justify-center text-slate-400">
