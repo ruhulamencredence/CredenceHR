@@ -308,6 +308,9 @@ export interface ReturnRow {
   unit?: string | null;
 }
 
+// What the Receive popup itself needs of a row.
+export type ReceiveRow = Pick<ReturnRow, 'assignment_id' | 'asset_tag' | 'asset_name' | 'employee_name' | 'return_reason' | 'return_condition_said' | 'return_via_kind' | 'return_via_name' | 'return_via_mobile' | 'return_note'>;
+
 export function useReturnsToReceive(token: string) {
   const [rows, setRows] = useState<ReturnRow[]>([]);
   const [all, setAll] = useState(false);
@@ -341,7 +344,7 @@ const saidPill = (c?: string | null) =>
   ) : (
     <span className="text-slate-400">—</span>
   );
-const viaText = (r: ReturnRow) => (r.return_via_kind === 'employee' || r.return_via_kind === 'other' ? `${r.return_via_name}${r.return_via_mobile ? ` · ${r.return_via_mobile}` : ''}` : 'Self');
+const viaText = (r: ReceiveRow) => (r.return_via_kind === 'employee' || r.return_via_kind === 'other' ? `${r.return_via_name}${r.return_via_mobile ? ` · ${r.return_via_mobile}` : ''}` : 'Self');
 
 export function ReturnsToReceive({ token, rows, all, onChanged, onHistory }: { token: string; rows: ReturnRow[]; all: boolean; onChanged: () => void; onHistory: (assetId: number) => void }) {
   const [receiving, setReceiving] = useState<ReturnRow | null>(null);
@@ -407,7 +410,9 @@ export function ReturnsToReceive({ token, rows, all, onChanged, onHistory }: { t
   );
 }
 
-export function ReceiveReturnModal({ token, row, onClose, onDone }: { token: string; row: ReturnRow; onClose: () => void; onDone: () => void }) {
+// `url`: another endpoint taking the same body (Exit / Offboarding's dues card).
+// `sent` false: received without the employee having sent it back first.
+export function ReceiveReturnModal({ token, row, onClose, onDone, url, sent = true }: { token: string; row: ReceiveRow; onClose: () => void; onDone: () => void; url?: string; sent?: boolean }) {
   const said = row.return_condition_said;
   const [condition, setCondition] = useState<'good' | 'damaged' | 'lost'>(said === 'damaged' || said === 'lost' ? said : 'good');
   const [from, setFrom] = useState(row.return_via_kind === 'employee' || row.return_via_kind === 'other' ? row.return_via_name || '' : row.employee_name || '');
@@ -421,7 +426,7 @@ export function ReceiveReturnModal({ token, row, onClose, onDone }: { token: str
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(apiUrl(`/api/assets/assignments/${row.assignment_id}/receive`), {
+      const res = await fetch(apiUrl(url || `/api/assets/assignments/${row.assignment_id}/receive`), {
         method: 'POST',
         headers: authHeaders(token),
         body: JSON.stringify({ condition, received_from: from.trim(), note: note.trim() || undefined })
@@ -439,7 +444,7 @@ export function ReceiveReturnModal({ token, row, onClose, onDone }: { token: str
   return (
     <GlassModal
       title={`Receive ${row.asset_name}`}
-      sub={`${row.asset_tag} — returned by ${row.employee_name || 'the employee'}`}
+      sub={`${row.asset_tag ? `${row.asset_tag} — ` : ''}${sent ? 'returned by' : 'held by'} ${row.employee_name || 'the employee'}`}
       onClose={onClose}
       busy={busy}
       footer={
@@ -454,14 +459,16 @@ export function ReceiveReturnModal({ token, row, onClose, onDone }: { token: str
       }
     >
       <ErrorBox error={error} />
-      <div className="liquid-glass-inset rounded-2xl px-4 py-3 text-xs text-slate-600 space-y-0.5">
-        <div>
-          Coming through: <b>{viaText(row)}</b>
+      {sent && (
+        <div className="liquid-glass-inset rounded-2xl px-4 py-3 text-xs text-slate-600 space-y-0.5">
+          <div>
+            Coming through: <b>{viaText(row)}</b>
+          </div>
+          <div>Employee said: {saidPill(row.return_condition_said)}</div>
+          {row.return_reason && <div>Reason: {row.return_reason.replace(/_/g, ' ')}</div>}
+          {row.return_note && <div>"{row.return_note}"</div>}
         </div>
-        <div>Employee said: {saidPill(row.return_condition_said)}</div>
-        {row.return_reason && <div>Reason: {row.return_reason.replace(/_/g, ' ')}</div>}
-        {row.return_note && <div>"{row.return_note}"</div>}
-      </div>
+      )}
       <label className="block">
         <span className={label}>Received from</span>
         <input value={from} onChange={(e) => setFrom(e.target.value)} maxLength={150} className={glassInput} aria-label="Received from" />

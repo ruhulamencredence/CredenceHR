@@ -10,12 +10,14 @@
 // the Full & Final Settlement; anything marked "Blocks payment" must be
 // cleared before the settlement can be marked Paid. Shown only to accounts
 // with the Exit layer "exit_dues" (the server checks it too). With the layer
-// "exit_sim_return" a SIM has a "Not given" button: back into stock from here.
+// "exit_sim_return" a SIM has a "Not given" button: back into stock from here;
+// with "exit_asset_return" an asset has "Receive" (Asset Management's own popup).
 
 import React, { useEffect, useState } from 'react';
-import { Package, Smartphone, Wallet, Receipt, Car, AlertTriangle, CheckCircle2, X, ExternalLink, Plus, Undo2 } from 'lucide-react';
+import { Package, Smartphone, Wallet, Receipt, Car, AlertTriangle, CheckCircle2, X, ExternalLink, Plus, Undo2, PackageCheck } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { confirmDialog } from '../lib/confirmDialog';
+import { ReceiveReturnModal } from './AssetHandover';
 
 export interface ExitDue {
   key: string;
@@ -27,6 +29,7 @@ export interface ExitDue {
   amount: number | null;
   blocking: boolean;
   added: boolean;
+  asset?: { name: string; tag: string; sent: boolean; via_kind: string | null; via_name: string | null; reason: string | null; said: string | null; note: string | null };
 }
 
 const GROUPS: { kinds: ExitDue['kind'][]; title: string; icon: React.ComponentType<{ className?: string }>; module: string; moduleLabel: string }[] = [
@@ -40,19 +43,22 @@ const GROUPS: { kinds: ExitDue['kind'][]; title: string; icon: React.ComponentTy
 const taka = (n: number) => `৳${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 const openModule = (key: string) => window.dispatchEvent(new CustomEvent('credence:open-admin-module', { detail: key }));
 
-export const ExitDuesCard: React.FC<{ token: string; exitId: number; settlementPaid: boolean; refreshKey: number; onAdded: () => void; canReturnSim?: boolean; onSimReturned?: () => void }> = ({
+export const ExitDuesCard: React.FC<{ token: string; exitId: number; settlementPaid: boolean; refreshKey: number; onAdded: () => void; canReturnSim?: boolean; canReceiveAsset?: boolean; personName?: string | null; onReturned?: () => void }> = ({
   token,
   exitId,
   settlementPaid,
   refreshKey,
   onAdded,
   canReturnSim,
-  onSimReturned
+  canReceiveAsset,
+  personName,
+  onReturned
 }) => {
   const [items, setItems] = useState<ExitDue[] | null>(null);
   const [error, setError] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [receiving, setReceiving] = useState<ExitDue | null>(null);
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
   const load = async () => {
@@ -110,7 +116,7 @@ export const ExitDuesCard: React.FC<{ token: string; exitId: number; settlementP
       const res = await fetch(apiUrl(`/api/exit-requests/${exitId}/sims/${d.key.slice(4)}/not-given`), { method: 'POST', headers });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) failed = data.error || 'Could not take the SIM back';
-      else onSimReturned?.();
+      else onReturned?.();
       await load();
     } catch (e: any) {
       failed = e.message;
@@ -196,6 +202,17 @@ export const ExitDuesCard: React.FC<{ token: string; exitId: number; settlementP
                           ) : (
                             <span className="text-[10px] text-slate-400">For information</span>
                           )}
+                          {d.kind === 'asset' && d.asset && canReceiveAsset && (
+                            <button
+                              type="button"
+                              onClick={() => setReceiving(d)}
+                              disabled={busy}
+                              className="mt-1 flex items-center gap-1 ml-auto text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                              aria-label={`Receive ${d.label} back`}
+                            >
+                              <PackageCheck className="w-3 h-3" /> Receive
+                            </button>
+                          )}
                           {d.kind === 'sim' && canReturnSim && (
                             <button
                               type="button"
@@ -229,6 +246,31 @@ export const ExitDuesCard: React.FC<{ token: string; exitId: number; settlementP
             </div>
           )}
         </div>
+      )}
+      {receiving?.asset && (
+        <ReceiveReturnModal
+          token={token}
+          url={`/api/exit-requests/${exitId}/assets/${receiving.key.slice(6)}/receive`}
+          sent={receiving.asset.sent}
+          row={{
+            assignment_id: Number(receiving.key.slice(6)),
+            asset_tag: receiving.asset.tag,
+            asset_name: receiving.asset.name,
+            employee_name: personName || null,
+            return_reason: receiving.asset.reason,
+            return_condition_said: receiving.asset.said,
+            return_via_kind: receiving.asset.via_kind,
+            return_via_name: receiving.asset.via_name,
+            return_via_mobile: null,
+            return_note: receiving.asset.note
+          }}
+          onClose={() => setReceiving(null)}
+          onDone={() => {
+            setReceiving(null);
+            onReturned?.();
+            load();
+          }}
+        />
       )}
     </div>
   );

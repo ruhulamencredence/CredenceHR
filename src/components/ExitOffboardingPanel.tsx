@@ -94,6 +94,8 @@ export const ExitOffboardingPanel: React.FC<ExitOffboardingPanelProps> = ({ toke
   const [canSeeDues, setCanSeeDues] = useState(false);
   // "Not given" on the SIM in that card (layer "exit_sim_return").
   const [canReturnSim, setCanReturnSim] = useState(false);
+  // "Receive" on an asset there (layer "exit_asset_return").
+  const [canReceiveAsset, setCanReceiveAsset] = useState(false);
   // Clearance Certificate / Settlement Sheet PDFs (layer "exit_pdf").
   const [canPdf, setCanPdf] = useState(false);
   const [pdfBusy, setPdfBusy] = useState<string | null>(null);
@@ -151,6 +153,7 @@ export const ExitOffboardingPanel: React.FC<ExitOffboardingPanelProps> = ({ toke
       .then((a) => {
         setCanSeeDues(!!a?.exit_dues);
         setCanReturnSim(!!a?.exit_sim_return);
+        setCanReceiveAsset(!!a?.exit_asset_return);
         setCanPdf(!!a?.exit_pdf);
         setCanSetupClearance(!!a?.exit_clearance_setup);
         setCanReport(!!a?.exit_report);
@@ -643,7 +646,9 @@ export const ExitOffboardingPanel: React.FC<ExitOffboardingPanelProps> = ({ toke
                           setPendingRefresh((n) => n + 1);
                         }}
                         canReturnSim={canReturnSim}
-                        onSimReturned={() => setPendingRefresh((n) => n + 1)}
+                        canReceiveAsset={canReceiveAsset}
+                        personName={r.user_name}
+                        onReturned={() => setPendingRefresh((n) => n + 1)}
                       />
                     )}
 

@@ -2035,6 +2035,13 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 - SIM-এর form-এ Employee ফাঁকা করলে যা হয় এখানেও তা-ই (`takeBackSim`, `SimContactLink.ts`): SIM Inventory-তে তাঁর সময়কাল বন্ধ, limit কর্মীর ধরন অনুযায়ী হলে default-এ, log-এ "Taken back from …", আর Contact No. এই নম্বর হলে তাঁর অন্য চালু SIM বা ফাঁকা।
 - **অনুমতি:** নতুন explicit layer `exit_sim_return` ("Exit — Take the SIM back"), সাথে `exit_dues` লাগে; SIM & Mobile Bill module লাগে না। বাতিল হওয়া Exit-এ চলে না।
 
+## Exit পাতা থেকেই Asset ফেরত নেওয়া ("Receive") (২৭ ডিসেম্বর)
+
+- একই "Dues from other modules" → Assets: প্রতিটার পাশে **Receive** বোতাম (`POST /api/exit-requests/:id/assets/:assignmentId/receive`)। Asset Management-এর নিজের popup-ই খোলে (`ReceiveReturnModal`): কার কাছ থেকে পাওয়া, অবস্থা Good / Damaged / Lost, note। কর্মী নিজে আগে ফেরত পাঠালে তাঁর কথাও দেখায়, আর তালিকায় লেখা থাকে "sent back, not received yet"।
+- ফল Asset Management-এ ফেরত নেওয়ার মতোই (একই `recordAssetReturn`, `AssetManagementRoutes.ts`): Good → stock, Damaged → Maintenance, Lost → disposed; requisition log, asset-এর history আর কর্মীর notification-সহ। Settlement-এর বাধা উঠে যায়। হারানো বা নষ্ট জিনিসের টাকা নিজে কাটে না, "Other Deductions"-এ লিখতে হয়।
+- দুজন একসাথে একই জিনিস Receive করলে প্রথমজনেরটাই থাকে (Asset Management-এও)।
+- **অনুমতি:** explicit layer `exit_asset_return` ("Exit — Receive assets back"), সাথে `exit_dues`; Asset Management module লাগে না। বাতিল হওয়া Exit-এ চলে না।
+
 ## Management Dashboard: Joined / Left / Headcount HR Operations-এর সাথে মেলানো (৭ ডিসেম্বর)
 
 আগে Management Dashboard-এ "Left" গোনা হতো শুধু Exit / Offboarding-এর আবেদন থেকে — HR Operations → Personnel Actions-এ approve হওয়া Resignation / Termination / Retirement বাদ পড়ত, তাই "Left this month" কম (প্রায়ই 0) দেখাত; আর গত মাসের Headcount (আর "+N vs last month") হিসাব হতো এই ভুল সংখ্যা দিয়ে পেছন দিকে। Joined ধরত শুধু `joining_date`।

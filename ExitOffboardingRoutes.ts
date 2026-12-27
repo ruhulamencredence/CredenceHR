@@ -30,6 +30,7 @@ import type { Express } from "express";
 import type { AlertType } from "./Alerts";
 import { setAccountBlocked } from "./AccountBlock";
 import { takeBackSim } from "./SimContactLink";
+import { recordAssetReturn } from "./AssetManagementRoutes";
 
 // The clearance departments a new install starts with. The list itself is
 // per company and editable (Exit / Offboarding -> Clearance Departments,
@@ -46,7 +47,7 @@ interface ExitOffboardingRouteDeps {
   authenticateToken: any;
   requireAdmin: any;
   requireModule: (moduleKey: "exit_offboarding") => any;
-  requireModuleLayer: (moduleKey: "exit_offboarding", layer: "exit_dues" | "exit_sim_return" | "exit_pdf" | "exit_clearance_setup" | "exit_report") => any;
+  requireModuleLayer: (moduleKey: "exit_offboarding", layer: "exit_dues" | "exit_sim_return" | "exit_asset_return" | "exit_pdf" | "exit_clearance_setup" | "exit_report") => any;
   hasModuleLayer: (user: any, moduleKey: "exit_offboarding", layer: string) => Promise<boolean>;
   queryDB: (sql: string, params?: any[]) => Promise<any>;
   getAdminModules: (userId: number) => Promise<string[]>;
@@ -213,6 +214,9 @@ export interface ExitDue {
   amount: number | null;
   blocking: boolean;
   added: boolean;
+  // An asset: what the receive popup shows (what the person said when they
+  // sent it back themselves, if they did).
+  asset?: { name: string; tag: string; sent: boolean; via_kind: string | null; via_name: string | null; reason: string | null; said: string | null; note: string | null };
 }
 
 const money = (v: any) => Math.round((Number(v) || 0) * 100) / 100;
@@ -251,10 +255,20 @@ export async function collectExitDues(queryDB: (sql: string, params?: any[]) => 
       key: `asset:${a.id}`,
       kind: "asset",
       label: asset ? `${asset.name}${asset.asset_tag ? ` (${asset.asset_tag})` : ""}` : `Asset #${a.asset_id}`,
-      detail: `Assigned ${String(a.assigned_date || "").slice(0, 10)} — not returned`,
+      detail: `Assigned ${String(a.assigned_date || "").slice(0, 10)} — ${a.return_requested_at ? "sent back, not received yet" : "not returned"}`,
       amount: null,
       blocking: true,
-      added: false
+      added: false,
+      asset: {
+        name: asset?.name || `Asset #${a.asset_id}`,
+        tag: asset?.asset_tag || "",
+        sent: !!a.return_requested_at,
+        via_kind: a.return_via_kind || null,
+        via_name: a.return_via_name || null,
+        reason: a.return_reason || null,
+        said: a.return_condition_said || null,
+        note: a.return_note || null
+      }
     });
   }
   for (const m of (sims || []).filter((x: any) => empIds.has(Number(x.employee_id)) && x.status === "active"))
@@ -929,6 +943,7 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       res.json({
         exit_dues: await hasModuleLayer(req.user, "exit_offboarding", "exit_dues"),
         exit_sim_return: await hasModuleLayer(req.user, "exit_offboarding", "exit_sim_return"),
+        exit_asset_return: await hasModuleLayer(req.user, "exit_offboarding", "exit_asset_return"),
         exit_pdf: await hasModuleLayer(req.user, "exit_offboarding", "exit_pdf"),
         exit_clearance_setup: await hasModuleLayer(req.user, "exit_offboarding", "exit_clearance_setup"),
         exit_report: await hasModuleLayer(req.user, "exit_offboarding", "exit_report")
@@ -1124,6 +1139,27 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       const holder = sim?.employee_id ? emps.find((e: any) => Number(e.id) === Number(sim.employee_id)) : null;
       if (!holder || !(await takeBackSim(queryDB, sim, holder, Number(req.user.id))))
         return res.status(409).json({ error: "This SIM is no longer with this person — reload the page." });
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // An asset of the leaving person is received back from the dues card (layer
+  // "exit_asset_return") — recorded exactly as Asset Management does it.
+  app.post("/api/exit-requests/:id/assets/:assignmentId/receive", ...duesGate, requireModuleLayer("exit_offboarding", "exit_asset_return"), async (req: any, res) => {
+    try {
+      const exitRow = ((await queryDB("SELECT * FROM exit_requests WHERE id = ?", [Number(req.params.id)])) || [])[0];
+      if (!exitRow) return res.status(404).json({ error: "Exit request not found." });
+      if (exitRow.status === "cancelled") return res.status(409).json({ error: "This exit is cancelled — receive the item in Asset Management instead." });
+      const condition = req.body?.condition;
+      if (!["good", "damaged", "lost"].includes(condition)) return res.status(400).json({ error: "Pick the condition: good, damaged or lost." });
+      const a = ((await queryDB("SELECT * FROM asset_assignments WHERE id = ?", [Number(req.params.assignmentId)])) || [])[0];
+      if (!a || Number(a.employee_user_id) !== Number(exitRow.user_id)) return res.status(409).json({ error: "This item is not with this person — reload the page." });
+      const from = String(req.body?.received_from ?? "").trim().slice(0, 150) || a.return_via_name || null;
+      const note = String(req.body?.note ?? "").trim().slice(0, 500) || null;
+      if (a.returned_date || !(await recordAssetReturn(queryDB, createAlert, a, req.user, condition, from, note)))
+        return res.status(409).json({ error: "Already received back — reload the page." });
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
