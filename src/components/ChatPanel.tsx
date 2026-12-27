@@ -3456,7 +3456,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               </button>
             </div>
           )}
-          {listTab !== 'calls' && !showArchived && !picking && !roomSearch.trim() && archivedRooms.length > 0 && (
+          {/* Only in the All list, like WhatsApp: not under Unread, Favorites, Groups or an own list. */}
+          {listTab === 'chats' && chip === 'all' && !showArchived && !picking && !roomSearch.trim() && archivedRooms.length > 0 && (
             <button type="button" onClick={() => setShowArchived(true)} className="w-full flex items-center gap-3 px-4 py-2.5 border-b border-slate-100 hover:bg-slate-50 text-left">
               <span className="w-11 flex justify-center shrink-0">
                 <Archive className="w-5 h-5 text-slate-500" />
