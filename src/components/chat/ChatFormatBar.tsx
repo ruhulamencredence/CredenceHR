@@ -8,7 +8,7 @@
 // For everyone who has Chat (no switch of its own, as the office asked).
 import React, { useEffect, useState } from 'react';
 import { Bold, Code, Italic, List, ListOrdered, Strikethrough, Quote } from 'lucide-react';
-import { applyFormat, isOn, type FormatKind } from '../../lib/chatFormat';
+import { applyFormat, isOn, newLineEdit, type FormatEdit, type FormatKind } from '../../lib/chatFormat';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|ad|od)/.test(navigator.platform || '');
 const ITEMS: [FormatKind, string, React.ComponentType<{ className?: string }>, string?][] = [
@@ -30,15 +30,31 @@ export function formatKey(e: React.KeyboardEvent): FormatKind | null {
 
 /** Puts the sign on the marked words, or takes it off. Written as typing, so Ctrl+Z takes it back. */
 export function formatBox(el: HTMLTextAreaElement, kind: FormatKind, onText: (text: string, caret: number) => void) {
+  const edit = applyFormat(el.value, el.selectionStart, el.selectionEnd, kind);
+  if (edit) write(el, edit, onText);
+}
+
+/** Shift+Enter / Ctrl+Enter on a computer: a new line, with the next number or bullet when the line is in a list. */
+export function newLineBox(el: HTMLTextAreaElement, onText: (text: string, caret: number) => void) {
+  const [a, b] = [el.selectionStart, el.selectionEnd];
+  write(el, newLineEdit(el.value, a, b) || { from: a, to: b, insert: '\n', a: a + 1, b: a + 1 }, onText);
+}
+
+/** The same for a phone's return key, which only tells of the new line once it is in the text. null = nothing to add. */
+export function newLineTyped(was: string, now: string, caret: number, inputType: string): { text: string; caret: number } | null {
+  if (now[caret - 1] !== '\n' || !/^insert(LineBreak|Paragraph|Text|CompositionText)$/.test(inputType) || now.slice(0, caret - 1) + now.slice(caret) !== was) return null;
+  const edit = newLineEdit(was, caret - 1, caret - 1);
+  return edit && { text: was.slice(0, edit.from) + edit.insert + was.slice(edit.to), caret: edit.a };
+}
+
+function write(el: HTMLTextAreaElement, edit: FormatEdit, onText: (text: string, caret: number) => void) {
   const t = el.value;
-  const edit = applyFormat(t, el.selectionStart, el.selectionEnd, kind);
-  if (!edit) return;
   el.focus({ preventScroll: true });
   el.setSelectionRange(edit.from, edit.to);
   const next = t.slice(0, edit.from) + edit.insert + t.slice(edit.to);
   let typed = false;
   try {
-    typed = document.execCommand('insertText', false, edit.insert) && el.value === next;
+    typed = (edit.insert ? document.execCommand('insertText', false, edit.insert) : document.execCommand('delete')) && el.value === next;
   } catch {
     typed = false;
   }
