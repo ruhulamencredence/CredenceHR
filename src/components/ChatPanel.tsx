@@ -36,8 +36,8 @@ import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, 
 import { SelectActions, SelectBar, SelectBox, selectAction } from './chat/ChatSelectChats';
 import { ChatListChips, ListTags, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
-import { FormatBar, formatKey, formatBox } from './chat/ChatFormatBar';
-import { isFormatted, wordsOf, type FormatKind } from '../lib/chatFormat';
+import { FormatBar, formatKey, formatBox, newLineBox, newLineTyped } from './chat/ChatFormatBar';
+import { dropEmptyItem, isFormatted, wordsOf, type FormatKind } from '../lib/chatFormat';
 import { useFileDrop, useNoStrayDrop, DropHere } from './chat/ChatDrop';
 import { ChatListResizer, savedListWidth } from './chat/ChatListResizer';
 import { ChatCamera } from './chat/ChatCamera';
@@ -1966,7 +1966,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   );
 
   const sendTextMessage = useCallback(() => {
-    const content = messageInput.trim();
+    const content = dropEmptyItem(messageInput).trim();
     if (!content || !activeRoomId || sending) return;
     // The server refuses a longer message (ChatRoutes.ts MAX_CHAT_TEXT); the counter under the box says so.
     if (content.length > CHAT_TEXT_MAX) return;
@@ -4433,7 +4433,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     onBlur={(e) => (caretRef.current = e.currentTarget.selectionStart)}
                     onSelect={(e) => (caretRef.current = e.currentTarget.selectionStart)}
                     onClick={() => emojiDock.on && emojiDock.toKeyboard()}
-                    onChange={(e) => handleTyping(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+                    onChange={(e) => {
+                      const el = e.target;
+                      const caret = el.selectionStart ?? el.value.length;
+                      // A phone's return key inside a list: the next number or bullet comes by itself.
+                      const line = newLineTyped(messageInput, el.value, caret, (e.nativeEvent as InputEvent).inputType || '');
+                      if (!line) return handleTyping(el.value, caret);
+                      handleTyping(line.text, line.caret);
+                      requestAnimationFrame(() => el.setSelectionRange(line.caret, line.caret));
+                    }}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing) return;
                       if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches) && (mentionKey(e) || slash.onKey(e))) return;
@@ -4448,14 +4456,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       // starts a new line. A phone / the app keeps its
                       // keyboard's return key as a new line (Send button sends).
                       const touch = Capacitor.isNativePlatform() || !!window.matchMedia?.('(pointer: coarse)').matches;
-                      if (e.ctrlKey || e.metaKey) {
+                      if (e.ctrlKey || e.metaKey || (e.shiftKey && !touch)) {
                         e.preventDefault();
-                        const el = e.currentTarget;
-                        const a = el.selectionStart ?? messageInput.length;
-                        const b = el.selectionEnd ?? a;
-                        const next = `${messageInput.slice(0, a)}\n${messageInput.slice(b)}`;
-                        handleTyping(next, a + 1);
-                        requestAnimationFrame(() => el.setSelectionRange(a + 1, a + 1));
+                        newLineBox(e.currentTarget, handleTyping);
                         return;
                       }
                       if (e.shiftKey || e.altKey || touch) return;

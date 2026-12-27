@@ -220,3 +220,42 @@ export function applyFormat(t: string, a: number, b: number, kind: FormatKind): 
   const lead = !on ? (one ? 1 : 0) : 0;
   return { from, to, insert, a: on ? (one && cuts[0][0] < s ? s - 1 : from) : from + lead, b: on ? (one && cuts[1][0] >= e ? e - (cuts[0][0] < s ? 1 : 0) : from + insert.length) : from + insert.length - lead };
 }
+
+// ---- A new line inside a list or quote ------------------------------------------
+/** A new line at [a, b) in the box: the list goes on ("1. " -> "2. ", the numbers below move up by one), and on an item
+ *  with no words it ends. null = an ordinary new line. */
+export function newLineEdit(t: string, a: number, b: number): FormatEdit | null {
+  const from = t.lastIndexOf('\n', a - 1) + 1;
+  const m = PREFIX.exec(t.slice(from, a));
+  if (!m || (t.slice(0, a).split('```').length - 1) % 2) return null;
+  const eol = t.indexOf('\n', b);
+  const rest = t.slice(b, eol < 0 ? t.length : eol);
+  if (!(t.slice(from + m[0].length, a) + rest).trim()) return { from, to: a, insert: '', a: from, b: from };
+  const n = parseInt(m[0], 10);
+  if (!n) return { from: a, to: b, insert: `\n${m[0]}`, a: a + 1 + m[0].length, b: a + 1 + m[0].length };
+  if (n >= 999) return null;
+  const sign = `\n${n + 1}. `;
+  let insert = sign;
+  let to = b;
+  if (eol >= 0) {
+    let next = n + 1;
+    let moved = '';
+    let end = eol;
+    for (const line of t.slice(eol + 1).split('\n')) {
+      if (!line.startsWith(`${next}. `) || next >= 999) break;
+      moved += `\n${next + 1}${line.slice(String(next).length)}`;
+      end += line.length + 1;
+      next++;
+    }
+    if (moved) {
+      insert += rest + moved;
+      to = end;
+    }
+  }
+  return { from: a, to, insert, a: a + sign.length, b: a + sign.length };
+}
+/** What is sent: without the empty item a list ends with ("1. Cement\n2. "). */
+export const dropEmptyItem = (t: string): string => {
+  const [last, before] = t.split('\n').reverse();
+  return before && PREFIX.test(before) && /^(?:\d{1,3}\.|[-*]|>) +$/.test(last) ? t.slice(0, t.length - last.length - 1) : t;
+};
