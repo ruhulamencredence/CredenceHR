@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, MessageSquareText, Phone, PhoneCall, Mail, Briefcase, Building2, IdCard, Users, Shield, Trash2, Loader2, MapPin } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
-import { UserAvatar } from '../UserAvatar';
+import { PersonPhoto } from './PersonPhoto';
 
 interface Person {
   id: number;
@@ -90,7 +90,7 @@ export const MemberSheet: React.FC<{
             <X className="w-4 h-4" />
           </button>
           <div className="flex flex-col items-center text-center pt-2">
-            <UserAvatar userId={member.user_id} name={member.name} token={token} className="w-20 h-20 text-2xl" />
+            <PersonPhoto userId={member.user_id} name={member.name} token={token} className="w-20 h-20 text-2xl" />
             <h3 className="mt-3 text-lg font-bold leading-tight break-words">{member.name}</h3>
             {member.role === 'admin' && <span className="mt-1 text-[11px] font-semibold text-emerald-700">Group admin</span>}
             {person?.about && <p className="mt-1 text-sm text-slate-500 break-words">{person.about}</p>}

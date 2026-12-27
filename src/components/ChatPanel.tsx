@@ -20,6 +20,7 @@ import { ChatImageViewer, photoItem, type ChatImageItem, type ChatViewerActions 
 import { ChatDocViewer, type ChatDocItem } from './chat/ChatDocViewer';
 import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
+import { PersonPhoto } from './chat/PersonPhoto';
 import { MemberSheet } from './chat/MemberSheet';
 import { MentionChooser } from './chat/MentionChooser';
 import { keepMentions, mentionName, mentionTargets } from '../lib/chatMentions';
@@ -4690,7 +4691,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             ) : (
             <div className="p-5 text-center">
               {activeRoom.type === 'direct' ? (
-                <UserAvatar userId={activeRoom.other_participant?.id} name={roomDisplayName(activeRoom, user.id)} token={token} className="w-24 h-24 text-2xl mx-auto mb-3" />
+                <div className="flex justify-center mb-3">
+                  <PersonPhoto key={activeRoom.id} userId={activeRoom.other_participant?.id} name={roomDisplayName(activeRoom, user.id)} token={token} className="w-24 h-24 text-2xl" />
+                </div>
               ) : (
                 <div
                   className="w-20 h-20 rounded-full flex items-center justify-center text-white font-bold text-lg mx-auto mb-3"
