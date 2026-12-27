@@ -207,6 +207,72 @@ async function clearCallRings(roomId) {
   }
 }
 
+/*
+ * A computer that was off: the browser's push service keeps up to a day of
+ * notifications and hands them over all at once when the browser starts —
+ * everything the phone already showed. Those late ones become ONE quiet
+ * notification ("While you were away"), counted up as they come. Phones and
+ * tablets are left as they are: there a late message is still news.
+ */
+const LATE_MS = 10 * 60 * 1000;
+const LATE_TAG = 'credence-late';
+const onPhone = /Android|iPhone|iPad|Mobile/i.test(self.navigator.userAgent);
+
+// How far this computer's clock is from the server's (asked once, and only
+// when a push looks odd), so a wrong clock never makes new messages "late".
+let clockOff = null; // a promise, so many pushes at once ask only once
+async function serverNow() {
+  if (!clockOff)
+    clockOff = fetch('/favicon.png', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(4000) })
+      .then((res) => Date.parse(res.headers.get('date') || '') - Date.now())
+      .catch(() => NaN);
+  const off = await clockOff;
+  if (!Number.isNaN(off)) return Date.now() + off;
+  clockOff = null; // asked again next time
+  return null;
+}
+async function isLate(at) {
+  if (onPhone || !at) return false;
+  const age = Date.now() - at;
+  if (age > -60000 && age < LATE_MS) return false;
+  const now = await serverNow();
+  return now !== null && now - at >= LATE_MS;
+}
+
+// Notifications are shown one after the other. Many can arrive in the same
+// moment; each late one adds to the last, and Chrome may forget one that is
+// just being shown while another part asks which are on screen.
+let turn = Promise.resolve();
+const inTurn = (run) => (turn = turn.then(run, run));
+
+async function showLate(msg) {
+  let before = {};
+  try {
+    const shown = await self.registration.getNotifications({ tag: LATE_TAG });
+    before = (shown[0] && shown[0].data) || {};
+  } catch (e) {
+    before = {};
+  }
+  const chat = !!(msg.data && msg.data.roomId);
+  const data = {
+    type: 'late',
+    chats: (before.chats || 0) + (chat ? 1 : 0),
+    alerts: (before.alerts || 0) + (chat ? 0 : 1),
+    names: [...new Set([msg.title || 'CredenceHR', ...(before.names || [])])].slice(0, 30)
+  };
+  const n = (count, word) => (count ? count + ' ' + word + (count === 1 ? '' : 's') : '');
+  const more = data.names.length - 3;
+  await self.registration.showNotification('While you were away', {
+    body: [n(data.chats, 'chat message'), n(data.alerts, 'alert')].filter(Boolean).join(' · ') + '\n' + data.names.slice(0, 3).join(', ') + (more > 0 ? ' and ' + more + ' more' : ''),
+    icon: '/favicon.png',
+    badge: '/favicon.png',
+    tag: LATE_TAG,
+    renotify: false,
+    silent: true,
+    data
+  });
+}
+
 self.addEventListener('push', (event) => {
   let msg = {};
   try {
@@ -220,8 +286,9 @@ self.addEventListener('push', (event) => {
   }
   const title = msg.title || 'CredenceHR';
   event.waitUntil(
-    (async () => {
+    inTurn(async () => {
       if (msg.data && msg.data.roomId) await clearCallRings(msg.data.roomId);
+      if (await isLate(msg.at)) return showLate(msg);
       await self.registration.showNotification(title, {
         body: msg.body || '',
         icon: '/favicon.png',
@@ -230,13 +297,15 @@ self.addEventListener('push', (event) => {
         renotify: !!msg.tag,
         data: msg.data || {}
       });
-    })()
+    })
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const data = event.notification.data || {};
+  const kept = event.notification.data || {};
+  // "While you were away": the chat list if any of it was chat, otherwise Alerts.
+  const data = kept.type === 'late' ? (kept.chats ? { type: 'chat' } : {}) : kept;
   // A call: its other ringing notifications go too; the chat opens, where
   // the call rings (one-to-one) or shows "Join" (group).
   if (data.type === 'call') event.waitUntil(clearCallRings(data.roomId));
@@ -273,9 +342,11 @@ self.addEventListener('notificationclick', (event) => {
       }
       const query = data.roomId
         ? `?open=chat&room=${encodeURIComponent(data.roomId)}`
-        : data.type === 'notice'
-          ? '?open=notice'
-          : '?open=alerts';
+        : data.type === 'chat'
+          ? '?open=chat'
+          : data.type === 'notice'
+            ? '?open=notice'
+            : '?open=alerts';
       await self.clients.openWindow('/' + query);
     })()
   );

@@ -179,7 +179,7 @@ export function listenWebPushOpens(onOpen: (d: WebPushOpen) => void): () => void
     const q = new URLSearchParams(window.location.search);
     const open = q.get('open');
     if (open === 'chat' || open === 'alerts' || open === 'notice') {
-      onOpen(open === 'chat' ? { roomId: q.get('room') || undefined } : open === 'notice' ? { type: 'notice' } : {});
+      onOpen(open === 'chat' ? { type: 'chat', roomId: q.get('room') || undefined } : open === 'notice' ? { type: 'notice' } : {});
       q.delete('open');
       q.delete('room');
       const rest = q.toString();

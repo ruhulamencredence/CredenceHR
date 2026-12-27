@@ -82,7 +82,7 @@ export async function sendWebPushToUserIds(
     if (!rows.length) return;
     // A chat's notifications replace each other instead of piling up.
     const tag = data.roomId ? `chat-${data.roomId}` : data.relatedType && data.relatedId ? `${data.relatedType}-${data.relatedId}` : undefined;
-    const payload = JSON.stringify({ title, body: String(body || "").slice(0, 300), tag, data });
+    const payload = JSON.stringify({ title, body: String(body || "").slice(0, 300), tag, data, at: Date.now() }); // `at`: sw.js puts the ones that come late (PC was off) in one
     const gone: number[] = [];
     await Promise.all(
       rows.map(async (r) => {
