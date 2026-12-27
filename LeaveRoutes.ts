@@ -26,7 +26,8 @@ import { runsBackgroundJobs } from "./jobRunner";
 import { leaveDayCount } from "./leaveDayCount";
 import { leaveDaysFrom } from "./leaveYearSplit";
 import type { LeaveYearLedger } from "./leaveYearLedger";
-import { JOINER_KEYS, isProbation, joinerRulesOn, joinerValue, loadJoinerRules, monthsLeftFrom, prorata, type JoinerKey } from "./LeaveJoiner";
+import { JOINER_KEYS, isProbation, joinerRulesOn, loadJoinerRules, type JoinerKey } from "./LeaveJoiner";
+import { LEAVE_NOTE_FIELD, SET_BY_HAND, createLeaveJobBase, leaveBalanceField, setJobBaseLeaveHandler } from "./LeaveJobBase";
 import { recordEmployeeEditHistory } from "./EmployeeTransferRoutes";
 import { registerLeaveReportRoutes } from "./LeaveReportRoutes";
 import { registerPendingLeaveRoutes } from "./PendingLeaveRoutes";
@@ -267,16 +268,19 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     customValues: Record<string, number>,
     actingUserId: number,
     carry?: LeaveCarry,
-    // A person's FIRST balance / the year rollover: apply the Joiner & Probation rules (LeaveJoiner.ts).
+    // A person's FIRST balance / the year rollover / Apply Now: apply the Joiner & Probation rules
+    // (LeaveJoiner.ts). Off for Set Balance in Bulk, where HR types the days.
     joiner = false
   ): Promise<void> {
     const joinerRules = joiner ? await loadJoinerRules(queryDB) : null;
     const joinerOn = !!joinerRules && joinerRulesOn(joinerRules);
     const joinerEmp = new Map<number, any>();
     if (joinerOn) {
-      for (const e of ((await queryDB("SELECT user_id, joining_date, job_base FROM all_employees WHERE user_id IS NOT NULL").catch(() => [])) as any[]) || []) joinerEmp.set(Number(e.user_id), e);
+      for (const e of ((await queryDB("SELECT id, user_id, joining_date, job_base FROM all_employees WHERE user_id IS NOT NULL").catch(() => [])) as any[]) || []) joinerEmp.set(Number(e.user_id), e);
     }
     const leaveYear = await currentLeaveYear();
+    // Who was confirmed during this Leave Year: they get the share of the months left, not the whole year.
+    const standings = joinerOn ? await leaveJobBase.standings(leaveYear) : null;
     const categoryIdByKey = new Map<string, number>();
     for (const key of Object.keys(customValues)) {
       categoryIdByKey.set(key, await findOrCreateCategoryByKey(key, actingUserId));
@@ -294,7 +298,8 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       // This person's Casual / Sick / Without Pay days, after the Joiner & Probation rules.
       const fv: Partial<Record<JoinerKey, number>> = { ...fixedValues };
       if (joinerOn && joinerRules) {
-        for (const k of JOINER_KEYS) if (fv[k] !== undefined) fv[k] = joinerValue(fv[k] as number, joinerRules[k], joinerEmp.get(userId), leaveYear);
+        const emp = joinerEmp.get(userId);
+        for (const k of JOINER_KEYS) if (fv[k] !== undefined) fv[k] = leaveJobBase.daysOf(k, fv[k] as number, joinerRules[k], emp, emp ? standings?.get(Number(emp.id)) : undefined, leaveYear);
       }
 
       if (Object.keys(fv).length > 0) {
@@ -1256,72 +1261,36 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
     return out;
   }
 
-  // Confirmation (Job Base: Probation -> something else): what HR is offered to add.
-  // A Leave Type held back during Probation ("none") is offered its pro-rata share
-  // from the confirmation month, less what was already taken this year; one given
-  // pro-rata during Probation (Sick) keeps what it has, so 0 is offered.
-  app.get("/api/leave-joiner/confirmation-preview", authenticateToken, requireLeaveManager, requireLeaveManagerLayer("joiner_rules"), async (req: any, res) => {
+  // Job Base changed between Probation and anything else (LeaveJobBase.ts).
+  const leaveJobBase = createLeaveJobBase({
+    queryDB,
+    today: dhakaToday,
+    currentLeaveYear,
+    rolloverWaiting: async () => (await leaveYearLedger.context()).waiting,
+    getUsedThisYear,
+    workflowFullValues,
+    getLeaveTypeBalance,
+    adjustLeaveTypeBalance,
+    ensureDefaultLeaveBalances
+  });
+  setJobBaseLeaveHandler(leaveJobBase.changed);
+
+  // Balances that don't match the Job Base: the list, and putting the picked ones right.
+  app.get("/api/leave-job-base-fixes", authenticateToken, requireLeaveManager, requireLeaveManagerLayer("joiner_rules"), async (_req: any, res) => {
     try {
-      const empId = Number(req.query.employee_id);
-      const emp: any = (((await queryDB("SELECT id, name, employee_id, user_id, joining_date, job_base FROM all_employees WHERE id = ?", [empId])) as any[]) || [])[0];
-      if (!emp) return res.status(404).json({ error: "Employee not found." });
-      const rules = await loadJoinerRules(queryDB);
-      if (!joinerRulesOn(rules) || !emp.user_id || isProbation(emp)) return res.json({ enabled: false });
-      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
-      const months = monthsLeftFrom(today, await currentLeaveYear());
-      const full = await workflowFullValues(Number(emp.user_id));
-      const used = await getUsedThisYear(Number(emp.user_id));
-      const items: any[] = [];
-      for (const k of JOINER_KEYS) {
-        if (k === "leave_without_pay" || rules[k].probation_mode === "full" || full[k] === undefined) continue;
-        const policyKey = k === "casual_leave" ? "casual" : "sick";
-        const current = await getLeaveTypeBalance(Number(emp.user_id), policyKey);
-        const taken = k === "casual_leave" ? used.casual : used.sick;
-        const target = rules[k].probation_mode === "none" ? Math.max(0, prorata(full[k] as number, months) - taken) : current;
-        items.push({
-          category_key: policyKey,
-          label: policyKey === "casual" ? "Casual" : "Sick",
-          full: full[k],
-          months,
-          used: taken,
-          current,
-          add: Math.max(0, Math.round((target - current) * 2) / 2),
-          note: rules[k].probation_mode === "none" ? "" : "already given during Probation"
-        });
-      }
-      res.json({
-        enabled: items.length > 0,
-        employee: { id: Number(emp.id), name: emp.name, employee_id: emp.employee_id, joining_date: emp.joining_date ? String(emp.joining_date).slice(0, 10) : null },
-        confirmation_date: today,
-        months,
-        items
-      });
+      res.json(await leaveJobBase.mismatches());
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });
-
-  app.post("/api/leave-joiner/confirmation-apply", authenticateToken, requireLeaveManager, requireLeaveManagerLayer("joiner_rules"), async (req: any, res) => {
+  app.post("/api/leave-job-base-fixes", authenticateToken, requireLeaveManager, requireLeaveManagerLayer("joiner_rules"), async (req: any, res) => {
     try {
-      const empId = Number(req.body?.employee_id);
-      const emp: any = (((await queryDB("SELECT id, user_id, job_base FROM all_employees WHERE id = ?", [empId])) as any[]) || [])[0];
-      if (!emp || !emp.user_id) return res.status(404).json({ error: "This employee has no login, so there is no leave balance to change." });
-      if (isProbation(emp)) return res.status(400).json({ error: "This employee is still on Probation." });
-      const items: any[] = Array.isArray(req.body?.items) ? req.body.items : [];
-      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
-      const done: { category_key: string; added: number }[] = [];
-      for (const it of items) {
-        const key = String(it?.category_key || "");
-        const add = Math.round(Number(it?.add) * 2) / 2;
-        if (!["casual", "sick"].includes(key) || !Number.isFinite(add) || add < 0 || add > 366) return res.status(400).json({ error: "Each amount must be 0 or more days." });
-        if (add === 0) continue;
-        const before = await getLeaveTypeBalance(Number(emp.user_id), key);
-        await adjustLeaveTypeBalance(Number(emp.user_id), key, add);
-        const field = `leave_${key}_balance`;
-        await recordEmployeeEditHistory(queryDB, { employeeId: empId, before: { [field]: before }, after: { [field]: before + add }, trackedFields: [field], actionBy: req.user?.id ?? null, today }).catch(() => {});
-        done.push({ category_key: key, added: add });
-      }
-      res.json({ success: true, added: done });
+      const picks = (Array.isArray(req.body?.picks) ? req.body.picks : [])
+        .map((p: any) => ({ employee_id: Number(p?.employee_id), leave_key: String(p?.leave_key || "") }))
+        .filter((p: any) => p.employee_id > 0 && ["casual", "sick", "without_pay"].includes(p.leave_key))
+        .slice(0, 2000);
+      if (!picks.length) return res.status(400).json({ error: "Pick at least one person." });
+      res.json(await leaveJobBase.fix(picks, Number(req.user.id) || null));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1461,7 +1430,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       const adjSick = Math.max(0, sick - used.sick);
       const adjLwp = Math.max(0, lwp - used.without_pay);
 
-      const existing: any = await queryDB("SELECT id FROM leave_balances WHERE user_id = ?", [userId]);
+      const existing: any = await queryDB("SELECT id, casual_leave, sick_leave, leave_without_pay FROM leave_balances WHERE user_id = ?", [userId]);
       if (existing.length > 0) {
         await queryDB(
           "UPDATE leave_balances SET casual_leave = ?, sick_leave = ?, leave_without_pay = ? WHERE user_id = ?",
@@ -1472,6 +1441,27 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
           "INSERT INTO leave_balances (user_id, casual_leave, sick_leave, leave_without_pay) VALUES (?, ?, ?, ?)",
           [userId, adjCasual, adjSick, adjLwp]
         );
+      }
+
+      // Kept in the person's change history: who set it by hand, from what to what.
+      const empRow: any = (((await queryDB("SELECT id FROM all_employees WHERE user_id = ? LIMIT 1", [userId]).catch(() => [])) as any[]) || [])[0];
+      if (empRow) {
+        const was = existing[0] || {};
+        const f = (k: string) => leaveBalanceField(k);
+        const num = (v: any) => String(Number(v || 0));
+        const before: any = { [f("casual")]: num(was.casual_leave), [f("sick")]: num(was.sick_leave), [f("without_pay")]: num(was.leave_without_pay) };
+        const after: any = { [f("casual")]: num(adjCasual), [f("sick")]: num(adjSick), [f("without_pay")]: num(adjLwp) };
+        const fields = Object.keys(before).filter((k) => before[k] !== after[k]);
+        if (fields.length) {
+          await recordEmployeeEditHistory(queryDB, {
+            employeeId: Number(empRow.id),
+            before,
+            after: { ...after, [LEAVE_NOTE_FIELD]: SET_BY_HAND },
+            trackedFields: [...fields, LEAVE_NOTE_FIELD],
+            actionBy: Number(req.user.id) || null,
+            today: dhakaToday()
+          }).catch((err: any) => console.warn("⚠️ Leave balance history not written: " + err.message));
+        }
       }
 
       res.json({ success: true, user_id: Number(userId), casual_leave: adjCasual, sick_leave: adjSick, leave_without_pay: adjLwp });
@@ -2821,7 +2811,7 @@ export function registerLeaveRoutes(app: Express, deps: LeaveRouteDeps) {
       const onlyId = req.body?.workflow_id !== undefined && req.body?.workflow_id !== null ? Number(req.body.workflow_id) : undefined;
       // A copy of everyone's balance before Apply Now rewrites it.
       const snapId = await takeBalanceSnapshot("apply_now", await currentLeaveYear(), Number(req.user.id) || null, onlyId !== undefined ? `Workflow #${onlyId} only` : null);
-      const appliedCount = await applyAllActiveWorkflows(req.user.id, onlyId);
+      const appliedCount = await applyAllActiveWorkflows(req.user.id, onlyId, undefined, undefined, false, true);
       // Without the automatic rollover, Apply Now is what starts the year: its booked days are off the balance now.
       if (appliedCount && onlyId === undefined && !(await leaveYearLedger.context()).waiting) await leaveYearLedger.settleNext((await currentLeaveYear()).label);
       if (appliedCount === 0) {

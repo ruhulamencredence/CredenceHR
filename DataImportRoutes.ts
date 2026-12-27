@@ -42,6 +42,7 @@ import type { Express } from "express";
 import bcrypt from "bcryptjs";
 import { applyAccessTemplate, ensureDefaultAccessTemplate } from "./AccessTemplateDefaults";
 import { recordEmployeeEditHistory } from "./EmployeeTransferRoutes";
+import { jobBaseLeaveChanged, leaveChangeText } from "./LeaveJobBase";
 import { activeCompanyId, activeGroupId } from "./companyContext";
 import { passwordProblem } from "./src/lib/passwordPolicy";
 import { employeeFieldProblem } from "./EmployeeValidation";
@@ -951,6 +952,10 @@ export function registerDataImportRoutes(app: Express, deps: DataImportDeps) {
             }).catch(() => undefined);
             await queryDB(`UPDATE all_employees SET ${changed.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...changed.map((k) => set[k]), Number(existing.id)]);
             await syncDivision(queryDB, { employeeIds: [Number(existing.id)] }).catch(() => {});
+            if (changed.includes("job_base")) {
+              const leave = leaveChangeText(await jobBaseLeaveChanged({ employeeId: Number(existing.id), before: existing.job_base, after: set.job_base, actorId: Number(ctx.user.id) || null }));
+              if (leave) notes.push(leave.replace(/\.$/, ""));
+            }
             if (changed.includes("phone")) await linkContactToSim(queryDB, Number(existing.id), Number(ctx.user.id) || null);
             if (changed.includes("extension_no")) await logExtensionChange(queryDB, Number(existing.id), existing.extension_no, set.extension_no, Number(ctx.user.id) || null, "Data Import");
           }

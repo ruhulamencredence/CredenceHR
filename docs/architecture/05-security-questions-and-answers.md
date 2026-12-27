@@ -595,3 +595,6 @@ Module Access-এ যার "Extension numbers" switch চালু, আর Supe
 **Employees-এর account কি Contact No. বদলে অন্যের SIM নিয়ে নিতে পারে?**
 
 উত্তর: না। শুধু stock-এ থাকা (কাউকে না দেওয়া) চালু SIM যুক্ত হয়। অন্যের SIM সরাতে Mobile Bill module লাগে, আর প্রতিটা বদল SIM-এর activity log-এ থাকে (`SimContactLink.ts`)।
+
+**প্রশ্ন: Job Base বদলালে Casual নিজে থেকে বদলায় — এতে কি Employees-এর যে কেউ কারও ছুটি বাড়াতে পারে? (২৭ ডিসেম্বর ২০২৬)**
+উত্তর: না। যিনি Job Base বদলাতে পারেন তিনি দিনের সংখ্যা বাছতে পারেন না; server Leave Manage-এর Joiner & Probation নিয়ম থেকে হিসাব করে, আর একই Save বারবার করলে আবার যোগ হয় না। কত দিন বদলাল তা শুধু "Joiner & Probation Rules" টিক থাকা account-কে দেখায়। পুরোনো গরমিলের তালিকা আর Fix-ও একই টিকের পেছনে, API-তেও আটকানো। প্রতিটি বদল কর্মীর change history-তে থাকে।

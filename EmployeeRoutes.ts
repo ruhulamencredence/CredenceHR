@@ -25,6 +25,7 @@ import { employeeFieldProblem } from "./EmployeeValidation";
 import { autoLinkByEmployeeId, employeeIdConflict, orphanLoginForEmployeeId, syncEmployeeLoginId } from "./EmployeeLoginId";
 import { askedForChoice, saveWithWaitingChoice, settleWaiting, parseWaitingChoice, waitingRequests, WaitingChoiceNeeded } from "./SupervisorChange";
 import { requestApprovalReconcile } from "./approvalReconcile";
+import { jobBaseLeaveChanged, leaveChangeText } from "./LeaveJobBase";
 import { divisionOfBranchType } from "./BranchDivision";
 import { reportingDetailByEmployee } from "./DepartmentTeams";
 import { checkInSummaryByUser } from "./AttendanceProjects";
@@ -33,6 +34,7 @@ export interface RegisterEmployeeRoutesDeps {
   ADMIN_MODULE_KEYS: any;
   EMPLOYEE_EXT_FIELDS: any;
   authenticateToken: any;
+  getModulePermissionLayersForModule: (userId: number, moduleKey: string) => Promise<string[]>;
   normalizeEmployeeExtValue: any;
   queryDB: any;
   requireAdmin: any;
@@ -42,7 +44,7 @@ export interface RegisterEmployeeRoutesDeps {
 }
 
 export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoutesDeps) {
-  const { ADMIN_MODULE_KEYS, EMPLOYEE_EXT_FIELDS, authenticateToken, normalizeEmployeeExtValue, queryDB, requireAdmin, requireModule, requireModuleLayer, todayInDhaka } = deps;
+  const { ADMIN_MODULE_KEYS, EMPLOYEE_EXT_FIELDS, authenticateToken, getModulePermissionLayersForModule, normalizeEmployeeExtValue, queryDB, requireAdmin, requireModule, requireModuleLayer, todayInDhaka } = deps;
 
   // Employee Directory (Admin Panel -> Employees) — plain hand-entered company
   // roster, gated behind the "employees" AdminModuleKey like every other tab
@@ -563,6 +565,13 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
     }
   });
 
+  // The days themselves are shown to whoever may work with the Joiner & Probation rules.
+  const maySeeLeave = async (user: any): Promise<boolean> => {
+    if (user?.role === "superadmin") return true;
+    const rows: any[] = (await queryDB("SELECT can_manage_leave FROM users WHERE id = ?", [Number(user?.id)]).catch(() => [])) || [];
+    return !!Number(rows[0]?.can_manage_leave || 0) && (await getModulePermissionLayersForModule(Number(user.id), "leave_manage")).includes("joiner_rules");
+  };
+
   app.put("/api/employees/:id", authenticateToken, requireAdmin, requireModule("employees"), async (req: any, res) => {
     try {
       // Catch up any future-dated Transfer whose Effective Date has arrived
@@ -672,7 +681,12 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       // No login yet, and one has this Employee ID as its Login ID: link it.
       if (!existing[0].user_id) await autoLinkByEmployeeId(queryDB, id);
       const simGiven = await linkContactToSim(queryDB, id, Number(req.user?.id) || null);
-      res.json({ success: true, sim_given: simGiven });
+      // Probation <-> confirmed: the Leave balance moves with the Job Base. The
+      // date counts only when it was changed in this save (else it is the old one).
+      const effWas = String(existing[0].job_base_effective_date ?? "").slice(0, 10);
+      const effNow = String(after.job_base_effective_date ?? "").slice(0, 10);
+      const leave = await jobBaseLeaveChanged({ employeeId: id, before: existing[0].job_base, after: after.job_base, effectiveDate: effNow && effNow !== effWas ? effNow : null, actorId: Number(req.user?.id) || null });
+      res.json({ success: true, sim_given: simGiven, leave_note: leave?.items.length ? ((await maySeeLeave(req.user)) ? leaveChangeText(leave) : "Their leave balance was updated with the Job Base.") : "" });
     } catch (err: any) {
       if (askedForChoice(res, err)) return;
       res.status(500).json({ error: err.message });
