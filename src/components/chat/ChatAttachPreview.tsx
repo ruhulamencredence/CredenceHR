@@ -36,7 +36,7 @@ import { QuoteThumb, QuoteWords } from './ChatQuote';
 import { EmojiPicker } from './EmojiPicker';
 import { isAudioFile } from './ChatMessageParts';
 import { useVideoThumb } from '../../lib/videoThumb';
-import { CaptionMentionList, useCaptionMentions, type CaptionPerson } from './CaptionMentions';
+import { CaptionBox, useCaptionMentions, type CaptionPerson } from './CaptionMentions';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { usePhotoZoom } from './photoZoom';
 
@@ -1287,34 +1287,21 @@ export const ChatAttachPreview: React.FC<{
             <QuoteThumb token={token} quote={replyTo.quote} className="self-stretch !min-h-[44px]" />
           </div>
         )}
-        <div className="relative">
-        <CaptionMentionList m={captionNames} token={token} />
-        <textarea
-          ref={captionRef}
-          rows={1}
-          onFocus={() => setInCaption(true)}
-          onBlur={() => {
-            setInCaption(false);
-            captionNames.close();
-          }}
-          value={active.caption}
-          maxLength={4000}
-          onChange={(e) => {
-            setCaption(e.target.value);
-            captionNames.read(e.target);
-          }}
-          onKeyUp={(e) => /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && captionNames.read(e.currentTarget)}
-          onClick={(e) => captionNames.read(e.currentTarget)}
-          onKeyDown={(e) => {
-            if (captionNames.onKey(e)) return;
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-          placeholder={drafts.length > 1 ? 'Add a caption for this file…' : 'Add a caption…'}
-          className={`w-full select-text resize-none rounded-2xl border px-4 py-2.5 text-sm outline-none focus:border-orange-400 max-h-28 ${dark ? 'bg-[#1f2024] border-[#3d3f46] text-white placeholder:text-white/50' : 'bg-white border-slate-200'}`}
-        />
+        <div className="flex">
+          <CaptionBox
+            box={captionRef}
+            m={captionNames}
+            people={mentionMembers}
+            all={canMentionAll}
+            token={token}
+            value={active.caption}
+            onChange={setCaption}
+            onSend={() => void send()}
+            onFocused={setInCaption}
+            dark={dark}
+            placeholder={drafts.length > 1 ? 'Add a caption for this file…' : undefined}
+            testId="attach-caption"
+          />
         </div>
       </div>
 

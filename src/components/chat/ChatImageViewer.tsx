@@ -23,7 +23,8 @@
 //   - "2 of 3" under the photo counts the photos sent together (lib/chatPhotoBatch.ts); the others are faded in the
 //     strip (27 Dec 2026);
 //   - the thin line over the strip has a short green piece: where in the whole row
-//     this photo is (26 Dec 2026). It can be pressed or dragged;
+//     the strip stands (26 Dec 2026). It moves with the strip as that is scrolled
+//     (27 Dec 2026), and can be pressed or dragged;
 //   - ✕, Esc or the phone's Back button closes it.
 // Like WhatsApp's viewer (15 Dec 2026): a light screen, the sender's picture
 // and name at the top left, ✕ at the far right, Zoom out / Zoom in, Show in
@@ -38,7 +39,7 @@
 // bubbles, so opening the viewer doesn't download them again).
 
 import type { CaptionPerson } from './CaptionMentions';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Copy, Download, Share2, Flag, Ban, Forward, MessageSquareShare, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { UserAvatar } from '../UserAvatar';
@@ -445,8 +446,22 @@ export const ChatImageViewer: React.FC<{
       inline: 'center',
       behavior: scrubbing ? 'auto' : 'smooth'
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown]);
+    // `scrubbing` too: the line pressed at the photo already shown brings a strip scrolled away back to it.
+  }, [shown, scrubbing]);
+
+  // The green piece of the line goes with the strip, however that moves (wheel, finger, drag, another photo). The strip
+  // has half a screen of room at each end, so its scroll runs from the first photo in the middle to the last.
+  const markRef = useRef<HTMLSpanElement>(null);
+  const placeMark = () => {
+    const el = stripRef.current;
+    const mark = markRef.current;
+    if (!el || !mark) return;
+    const most = el.scrollWidth - el.clientWidth;
+    const at = most > 0 ? Math.min(1, Math.max(0, el.scrollLeft / most)) * 100 : 0;
+    mark.style.left = `${at}%`;
+    mark.style.transform = `translateX(-${at}%)`;
+  };
+  useLayoutEffect(placeMark);
 
   // The strip with a mouse (24 Dec 2026): the wheel turns it sideways, and it can be dragged; a drag doesn't pick a photo.
   const stripDrag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
@@ -1021,35 +1036,36 @@ export const ChatImageViewer: React.FC<{
 
         {/* Every photo of the conversation: a full-width strip, the one shown framed in green and always in the middle (WhatsApp's way, 26 Dec 2026). */}
         {many && (
-          <div
-            data-testid="chat-viewer-line"
-            role="slider"
-            aria-label="Photo"
-            aria-valuemin={1}
-            aria-valuemax={images.length}
-            aria-valuenow={shown + 1}
-            onPointerDown={(e) => {
-              if (e.button) return;
-              e.currentTarget.setPointerCapture(e.pointerId);
-              onScrub(e);
-            }}
-            onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && onScrub(e)}
-            onPointerUp={endScrub}
-            onPointerCancel={endScrub}
-            // A 1 px line; the area that takes the finger is 25 px high.
-            className="relative z-[2] h-px shrink-0 bg-slate-200 cursor-pointer touch-none before:content-[''] before:absolute before:inset-x-0 before:-inset-y-3"
-          >
-            <span
-              aria-hidden
-              className={`pointer-events-none absolute -top-px h-[3px] w-[34px] md:w-[54px] rounded-full bg-emerald-500 ${scrubbing ? '' : 'transition-[left,transform] duration-200'}`}
-              style={{ left: `${(shown / (images.length - 1)) * 100}%`, transform: `translateX(-${(shown / (images.length - 1)) * 100}%)` }}
-            />
+          <div className="relative z-[2] h-px shrink-0 bg-slate-200">
+            {/* The line is 1 px; this takes the finger, 25 px high. A phone's browser moves a press to the nearest thing that
+                takes clicks — the thumbnail under it — so this has a click handler too, though it does nothing (27 Dec 2026). */}
+            <div
+              data-testid="chat-viewer-line"
+              role="slider"
+              aria-label="Photo"
+              aria-valuemin={1}
+              aria-valuemax={images.length}
+              aria-valuenow={shown + 1}
+              onPointerDown={(e) => {
+                if (e.button) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                onScrub(e);
+              }}
+              onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && onScrub(e)}
+              onPointerUp={endScrub}
+              onPointerCancel={endScrub}
+              onClick={() => undefined}
+              className="absolute inset-x-0 -inset-y-3 cursor-pointer touch-none"
+            >
+              <span ref={markRef} aria-hidden data-testid="chat-viewer-mark" className="pointer-events-none absolute top-[11px] h-[3px] w-[34px] md:w-[54px] rounded-full bg-emerald-500" />
+            </div>
           </div>
         )}
         {many && (
           <div
             ref={stripRef}
             data-testid="chat-viewer-strip"
+            onScroll={placeMark}
             onMouseDown={(e) => {
               if (e.button) return;
               e.preventDefault(); // no dragging of the picture itself
