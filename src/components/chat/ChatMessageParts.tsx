@@ -14,6 +14,7 @@ import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
 import { mentionPattern } from '../../lib/chatMentions';
 import { parseChat, type Inline } from '../../lib/chatFormat';
+import { batchOf, sentTogether } from '../../lib/chatPhotoBatch';
 import { useVideoThumb } from '../../lib/videoThumb';
 import { sendVideoThumb, sentVideoThumb } from '../../lib/chatOutbox';
 
@@ -389,10 +390,9 @@ export const AttachmentImage: React.FC<{ token: string; messageId: number; onOpe
   );
 };
 
-// Photos sent together: 2 or more photos from one person, one after another (each within 2 minutes of the one
-// before), no reply and no caption except on the last, at most 10 → one grid bubble (Module Access -> Chat: photo
+// Photos sent together: 2 or more photos from one person, one after another (sent at once, or for older
+// photos within 2 minutes: lib/chatPhotoBatch.ts), no reply and no caption except on the last, at most 10 → one grid bubble (Module Access -> Chat: photo
 // albums). Returns head message id -> its members; every other member id -> the head's id.
-export const ALBUM_GAP_MS = 2 * 60 * 1000;
 export const ALBUM_MAX = 10;
 export function buildAlbums(list: ChatMessage[]): { heads: Map<number, ChatMessage[]>; memberOf: Map<number, number> } {
   const heads = new Map<number, ChatMessage[]>();
@@ -414,11 +414,9 @@ export function buildAlbums(list: ChatMessage[]): { heads: Map<number, ChatMessa
     const prev = run[run.length - 1];
     const joins =
       prev &&
-      prev.sender_id === m.sender_id &&
-      !!prev.is_forwarded === !!m.is_forwarded &&
       !prev.content && // a caption closes the album (it belongs on the last photo)
       run.length < ALBUM_MAX &&
-      new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() <= ALBUM_GAP_MS;
+      sentTogether({ ...prev, batch: batchOf(prev.payload) }, { ...m, batch: batchOf(m.payload) });
     if (!joins) flush();
     run.push(m);
   }

@@ -63,6 +63,7 @@ import { registerSelectChatsRoutes } from "./ChatSelectChats";
 import { ensureQuickRepliesSchema, registerQuickReplyRoutes } from "./ChatQuickReplies";
 import { autoReplyFor, ensureAutoReplySchema, registerAutoReplyRoutes } from "./ChatAutoReply";
 import { keepMentions } from "./src/lib/chatMentions";
+import { BATCH_ID } from "./src/lib/chatPhotoBatch";
 import { hasFormat, isFormatted, stripFormat, wordsOf } from "./src/lib/chatFormat";
 
 interface ChatRouteDeps {
@@ -826,6 +827,8 @@ export async function insertChatMessage(
     mentionIds?: unknown;
     // A forwarded copy is formatted only if the message was.
     formatted?: boolean;
+    // Files sent at once: the sender's app gives them one id (src/lib/chatPhotoBatch.ts).
+    batch?: unknown;
   }
 ): Promise<any> {
   // The same message sent again (the first try's answer was lost): hand back
@@ -883,6 +886,9 @@ export async function insertChatMessage(
     // *bold*, lists … (src/lib/chatFormat.ts): drawn only on a message marked here, so older ones stay as they were typed.
     if (params.forwarded ? params.formatted : hasFormat(params.content)) extra.fmt = 1;
     if (extra.all || extra.mentions || extra.fmt) payload = JSON.stringify(extra);
+  }
+  if (typeof params.batch === "string" && BATCH_ID.test(params.batch) && ["image", "video", "file"].includes(String(params.messageType)) && !params.payload) {
+    payload = JSON.stringify({ ...(payload ? JSON.parse(payload) : {}), batch: params.batch });
   }
   // The file goes to the chat folder; the row keeps only where it is.
   const attachmentPath =
@@ -2090,6 +2096,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         attachmentFilename: attachment_filename || null,
         replyToId: replyToId ? Number(replyToId) : null,
         clientId: raw ? q.clientId : req.body?.clientId,
+        batch: raw ? q.batch : undefined,
         // A file's caption may name people picked from the @ list (?mentionIds=1,2).
         mentionIds: raw ? (typeof q.mentionIds === "string" ? q.mentionIds.split(",").slice(0, 50) : undefined) : req.body?.mentionIds
       });
@@ -3987,7 +3994,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       const media: any[] =
         (await queryDB(
-          `SELECT cm.id, cm.message_type, cm.attachment_filename, cm.content, cm.created_at, cm.sender_id, u.name AS sender_name
+          `SELECT cm.id, cm.message_type, cm.attachment_filename, cm.content, cm.created_at, cm.sender_id, u.name AS sender_name, cm.is_forwarded, cm.payload
              FROM chat_messages cm JOIN users u ON u.id = cm.sender_id
             WHERE cm.room_id = ? AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND (cm.attachment_path IS NOT NULL OR cm.attachment_data IS NOT NULL)
               AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
