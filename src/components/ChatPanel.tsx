@@ -16,7 +16,7 @@
 
 import { quoteOfMessage, quoteOfReply } from '../lib/chatQuote';
 import { QuoteThumb, QuoteWords } from './chat/ChatQuote';
-import { ChatImageViewer, type ChatImageItem, type ChatViewerActions } from './chat/ChatImageViewer';
+import { ChatImageViewer, photoItem, type ChatImageItem, type ChatViewerActions } from './chat/ChatImageViewer';
 import { ChatDocViewer, type ChatDocItem } from './chat/ChatDocViewer';
 import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
@@ -69,7 +69,7 @@ import { AttachMenu, ScheduleComposer, useScheduled, PollComposer, LocationCompo
 import { ThreadSheet } from './chat/ChatThread';
 import { ChatCommunities } from './chat/ChatCommunities';
 import { NoticesPopup, useChatNotices, unreadNotices } from './chat/ChatNotices';
-import { configureOutbox, sendText, sendFile, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage, addPreparing } from '../lib/chatOutbox';
+import { configureOutbox, sendText, sendFile, newBatch, sendRich, retrySend, discardSend, cancelSend, flushOutbox, onSent, settleByClientId, useOutbox, outboxAsMessage, addPreparing } from '../lib/chatOutbox';
 import { PendingFile, UploadLine } from './chat/ChatUploads';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { onKeyboardResize } from '../lib/keyboardResize';
@@ -248,9 +248,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   };
   const conversationPhotos = useCallback(
     (): ChatImageItem[] =>
-      messages
-        .filter((m) => m.message_type === 'image' && m.has_attachment)
-        .map((m) => ({ id: m.id, sender_id: m.sender_id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename, caption: m.content })),
+      messages.flatMap((m, i) =>
+        m.message_type === 'image' && m.has_attachment
+          ? [{ ...photoItem(m), apart: messages[i - 1]?.message_type !== 'image' }]
+          : []
+      ),
     [messages]
   );
   // Select several messages (Module Access -> Chat: select several messages). null = not selecting.
@@ -2017,7 +2019,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const quotable = useRef((_id: number): ChatMessage | null => null);
   quotable.current = (id) => (replyTo?.id === id ? replyTo : messages.find((m) => m.id === id) || null);
   const uploadAttachmentMessage = useCallback(
-    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number; mentionIds?: number[] }) => {
+    async (params: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; roomId?: number; mentionIds?: number[]; batch?: string }) => {
       const roomId = params.roomId ?? activeRoomId;
       if (!roomId) return false;
       const quoted = params.replyToId ? quotable.current(params.replyToId) : null;
@@ -2031,7 +2033,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         return false;
       }
       // Into the outbox (lib/chatOutbox.ts): it shows at once with a clock and is never lost.
-      sendFile(roomId, { blob: params.blob, messageType: params.messageType, filename: params.filename, mimetype: params.mimetype || 'application/octet-stream', caption: params.caption, replyToId: params.replyToId, replyTo: quoted, mentionIds: params.mentionIds });
+      sendFile(roomId, { blob: params.blob, messageType: params.messageType, filename: params.filename, mimetype: params.mimetype || 'application/octet-stream', caption: params.caption, replyToId: params.replyToId, replyTo: quoted, mentionIds: params.mentionIds, batch: params.batch });
       return true;
     },
     [activeRoomId]
@@ -2070,11 +2072,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       // Counted from the start in the "Sending 3 of 22" line, also the photos still being made smaller.
       let left = drafts.length;
       addPreparing(roomId, left);
+      const batch = newBatch(drafts.length);
       try {
         for (let i = 0; i < drafts.length; i++) {
           const { file, caption, mentionIds, asFile } = drafts[i];
           const ok = await uploadAttachmentMessage({
             mentionIds,
+            batch,
             blob: file,
             messageType: file.type.startsWith('image/') && !asFile ? 'image' : isVideoFile(file) ? 'video' : 'file',
             filename: file.name,
@@ -4719,7 +4723,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       setPhotoViewer({
                         images: profile.media
                           .filter((m) => m.message_type === 'image')
-                          .map((m) => ({ id: m.id, sender_id: m.sender_id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename, caption: m.content })),
+                          .map(photoItem),
                         startId: id
                       })
                     }

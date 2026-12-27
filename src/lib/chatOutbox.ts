@@ -40,6 +40,8 @@ export interface OutboxItem {
   messageType?: 'image' | 'file' | 'audio' | 'video';
   filename?: string;
   mimetype?: string;
+  // Files sent at once: one id for all of them (lib/chatPhotoBatch.ts).
+  batch?: string;
   // Shared from another app on the phone (lib/shareIn.ts): the server checks that switch.
   shared?: boolean;
   state: 'sending' | 'failed';
@@ -102,7 +104,7 @@ const keyOf = (clientId: string) => `${meId}:${clientId}`;
 // What is written: everything that is needed to send it again, nothing that only lives while it is going.
 const plain = (it: OutboxItem) => ({
   clientId: it.clientId, roomId: it.roomId, kind: it.kind, content: it.content, replyToId: it.replyToId, mentionIds: it.mentionIds, replyPreview: it.replyPreview,
-  blob: it.blob, messageType: it.messageType, filename: it.filename, mimetype: it.mimetype, shared: it.shared, rich: it.rich, createdAt: it.createdAt
+  blob: it.blob, messageType: it.messageType, filename: it.filename, mimetype: it.mimetype, shared: it.shared, batch: it.batch, rich: it.rich, createdAt: it.createdAt
 });
 async function persist(it: OutboxItem) {
   const db = await openDb();
@@ -414,6 +416,7 @@ async function viaRest(it: OutboxItem): Promise<ChatMessage> {
     const qs = new URLSearchParams({ messageType: it.messageType || 'file', filename: it.filename || 'file', mimetype: it.mimetype || 'application/octet-stream', clientId: it.clientId });
     if (it.content) qs.set('caption', it.content);
     if (it.replyToId) qs.set('replyToId', String(it.replyToId));
+    if (it.batch) qs.set('batch', it.batch);
     if (it.shared) qs.set('via', 'share');
     if (it.content && it.mentionIds?.length) qs.set('mentionIds', it.mentionIds.join(','));
     return await uploadInTurn(it, apiUrl(`/api/chat/rooms/${it.roomId}/messages?${qs}`));
@@ -534,7 +537,9 @@ export function sendRich(roomId: number, rich: NonNullable<OutboxItem['rich']>, 
   void transmit(it);
 }
 
-export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; replyTo?: ChatMessage | null; mentionIds?: number[]; shared?: boolean }) {
+/** One id for several files sent at once; nothing for a single file. */
+export const newBatch = (files: number): string | undefined => (files > 1 ? newId() : undefined);
+export function sendFile(roomId: number, f: { blob: Blob; messageType: 'image' | 'file' | 'audio' | 'video'; filename: string; mimetype: string; caption?: string; replyToId?: number | null; replyTo?: ChatMessage | null; mentionIds?: number[]; shared?: boolean; batch?: string }) {
   const { caption, mentionIds, replyTo, ...rest } = f;
   const it: OutboxItem = {
     clientId: newId(), localId: -(++counter), roomId, kind: 'file', ...rest, replyPreview: previewOf(replyTo), content: caption?.trim() || undefined,

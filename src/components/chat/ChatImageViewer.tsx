@@ -20,6 +20,8 @@
 //     who can see the photo;
 //   - the photo's caption (the words sent with it) under the photo, above the
 //     strip, like WhatsApp (15 Dec 2026); long ones scroll;
+//   - "2 of 3" under the photo counts the photos sent together (lib/chatPhotoBatch.ts); the others are faded in the
+//     strip (27 Dec 2026);
 //   - the thin line over the strip has a short green piece: where in the whole row
 //     this photo is (26 Dec 2026). It can be pressed or dragged;
 //   - ✕, Esc or the phone's Back button closes it.
@@ -28,7 +30,7 @@
 // chat, Reply, React, Star, Pin, Forward, Download and a ⋮ menu (Copy caption,
 // Report to HR, Delete for me / for everyone), and a full-width strip of larger
 // thumbnails with a green frame round the one shown. Our own extras stay:
-// Rotate, Mark on photo, the "3 / 12" count and the caption. The message
+// Rotate, Mark on photo and the caption. The message
 // actions come from the chat (`actions`) and appear only for a photo whose
 // message is loaded there; each one is the same API call (and the same
 // permission) as in the message menu. On a phone the less used ones sit in ⋮.
@@ -45,16 +47,21 @@ import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from 
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { ChatPhotoMarkup } from './ChatPhotoMarkup';
 import { ForwardIcon } from './ForwardIcon';
+import { wordsOf } from '../../lib/chatFormat';
+import { batchAround, batchOf, type BatchPhoto } from '../../lib/chatPhotoBatch';
 
-export interface ChatImageItem {
+export interface ChatImageItem extends BatchPhoto {
   id: number;
   sender_id?: number | null;
   sender_name?: string | null;
   created_at?: string | null;
   filename?: string | null;
-  // The words sent with the photo, shown under it in the viewer (like WhatsApp).
-  caption?: string | null;
 }
+// A photo message as the viewer takes it.
+export const photoItem = (m: { id: number; sender_id?: number | null; sender_name?: string | null; created_at?: string | null; attachment_filename?: string | null; content?: string | null; is_forwarded?: unknown; payload?: string | null }): ChatImageItem => ({
+  id: m.id, sender_id: m.sender_id, sender_name: m.sender_name, created_at: m.created_at, filename: m.attachment_filename,
+  caption: wordsOf(m), is_forwarded: m.is_forwarded, batch: batchOf(m.payload)
+});
 
 // What the viewer may do with the photo's message (supplied by the chat).
 export interface ChatViewerMsgState {
@@ -188,8 +195,10 @@ const Thumb: React.FC<{
   token: string;
   id: number;
   on: boolean;
+  // Not sent together with the photo on screen: faded.
+  other: boolean;
   onClick: () => void;
-}> = ({ token, id, on, onClick }) => {
+}> = ({ token, id, on, other, onClick }) => {
   const url = useChatThumbUrl(token, id);
   return (
     <button
@@ -197,7 +206,8 @@ const Thumb: React.FC<{
       onClick={onClick}
       aria-label="Show this photo"
       aria-current={on}
-      className={`shrink-0 w-14 h-14 md:w-[72px] md:h-[72px] rounded-lg overflow-hidden bg-slate-100 transition-all ${on ? 'ring-[3px] ring-emerald-500 ring-offset-2 ring-offset-white' : 'opacity-80 hover:opacity-100'}`}
+      className={`shrink-0 w-14 h-14 md:w-[72px] md:h-[72px] rounded-lg overflow-hidden bg-slate-100 transition-all ${on ? 'ring-[3px] ring-emerald-500 ring-offset-2 ring-offset-white' : other ? 'opacity-25 hover:opacity-80' : 'hover:opacity-80'}`}
+      data-other={other || undefined}
     >
       {url && <img src={url} alt="" className="w-full h-full object-cover" draggable={false} />}
     </button>
@@ -409,6 +419,7 @@ export const ChatImageViewer: React.FC<{
   const scrubRest = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(scrubRest.current), []);
   const shown = Math.min(scrub ?? index, images.length - 1);
+  const [from, to] = useMemo(() => (images.length ? batchAround(images, shown) : [0, 0]), [images, shown]);
   const onScrub = (e: React.PointerEvent<HTMLDivElement>) => {
     const b = e.currentTarget.getBoundingClientRect();
     const to = Math.round(Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)) * (images.length - 1));
@@ -842,11 +853,6 @@ export const ChatImageViewer: React.FC<{
             <p className="text-sm font-semibold text-slate-900 truncate">{cur.sender_name || 'Photo'}</p>
             <p className="text-[11px] text-slate-500 flex items-center gap-2 min-w-0">
               <span className="truncate">{when(cur.created_at)}</span>
-              {many && (
-                <span data-testid="chat-viewer-count" className="shrink-0 tabular-nums font-semibold text-slate-600">
-                  {index + 1} / {images.length}
-                </span>
-              )}
             </p>
           </div>
         </div>
@@ -990,11 +996,17 @@ export const ChatImageViewer: React.FC<{
 
       {/* Caption and thumbnails: out of the way while zoomed (24 Dec 2026). They keep their place, so the spot zoomed at doesn't jump. */}
       <div ref={footRef} data-testid="chat-viewer-foot" className={`relative shrink-0 min-w-0 transition-[opacity,visibility] duration-200 ${zoomed ? 'opacity-0 invisible' : ''}`}>
+        {/* Which one of the photos sent together this is ("2 of 3", like WhatsApp). The line keeps its height for a single photo, so the picture doesn't jump. */}
+        {many && (
+          <p data-testid="chat-viewer-count" aria-live="polite" className="h-7 flex items-center justify-center text-sm tabular-nums text-slate-500">
+            {to > from ? `${(images[from].id < images[to].id ? shown - from : to - shown) + 1} of ${to - from + 1}` : ''}
+          </p>
+        )}
         {/* The words sent with this photo. */}
         {!!cur.caption?.trim() && (
           <div
             data-testid="chat-viewer-caption"
-            className="shrink-0 max-h-[22vh] overflow-y-auto px-4 pt-3 pb-1 text-center text-[15px] leading-snug text-slate-800 border-t border-slate-100 whitespace-pre-wrap break-words select-text"
+            className="shrink-0 max-h-[22vh] overflow-y-auto px-4 pt-1 pb-2 text-center text-[15px] leading-snug text-slate-800 whitespace-pre-wrap break-words select-text"
             style={
               many
                 ? undefined
@@ -1051,7 +1063,7 @@ export const ChatImageViewer: React.FC<{
             }}
           >
             {images.map((im, i) => (
-              <Thumb key={im.id} token={token} id={im.id} on={i === shown} onClick={() => go(i)} />
+              <Thumb key={im.id} token={token} id={im.id} on={i === shown} other={i < from || i > to} onClick={() => go(i)} />
             ))}
           </div>
         )}

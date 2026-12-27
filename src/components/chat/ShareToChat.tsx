@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Bookmark, Check, Loader2, Search, Shield, Users, X } from 'lucide-react';
 import type { ChatDirectoryUser, ChatRoom, User } from '../../types';
 import { apiUrl } from '../../lib/api';
-import { sendFile } from '../../lib/chatOutbox';
+import { newBatch, sendFile } from '../../lib/chatOutbox';
 import { getDraft, setDraft } from '../../lib/chatDrafts';
 import { compressChatPhoto } from '../../lib/imageCompress';
 import { clearShareIn, type SharedIn, sharedProblem, sharedWhat, useShareIn } from '../../lib/shareIn';
@@ -210,13 +210,14 @@ const ShareSheet: React.FC<SheetProps> = ({ shared, onDone, popup, token, user, 
   const send = (list: AttachDraft[]) =>
     void run(async () => {
       const ids = await roomIds();
+      const batch = newBatch(list.length);
       for (const { file, caption } of list) {
         const messageType = file.type.startsWith('image/') ? 'image' : isVideoFile(file) ? 'video' : 'file';
         // A big photo is made smaller once, for all of them.
         const small = messageType === 'image' ? await compressChatPhoto(file, file.name).catch(() => null) : null;
         for (const id of ids) {
           // Into the outbox (lib/chatOutbox.ts): shown at once with a clock, sent when there is a connection.
-          sendFile(id, { blob: small?.blob || file, messageType, filename: small?.filename || file.name, mimetype: small?.mimetype || file.type || 'application/octet-stream', caption, shared: !popup });
+          sendFile(id, { blob: small?.blob || file, messageType, filename: small?.filename || file.name, mimetype: small?.mimetype || file.type || 'application/octet-stream', caption, shared: !popup, batch });
         }
       }
       onDone();
