@@ -2,6 +2,7 @@
 // dates, times around midnight, age boundaries and the Dhaka "today".
 import fs from 'fs';
 import { execFileSync } from 'child_process';
+import { daysToAccounts } from './payroll-days.mjs';
 const BASE = process.env.BASE || 'http://localhost:3100';
 const R = [];
 const T = (id, ok, name, detail = '') => { R.push({ id, status: ok ? 'PASS' : 'FAIL', name, detail: String(detail).slice(0, 400) }); console.log(`${ok ? 'PASS' : 'FAIL'} ${id} ${name}${!ok && detail ? '  — ' + String(detail).slice(0, 300) : ''}`); };
@@ -48,12 +49,14 @@ INFO('DT-07', 'Back-dated leave (40 days ago) with advance notice set to 0', J(l
 
 // Payroll
 await api(SA, 'POST', '/api/payroll/salary-structures', { employee_id: e.body.id, effective_date: '2024-01-01', basic_salary: 29000, house_rent: 0, medical_allowance: 0, conveyance_allowance: 0 });
+const daysFeb = await daysToAccounts(SA, `${leap}-02`, [{ employee_id: e.body.id, total_working_days: 29, present_days: 29, leave_days: 0, absent_days: 0 }]);
 const pf = await api(SA, 'POST', '/api/payroll/generate', { employee_id: e.body.id, month_year: `${leap}-02`, total_working_days: 29, present_days: 29, leave_days: 0, absent_days: 0 });
 const net = Number(sql(`SELECT net_salary FROM payrolls WHERE employee_id=${e.body.id} AND month_year='${leap}-02'`) || 0);
-T('DT-08', ok(pf) && net === 29000, `February ${leap} (29 days) fully present pays the full 29,000`, `${J(pf)}; net ${net}`);
+T('DT-08', ok(pf) && net === 29000, `February ${leap} (29 days) fully present pays the full 29,000`, `${J(pf)}; net ${net}; ${daysFeb}`);
+const daysMar = await daysToAccounts(SA, `${leap}-03`, [{ employee_id: e.body.id, total_working_days: 31, present_days: 30, leave_days: 0, absent_days: 1 }]);
 const pa = await api(SA, 'POST', '/api/payroll/generate', { employee_id: e.body.id, month_year: `${leap}-03`, total_working_days: 31, present_days: 30, leave_days: 0, absent_days: 1 });
 const net2 = Number(sql(`SELECT net_salary FROM payrolls WHERE employee_id=${e.body.id} AND month_year='${leap}-03'`) || 0);
-T('DT-09', ok(pa) && Math.abs(net2 - Math.round(29000 * 30 / 31 * 100) / 100) < 1.01, 'One absent day in a 31-day month takes 1/31 of the salary', `${J(pa)}; net ${net2}, expected ≈ ${(29000 * 30 / 31).toFixed(2)}`);
+T('DT-09', ok(pa) && Math.abs(net2 - Math.round(29000 * 30 / 31 * 100) / 100) < 1.01, 'One absent day in a 31-day month takes 1/31 of the salary', `${J(pa)}; ${daysMar} net ${net2}, expected ≈ ${(29000 * 30 / 31).toFixed(2)}`);
 for (const m of ['2026-13', '2026-00', '26-09', '2026-9']) {
   const bad = await api(SA, 'POST', '/api/payroll/generate', { employee_id: e.body.id, month_year: m, total_working_days: 26, present_days: 26 });
   if (ok(bad)) { T('DT-10', false, 'Impossible months are refused', `${m} accepted`); break; }

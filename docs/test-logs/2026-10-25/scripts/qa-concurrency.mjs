@@ -3,6 +3,7 @@
 // what the database ended up with — money paid once, a layer cleared once.
 import fs from 'fs';
 import { execFileSync } from 'child_process';
+import { daysToAccounts, toMdFinal } from './payroll-days.mjs';
 const BASE = process.env.BASE || 'http://localhost:3100';
 const R = [];
 const T = (id, ok, name, detail = '') => { R.push({ id, status: ok ? 'PASS' : 'FAIL', name, detail: String(detail).slice(0, 400) }); console.log(`${ok ? 'PASS' : 'FAIL'} ${id} ${name}${!ok && detail ? '  — ' + String(detail).slice(0, 300) : ''}`); };
@@ -58,23 +59,21 @@ await api(SA, 'POST', '/api/payroll/salary-structures', { employee_id: E.emp, ef
 const adv = await api(SA, 'POST', '/api/payroll/advances', { employee_id: E.emp, total_amount: 10000, monthly_installment: 2000, reason: 'race' });
 // A new loan waits until Accounts pays it out (LoanPlan.ts); paid out in time for September.
 await api(SA, 'POST', `/api/payroll/advances/${adv.body.id}/disburse`, { date: '2026-09-01', method: 'cash', start_month: '2026-09' });
-const gens = await burst(5, () => api(SA, 'POST', '/api/payroll/generate', { employee_id: E.emp, month_year: '2026-09', total_working_days: 26, present_days: 26, leave_days: 0, absent_days: 0 }));
+const daysErr = await daysToAccounts(SA, '2026-09', [{ employee_id: E.emp, total_working_days: 26, present_days: 26, leave_days: 0, absent_days: 0 }]);
+// Run Payroll -> Submit (generate-bulk), pressed 5 times at once.
+const gens = await burst(5, () => api(SA, 'POST', '/api/payroll/generate-bulk', { month_year: '2026-09', employees: [{ employee_id: E.emp, total_working_days: 26, present_days: 26, leave_days: 0, absent_days: 0 }] }));
+const madeBy = gens.filter((g) => ok(g) && (g.body.results || []).some((r) => r.success)).length;
 const runs = Number(sql(`SELECT COUNT(*) FROM payrolls WHERE employee_id=${E.emp} AND month_year='2026-09'`));
-T('C4', runs === 1 && gens.every((g) => g.status < 500), 'Payroll run 5 times at once makes one salary (others refused, no server error)', `rows ${runs}; answers ${codes(gens)}`);
+T('C4', !daysErr && runs === 1 && madeBy === 1 && gens.every((g) => g.status < 500), 'Payroll run 5 times at once makes one salary (others refused, no server error)', `rows ${runs}; made by ${madeBy}; answers ${codes(gens)}; ${daysErr}`);
 
 // C5 — Accounts presses Pay twice at the same moment.
-// Payroll review v2: HR -> HR Director -> MD (paper copy back) -> Accounts.
-const flow = [];
-flow.push((await api(SA, 'POST', '/api/payroll/approval/2026-09/submit', {})).status);
-flow.push((await api(SA, 'POST', '/api/payroll/approval/2026-09/hrd-done', { note: 'race' })).status);
-const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
-flow.push((await fetch(BASE + '/api/payroll/approval/2026-09/files?stage=md&name=md.pdf', { method: 'POST', headers: { authorization: `Bearer ${SA}`, 'content-type': 'application/pdf' }, body: pdf })).status);
-flow.push((await api(SA, 'POST', '/api/payroll/approval/2026-09/md-back', { changes: false, signed: true, received_date: '2026-10-05' })).status);
+// The month is calculated: to the MD for approval with amounts, then Pay.
+const flow = await toMdFinal(SA, '2026-09');
 const sheet = sql(`SELECT status FROM payroll_batches WHERE month_year='2026-09'`);
 const pays = await burst(3, () => api(SA, 'POST', '/api/payroll/approval/2026-09/pay', { payment_date: '2026-09-30', payment_method: 'Bank Transfer', payment_reference: 'RACE' }));
 const recovered = sql(`SELECT paid_amount FROM employee_advances WHERE employee_id=${E.emp}`);
 const paidEvents = Number(sql(`SELECT COUNT(*) FROM payroll_batch_events e JOIN payroll_batches b ON b.id=e.batch_id WHERE b.month_year='2026-09' AND e.action='paid'`));
-T('C5', Number(recovered) === 2000 && paidEvents === 1, 'Pay pressed 3 times at once: paid once, the loan installment recovered once', `sheet steps ${flow.join(',')} -> ${sheet}; answers ${codes(pays)}; loan recovered ${recovered} (should be 2000); 'paid' events ${paidEvents}`);
+T('C5', !flow && Number(recovered) === 2000 && paidEvents === 1, 'Pay pressed 3 times at once: paid once, the loan installment recovered once', `${flow || 'MD approved'} -> ${sheet}; answers ${codes(pays)}; loan recovered ${recovered} (should be 2000); 'paid' events ${paidEvents}`);
 
 // C6 — two conveyance claims for the same day at once (one claim a day).
 const cats = (await api(E.token, 'GET', '/api/bill-claim-categories')).body;

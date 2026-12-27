@@ -143,16 +143,18 @@ await signIn('admin@credence.test', 'AdminPass123');
 await signedIn();
 await page.goto(BASE + '/self/approve-applications', { waitUntil: 'domcontentloaded' });
 await page.waitForTimeout(3000);
-const card = page.locator('div').filter({ hasText: /From Ui Form Person/ }).filter({ has: page.getByRole('button', { name: 'Approve' }) }).last();
+// One row per request: who asked on the left, Remarks / Reject / Approve on the right.
+const waiting = () => page.getByRole('row').filter({ hasText: 'Ui Form Person' }).filter({ has: page.getByRole('button', { name: 'Approve', exact: true }) });
+const card = waiting().first();
 await card.getByPlaceholder('Remarks (optional)').fill('Enjoy — approved from the page');
-await card.getByRole('button', { name: 'Approve' }).click();
+await card.getByRole('button', { name: 'Approve', exact: true }).click();
 await page.waitForTimeout(2500);
 leave = sql(`SELECT status FROM leave_applications WHERE id=${leaveId}`);
 const bal = sql(`SELECT casual_leave FROM leave_balances WHERE user_id=${uid}`);
 await T('E2E-08', leave === 'approved' && Number(bal) === 9, 'Approve Applications: clicking Approve approves the leave and takes 1 day off the balance', `status ${leave}; casual balance ${bal}`);
 await page.goto(BASE + '/self/approve-applications', { waitUntil: 'domcontentloaded' });
 await page.waitForTimeout(2500);
-await T('E2E-09', !(await textOf()).includes('From Ui Form Person'), 'The approved leave leaves the Pending list');
+await T('E2E-09', (await waiting().count()) === 0 && /Approve Application/i.test(await textOf()), 'The approved leave leaves the Pending list');
 
 // 5. Timesheet correction form: Out Time earlier than In Time = night shift.
 await freshPage();

@@ -7,6 +7,7 @@
 import fs from 'fs';
 import { execFileSync } from 'child_process';
 import { createRequire } from 'module';
+import { daysToAccounts } from './payroll-days.mjs';
 const BASE = process.env.BASE || 'http://localhost:3100';
 const N = Number(process.env.N || 3000);
 const sqlIn = (q) => { try { return execFileSync('mysql', ['-N', 'mpr_tracker_db'], { input: q, maxBuffer: 1 << 28, stdio: ['pipe', 'pipe', 'pipe'] }).toString().trim(); } catch (e) { throw new Error(String(e.stderr).slice(0, 500)); } };
@@ -86,9 +87,10 @@ await timed('BD-08', 'Approvals', '/api/approvals');
 // Whole month's payroll in one go, the way the wizard sends it.
 const ids = sql(`SELECT id FROM all_employees WHERE id >= ${base} ORDER BY id`).split('\n').map(Number);
 const rows = ids.map((employee_id) => ({ employee_id, total_working_days: 26, present_days: 26, absent_days: 0, leave_days: 0 }));
+const daysErr = await daysToAccounts(SA, month, rows);
 const bulk = await api(SA, 'POST', '/api/payroll/generate-bulk', { month_year: month, employees: rows });
 const okRows = Array.isArray(bulk.body?.results) ? bulk.body.results.filter((r) => r.success).length : 0;
-T('BD-09', bulk.status === 200 && okRows === N && bulk.ms <= 120000, `Payroll for the whole month (${N} employees) in one run`, `${okRows}/${N} made in ${Math.round(bulk.ms / 1000)} s (${Math.round(bulk.ms / N)} ms each)`);
+T('BD-09', bulk.status === 200 && okRows === N && bulk.ms <= 120000, `Payroll for the whole month (${N} employees) in one run`, `${okRows}/${N} made in ${Math.round(bulk.ms / 1000)} s (${Math.round(bulk.ms / N)} ms each) ${daysErr}`);
 const sumDb = Number(sql(`SELECT ROUND(SUM(net_salary)) FROM payrolls WHERE month_year='${month}' AND employee_id >= ${base}`));
 const expect = ids.reduce((s, _, i) => s + (20000 + (i % 40) * 1000) * 1.5 + 2500, 0);
 T('BD-10', Math.abs(sumDb - expect) < 1, 'Total net salary of the month adds up', `${sumDb} vs expected ${expect}`);

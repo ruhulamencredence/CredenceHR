@@ -17,6 +17,7 @@ import fs from 'fs';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { createRequire } from 'module';
+import { daysToAccounts } from './payroll-days.mjs';
 const XLSX = createRequire(import.meta.url)('../../../../node_modules/xlsx');
 const BASE = process.env.BASE || 'http://localhost:3100';
 const OUT = process.argv[2] || 'reconcile-out';
@@ -126,8 +127,9 @@ const rows = CASES.map((c) => {
   const r = byEmp.get(Number(c.empId));
   return { employee_id: c.empId, total_working_days: r.total_working_days, present_days: r.present_days, absent_days: r.absent_days, leave_days: r.leave_days, lwp_days: r.lwp_days, late_count: r.late_count + r.extreme_late_count, late_deduction_days: r.late_deduction_days + r.extreme_late_deduction_days, overtime_hours: 0, bonus_amount: 0, other_deduction: 0 };
 });
+const daysErr = await daysToAccounts(SA, MONTH, rows);
 const bulk = await api(SA, 'POST', '/api/payroll/generate-bulk', { month_year: MONTH, employees: rows });
-T('REC-00', ok(sum) && ok(bulk) && (bulk.body.results || []).every((x) => x.success), `The app runs ${MONTH} payroll for all ${CASES.length}`, `${sum.status}/${bulk.status} ${JSON.stringify((bulk.body.results || []).filter((x) => !x.success)).slice(0, 200)}`);
+T('REC-00', !daysErr && ok(sum) && ok(bulk) && (bulk.body.results || []).every((x) => x.success), `The app runs ${MONTH} payroll for all ${CASES.length}`, `${daysErr} ${sum.status}/${bulk.status} ${bulk.body.error || ''} ${JSON.stringify((bulk.body.results || []).filter((x) => !x.success)).slice(0, 200)}`);
 
 const sheetRows = [];
 let n = 0;
@@ -150,7 +152,8 @@ const cas = CASES.find((c) => c.key === 'casual');
 const unp = CASES.find((c) => c.key === 'lwp');
 const wkl = CASES.find((c) => c.key === 'weekendLeave');
 T('REC-L1', bal(cas.uid, 'casual_leave') === 8, 'Casual leave 14–15 Sep takes 2 days off the balance (10 → 8)', `now ${bal(cas.uid, 'casual_leave')}`);
-T('REC-L2', bal(unp.uid, 'leave_without_pay') === 8, 'Leave without pay 21–22 Sep: 2 days used (10 → 8), and cut from the salary', `now ${bal(unp.uid, 'leave_without_pay')}`);
+// Leave Without Pay has no limit: nothing comes off a balance (the salary cut is REC-04b).
+T('REC-L2', bal(unp.uid, 'leave_without_pay') === 10, 'Leave without pay 21–22 Sep takes nothing off a balance (no limit; stays 10) — it is cut from the salary', `now ${bal(unp.uid, 'leave_without_pay')}`);
 const wkBal = bal(wkl.uid, 'casual_leave');
 // HR's rule per Leave Type (Leave Policies -> "Weekends & holidays inside the
 // leave"). Default "Count them": the Friday comes off the balance too, while

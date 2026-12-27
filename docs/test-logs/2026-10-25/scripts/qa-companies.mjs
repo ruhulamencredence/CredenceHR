@@ -4,6 +4,7 @@
 // X-Company-Id header.
 import fs from 'fs';
 import { execFileSync } from 'child_process';
+import { daysToAccounts } from './payroll-days.mjs';
 const BASE = process.env.BASE || 'http://localhost:3100';
 const R = [];
 const T = (id, ok, name, detail = '') => { R.push({ id, status: ok ? 'PASS' : 'FAIL', name, detail: String(detail).slice(0, 400) }); console.log(`${ok ? 'PASS' : 'FAIL'} ${id} ${name}${!ok && detail ? '  — ' + String(detail).slice(0, 300) : ''}`); };
@@ -27,8 +28,10 @@ const eB = await api(SA, 'POST', '/api/employees', { name: 'Bina Builders', desi
 const eBid = eB.body.id;
 T('CO-01', ok(eB) && sql(`SELECT company_id FROM all_employees WHERE id=${eBid}`) === String(B), 'An employee added while in CBL belongs to CBL', `${J(eB)}; company ${sql(`SELECT company_id FROM all_employees WHERE id=${eBid}`)}`);
 await api(SA, 'POST', '/api/payroll/salary-structures', { employee_id: eBid, effective_date: '2026-01-01', basic_salary: 70000, house_rent: 0, medical_allowance: 0, conveyance_allowance: 0 }, B);
+const daysErr = await daysToAccounts(SA, '2026-09', [{ employee_id: eBid, total_working_days: 26, present_days: 26, leave_days: 0, absent_days: 0 }], B);
 const pB = await api(SA, 'POST', '/api/payroll/generate', { employee_id: eBid, month_year: '2026-09', total_working_days: 26, present_days: 26, leave_days: 0, absent_days: 0 }, B);
-const pBid = pB.body.id;
+const pBid = pB.body.id || 0;
+T('CO-01b', !daysErr && ok(pB) && !!pBid, 'CBL has a salary run for September (the checks below read it)', `${J(pB)}; ${daysErr}`);
 await api(SA, 'POST', `/api/employees/${eBid}/payment-accounts`, { account_type: 'bank', account_label: 'Salary', bank_name: 'DBBL', account_number: '777000111', percentage: 100 }, B);
 
 // HR Admin of company 1 only.

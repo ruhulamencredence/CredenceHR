@@ -9,6 +9,7 @@
 // Usage: node qa-group-hr.mjs <out.json>
 import fs from 'fs';
 import { execFileSync } from 'child_process';
+import { daysToAccounts } from './payroll-days.mjs';
 const BASE = process.env.BASE || 'http://localhost:3100';
 const R = [];
 const T = (id, ok, name, detail = '') => { R.push({ id, status: ok ? 'PASS' : 'FAIL', name, detail: String(detail).slice(0, 400) }); console.log(`${ok ? 'PASS' : 'FAIL'} ${id} ${name}${!ok && detail ? '  — ' + String(detail).slice(0, 300) : ''}`); };
@@ -39,7 +40,7 @@ const modB = await api(SA, 'PUT', `/api/users/${hid}/module-permissions`, { modu
 // Payroll's "See salary amounts" is ticked only (without it amounts show as
 // ***** and Payroll can't be changed): this HR runs salaries, so tick it —
 // in each company, like the modules above.
-for (const co of [1, B]) await api(SA, 'PUT', `/api/users/${hid}/module-permission-layers`, { module: 'payroll', layers: ['read', 'approval_sheet', 'month_compare', 'top_sheet', 'salary_amounts'] }, co);
+for (const co of [1, B]) await api(SA, 'PUT', `/api/users/${hid}/module-permission-layers`, { module: 'payroll', layers: ['read', 'payroll_calculate', 'approval_sheet', 'month_compare', 'top_sheet', 'salary_amounts'] }, co);
 const HR = await login('group.hr@credence.test', 'easy');
 const mine = await api(HR, 'GET', '/api/companies/mine');
 T('GH-01', ok(acc) && ok(modB) && has(mine.body, 'Credence Builders'), 'Group HR has the sister company in the company switcher', `access ${acc.status}; modules ${modB.status}; ${JSON.stringify(mine.body).slice(0, 160)}`);
@@ -54,9 +55,11 @@ const pr = await api(HR, 'GET', `/api/employees/${eBid}/payment-accounts`, undef
 T('GH-04', ok(pa) && has(pr.body, '777000111'), 'In CBL: adds and reads the bank account', `${J(pa)} / ${J(pr)}`);
 const ss = await api(HR, 'POST', '/api/payroll/salary-structures', { employee_id: eBid, effective_date: '2026-01-01', basic_salary: 70000, house_rent: 0, medical_allowance: 0, conveyance_allowance: 0 }, B);
 T('GH-05', ok(ss), 'In CBL: sets the salary', J(ss));
+// The days go HR -> HR Director -> MD first (another person reviews them).
+const daysErr = await daysToAccounts(SA, '2026-09', [{ employee_id: eBid, total_working_days: 26, present_days: 26, leave_days: 0, absent_days: 0 }], B);
 const gen = await api(HR, 'POST', '/api/payroll/generate', { employee_id: eBid, month_year: '2026-09', total_working_days: 26, present_days: 26, leave_days: 0, absent_days: 0 }, B);
 const run = await api(HR, 'GET', `/api/payroll/${gen.body.id}`, undefined, B);
-T('GH-06', ok(gen) && ok(run) && has(run.body, 'Bina Builders'), 'In CBL: runs and opens the payroll', `${J(gen)} / ${run.status}`);
+T('GH-06', ok(gen) && ok(run) && has(run.body, 'Bina Builders'), 'In CBL: runs and opens the payroll', `${J(gen)} / ${run.status}; ${daysErr}`);
 const plist = await api(HR, 'GET', '/api/payroll?month_year=2026-09', undefined, B);
 T('GH-07', has(plist.body, 'Bina Builders'), 'In CBL: the payroll list has the CBL salary', J(plist));
 
@@ -92,8 +95,9 @@ const edA = await ALL(HR, 'PUT', `/api/employees/${eA.body.id}`, { name: 'Arif M
 T('GH-16', ok(edA) && sql(`SELECT designation FROM all_employees WHERE id=${eA.body.id}`) === 'Senior Accountant', 'All companies: changes a mother-company employee in the same place', J(edA));
 const newE = await ALL(HR, 'POST', '/api/employees', { name: 'New In All Mode', designation: 'Officer', department_id: 1, joining_date: '2024-01-01', email: 'new.allmode@credence.test' });
 T('GH-17', ok(newE) && sql(`SELECT company_id FROM all_employees WHERE id=${newE.body.id || 0}`) === '1', 'All companies: a new employee goes to the company chosen in the switcher (mother)', `${J(newE)}; company ${sql(`SELECT company_id FROM all_employees WHERE id=${newE.body.id || 0}`)}`);
+const daysAug = await daysToAccounts(SA, '2026-08', [{ employee_id: eBid, total_working_days: 26, present_days: 26, leave_days: 0, absent_days: 0 }], B);
 const genAll = await ALL(HR, 'POST', '/api/payroll/generate', { employee_id: eBid, month_year: '2026-08', total_working_days: 26, present_days: 26, leave_days: 0, absent_days: 0 });
-T('GH-18', !ok(genAll), 'All companies: payroll is still run per company (CBL\'s salary is run in CBL)', J(genAll));
+T('GH-18', !daysAug && !ok(genAll), 'All companies: payroll is still run per company (CBL\'s salary is run in CBL)', `${J(genAll)}; ${daysAug}`);
 // The usual way still works next to it.
 const one = await api(HR, 'GET', '/api/employees', undefined, B);
 T('GH-19', ok(one) && has(one.body, 'Bina Builders') && !has(one.body, 'Arif Mother'), 'Picking one company still shows just that company', J(one));
