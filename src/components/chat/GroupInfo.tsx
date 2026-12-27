@@ -10,9 +10,9 @@
 
 import { wordsOf } from '../../lib/chatFormat';
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Bell, BellOff, Music, Camera, Check, Eye, X, Copy, Link as LinkIcon, Loader2, MessageCircle, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
+import { Bell, BellOff, Music, Camera, Check, Eye, Copy, Link as LinkIcon, Loader2, MessageCircle, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
 import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn, Toggle } from '../mail/MailPopup';
+import { PhotoPopup } from './PersonPhoto';
 import { PhotoCropSheet } from '../PhotoCropSheet';
 import { apiUrl } from '../../lib/api';
 import { SearchSelect } from '../Combobox';
@@ -194,25 +194,11 @@ export const GroupHeader: React.FC<{
           }}
         />
       )}
-      {viewing &&
-        createPortal(
-          <div className="liquid-glass-backdrop fixed inset-0 z-[300] flex items-center justify-center p-4" onClick={() => setViewing(false)} role="presentation">
-            <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`${kind} photo`}>
-              <div className="liquid-glass liquid-glass-in rounded-[32px] p-3">
-                <div className="flex items-center justify-between gap-3 px-2 pb-2">
-                  <span className="text-sm font-semibold text-slate-900 truncate">{room.title || kind}</span>
-                  <button type="button" onClick={() => setViewing(false)} aria-label="Close" className="liquid-glass-chip w-8 h-8 rounded-full flex items-center justify-center">
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <div className="liquid-glass-inset rounded-[24px] p-2">
-                  <GroupAvatar token={token} room={room} color={color} className="w-[min(78vw,420px)] h-[min(78vw,420px)]" iconClass="w-16 h-16" />
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+      {viewing && (
+        <PhotoPopup title={room.title || kind} label={`${kind} photo`} onClose={() => setViewing(false)}>
+          <GroupAvatar token={token} room={room} color={color} className="w-[min(78vw,420px)] h-[min(78vw,420px)]" iconClass="w-16 h-16" />
+        </PhotoPopup>
+      )}
 
       {editing === 'title' ? (
         <div className="flex items-center gap-2 max-w-xs mx-auto">
