@@ -340,6 +340,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [pickedIds, setPickedIds] = useChatState<number[] | null>(null);
   const picking = pickedIds !== null && canSelectChats;
   useEffect(() => setPickedIds(null), [listTab, showArchived]);
+  // Into Archived and back: each list from its top.
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+  }, [showArchived]);
   const [newMenuOpen, setNewMenuOpen] = useChatState(false);
   const newMenuRef = useRef<HTMLDivElement>(null);
   useTapOutsideClose(newMenuOpen, newMenuRef, () => setNewMenuOpen(false));
@@ -3409,7 +3414,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           {!phoneList && listChips}
         </div>
         {autoReply.info?.active && <AutoReplyBar info={autoReply.info} onEdit={() => setShowAutoReply(true)} onOff={() => autoReply.save({ enabled: false })} />}
-        <div className={`chat-scroll flex-1 overflow-y-auto ${phoneList ? 'chat-list-fade pb-44' : ''}`}>
+        {/* Above the list, not in it: ← stays in reach however far the archived chats are scrolled. */}
+        {listTab !== 'calls' && showArchived && (
+          <div className="shrink-0 px-4 py-2.5 border-b border-slate-100 flex items-center gap-2 bg-slate-50/70">
+            <button type="button" onClick={() => setShowArchived(false)} className="p-2.5 -ml-2.5 rounded-full hover:bg-slate-200/60" aria-label="Back to chats">
+              <ArrowLeft className="w-4 h-4 text-slate-600" />
+            </button>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-slate-800">Archived</div>
+              <div className="text-[11px] leading-snug text-slate-500" data-testid="chat-archived-note">
+                No notifications for new messages here, except mentions, replies to you and calls.
+              </div>
+            </div>
+          </div>
+        )}
+        <div ref={listScrollRef} className={`chat-scroll flex-1 overflow-y-auto ${phoneList ? 'chat-list-fade pb-44' : ''}`}>
           {/* A phone: the chips go up with the list, only the search stays. */}
           {phoneList && listChips && <div className={`px-3 pb-2.5 ${picking ? '-mt-3' : '-mt-2.5'}`}>{listChips}</div>}
           {listTab === 'calls' && canCall && callSetupMissing(callSetup) && (
@@ -3434,19 +3453,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               <button type="button" onClick={() => void turnOnIosPush()} className="liquid-glass-button rounded-full px-3 py-1.5 text-xs font-semibold shrink-0">
                 Turn on
               </button>
-            </div>
-          )}
-          {listTab !== 'calls' && showArchived && (
-            <div className="px-4 py-2.5 border-b border-slate-100 flex items-center gap-2 bg-slate-50/70">
-              <button type="button" onClick={() => setShowArchived(false)} className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-200/60" aria-label="Back to chats">
-                <ArrowLeft className="w-4 h-4 text-slate-600" />
-              </button>
-              <div className="min-w-0">
-                <div className="text-sm font-bold text-slate-800">Archived</div>
-                <div className="text-[11px] leading-snug text-slate-500" data-testid="chat-archived-note">
-                  No notifications for new messages here, except mentions, replies to you and calls.
-                </div>
-              </div>
             </div>
           )}
           {listTab !== 'calls' && !showArchived && !picking && !roomSearch.trim() && archivedRooms.length > 0 && (
