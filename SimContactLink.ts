@@ -86,6 +86,28 @@ async function giveSim(q: Q, sim: any, emp: any, from: any | null, actorId: numb
   return true;
 }
 
+// Takes a SIM back into stock ("Not given to anyone") from the person who must
+// still hold it, as clearing Employee in the SIM's form does: holder history,
+// limit, activity log and their Contact No. follow. False when they no longer
+// hold it (someone else changed it meanwhile).
+export async function takeBackSim(q: Q, sim: any, holder: any, actorId: number | null): Promise<boolean> {
+  const oldLimit = money(sim.limit_amount);
+  const limit = sim.limit_source === "custom" ? oldLimit : (await typeLimitOf(q, null)) ?? 0;
+  const r: any = await q("UPDATE mobile_sims SET employee_id = NULL, limit_amount = ? WHERE id = ? AND employee_id = ?", [limit, Number(sim.id), Number(holder.id)]);
+  if (!Number(r?.affectedRows)) return false;
+  await recordSimHolder(q, Number(sim.id), null, sim.duty_location || null);
+  await syncContactFromSim(
+    q,
+    { phone: sim.phone_number, employeeId: Number(holder.id) },
+    { phone: sim.phone_number, employeeId: null, active: sim.status === "active" },
+    actorId
+  );
+  await logSim(q, Number(sim.id), "assigned", `Taken back from ${holder.name}.`, actorId);
+  if (limit !== oldLimit)
+    await logSim(q, Number(sim.id), "limit", `Limit ৳${oldLimit} → ৳${limit} (employee type limit).`, actorId, { old_limit: oldLimit, new_limit: limit, change_kind: "type" });
+  return true;
+}
+
 // Another active employee with the same Contact No.: whose SIM it is, isn't known.
 async function sharedWith(q: Q, phone: string, employeeId: number | null): Promise<any | null> {
   const rows: any[] = (await q("SELECT id, name, employee_id, phone, is_active FROM all_employees WHERE phone IS NOT NULL AND phone <> ''")) || [];
