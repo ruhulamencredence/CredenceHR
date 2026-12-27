@@ -9,10 +9,11 @@
 // balances, open claims and rides. Loan / advance balances can be added to
 // the Full & Final Settlement; anything marked "Blocks payment" must be
 // cleared before the settlement can be marked Paid. Shown only to accounts
-// with the Exit layer "exit_dues" (the server checks it too).
+// with the Exit layer "exit_dues" (the server checks it too). With the layer
+// "exit_sim_return" a SIM has a "Not given" button: back into stock from here.
 
 import React, { useEffect, useState } from 'react';
-import { Package, Smartphone, Wallet, Receipt, Car, AlertTriangle, CheckCircle2, X, ExternalLink, Plus } from 'lucide-react';
+import { Package, Smartphone, Wallet, Receipt, Car, AlertTriangle, CheckCircle2, X, ExternalLink, Plus, Undo2 } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { confirmDialog } from '../lib/confirmDialog';
 
@@ -39,12 +40,14 @@ const GROUPS: { kinds: ExitDue['kind'][]; title: string; icon: React.ComponentTy
 const taka = (n: number) => `৳${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 const openModule = (key: string) => window.dispatchEvent(new CustomEvent('credence:open-admin-module', { detail: key }));
 
-export const ExitDuesCard: React.FC<{ token: string; exitId: number; settlementPaid: boolean; refreshKey: number; onAdded: () => void }> = ({
+export const ExitDuesCard: React.FC<{ token: string; exitId: number; settlementPaid: boolean; refreshKey: number; onAdded: () => void; canReturnSim?: boolean; onSimReturned?: () => void }> = ({
   token,
   exitId,
   settlementPaid,
   refreshKey,
-  onAdded
+  onAdded,
+  canReturnSim,
+  onSimReturned
 }) => {
   const [items, setItems] = useState<ExitDue[] | null>(null);
   const [error, setError] = useState('');
@@ -88,6 +91,31 @@ export const ExitDuesCard: React.FC<{ token: string; exitId: number; settlementP
     } catch (e: any) {
       setError(e.message);
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const returnSim = async (d: ExitDue) => {
+    if (
+      !(await confirmDialog(`Take ${d.label} back? It goes to "Not given" in SIM & Mobile Bill, ready for someone else. If their Contact No. is this number, it is cleared too.`, {
+        title: 'Take the SIM back',
+        confirmLabel: 'Not given'
+      }))
+    )
+      return;
+    setBusy(true);
+    setError('');
+    let failed = '';
+    try {
+      const res = await fetch(apiUrl(`/api/exit-requests/${exitId}/sims/${d.key.slice(4)}/not-given`), { method: 'POST', headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) failed = data.error || 'Could not take the SIM back';
+      else onSimReturned?.();
+      await load();
+    } catch (e: any) {
+      failed = e.message;
+    } finally {
+      if (failed) setError(failed);
       setBusy(false);
     }
   };
@@ -167,6 +195,17 @@ export const ExitDuesCard: React.FC<{ token: string; exitId: number; settlementP
                             <span className="text-[10px] font-semibold text-rose-600">Blocks payment</span>
                           ) : (
                             <span className="text-[10px] text-slate-400">For information</span>
+                          )}
+                          {d.kind === 'sim' && canReturnSim && (
+                            <button
+                              type="button"
+                              onClick={() => returnSim(d)}
+                              disabled={busy}
+                              className="mt-1 flex items-center gap-1 ml-auto text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                              aria-label={`Not given — take ${d.label} back`}
+                            >
+                              <Undo2 className="w-3 h-3" /> Not given
+                            </button>
                           )}
                         </div>
                       </li>

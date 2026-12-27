@@ -92,6 +92,8 @@ export const ExitOffboardingPanel: React.FC<ExitOffboardingPanelProps> = ({ toke
   // Dues from other modules (layer "exit_dues"): whether to show the card,
   // a counter to reload it, and the popup when Paid / Settled is refused.
   const [canSeeDues, setCanSeeDues] = useState(false);
+  // "Not given" on the SIM in that card (layer "exit_sim_return").
+  const [canReturnSim, setCanReturnSim] = useState(false);
   // Clearance Certificate / Settlement Sheet PDFs (layer "exit_pdf").
   const [canPdf, setCanPdf] = useState(false);
   const [pdfBusy, setPdfBusy] = useState<string | null>(null);
@@ -148,6 +150,7 @@ export const ExitOffboardingPanel: React.FC<ExitOffboardingPanelProps> = ({ toke
       .then((r) => (r.ok ? r.json() : null))
       .then((a) => {
         setCanSeeDues(!!a?.exit_dues);
+        setCanReturnSim(!!a?.exit_sim_return);
         setCanPdf(!!a?.exit_pdf);
         setCanSetupClearance(!!a?.exit_clearance_setup);
         setCanReport(!!a?.exit_report);
@@ -639,6 +642,8 @@ export const ExitOffboardingPanel: React.FC<ExitOffboardingPanelProps> = ({ toke
                           openSettlement(r.id, true);
                           setPendingRefresh((n) => n + 1);
                         }}
+                        canReturnSim={canReturnSim}
+                        onSimReturned={() => setPendingRefresh((n) => n + 1)}
                       />
                     )}
 

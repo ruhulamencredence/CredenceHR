@@ -29,6 +29,7 @@
 import type { Express } from "express";
 import type { AlertType } from "./Alerts";
 import { setAccountBlocked } from "./AccountBlock";
+import { takeBackSim } from "./SimContactLink";
 
 // The clearance departments a new install starts with. The list itself is
 // per company and editable (Exit / Offboarding -> Clearance Departments,
@@ -45,7 +46,7 @@ interface ExitOffboardingRouteDeps {
   authenticateToken: any;
   requireAdmin: any;
   requireModule: (moduleKey: "exit_offboarding") => any;
-  requireModuleLayer: (moduleKey: "exit_offboarding", layer: "exit_dues" | "exit_pdf" | "exit_clearance_setup" | "exit_report") => any;
+  requireModuleLayer: (moduleKey: "exit_offboarding", layer: "exit_dues" | "exit_sim_return" | "exit_pdf" | "exit_clearance_setup" | "exit_report") => any;
   hasModuleLayer: (user: any, moduleKey: "exit_offboarding", layer: string) => Promise<boolean>;
   queryDB: (sql: string, params?: any[]) => Promise<any>;
   getAdminModules: (userId: number) => Promise<string[]>;
@@ -257,7 +258,7 @@ export async function collectExitDues(queryDB: (sql: string, params?: any[]) => 
     });
   }
   for (const m of (sims || []).filter((x: any) => empIds.has(Number(x.employee_id)) && x.status === "active"))
-    out.push({ key: `sim:${m.id}`, kind: "sim", label: `SIM ${m.phone_number} (${m.operator})`, detail: "Still active — turn it off or move it in Mobile Bill", amount: null, blocking: true, added: false });
+    out.push({ key: `sim:${m.id}`, kind: "sim", label: `SIM ${m.phone_number} (${m.operator})`, detail: "Still with them — take it back (Not given), or turn it off in SIM & Mobile Bill", amount: null, blocking: true, added: false });
   for (const a of (advances || []).filter((x: any) => empIds.has(Number(x.employee_id)) && x.status === "active" && (x.disbursement_status || "paid") === "paid")) {
     const balance = money(Number(a.total_amount) - Number(a.paid_amount || 0));
     if (balance <= 0) continue;
@@ -927,6 +928,7 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
     try {
       res.json({
         exit_dues: await hasModuleLayer(req.user, "exit_offboarding", "exit_dues"),
+        exit_sim_return: await hasModuleLayer(req.user, "exit_offboarding", "exit_sim_return"),
         exit_pdf: await hasModuleLayer(req.user, "exit_offboarding", "exit_pdf"),
         exit_clearance_setup: await hasModuleLayer(req.user, "exit_offboarding", "exit_clearance_setup"),
         exit_report: await hasModuleLayer(req.user, "exit_offboarding", "exit_report")
@@ -1105,6 +1107,24 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       const settlement = await settlementOf(exitId);
       const items = await collectExitDues(queryDB, Number(exitRows[0].user_id), settlement);
       res.json({ items, added: parseAddedDues(settlement?.dues_json), settlement_status: settlement?.status || null });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The leaving person's SIM goes back into stock ("Not given") straight from
+  // the dues card (layer "exit_sim_return"). Only a SIM they hold themselves.
+  app.post("/api/exit-requests/:id/sims/:simId/not-given", ...duesGate, requireModuleLayer("exit_offboarding", "exit_sim_return"), async (req: any, res) => {
+    try {
+      const exitRow = ((await queryDB("SELECT * FROM exit_requests WHERE id = ?", [Number(req.params.id)])) || [])[0];
+      if (!exitRow) return res.status(404).json({ error: "Exit request not found." });
+      if (exitRow.status === "cancelled") return res.status(409).json({ error: "This exit is cancelled — the person stays, so their SIM stays with them." });
+      const sim = ((await queryDB("SELECT * FROM mobile_sims WHERE id = ?", [Number(req.params.simId)])) || [])[0];
+      const emps: any[] = (await queryDB("SELECT * FROM all_employees WHERE user_id = ?", [Number(exitRow.user_id)])) || [];
+      const holder = sim?.employee_id ? emps.find((e: any) => Number(e.id) === Number(sim.employee_id)) : null;
+      if (!holder || !(await takeBackSim(queryDB, sim, holder, Number(req.user.id))))
+        return res.status(409).json({ error: "This SIM is no longer with this person — reload the page." });
+      res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

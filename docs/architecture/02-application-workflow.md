@@ -2029,6 +2029,12 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 - **HR Operations → Ready Reports:** নতুন preset "Left / settled in a period" (গত ৩০ দিনে Settle হওয়া; চলে যাওয়া কর্মীসহ); Report Builder-এ নতুন দুই কলাম "Exit — Last Working Day" আর "Exit — Settled On"। এখানে টাকা নেই।
 - **অনুমতি:** Exit / Offboarding module-এর নতুন layer **"Exit — Exit Report"** (`exit_report`) — শুধু দেখা, তাই layer save না থাকা account-এ আছে; layer save করা থাকলে টিক দিতে হয়। API `requireModuleLayer("exit_offboarding", "exit_report")`, পাতায় tab আর dashboard-এর link-ও একই layer দেখে।
 
+## Exit পাতা থেকেই SIM ফেরত ("Not given") (২৭ ডিসেম্বর)
+
+- Exit / Offboarding → একটা Exit → "Dues from other modules" → Mobile SIM: নম্বরের পাশে **Not given** বোতাম (`ExitDuesCard.tsx`, `POST /api/exit-requests/:id/sims/:simId/not-given`)। জিজ্ঞেস করে, তারপর SIM চালু অবস্থাতেই stock-এ যায় (কারো কাছে নয়), আর Settlement-এর "Blocks payment" উঠে যায়।
+- SIM-এর form-এ Employee ফাঁকা করলে যা হয় এখানেও তা-ই (`takeBackSim`, `SimContactLink.ts`): SIM Inventory-তে তাঁর সময়কাল বন্ধ, limit কর্মীর ধরন অনুযায়ী হলে default-এ, log-এ "Taken back from …", আর Contact No. এই নম্বর হলে তাঁর অন্য চালু SIM বা ফাঁকা।
+- **অনুমতি:** নতুন explicit layer `exit_sim_return` ("Exit — Take the SIM back"), সাথে `exit_dues` লাগে; SIM & Mobile Bill module লাগে না। বাতিল হওয়া Exit-এ চলে না।
+
 ## Management Dashboard: Joined / Left / Headcount HR Operations-এর সাথে মেলানো (৭ ডিসেম্বর)
 
 আগে Management Dashboard-এ "Left" গোনা হতো শুধু Exit / Offboarding-এর আবেদন থেকে — HR Operations → Personnel Actions-এ approve হওয়া Resignation / Termination / Retirement বাদ পড়ত, তাই "Left this month" কম (প্রায়ই 0) দেখাত; আর গত মাসের Headcount (আর "+N vs last month") হিসাব হতো এই ভুল সংখ্যা দিয়ে পেছন দিকে। Joined ধরত শুধু `joining_date`।
