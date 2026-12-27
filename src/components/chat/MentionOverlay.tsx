@@ -9,12 +9,12 @@ import { mentionPattern } from '../../lib/chatMentions';
 import { hasFormat, parseChat, type Inline } from '../../lib/chatFormat';
 
 // iPhone / iPad draw a textarea's text 3px further in than its padding says.
-const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+export const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
 /** The box's text in pieces — names, and with `format` the words between *signs* — or null when there is nothing to show. */
-export function boxMentions(text: string, names: string[], all: boolean, format = false): React.ReactNode[] | null {
+export function boxMentions(text: string, names: string[], all: boolean, format = false, tone: (name: string, all: boolean) => string = mentionTone): React.ReactNode[] | null {
   const pattern = text.includes('@') ? mentionPattern([...names, ...(all ? ['all', 'everyone'] : [])]) : null;
-  const named = pattern ? [...text.matchAll(pattern)].map((m) => ({ at: m.index!, end: m.index! + m[0].length, tone: mentionTone(m[1], all) })) : [];
+  const named = pattern ? [...text.matchAll(pattern)].map((m) => ({ at: m.index!, end: m.index! + m[0].length, tone: tone(m[1], all) })) : [];
   const styled = format && hasFormat(text);
   if (!named.length && !styled) return null;
   // What each letter is; letters that are alike in a row make one piece.

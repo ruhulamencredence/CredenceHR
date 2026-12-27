@@ -1,9 +1,14 @@
 // "@" in a photo's caption: the list of the group's members while a name is
 // being typed, and who was picked. Used by the attach preview and by Mark on
-// photo; the message box has its own (ChatPanel.tsx).
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Users } from 'lucide-react';
+// photo; the message box has its own (ChatPanel.tsx). CaptionBox (27 Dec 2026)
+// is the caption's box itself, for both: it grows with the text up to four
+// lines, shows picked names bold and coloured, and has an emoji list.
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Smile, Users } from 'lucide-react';
 import { UserAvatar } from '../UserAvatar';
+import { EmojiPicker } from './EmojiPicker';
+import { IOS, boxMentions } from './MentionOverlay';
+import { mentionTone } from './ChatMessageParts';
 import { keepMentions, mentionName } from '../../lib/chatMentions';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 
@@ -95,6 +100,161 @@ export const CaptionMentionList: React.FC<{ m: ReturnType<typeof useCaptionMenti
           </span>
         </button>
       ))}
+    </div>
+  );
+};
+
+const LINES = 4;
+// On the dark screens the usual blue can't be read.
+const darkTone = (name: string, all: boolean) => (all && /^(all|everyone)$/.test(name) ? 'text-[#fcd34d]' : 'text-[#7db4ff]');
+
+export const CaptionBox: React.FC<{
+  box: React.RefObject<HTMLTextAreaElement | null>;
+  m: ReturnType<typeof useCaptionMentions>;
+  people: CaptionPerson[];
+  all: boolean;
+  token: string;
+  value: string;
+  onChange: (text: string) => void;
+  onSend: () => void;
+  onFocused: (on: boolean) => void;
+  dark: boolean;
+  placeholder?: string;
+  testId: string;
+}> = ({ box, m, people, all, token, value, onChange, onSend, onFocused, dark, placeholder = 'Add a caption…', testId }) => {
+  const names = useMemo(() => boxMentions(value, people.map((p) => p.name), all, false, dark ? darkTone : mentionTone), [value, people, all, dark]);
+  const over = useRef<HTMLDivElement>(null);
+  // As tall as its text, up to four lines; then it scrolls. The names drawn over it keep to its letters.
+  const fit = () => {
+    const el = box.current;
+    if (!el) return;
+    const css = getComputedStyle(el);
+    const most = Math.ceil(parseFloat(css.lineHeight) * LINES + parseFloat(css.paddingTop) + parseFloat(css.paddingBottom));
+    const top = el.scrollTop;
+    el.style.height = 'auto';
+    const tall = el.scrollHeight;
+    el.style.height = `${Math.min(tall, most)}px`;
+    el.style.overflowY = tall > most ? 'auto' : 'hidden';
+    el.scrollTop = top;
+    const o = over.current;
+    if (!o) return;
+    o.style.font = css.font;
+    o.style.letterSpacing = css.letterSpacing;
+    o.style.padding = css.padding;
+    if (IOS) o.style.paddingLeft = o.style.paddingRight = `${parseFloat(css.paddingLeft) + 3}px`;
+    o.style.width = `${el.clientWidth}px`;
+    o.scrollTop = el.scrollTop;
+  };
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+  useLayoutEffect(() => fitRef.current(), [value, names]);
+  // A narrower / wider box breaks its lines elsewhere.
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let w = el.offsetWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.offsetWidth === w) return;
+      w = el.offsetWidth;
+      fitRef.current();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [box]);
+
+  const [emoji, setEmoji] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useBackButtonClose(emoji, () => setEmoji(false));
+  useEffect(() => {
+    if (!emoji) return;
+    // Esc closes the list only, not the photo behind it; so does a click beside it.
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      setEmoji(false);
+    };
+    const down = (e: PointerEvent) => !wrap.current?.contains(e.target as Node) && setEmoji(false);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('pointerdown', down, true);
+    return () => {
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('pointerdown', down, true);
+    };
+  }, [emoji]);
+  const insertEmoji = (e: string) => {
+    const el = box.current;
+    const a = el?.selectionStart ?? value.length;
+    const b = el?.selectionEnd ?? a;
+    if (value.length - (b - a) + e.length > 4000) return;
+    onChange(value.slice(0, a) + e + value.slice(b));
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(a + e.length, a + e.length);
+    });
+  };
+
+  return (
+    <div ref={wrap} className="relative flex-1 min-w-0">
+      {emoji && (
+        <div className="absolute bottom-full right-0 mb-2 w-[340px] max-w-full z-20 text-slate-900 pointer-events-auto" data-testid="caption-emoji">
+          <div className="liquid-glass liquid-glass-in rounded-[32px] p-2">
+            <EmojiPicker className="rounded-[23px] bg-white/80 p-3" onPick={insertEmoji} />
+          </div>
+        </div>
+      )}
+      <CaptionMentionList m={m} token={token} />
+      <div className={`chat-caption-frame flex items-end rounded-[22px] border ${dark ? 'border-[#3d3f46] bg-[#1f2024] text-[#ffffff]' : 'border-slate-200 bg-white text-slate-900'}`}>
+        <div className="relative flex-1 min-w-0 flex">
+          <textarea
+            ref={box}
+            rows={1}
+            value={value}
+            maxLength={4000}
+            data-testid={testId}
+            aria-label="Caption"
+            placeholder={placeholder}
+            onFocus={() => onFocused(true)}
+            onBlur={() => {
+              onFocused(false);
+              m.close();
+            }}
+            onChange={(e) => {
+              onChange(e.target.value);
+              m.read(e.target);
+            }}
+            onScroll={(e) => over.current && (over.current.scrollTop = e.currentTarget.scrollTop)}
+            onClick={(e) => m.read(e.currentTarget)}
+            onKeyUp={(e) => /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && m.read(e.currentTarget)}
+            onKeyDown={(e) => {
+              if (m.onKey(e)) return;
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                onSend();
+              }
+            }}
+            className={`chat-caption chat-scroll w-full min-w-0 select-text resize-none px-4 md:pr-1 py-2.5 text-sm leading-5 outline-none ${dark ? 'markup-caption placeholder:text-[#9aa3af]' : ''}`}
+            style={names ? { WebkitTextFillColor: 'transparent' } : undefined}
+          />
+          {names && (
+            <div ref={over} aria-hidden data-testid="caption-box-mentions" className="absolute inset-y-0 left-0 whitespace-pre-wrap break-words overflow-hidden pointer-events-none">
+              {names}
+            </div>
+          )}
+        </div>
+        {/* A phone has emoji on its own keyboard. */}
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setEmoji((v) => !v)}
+          aria-label="Emoji"
+          title="Emoji"
+          aria-expanded={emoji}
+          data-testid="caption-emoji-button"
+          className={`hidden md:flex w-11 h-10 items-center justify-center shrink-0 ${dark ? 'text-[#9aa3af] hover:text-[#ffffff]' : 'text-slate-500 hover:text-slate-800'}`}
+        >
+          <Smile className="w-5 h-5" />
+        </button>
+      </div>
     </div>
   );
 };

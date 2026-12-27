@@ -34,16 +34,15 @@
 // screen never moves them; the export is drawn at the photo's size (longest
 // side at most 2560 px), turned the way it is on screen.
 
-import { CaptionMentionList, useCaptionMentions, type CaptionPerson } from './CaptionMentions';
+import { CaptionBox, useCaptionMentions, type CaptionPerson } from './CaptionMentions';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Copy, Download, Eraser, Hand, Highlighter, Maximize2, Minimize2, Minus, PanelBottom, PanelRight, PanelTop, Pencil, Plus, Redo2, RotateCw, Send, Slash, Smile, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, Copy, Download, Eraser, Hand, Highlighter, Maximize2, Minimize2, Minus, PanelBottom, PanelRight, PanelTop, Pencil, Plus, Redo2, RotateCw, Send, Slash, Square, Type, Undo2, X } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
-import { EmojiPicker } from './EmojiPicker';
 import { usePhotoZoom } from './photoZoom';
 
 type Tool = 'pen' | 'hl' | 'line' | 'arrow' | 'box' | 'text' | 'erase';
@@ -114,7 +113,6 @@ export const ChatPhotoMarkup: React.FC<{
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const captionNames = useCaptionMentions(captionRef, mentions?.people || NOBODY, !!mentions?.all, '', (t) => setCaption(t.slice(0, 4000)));
   const [inCaption, setInCaption] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
   const [room, setRoom] = useState(() => window.matchMedia(WIDE).matches);
   useEffect(() => {
     const q = window.matchMedia(WIDE);
@@ -494,24 +492,12 @@ export const ChatPhotoMarkup: React.FC<{
   };
   useEffect(placeDot);
 
-  const insertEmoji = (e: string) => {
-    const el = captionRef.current;
-    const a = el?.selectionStart ?? caption.length;
-    const b = el?.selectionEnd ?? a;
-    setCaption((caption.slice(0, a) + e + caption.slice(b)).slice(0, 4000));
-    requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(a + e.length, a + e.length);
-    });
-  };
-
   const onDown = (e: React.PointerEvent) => {
     setMenu(null);
     setPanel(null);
     if (!img || e.button > 0) return; // the right button opens the menu, it draws nothing
     zoom.bind.onPointerDown?.(e);
     if (hand || zoom.touching() > 1) return;
-    setEmojiOpen(false);
     const q = toPhoto(e);
     if (typing) {
       // A click elsewhere while typing finishes that label first.
@@ -734,10 +720,7 @@ export const ChatPhotoMarkup: React.FC<{
   // The phone's Back button and Esc ask the same (the latest marks, not the first render's).
   const closeRef = useRef(close);
   closeRef.current = close;
-  const emojiRef = useRef(emojiOpen);
-  emojiRef.current = emojiOpen;
   useBackButtonClose(true, () => void closeRef.current());
-  useBackButtonClose(emojiOpen, () => setEmojiOpen(false));
   const fullRef = useRef(full);
   fullRef.current = full;
   useBackButtonClose(full, () => setFull(false));
@@ -750,7 +733,6 @@ export const ChatPhotoMarkup: React.FC<{
       // Typing a label: its own box handles Enter / Esc / Ctrl+Z.
       if ((e.target as HTMLElement)?.dataset?.markupTyping) return;
       if (e.key === 'Escape' && menuRef.current) return setMenu(null);
-      if (e.key === 'Escape' && emojiRef.current) return setEmojiOpen(false);
       if (e.key === 'Escape' && panelRef.current) return setPanel(null);
       // Writing the caption: its own Ctrl+Z; Esc leaves the box.
       if (e.target === captionRef.current) {
@@ -1121,49 +1103,19 @@ export const ChatPhotoMarkup: React.FC<{
         )}
         {onSend && (
           <div className={`relative flex items-end gap-2.5 ${full ? 'max-w-2xl mx-auto' : ''}`}>
-            {emojiOpen && (
-              <div className="absolute bottom-full left-0 mb-2 w-[340px] max-w-full z-10 text-slate-900" data-testid="markup-emoji">
-                <div className="liquid-glass liquid-glass-in rounded-[32px] p-2">
-                  <EmojiPicker className="rounded-[23px] bg-white/80 p-3" onPick={insertEmoji} />
-                </div>
-              </div>
-            )}
-            <CaptionMentionList m={captionNames} token={token} />
-            <div className="flex-1 min-w-0 flex items-end rounded-[23px] border border-[#3d3f46] bg-[#1f2024] focus-within:border-orange-400">
-              {/* A phone has emoji on its own keyboard. */}
-              <button type="button" onClick={() => setEmojiOpen((v) => !v)} aria-label="Emoji" title="Emoji" aria-expanded={emojiOpen} className="hidden md:flex w-11 h-11 items-center justify-center shrink-0 text-[#9aa3af] hover:text-[#ffffff]">
-                <Smile className="w-5 h-5" />
-              </button>
-              <textarea
-                ref={captionRef}
-                rows={1}
-                value={caption}
-                maxLength={4000}
-                data-testid="markup-caption"
-                aria-label="Caption"
-                placeholder="Add a caption…"
-                onFocus={() => setInCaption(true)}
-                onBlur={() => {
-                  setInCaption(false);
-                  captionNames.close();
-                }}
-                onChange={(e) => {
-                  setCaption(e.target.value);
-                  captionNames.read(e.target);
-                }}
-                onClick={(e) => captionNames.read(e.currentTarget)}
-                onKeyUp={(e) => /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && captionNames.read(e.currentTarget)}
-                onKeyDown={(e) => {
-                  if (captionNames.onKey(e)) return;
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void send();
-                  }
-                }}
-                className="markup-caption flex-1 min-w-0 select-text resize-none px-4 md:pl-0 py-3 text-sm leading-5 outline-none max-h-28 text-[#ffffff] placeholder:text-[#9aa3af]"
-                style={{ fieldSizing: 'content' } as React.CSSProperties}
-              />
-            </div>
+            <CaptionBox
+              box={captionRef}
+              m={captionNames}
+              people={mentions?.people || NOBODY}
+              all={!!mentions?.all}
+              token={token}
+              value={caption}
+              onChange={setCaption}
+              onSend={() => void send()}
+              onFocused={setInCaption}
+              dark
+              testId="markup-caption"
+            />
             <button type="button" onClick={() => void send()} disabled={!img || busy} aria-label="Send in this chat" title="Send in this chat" className="w-12 h-12 rounded-full bg-[var(--g-accent,#f97316)] text-[#ffffff] flex items-center justify-center shrink-0 disabled:opacity-50">
               <Send className="w-5 h-5" />
             </button>
