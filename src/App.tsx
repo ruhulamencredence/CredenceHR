@@ -963,6 +963,10 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
         setShowAlertsPage(false);
         setPendingChatRoomId(Number(d.roomId));
         setShowChat(true);
+      } else if (d.type === 'chat') {
+        // "While you were away" (public/sw.js): several chats, so the list.
+        setShowAlertsPage(false);
+        setShowChat(true);
       } else {
         setShowChat(false);
         setShowAlertsPage(true);
