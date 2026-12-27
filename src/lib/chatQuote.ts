@@ -1,5 +1,6 @@
 // What a reply quotes: its kind, words and whether it has a small picture (drawn by components/chat/ChatQuote.tsx).
 import type { ChatMessage } from '../types';
+import { wordsOf } from './chatFormat';
 import { stickerName } from './chatStickers';
 
 export interface Quote {
@@ -16,7 +17,7 @@ const NAMES: Record<string, string> = { image: 'Photo', video: 'Video', audio: '
 export const quoteOfMessage = (m: ChatMessage): Quote => ({
   id: m.id,
   type: m.unsent_at ? null : m.message_type,
-  text: (m.message_type === 'sticker' && !m.unsent_at ? stickerName(m.content) : m.content) || NAMES[m.message_type] || m.attachment_filename || 'File',
+  text: (m.message_type === 'sticker' && !m.unsent_at ? stickerName(m.content) : wordsOf(m)) || NAMES[m.message_type] || m.attachment_filename || 'File',
   thumb: !m.unsent_at && !!m.has_attachment && (m.message_type === 'image' || (['video', 'file'].includes(m.message_type) && !!m.has_thumb))
 });
 

@@ -63,6 +63,7 @@ import { registerSelectChatsRoutes } from "./ChatSelectChats";
 import { ensureQuickRepliesSchema, registerQuickReplyRoutes } from "./ChatQuickReplies";
 import { autoReplyFor, ensureAutoReplySchema, registerAutoReplyRoutes } from "./ChatAutoReply";
 import { keepMentions } from "./src/lib/chatMentions";
+import { hasFormat, isFormatted, stripFormat, wordsOf } from "./src/lib/chatFormat";
 
 interface ChatRouteDeps {
   authenticateToken: any;
@@ -158,7 +159,7 @@ export async function notifyNewMessage(queryDB: ChatRouteDeps["queryDB"], messag
         ? "🎤 Voice message"
         : message.message_type === "file"
         ? `📎 ${message.attachment_filename || "File"}`
-        : message.content || "";
+        : wordsOf(message);
     const title = isGroup ? room.title || "Group" : message.sender_name;
     const body = isGroup ? `${message.sender_name}: ${bodyText}` : bodyText;
     await sendPushToRoomMembers(
@@ -215,7 +216,7 @@ export async function notifyReaction(queryDB: (sql: string, params?: any[]) => P
     if (!rows.length) return false;
     if (reactionPushSeen.size > 5000) for (const [k, t] of reactionPushSeen) if (t < now - 10 * 60 * 1000) reactionPushSeen.delete(k);
     reactionPushSeen.set(key, now);
-    const preview = msg.message_type === "image" ? "📷 Photo" : msg.message_type === "video" ? "🎥 Video" : msg.message_type === "audio" ? "🎤 Voice message" : msg.message_type === "file" ? `📎 ${msg.attachment_filename || "File"}` : String(msg.content || "").slice(0, 80);
+    const preview = msg.message_type === "image" ? "📷 Photo" : msg.message_type === "video" ? "🎥 Video" : msg.message_type === "audio" ? "🎤 Voice message" : msg.message_type === "file" ? `📎 ${msg.attachment_filename || "File"}` : wordsOf(msg).slice(0, 80);
     const reactorName = (((await queryDB("SELECT name FROM users WHERE id = ?", [reactorId])) || [])[0] || {}).name;
     await sendPushToUserIds(queryDB, [authorId], `${reactorName || "Someone"} reacted ${emoji}`, `to: ${preview}`.trim(), { roomId: String(msg.room_id), messageId: String(msg.id) }, reactorId);
     return true;
@@ -244,7 +245,7 @@ const SEND_PER_10S = Math.max(5, Number(process.env.CHAT_SEND_PER_10S) || 40);
 const UPLOAD_PER_MIN = Math.max(3, Number(process.env.CHAT_UPLOAD_PER_MIN) || 15);
 // "@all" pings per account per hour (the message still goes; only the group-wide notification is skipped).
 const ALL_PINGS_PER_HOUR = Math.max(1, Number(process.env.CHAT_ALL_PINGS_PER_HOUR) || 10);
-const ALL_TOKEN = /(^|[\s(])@(all|everyone)(?![A-Za-z0-9_])/i;
+const ALL_TOKEN = /(^|[\s(*_~])@(all|everyone)(?![A-Za-z0-9_])/i;
 const sendHits = new Map<string, number[]>();
 /** 0 = fine (and counted); otherwise the seconds to wait. */
 export function chatRateCheck(kind: "msg" | "file" | "ping", userId: number): number {
@@ -823,6 +824,8 @@ export async function insertChatMessage(
     payload?: string | null;
     // Members the sender picked from the @ list (ids). Kept on the message only for members of this group named in the text.
     mentionIds?: unknown;
+    // A forwarded copy of a formatted message stays formatted, whoever forwards it.
+    formatted?: boolean;
   }
 ): Promise<any> {
   // The same message sent again (the first try's answer was lost): hand back
@@ -856,7 +859,7 @@ export async function insertChatMessage(
   // A text, or a file's caption (20 Dec 2026): the same @all / picked-@name rules.
   // A forwarded copy keeps only the picked people who are in this group too (whose profile the name opens); it is never an @all.
   if (!payload && ["text", "image", "video", "file", "audio"].includes(String(params.messageType)) && params.content) {
-    const extra: { all?: number; mentions?: number[] } = {};
+    const extra: { all?: number; mentions?: number[]; fmt?: number } = {};
     if (!params.forwarded && ALL_TOKEN.test(params.content)) {
       try {
         const room: any = ((await queryDB("SELECT type FROM chat_rooms WHERE id = ?", [params.roomId])) || [])[0];
@@ -877,7 +880,9 @@ export async function insertChatMessage(
         /* no picked mentions */
       }
     }
-    if (extra.all || extra.mentions) payload = JSON.stringify(extra);
+    // *bold*, lists … (src/lib/chatFormat.ts): drawn only on a message marked here, from an account with "Chat: text formatting".
+    if (params.forwarded ? params.formatted : hasFormat(params.content) && (await mayFormat(queryDB, Number(params.senderId)))) extra.fmt = 1;
+    if (extra.all || extra.mentions || extra.fmt) payload = JSON.stringify(extra);
   }
   // The file goes to the chat folder; the row keeps only where it is.
   const attachmentPath =
@@ -927,6 +932,12 @@ export async function insertChatMessage(
   return (await loadMessages(queryDB, "cm.id = ?", [result.insertId]))[0];
 }
 
+// Module Access -> Chat: text formatting (off until given; a Superadmin always).
+async function mayFormat(queryDB: ChatRouteDeps["queryDB"], userId: number): Promise<boolean> {
+  const me: any = ((await queryDB("SELECT role, can_format_chat_text AS ok FROM users WHERE id = ?", [userId]).catch(() => [])) || [])[0];
+  return me?.role === "superadmin" || !!Number(me?.ok);
+}
+
 // One shape for a message everywhere (history, send, live updates). A reply
 // shows what it quotes ("This message was deleted" once that was unsent), and
 // every message carries its reactions: [{ emoji, user_id, name }].
@@ -944,7 +955,7 @@ const MESSAGE_SELECT = `
          rtu.name AS reply_to_sender_name, rt.sender_id AS reply_to_sender_id,
          -- What it quotes and its picture: not once that message is deleted or has expired.
          IF(rt.unsent_at IS NULL AND rt.deleted_at IS NULL AND (rt.expires_at IS NULL OR rt.expires_at > NOW()), rt.message_type, NULL) AS reply_to_type,
-         (rt.attachment_path IS NOT NULL OR rt.attachment_data IS NOT NULL) AS _reply_file, rt.attachment_path AS _reply_path,
+         (rt.attachment_path IS NOT NULL OR rt.attachment_data IS NOT NULL) AS _reply_file, rt.attachment_path AS _reply_path, IF(rt.unsent_at IS NULL, rt.payload, NULL) AS _reply_payload,
          cm.reply_room_id, rr.title AS reply_room_title, cm.attachment_path AS _attachment_path
   FROM chat_messages cm
   JOIN users u ON u.id = cm.sender_id
@@ -1035,6 +1046,9 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
       })
     );
     for (const r of rows) {
+      // A quote is one line of plain words.
+      if (isFormatted(r._reply_payload)) r.reply_to_content = stripFormat(String(r.reply_to_content || ""));
+      delete r._reply_payload;
       delete r._attachment_path;
       delete r._reply_path;
       delete r._reply_file;
@@ -1403,7 +1417,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
                 IF(lm.unsent_at IS NULL, lm.message_type, 'text') AS last_message_type, lm.sender_id AS last_message_sender_id,
                 lm.created_at AS last_message_at, (lm.unsent_at IS NOT NULL) AS last_message_unsent,
                 IF(lm.unsent_at IS NULL, lm.attachment_filename, NULL) AS last_message_filename,
-                IF(lm.unsent_at IS NULL AND lm.message_type = 'video', lm.attachment_path, NULL) AS _last_path
+                IF(lm.unsent_at IS NULL AND lm.message_type = 'video', lm.attachment_path, NULL) AS _last_path,
+                IF(lm.unsent_at IS NULL, lm.payload, NULL) AS _last_payload
          FROM chat_room_members m
          JOIN chat_rooms r ON r.id = m.room_id
          LEFT JOIN chat_room_settings st ON st.user_id = m.user_id AND st.room_id = r.id
@@ -1492,8 +1507,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const wp: any[] = (await queryDB("SELECT room_id, wallpaper FROM chat_wallpapers WHERE user_id = ?", [userId]).catch(() => [])) || [];
       const wallpaperOf = new Map<number, string>(wp.map((w: any) => [Number(w.room_id), String(w.wallpaper)]));
       res.json(
-        rooms.map(({ _last_path, ...r }: any) => ({
+        rooms.map(({ _last_path, _last_payload, ...r }: any) => ({
           ...r,
+          last_message_content: wordsOf({ content: r.last_message_content, payload: _last_payload }) || r.last_message_content,
           last_message_unsent: !!Number(r.last_message_unsent),
           last_message_seconds: _last_path ? lengthOf.get(String(_last_path)) ?? null : null,
           last_message_state: stateOf.get(Number(r.id)) || null,
@@ -2294,7 +2310,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
 
   // ---- WhatsApp-style message actions -------------------------------------
   const UNSEND_WINDOW_MS = 48 * 60 * 60 * 1000;
-  const messageRow = async (id: number) => ((await queryDB("SELECT id, room_id, sender_id, message_type, content, attachment_filename, created_at, unsent_at FROM chat_messages WHERE id = ?", [id])) || [])[0];
+  const messageRow = async (id: number) => ((await queryDB("SELECT id, room_id, sender_id, message_type, content, attachment_filename, created_at, unsent_at, payload FROM chat_messages WHERE id = ?", [id])) || [])[0];
   const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
   // POST /api/chat/messages/:id/edit — { content }: the sender changes a text
@@ -2329,6 +2345,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const named = before.length || added.length ? keepMentions(content, await roomPeople(queryDB, Number(msg.room_id)), [...before, ...added]) : [];
       delete extra.mentions;
       if (named.length) extra.mentions = named;
+      delete extra.fmt;
+      if (hasFormat(content) && (await mayFormat(queryDB, Number(msg.sender_id)))) extra.fmt = 1;
       await queryDB("UPDATE chat_messages SET content = ?, edited_at = NOW(), payload = ? WHERE id = ?", [content, Object.keys(extra).length ? JSON.stringify(extra) : null, msg.id]);
       const [updated] = await loadMessages(queryDB, "cm.id = ?", [msg.id]);
       io.to(`room:${msg.room_id}`).emit("message_edited", { roomId: msg.room_id, messageId: msg.id, content: updated.content, edited_at: updated.edited_at, payload: updated.payload ?? null });
@@ -2383,7 +2401,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       // Which sticker it is.
       payload: src.message_type === "sticker" ? (typeof src.payload === "string" ? src.payload : JSON.stringify(src.payload)) : null,
       forwarded: true,
-      mentionIds: pickedOf(src.payload)
+      mentionIds: pickedOf(src.payload),
+      formatted: isFormatted(src.payload)
     });
     // A direct chat just made for this: its sockets join the room now.
     io.in(`user:${req.user.id}`).socketsJoin(`room:${roomId}`);

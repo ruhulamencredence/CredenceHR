@@ -20,6 +20,7 @@
 // messages, or while the full Chat page (or this window) is already open.
 // Shown only for accounts that may use Chat (the caller checks chatAllowed);
 // Chat's own API checks are unchanged.
+import { wordsOf } from '../lib/chatFormat';
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { User } from '../types';
@@ -74,9 +75,9 @@ const overBin = (x: number, bottom: number) => {
   return Math.hypot(cx - window.innerWidth / 2, cy - (BIN_BOTTOM + BIN_SIZE / 2)) < BIN_SIZE;
 };
 const previewText = (m: ChatMessage) => {
-  if (m.content && m.message_type === 'text') return m.content;
+  if (m.content && m.message_type === 'text') return wordsOf(m);
   const kind: Record<string, string> = { image: '📷 Photo', video: '🎬 Video', audio: '🎤 Voice message', file: '📎 File', poll: '📊 Poll', location: '📍 Location', contact: '👤 Contact' };
-  return kind[m.message_type] || m.content || 'New message';
+  return kind[m.message_type] || wordsOf(m) || 'New message';
 };
 
 const clampBottom = (b: number) => Math.max(MIN_BOTTOM, Math.min(window.innerHeight - TOP_LIMIT - SIZE, b));

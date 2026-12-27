@@ -8,6 +8,7 @@
 // setting), the two admin settings, Mute notifications and Starred messages.
 // Every change is checked again by the server (ChatRoutes.ts roomRules).
 
+import { wordsOf } from '../../lib/chatFormat';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Bell, BellOff, Music, Camera, Check, Eye, X, Copy, Link as LinkIcon, Loader2, MessageCircle, Pencil, RotateCcw, Share2, Shield, Star, Timer, Trash2, Users } from 'lucide-react';
@@ -525,7 +526,7 @@ export const MuteRow: React.FC<{ token: string; room: ChatRoom; onChanged: () =>
 
 // ---- Starred messages ------------------------------------------------------------
 const starPreview = (m: ChatMessage) =>
-  m.content || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'video' ? '🎥 Video' : m.message_type === 'audio' ? '🎤 Voice message' : `📎 ${m.attachment_filename || 'File'}`);
+  wordsOf(m) || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'video' ? '🎥 Video' : m.message_type === 'audio' ? '🎤 Voice message' : `📎 ${m.attachment_filename || 'File'}`);
 
 export const StarredPopup: React.FC<{ token: string; roomId?: number | null; meId: number; roomName?: (roomId: number) => string; onClose: () => void; onOpen: (m: ChatMessage) => void }> = ({
   token,
