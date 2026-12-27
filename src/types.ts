@@ -1064,6 +1064,8 @@ export interface User {
   can_use_chat_quick_replies?: boolean;
   // Chat list -> Select chats and Mark all as read (ChatSelectChats.ts); off until given.
   can_select_chats?: boolean;
+  // Chat message box -> bold, italic, lists … (ChatFormatBar.tsx); off until given.
+  can_format_chat_text?: boolean;
   // Chat -> edit photos before sending (draw, text, box, blur, crop).
   can_edit_chat_photos?: boolean;
   can_message_group_members?: boolean;

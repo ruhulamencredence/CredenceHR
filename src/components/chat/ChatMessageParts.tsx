@@ -13,6 +13,7 @@ import { ChatRoom, ChatMessage, ChatRoomMember } from '../../types';
 import { apiUrl } from '../../lib/api';
 import { formatDate } from '../../lib/formatDate';
 import { mentionPattern } from '../../lib/chatMentions';
+import { parseChat, type Inline } from '../../lib/chatFormat';
 import { useVideoThumb } from '../../lib/videoThumb';
 import { sendVideoThumb, sentVideoThumb } from '../../lib/chatOutbox';
 
@@ -138,7 +139,45 @@ export function messageMentionsAll(msg: { payload?: string | null }): boolean {
 
 export const mentionTone = (name: string, all: boolean) => (all && /^(all|everyone)$/.test(name) ? 'text-amber-700 bg-amber-100/70 rounded' : 'text-blue-700');
 // `onMention`: what a tap on "@Name" does (its profile), or null for a name that opens nothing.
-export function renderMessageContent(content: string, members: ChatRoomMember[], mentionsAll = false, onMention?: (name: string) => (() => void) | null): React.ReactNode {
+// `formatted`: *bold*, lists … are drawn (lib/chatFormat.ts); otherwise the text shows as it was typed.
+export function renderMessageContent(content: string, members: ChatRoomMember[], mentionsAll = false, onMention?: (name: string) => (() => void) | null, formatted = false): React.ReactNode {
+  const leaf = (t: string) => renderWords(t, members, mentionsAll, onMention);
+  return formatted ? <FormattedText text={content} leaf={leaf} /> : leaf(content);
+}
+const CODE = 'font-mono text-[0.9em] bg-black/[0.07] rounded-md';
+const FormattedText: React.FC<{ text: string; leaf: (t: string) => React.ReactNode }> = ({ text, leaf }) => {
+  const draw = (kids: Inline[]): React.ReactNode =>
+    kids.map((k, i) => {
+      if (!('mark' in k)) return <React.Fragment key={i}>{leaf(k.text)}</React.Fragment>;
+      if (k.mark === 'c') return <code key={i} className={`${CODE} px-1 py-0.5`}>{k.kids.map((t) => ('text' in t ? t.text : ''))}</code>;
+      const Tag = k.mark === 'b' ? 'strong' : k.mark === 'i' ? 'em' : 's';
+      return <Tag key={i} className={k.mark === 'b' ? 'font-bold' : undefined}>{draw(k.kids)}</Tag>;
+    });
+  // Spans, not <ul> or <pre>: a message's words sit in a <p>.
+  return (
+    <>
+      {parseChat(text).map((b, i) =>
+        b.type === 'text' ? (
+          <React.Fragment key={i}>{draw(b.kids)}</React.Fragment>
+        ) : b.type === 'mono' ? (
+          <code key={i} className={`${CODE} block px-2.5 py-1.5 my-1`}>{b.text}</code>
+        ) : b.type === 'quote' ? (
+          <span key={i} data-testid="chat-fmt-quote" className="block border-l-[3px] border-slate-400/70 pl-2 my-0.5 opacity-80">{draw(b.kids)}</span>
+        ) : (
+          <span key={i} role="list" className="block my-0.5">
+            {b.items.map((it, j) => (
+              <span key={j} role="listitem" className="flex gap-1.5 pl-1">
+                <span className="shrink-0 min-w-[1em] text-right tabular-nums">{it.n ? `${it.n}.` : '•'}</span>
+                <span className="min-w-0 break-words">{draw(it.kids)}</span>
+              </span>
+            ))}
+          </span>
+        )
+      )}
+    </>
+  );
+};
+function renderWords(content: string, members: ChatRoomMember[], mentionsAll: boolean, onMention?: (name: string) => (() => void) | null): React.ReactNode {
   // "@all" / "@everyone" is marked only when the server accepted it as a group-wide mention (message payload {"all":1}).
   const pattern = content.includes('@') ? mentionPattern([...members.map((m) => m.name || ''), ...(mentionsAll ? ['all', 'everyone'] : [])]) : null;
   if (!pattern) return linkify(content, 'l');

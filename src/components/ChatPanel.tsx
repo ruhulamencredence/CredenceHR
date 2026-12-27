@@ -35,6 +35,8 @@ import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, 
 import { SelectActions, SelectBar, SelectBox, selectAction } from './chat/ChatSelectChats';
 import { ChatListChips, ListTags, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
+import { FormatBar, formatKey, formatBox } from './chat/ChatFormatBar';
+import { isFormatted, wordsOf, type FormatKind } from '../lib/chatFormat';
 import { useFileDrop, useNoStrayDrop, DropHere } from './chat/ChatDrop';
 import { ChatListResizer, savedListWidth } from './chat/ChatListResizer';
 import { ChatCamera } from './chat/ChatCamera';
@@ -162,7 +164,7 @@ const HitIcon: React.FC<{ m: ChatMessage }> = ({ m }) => {
 };
 // What to show of a found message: the part with the searched words — its text, or else the file's name.
 const hitText = (m: ChatMessage, q: string, nameFirst = false): string => {
-  const words = m.content || '';
+  const words = wordsOf(m);
   const name = m.attachment_filename || '';
   const cand = (nameFirst ? [name, words] : [words, name]).filter(Boolean);
   const kinds: Record<string, string> = { image: 'Photo', video: 'Video', audio: 'Voice message' };
@@ -785,6 +787,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const canLocation = user.role === 'superadmin' || !!user.can_send_chat_location;
   // An audio file that plays in the chat, and quick replies: each its own switch too.
   const canAudio = user.role === 'superadmin' || !!user.can_send_chat_audio;
+  // *bold*, lists … in the message box, and the bar over marked words (chat/ChatFormatBar.tsx).
+  const canFormat = user.role === 'superadmin' || !!user.can_format_chat_text;
   const canQuick = user.role === 'superadmin' || !!user.can_use_chat_quick_replies;
   const quick = useQuickReplies(token, canQuick);
   const canContact = user.role === 'superadmin' || !!user.can_send_chat_contact;
@@ -1054,7 +1058,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         next[idx] = {
           ...next[idx],
           last_message_id: msg.id,
-          last_message_content: msg.content,
+          last_message_content: wordsOf(msg) || null,
           last_message_type: msg.message_type,
           last_message_sender_id: msg.sender_id,
           last_message_at: msg.created_at,
@@ -1194,7 +1198,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     socket.on('receive_message', onReceive);
     const onEdited = ({ roomId, messageId, content, edited_at, payload }: { roomId: number; messageId: number; content: string; edited_at: string; payload?: string | null }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { content, edited_at, ...(payload !== undefined ? { payload } : {}) });
-      setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: content } : r)));
+      setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: wordsOf({ content, payload }) } : r)));
     };
     // A photo's small copy / a PDF's first page, drawn by the sender after the message went out.
     const onThumb = ({ roomId, messageId, pages, bytes, seconds }: { roomId: number; messageId: number; pages: number | null; bytes: number | null; seconds?: number | null }) => {
@@ -1849,6 +1853,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       messageInputRef.current?.setSelectionRange(text.length, text.length);
     });
   };
+  const format = (kind: FormatKind) => messageInputRef.current && formatBox(messageInputRef.current, kind, handleTyping);
   const slash = useSlashReplies(canQuick && !editing && !!activeRoomId, quick.items, messageInput, putInBox);
   // 📎 -> Document / Photos / Audio: one chooser, told what to offer just before it opens.
   const pickKindRef = useRef<'document' | 'photos' | 'audio'>('photos');
@@ -1919,8 +1924,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   };
   // Names written in the box, in bold there too (chat/MentionOverlay.tsx).
   const boxNames = useMemo(
-    () => (activeRoom && activeRoom.type !== 'direct' && membersRoomId === activeRoom.id ? boxMentions(messageInput, members.map((m) => m.name || ''), canMentionAll && members.length >= 3) : null),
-    [messageInput, members, membersRoomId, activeRoom, canMentionAll]
+    () => (activeRoom && activeRoom.type !== 'direct' && membersRoomId === activeRoom.id ? boxMentions(messageInput, members.map((m) => m.name || ''), canMentionAll && members.length >= 3, canFormat) : canFormat ? boxMentions(messageInput, [], false, true) : null),
+    [messageInput, members, membersRoomId, activeRoom, canMentionAll, canFormat]
   );
   const boxNamesRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -2955,7 +2960,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                   // w-0 min-w-full: takes the attachment's width instead of widening the bubble past it.
                                   className={`whitespace-pre-wrap break-words ${mediaText ? 'w-0 min-w-full px-1.5 pt-1.5 pb-0.5' : ''}`}
                                 >
-                                  {renderMessageContent(stat.content, members, messageMentionsAll(stat), mentionLink(stat))}
+                                  {renderMessageContent(stat.content, members, messageMentionsAll(stat), mentionLink(stat), isFormatted(stat.payload) || (!!stat._pending && canFormat))}
                                   {inlineMeta && <span aria-hidden className="inline-block" style={{ width: (isMe ? 76 : 57) + (stat.edited_at ? 40 : 0) + (msg.starred ? 16 : 0) + (msg.expires_at ? 16 : 0) }} />}
                                 </p>
                               )
@@ -4408,6 +4413,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     </span>
                   )}
                   <div className="relative flex-1 min-w-0 flex">
+                  {canFormat && <FormatBar box={messageInputRef} text={messageInput} onPick={format} />}
                   <textarea
                     ref={messageInputRef}
                     onScroll={(e) => boxNamesRef.current && (boxNamesRef.current.scrollTop = e.currentTarget.scrollTop)}
@@ -4420,6 +4426,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing) return;
                       if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches) && (mentionKey(e) || slash.onKey(e))) return;
+                      const fk = canFormat && formatKey(e);
+                      if (fk) {
+                        e.preventDefault();
+                        format(fk);
+                        return;
+                      }
                       if (e.key !== 'Enter') return;
                       // A computer: Enter sends, Ctrl/Cmd+Enter (or Shift+Enter)
                       // starts a new line. A phone / the app keeps its
@@ -4441,7 +4453,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     }}
                     placeholder={activeRoom.type !== 'direct' && window.innerWidth >= 768 ? 'Type a message, @ to mention' : 'Type a message'}
                     rows={1}
-                    className="chat-box w-full py-2.5 px-2 bg-transparent border-0 resize-none leading-5 max-h-32 overflow-y-hidden focus:outline-none focus:ring-0 text-[15px] placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
+                    className="chat-box w-full py-2.5 px-2 bg-transparent border-0 resize-none selection:bg-sky-400/40 leading-5 max-h-32 overflow-y-hidden focus:outline-none focus:ring-0 text-[15px] placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis"
                   />
                   {boxNames && <MentionOverlay ref={boxNamesRef}>{boxNames}</MentionOverlay>}
                   </div>
@@ -5055,7 +5067,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           refreshKey={messages.reduce((a, m) => Math.max(a, m.id), 0)}
           onClose={() => setThreadRootId(null)}
           onSend={(text, root) => sendText(activeRoomId, text, root)}
-          words={(m) => renderMessageContent(m.content || '', members, messageMentionsAll(m), mentionLink(m))}
+          words={(m) => renderMessageContent(m.content || '', members, messageMentionsAll(m), mentionLink(m), isFormatted(m.payload))}
         />
       )}
       {/* After the thread popup: a name tapped there opens its card on top. */}

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { wordsOf } from '../../lib/chatFormat';
 import { X, Send } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
 import { ChatMessage } from '../../types';
@@ -8,7 +9,7 @@ import { timeOnly } from './ChatMessageParts';
 // with a box to answer there. Replies are ordinary chat messages (they also stay in the chat); the server rebuilds the thread
 // from reply_to_id each time, so nothing is stored for it. `refreshKey` changes when the chat gets a new stored message.
 const label = (m: ChatMessage) =>
-  m.unsent_at ? 'This message was deleted' : m.content || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'video' ? '🎥 Video' : m.message_type === 'audio' ? '🎤 Voice message' : m.message_type === 'file' ? `📎 ${m.attachment_filename || 'File'}` : m.message_type === 'poll' ? '📊 Poll' : m.message_type === 'location' ? '📍 Location' : m.message_type === 'contact' ? '👤 Contact' : '');
+  m.unsent_at ? 'This message was deleted' : wordsOf(m) || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'video' ? '🎥 Video' : m.message_type === 'audio' ? '🎤 Voice message' : m.message_type === 'file' ? `📎 ${m.attachment_filename || 'File'}` : m.message_type === 'poll' ? '📊 Poll' : m.message_type === 'location' ? '📍 Location' : m.message_type === 'contact' ? '👤 Contact' : '');
 
 export function ThreadSheet({ token, rootId, meId, refreshKey, onClose, onSend, words }: { token: string; rootId: number; meId: number; refreshKey: number; onClose: () => void; words: (m: ChatMessage) => React.ReactNode; onSend: (text: string, root: ChatMessage) => void }) {
   const [data, setData] = useState<{ message: ChatMessage; replies: ChatMessage[] } | null>(null);

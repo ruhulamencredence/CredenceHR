@@ -14,6 +14,7 @@
 //   - Chat profile sections: About, work details, shared media, common
 //     groups, the wallpaper picker; and editing one's own About.
 
+import { wordsOf } from '../../lib/chatFormat';
 import { THEME_CHANGE_EVENT } from '../../lib/stoneTheme';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -280,7 +281,7 @@ export const MessageMenu: React.FC<{
       {busy === key ? <Loader2 className="w-4 h-4 animate-spin" /> : icon} {label}
     </button>
   );
-  const preview = unsent ? 'This message was deleted' : msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'video' ? '🎥 Video' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
+  const preview = unsent ? 'This message was deleted' : wordsOf(msg) || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'video' ? '🎥 Video' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
   const reactionBar = !unsent && (
     <div className={`flex items-center justify-between gap-1 rounded-full px-2 py-1.5 ${anchored ? 'liquid-glass liquid-glass-in' : 'liquid-glass-inset'}`} data-testid="message-reactions">
       {quick.map((e) => (
@@ -930,7 +931,7 @@ export const ForwardPopup: React.FC<{
       </button>
     );
   };
-  const preview = msg.content || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'video' ? '🎥 Video' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
+  const preview = wordsOf(msg) || (msg.message_type === 'image' ? '📷 Photo' : msg.message_type === 'video' ? '🎥 Video' : msg.message_type === 'audio' ? '🎤 Voice message' : `📎 ${msg.attachment_filename || 'File'}`);
   return (
     <Popup
       title={msgs && msgs.length > 1 ? `Forward ${msgs.length} messages` : 'Forward message'}
@@ -1051,7 +1052,7 @@ export interface ChatPin {
   pinned_by_name: string;
 }
 export const pinPreview = (m: ChatMessage) =>
-  m.content || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'video' ? '🎥 Video' : m.message_type === 'audio' ? '🎤 Voice message' : `📎 ${m.attachment_filename || 'File'}`);
+  wordsOf(m) || (m.message_type === 'image' ? '📷 Photo' : m.message_type === 'video' ? '🎥 Video' : m.message_type === 'audio' ? '🎤 Voice message' : `📎 ${m.attachment_filename || 'File'}`);
 
 // "Choose how long your pin lasts" — like WhatsApp; at most 3 per chat.
 export const PinPopup: React.FC<{ token: string; msg: ChatMessage; pinnedCount: number; onClose: () => void; onDone: (text: string) => void }> = ({ token, msg, pinnedCount, onClose, onDone }) => {
