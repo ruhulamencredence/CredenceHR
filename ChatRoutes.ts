@@ -824,7 +824,7 @@ export async function insertChatMessage(
     payload?: string | null;
     // Members the sender picked from the @ list (ids). Kept on the message only for members of this group named in the text.
     mentionIds?: unknown;
-    // A forwarded copy of a formatted message stays formatted, whoever forwards it.
+    // A forwarded copy is formatted only if the message was.
     formatted?: boolean;
   }
 ): Promise<any> {
@@ -880,8 +880,8 @@ export async function insertChatMessage(
         /* no picked mentions */
       }
     }
-    // *bold*, lists … (src/lib/chatFormat.ts): drawn only on a message marked here, from an account with "Chat: text formatting".
-    if (params.forwarded ? params.formatted : hasFormat(params.content) && (await mayFormat(queryDB, Number(params.senderId)))) extra.fmt = 1;
+    // *bold*, lists … (src/lib/chatFormat.ts): drawn only on a message marked here, so older ones stay as they were typed.
+    if (params.forwarded ? params.formatted : hasFormat(params.content)) extra.fmt = 1;
     if (extra.all || extra.mentions || extra.fmt) payload = JSON.stringify(extra);
   }
   // The file goes to the chat folder; the row keeps only where it is.
@@ -930,12 +930,6 @@ export async function insertChatMessage(
     throw err;
   }
   return (await loadMessages(queryDB, "cm.id = ?", [result.insertId]))[0];
-}
-
-// Module Access -> Chat: text formatting (off until given; a Superadmin always).
-async function mayFormat(queryDB: ChatRouteDeps["queryDB"], userId: number): Promise<boolean> {
-  const me: any = ((await queryDB("SELECT role, can_format_chat_text AS ok FROM users WHERE id = ?", [userId]).catch(() => [])) || [])[0];
-  return me?.role === "superadmin" || !!Number(me?.ok);
 }
 
 // One shape for a message everywhere (history, send, live updates). A reply
@@ -2346,7 +2340,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       delete extra.mentions;
       if (named.length) extra.mentions = named;
       delete extra.fmt;
-      if (hasFormat(content) && (await mayFormat(queryDB, Number(msg.sender_id)))) extra.fmt = 1;
+      if (hasFormat(content)) extra.fmt = 1;
       await queryDB("UPDATE chat_messages SET content = ?, edited_at = NOW(), payload = ? WHERE id = ?", [content, Object.keys(extra).length ? JSON.stringify(extra) : null, msg.id]);
       const [updated] = await loadMessages(queryDB, "cm.id = ?", [msg.id]);
       io.to(`room:${msg.room_id}`).emit("message_edited", { roomId: msg.room_id, messageId: msg.id, content: updated.content, edited_at: updated.edited_at, payload: updated.payload ?? null });

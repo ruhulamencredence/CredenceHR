@@ -5,7 +5,7 @@
 
 // Words marked in the message box: a small bar over the box makes them bold, italic, struck through or code, or their
 // lines a list or a quote (WhatsApp's way). It writes the signs (*bold*) into the text; lib/chatFormat.ts reads them.
-// Shown only with Module Access -> "Chat: text formatting"; the server decides which messages are drawn formatted.
+// For everyone who has Chat (no switch of its own, as the office asked).
 import React, { useEffect, useState } from 'react';
 import { Bold, Code, Italic, List, ListOrdered, Strikethrough, Quote } from 'lucide-react';
 import { applyFormat, isOn, type FormatKind } from '../../lib/chatFormat';

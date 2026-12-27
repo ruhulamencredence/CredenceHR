@@ -170,6 +170,8 @@ const hitText = (m: ChatMessage, q: string, nameFirst = false): string => {
   const kinds: Record<string, string> = { image: 'Photo', video: 'Video', audio: 'Voice message' };
   return cand.find((c) => c.toLowerCase().includes(q.toLowerCase())) || cand[0] || kinds[m.message_type] || 'File';
 };
+// A phone: room for a finger around a small name or photo (the space is not seen).
+const FINGER = "touch-manipulation pointer-coarse:select-none pointer-coarse:active:opacity-60 pointer-coarse:before:content-[''] before:absolute before:-top-3 before:z-[1]";
 // Green, like the count on a chat in the list.
 const RailCount: React.FC<{ n: number }> = ({ n }) =>
   n > 0 ? <span className="absolute top-1 right-0.5 min-w-4 h-4 px-1 rounded-full bg-emerald-500 text-white text-[10px] font-semibold leading-4 text-center">{n > 99 ? '99+' : n}</span> : null;
@@ -787,8 +789,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const canLocation = user.role === 'superadmin' || !!user.can_send_chat_location;
   // An audio file that plays in the chat, and quick replies: each its own switch too.
   const canAudio = user.role === 'superadmin' || !!user.can_send_chat_audio;
-  // *bold*, lists … in the message box, and the bar over marked words (chat/ChatFormatBar.tsx).
-  const canFormat = user.role === 'superadmin' || !!user.can_format_chat_text;
   const canQuick = user.role === 'superadmin' || !!user.can_use_chat_quick_replies;
   const quick = useQuickReplies(token, canQuick);
   const canContact = user.role === 'superadmin' || !!user.can_send_chat_contact;
@@ -1924,8 +1924,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   };
   // Names written in the box, in bold there too (chat/MentionOverlay.tsx).
   const boxNames = useMemo(
-    () => (activeRoom && activeRoom.type !== 'direct' && membersRoomId === activeRoom.id ? boxMentions(messageInput, members.map((m) => m.name || ''), canMentionAll && members.length >= 3, canFormat) : canFormat ? boxMentions(messageInput, [], false, true) : null),
-    [messageInput, members, membersRoomId, activeRoom, canMentionAll, canFormat]
+    () => (activeRoom && activeRoom.type !== 'direct' && membersRoomId === activeRoom.id ? boxMentions(messageInput, members.map((m) => m.name || ''), canMentionAll && members.length >= 3, true) : boxMentions(messageInput, [], false, true)),
+    [messageInput, members, membersRoomId, activeRoom, canMentionAll]
   );
   const boxNamesRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -2405,7 +2405,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       })
     );
 
-  // Calls -> New call: someone there is no chat with yet gets one first (a call rings from a chat).
+  // Calls -> New call, and Call on a group member's card: someone there is no chat with yet gets one first (a call rings from a chat).
   const callPerson = async (person: { id: number; name: string }, kind: 'audio' | 'video'): Promise<string> => {
     try {
       let roomId = rooms.find((r) => r.type === 'direct' && !r.is_self && r.other_participant?.id === person.id)?.id;
@@ -2770,7 +2770,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   >
                     {/* A group: whose message it is, in the space on the left — once for a run, like the name. */}
                     {!isMe && activeRoom.type !== 'direct' && !runPrev && (
-                      <span className={`absolute top-0 -left-9 ${openSender ? 'cursor-pointer' : ''}`} aria-hidden="true" onClick={openSender} data-testid="chat-row-avatar">
+                      <span className={`absolute top-0 -left-9 ${openSender ? `cursor-pointer ${FINGER} before:-left-3 before:-right-2 before:-bottom-3` : ''}`} aria-hidden="true" onClick={openSender} data-testid="chat-row-avatar">
                         <UserAvatar userId={msg.sender_id} name={msg.sender_name} token={token} className="w-7 h-7 text-[10px]" />
                       </span>
                     )}
@@ -2796,8 +2796,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     <div data-swipe className={`max-w-[82%] md:max-w-md flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                       {!isMe && activeRoom.type !== 'direct' && !runPrev && (
                         openSender ? (
-                          <button type="button" onClick={openSender} title={`About ${msg.sender_name}`} data-testid="chat-row-sender" className="max-w-full truncate text-left text-xs font-medium text-slate-500 ml-1 mb-0.5 hover:underline">
-                            {msg.sender_name}
+                          <button type="button" onClick={openSender} title={`About ${msg.sender_name}`} data-testid="chat-row-sender" className={`relative max-w-full text-left text-xs font-medium text-slate-500 ml-1 mb-0.5 hover:underline ${FINGER} before:-left-2 before:-right-8 before:-bottom-2`}>
+                            <span className="block truncate">{msg.sender_name}</span>
                           </button>
                         ) : (
                           <div className="text-xs font-medium text-slate-500 ml-1 mb-0.5">{msg.sender_name}</div>
@@ -2960,7 +2960,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                                   // w-0 min-w-full: takes the attachment's width instead of widening the bubble past it.
                                   className={`whitespace-pre-wrap break-words ${mediaText ? 'w-0 min-w-full px-1.5 pt-1.5 pb-0.5' : ''}`}
                                 >
-                                  {renderMessageContent(stat.content, members, messageMentionsAll(stat), mentionLink(stat), isFormatted(stat.payload) || (!!stat._pending && canFormat))}
+                                  {renderMessageContent(stat.content, members, messageMentionsAll(stat), mentionLink(stat), isFormatted(stat.payload) || !!stat._pending)}
                                   {inlineMeta && <span aria-hidden className="inline-block" style={{ width: (isMe ? 76 : 57) + (stat.edited_at ? 40 : 0) + (msg.starred ? 16 : 0) + (msg.expires_at ? 16 : 0) }} />}
                                 </p>
                               )
@@ -4413,7 +4413,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     </span>
                   )}
                   <div className="relative flex-1 min-w-0 flex">
-                  {canFormat && <FormatBar box={messageInputRef} text={messageInput} onPick={format} />}
+                  <FormatBar box={messageInputRef} text={messageInput} onPick={format} />
                   <textarea
                     ref={messageInputRef}
                     onScroll={(e) => boxNamesRef.current && (boxNamesRef.current.scrollTop = e.currentTarget.scrollTop)}
@@ -4426,7 +4426,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing) return;
                       if (!(Capacitor.isNativePlatform() || window.matchMedia?.('(pointer: coarse)').matches) && (mentionKey(e) || slash.onKey(e))) return;
-                      const fk = canFormat && formatKey(e);
+                      const fk = formatKey(e);
                       if (fk) {
                         e.preventDefault();
                         format(fk);
@@ -5086,6 +5086,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             setShowInfoPanel(false);
             void openDirectWith(id);
           }}
+          onCall={
+            canCall
+              ? () => {
+                  const who = { id: memberSheet.user_id, name: memberSheet.name || '' };
+                  setMemberSheet(null);
+                  void callPerson(who, 'audio').then((problem) => problem && showToast(problem));
+                }
+              : undefined
+          }
           onOpenGroup={(id) => {
             setMemberSheet(null);
             setThreadRootId(null);

@@ -4,7 +4,7 @@
  */
 
 // Formatted text in Chat, written the WhatsApp way: *bold* _italic_ ~strike~ `code` ```block```, "1. " and "- " lists, "> " quote.
-// The text keeps its signs; the server marks a message {"fmt":1} when its sender may format (ChatRoutes.ts), and only a
+// The text keeps its signs; the server marks a new message {"fmt":1} (ChatRoutes.ts), and only a
 // marked message is drawn formatted — anything else, and every older message, shows exactly as it was typed.
 // Used by the app and the server.
 
