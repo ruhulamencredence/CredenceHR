@@ -955,6 +955,28 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A meeting notification (MeetingCalendar.ts): Chat, on its Calendar, at that meeting or month.
+  const openMeetingCalendar = (relatedType?: string | null, relatedId?: string | number | null) => {
+    const n = Number(relatedId) || 0;
+    const target = relatedType === 'calendar_month' && n > 200000 ? { month: `${Math.floor(n / 100)}-${String(n % 100).padStart(2, '0')}` } : { meetingId: n };
+    try {
+      sessionStorage.setItem('chat_calendar_open', JSON.stringify(target));
+    } catch {
+      // storage unavailable — Chat still opens
+    }
+    setSelfServiceView(null);
+    setShowProfilePage(false);
+    setShowAlertsPage(false);
+    setShowChat(true);
+    setTimeout(() => window.dispatchEvent(new CustomEvent('credence:chat-calendar')), 0);
+  };
+  useEffect(() => {
+    const on = (e: Event) => openMeetingCalendar((e as CustomEvent).detail?.relatedType, (e as CustomEvent).detail?.relatedId);
+    window.addEventListener('credence:open-meeting-calendar', on);
+    return () => window.removeEventListener('credence:open-meeting-calendar', on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Push notifications — registers this device's FCM token (no-op on web /
   // without Firebase configured, see pushNotifications.ts). Tapping a Chat
   // push while the app was backgrounded/closed jumps straight into that
@@ -983,6 +1005,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
         openProfilePhoto();
         return;
       }
+      if (d.type === 'meeting_calendar') return openMeetingCalendar(d.relatedType, d.relatedId);
       if (d.roomId && Number(d.roomId)) {
         setShowAlertsPage(false);
         setPendingChatRoomId(Number(d.roomId));
@@ -1025,6 +1048,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
           }
           // "Add your profile photo": straight to where it is added.
           if (a.relatedType === 'profile_photo_reminder') return openProfilePhoto();
+          if (a.type === 'meeting_calendar') return openMeetingCalendar(a.relatedType, a.relatedId);
           setShowAlertsPage(true);
         }
       });
