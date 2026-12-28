@@ -14,6 +14,7 @@
 // see profileRoutes.ts). Either path ends up broadcasting the same
 // 'receive_message' socket event to every member's open ChatPanel.
 
+import type { CalendarTarget } from './chat/ChatCalendar';
 import { quoteOfMessage, quoteOfReply } from '../lib/chatQuote';
 import { QuoteThumb, QuoteWords } from './chat/ChatQuote';
 import { ChatImageViewer, photoItem, type ChatImageItem, type ChatViewerActions } from './chat/ChatImageViewer';
@@ -30,7 +31,7 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, CheckSquare, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Music, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
+import { CalendarDays, Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, CheckSquare, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Music, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
 import { QuickRepliesPopup, SlashReplyList, useQuickReplies, useSlashReplies } from './chat/ChatQuickReplies';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
 import { SelectActions, SelectBar, SelectBox, selectAction } from './chat/ChatSelectChats';
@@ -215,6 +216,8 @@ function chatPageHidden(): boolean {
 
 // Credence Mail inside the chat window (rail -> Mail) — its own chunk, loaded on first open.
 const CredenceMail = React.lazy(() => import('./mail/CredenceMail').then((m) => ({ default: m.CredenceMail })));
+// Calendar (rail -> Calendar; the top of the list on a phone) — the same.
+const ChatCalendar = React.lazy(() => import('./chat/ChatCalendar').then((m) => ({ default: m.ChatCalendar })));
 
 // Every piece of state of the chat screen except the message box's text goes
 // through useChatState, which notes its value for this render. The message
@@ -272,7 +275,36 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // Mail on the computer rail: only for accounts with Credence Mail (users.can_use_mail, Module Access);
   // the mail API checks the same switch.
   const canMail = user.role === 'superadmin' || !!user.can_use_mail;
-  const [mailOpen, setMailOpen] = useChatState(false);
+  const [mailPane, setMailPane] = useChatState(false);
+  // Calendar (Module Access -> Chat: Calendar / set meetings; MeetingCalendar.ts checks the same two). Mail and the
+  // Calendar take the place of the chats, one at a time.
+  const canCalendar = variant === 'fullscreen' && (user.role === 'superadmin' || !!user.can_view_chat_calendar || !!user.can_manage_chat_calendar);
+  const [calendarOn, setCalendarOn] = useChatState(false);
+  const calendarOpen = calendarOn && canCalendar;
+  const [calendarTarget, setCalendarTarget] = useChatState<CalendarTarget | null>(null);
+  const mailOpen = mailPane && !calendarOpen;
+  const setMailOpen = useCallback((on: boolean) => {
+    setCalendarOn(false);
+    setMailPane(on);
+  }, []);
+  // A tapped "New meeting" / "Meeting tomorrow" notification (App.tsx): straight to its day.
+  useEffect(() => {
+    if (!canCalendar) return;
+    const open = () => {
+      try {
+        const t = sessionStorage.getItem('chat_calendar_open');
+        if (!t) return;
+        sessionStorage.removeItem('chat_calendar_open');
+        setCalendarTarget(JSON.parse(t));
+        setCalendarOn(true);
+      } catch {
+        // no storage: the calendar is opened by hand
+      }
+    };
+    open();
+    window.addEventListener('credence:chat-calendar', open);
+    return () => window.removeEventListener('credence:chat-calendar', open);
+  }, [canCalendar]);
   const [mailUnread, setMailUnread] = useChatState(0);
   useEffect(() => {
     if (!canMail || variant !== 'fullscreen') return;
@@ -1543,6 +1575,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useEffect(() => {
     if (!initialRoomId) return;
     if (rooms.some((r) => r.id === initialRoomId)) {
+      setMailOpen(false);
       openRoom(initialRoomId);
       onInitialRoomHandled?.();
     }
@@ -3147,7 +3180,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             ...(canCall ? [['calls', 'Calls', Phone]] : []),
             ...(canCommunities ? [['communities', 'Communities', Shield]] : [])
           ] as ['chats' | 'calls' | 'communities', string, React.ComponentType<{ className?: string }>][]).map(([k, label, Icon]) => {
-            const on = !mailOpen && (k === 'chats' ? listTab !== 'communities' && listTab !== 'calls' : listTab === k);
+            const on = !mailOpen && !calendarOpen && (k === 'chats' ? listTab !== 'communities' && listTab !== 'calls' : listTab === k);
             const n = k === 'chats' ? unreadChats : k === 'calls' ? missedCalls : 0;
             return (
               <button
@@ -3182,6 +3215,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               )}
             </button>
           )}
+          {canCalendar && (
+            <button
+              type="button"
+              onClick={() => setCalendarOn(true)}
+              aria-label="Calendar"
+              aria-pressed={calendarOpen}
+              title="Calendar"
+              data-testid="chat-rail-calendar"
+              className={`relative w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${calendarOpen ? 'bg-violet-100 text-violet-700' : 'text-slate-500 hover:bg-slate-200/70'}`}
+            >
+              <CalendarDays className="w-5 h-5" />
+            </button>
+          )}
           <span className="flex-1" />
           <button
             type="button"
@@ -3204,12 +3250,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           </React.Suspense>
         </div>
       )}
+      {calendarOpen && (
+        <React.Suspense fallback={<div className="flex-1 p-6 text-sm text-slate-400">Loading calendar…</div>}>
+          <ChatCalendar token={token} onBack={() => setCalendarOn(false)} target={calendarTarget} onTargetDone={() => setCalendarTarget(null)} />
+        </React.Suspense>
+      )}
       {/* Sidebar: room list */}
       <div
         // Full screen: its right edge can be dragged (ChatListResizer); the open chat always keeps room for itself.
         // A tablet has no room for three columns: the list steps aside while the info / search panel is open.
         style={variant === 'fullscreen' ? listWidth : undefined}
-        className={`chat-list relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''} ${activeRoomId && (showInfoPanel || msgSearchOpen) ? 'max-lg:!hidden' : ''}`}
+        className={`chat-list relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''} ${calendarOpen ? '!hidden' : ''} ${activeRoomId && (showInfoPanel || msgSearchOpen) ? 'max-lg:!hidden' : ''}`}
       >
         {variant === 'fullscreen' && <ChatListResizer />}
         <div className="pl-5 pr-3 pt-4 pb-1 flex items-center justify-between gap-1">
@@ -3241,6 +3292,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               {unreadNotices(chatNotices.notices) > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" data-testid="chat-notices-badge">{unreadNotices(chatNotices.notices) > 99 ? '99+' : unreadNotices(chatNotices.notices)}</span>
               )}
+            </button>
+          )}
+          {canCalendar && (
+            <button type="button" onClick={() => setCalendarOn(true)} className="md:hidden p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="Calendar" aria-label="Calendar" data-testid="chat-calendar-button">
+              <CalendarDays className="w-5 h-5" />
             </button>
           )}
           {/* ⋮ — the less used things, so the header stays as light as WhatsApp's. */}
@@ -3924,7 +3980,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       </div>
 
       {/* Main chat window */}
-      <div data-chat-pane {...drop.bind} className={`relative flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''}`}>
+      <div data-chat-pane {...drop.bind} className={`relative flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''} ${calendarOpen ? '!hidden' : ''}`}>
         {!activeRoom && drop.over && <DropHere note="Then choose who gets them" />}
         {!activeRoom ? (
           <ChatWelcome
@@ -4553,7 +4609,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       </div>
 
       {/* Contact info (a direct chat) / Group & Community info */}
-      {msgSearchOpen && activeRoom && !mailOpen && !showInfoPanel && (
+      {msgSearchOpen && activeRoom && !mailOpen && !calendarOpen && !showInfoPanel && (
         // Search messages (WhatsApp's way): a side panel on a computer, the whole
         // chat area on a phone. 📅 jumps to a date; typing lists matching messages.
         <div data-testid="chat-search-panel" className="w-full md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[480px] shrink-0 border-l border-slate-200 bg-white solid-pop flex flex-col absolute md:relative inset-x-0 top-[var(--native-safe-area-inset-top,env(safe-area-inset-top,0px))] bottom-[var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px))] md:inset-auto z-10">
@@ -4670,7 +4726,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           </div>
         </div>
       )}
-      {showInfoPanel && activeRoom && !mailOpen && (
+      {showInfoPanel && activeRoom && !mailOpen && !calendarOpen && (
         // Phone: covers the conversation, but inside .chat-shell's safe-area
         // padding — `inset-0` would put its header under the status bar.
         // solid-pop: in Liquid glass a white box inside another is 55%

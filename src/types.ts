@@ -1073,6 +1073,8 @@ export interface User {
   can_use_chat_quick_replies?: boolean;
   // Chat list -> Select chats and Mark all as read (ChatSelectChats.ts); off until given.
   can_select_chats?: boolean;
+  can_view_chat_calendar?: boolean;
+  can_manage_chat_calendar?: boolean;
   // Chat -> edit photos before sending (draw, text, box, blur, crop).
   can_edit_chat_photos?: boolean;
   can_message_group_members?: boolean;
@@ -2319,7 +2321,9 @@ export type AlertType =
   | 'notice_draft'
   | 'requisition'
   // An interview this account takes was set, moved or cancelled (RecruitmentRoutes.ts).
-  | 'interview';
+  | 'interview'
+  // A meeting set, moved or cancelled, a month shared, or tomorrow's meeting (MeetingCalendar.ts) — opens Chat -> Calendar.
+  | 'meeting_calendar';
 
 export interface Alert {
   id: number;

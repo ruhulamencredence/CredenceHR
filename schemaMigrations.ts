@@ -30,6 +30,7 @@ import { ensureLoanRequestSchema } from "./LoanRequestRoutes";
 import { ensureLoanPlanSchema } from "./LoanPlan";
 import { ensureProfilePhotoRequestSchema } from "./profileRoutes";
 import { ensureEmployeePhotoSchema } from "./EmployeePhotos";
+import { ensureMeetingCalendarSchema } from "./MeetingCalendar";
 import { ensureMobileBillSchema } from "./MobileBillRoutes";
 import { ensureSimInventorySchema } from "./SimInventory";
 import { ensureAttendanceAdminEditSchema } from "./AttendanceAdminEdit";
@@ -1687,6 +1688,8 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   } catch (err: any) {
     console.warn("⚠️ Could not ensure departments table exists: " + err.message);
   }
+  // Chat -> Calendar (MeetingCalendar.ts): its two switches and tables, which point at departments.
+  await ensureMeetingCalendarSchema(dbPool);
   // Branches (Admin Panel -> Branches, its own AdminModuleKey/module
   // permission — see DepartmentsAndBranches.ts) — a GPS-pinned site, kept
   // separate from Projects since Projects also back MPR Entries, Bulk Add

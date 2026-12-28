@@ -2327,3 +2327,15 @@ Edit → Supervisor ট্যাবের ওপরে "From the Department" অ
 
 **Tracking History Report-এ Battery নেই (২২ ডিসেম্বর):** Employee Tracking → Report-এর তালিকা আর তার PDF-এ (Download PDF ও Email দুটোতেই) এখন SL, Date & Time, Location আর Accuracy (m) column থাকে। Battery column সরানো হয়েছে (`EmployeeTrackingPanel.tsx`)। Map-এর popup আর live তালিকায় battery আগের মতোই দেখায়, আর "Battery below …" সতর্কবার্তাও আগের মতো থাকে।
 
+## Chat → Calendar: মাসের meeting schedule (২৮ ডিসেম্বর)
+
+Computer-এ Chat-এর বাঁ দিকের bar-এ Mail-এর নিচে, ফোনে chat list-এর উপরে **Calendar** (`src/components/chat/ChatCalendar.tsx`, API `MeetingCalendar.ts`)। ছাপা notice-এর মতো শুক্র থেকে বৃহস্পতি। Workspace-এর সব company-র একটাই calendar।
+
+- **দুটো switch, শুরুতে বন্ধ:** Module Access → **Chat: Calendar** (`users.can_view_chat_calendar`) শুধু দেখা; **Chat: Calendar — set meetings** (`users.can_manage_chat_calendar`) বসানো, বদলানো, বাতিল, আগের মাস কপি আর Share; দেখাও এর মধ্যে। দুটোতেই Chat চালু থাকতে হয়। Superadmin সব পারেন।
+- **মাস Share না করা পর্যন্ত খসড়া:** শুধু যারা meeting বসান তারা দেখেন, এই সময় meeting সরাসরি **Remove** করা যায়, কেউ খবর পায় না। **Share** করলে calendar দেখতে পারেন এমন সবাই একবার খবর পান (দুজন একসাথে চাপলেও একবার)।
+- **Share-এর পরে:** নতুন meeting, সময়/দিন/জায়গা বদল আর বাতিল হলে শুধু ঐ department-এর যারা calendar দেখতে পারেন তারা খবর পান। Meeting মোছা যায় না, **Cancel meeting** কারণসহ কাটা দাগে থাকে। Share করা মাস থেকে খসড়া মাসে সরানো যায় না। আগের তারিখের বদলে খবর যায় না।
+- **Repeat:** একই মাসের বাকি একই বারগুলোতে, ছুটির দিন বাদে; খবর একটাই। **Copy last month:** ফাঁকা খসড়া মাসে, একই বারের একই ক্রমে (২য় সোমবার → ২য় সোমবার); ছুটি বা না থাকা দিন বাদ যায় আর নাম বলে দেয়।
+- **সতর্কতা:** একই জায়গায় একই সময়ে অন্য meeting থাকলে বা দিনটা ছুটি হলে জিজ্ঞেস করে, চাইলে তবু রাখা যায়। শেষের সময় না দিলে ১ ঘণ্টা ধরা হয়।
+- **মনে করানো:** আগের দিন বিকেল ৫টার পর (ঢাকা) ঐ department-কে একবার "Meeting tomorrow" (`reminded_for`); ১০ মিনিট পরপর দেখে।
+- খবরে চাপলে Chat → Calendar ঐ দিনে খোলে (`credence:open-meeting-calendar`, App.tsx)। **Print the month** computer-এ এক পাতায় (`src/lib/printCalendar.ts`), বাতিল meeting বাদে; ফোনের app-এ নেই।
+- টেবিল: `meeting_calendar`, `meeting_calendar_departments`, `meeting_calendar_months`।

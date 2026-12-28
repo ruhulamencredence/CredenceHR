@@ -87,6 +87,7 @@ import { ensureRosterSchema, registerRosterRoutes } from "./RosterRoutes";
 import { ensureTrackingScheduleSchema, registerTrackingScheduleRoutes } from "./TrackingSchedule";
 import { registerEmployeeHeadcountRoutes } from "./EmployeeHeadcount";
 import { registerEmployeePhotoRoutes } from "./EmployeePhotos";
+import { registerMeetingCalendarRoutes } from "./MeetingCalendar";
 import { registerSimInventoryRoutes } from "./SimInventory";
 import { registerAttendanceAdminEditRoutes } from "./AttendanceAdminEdit";
 import { ensureOvertimeSchema, registerOvertimeRoutes } from "./OvertimeRoutes";
@@ -4195,6 +4196,8 @@ async function startServer() {
   // Employee Directory routes (Admin Panel -> Employees) live in EmployeeRoutes.ts.
   registerEmployeeHeadcountRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB });
   // Employees -> Photos: who has no profile photo, and the reminder.
+  // Chat -> Calendar (MeetingCalendar.ts).
+  registerMeetingCalendarRoutes(app, { authenticateToken, queryDB });
   registerEmployeePhotoRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB });
   registerEmployeeRoutes(app, { ADMIN_MODULE_KEYS, EMPLOYEE_EXT_FIELDS, authenticateToken, getModulePermissionLayersForModule, normalizeEmployeeExtValue, queryDB, requireAdmin, requireModule, requireModuleLayer, todayInDhaka });
 

@@ -320,6 +320,9 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ token, onBack, onOpenLea
         : alert.type === 'notice_draft'
         ? // Admin Panel -> Notices, where the draft waits to be published.
           () => window.dispatchEvent(new CustomEvent('credence:open-admin-module', { detail: 'notices' }))
+        : alert.type === 'meeting_calendar'
+        ? // Chat -> Calendar, at that meeting or month (App.tsx).
+          () => window.dispatchEvent(new CustomEvent('credence:open-meeting-calendar', { detail: { relatedType: alert.related_type, relatedId: alert.related_id } }))
         : alert.type === 'interview'
         ? // Admin Panel -> Recruitment (ATS); opens only for an account with that module.
           () => window.dispatchEvent(new CustomEvent('credence:open-admin-module', { detail: 'recruitment' }))
