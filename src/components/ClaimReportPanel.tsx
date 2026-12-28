@@ -423,7 +423,7 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
         </div>
       </section>
 
-      <section className="bg-white border border-slate-200 rounded-2xl p-4 min-w-0 scroll-mt-20" aria-label="Claim Report" ref={top}>
+      <section className="bg-white border border-slate-200 rounded-2xl p-4 min-w-0 h-fit scroll-mt-20 xl:sticky xl:top-20" aria-label="Claim Report" ref={top}>
         <div className="mb-3">
           <h3 className="text-sm font-bold text-slate-800">Claim Report — {MODE_LABEL[effMode]}</h3>
           <p className="text-[11.5px] text-slate-500">{meta.map(([k, v]) => `${k}: ${v}`).join(' · ')}</p>
@@ -453,7 +453,8 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
         ) : !rows.length ? (
           <p className="text-sm text-slate-400 text-center py-12">No claim matches.</p>
         ) : effMode === 'details' ? (
-          <div className="space-y-3">
+          <>
+          <div key={first} className={`space-y-3 ${BOX}`}>
             {rows.map((r) => (
               <div key={r.id} className="border border-slate-200 rounded-xl p-3">
                 <p className="text-sm font-semibold text-slate-800 flex flex-wrap items-center gap-2">
@@ -515,11 +516,12 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
                 )}
               </div>
             ))}
-            {bar}
           </div>
+          <div className={BAR}>{bar}</div>
+          </>
         ) : effMode === 'department' ? (
           <>
-            <div className="overflow-x-auto border border-slate-200 rounded-xl mb-3">
+            <div className={`scroll-table overflow-x-auto border border-slate-200 rounded-xl mb-3 ${BOX}`}>
               <table className="min-w-full text-xs">
                 <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase tracking-wider">
                   <tr>
@@ -563,7 +565,7 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
                       </React.Fragment>
                     );
                   })}
-                  <tr className="bg-slate-50 font-bold">
+                  <tr className="grand-total bg-slate-50 font-bold">
                     <td className="px-2 py-1.5" colSpan={2}>
                       Total
                     </td>
@@ -581,13 +583,13 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
           </>
         ) : effMode === 'employee' ? (
           <>
-            <EmployeeTable rows={rows} sign={sign} grouped={new Set(rows.map((r) => r.department || 'No department')).size > 1} />
+            <EmployeeTable tall rows={rows} sign={sign} grouped={new Set(rows.map((r) => r.department || 'No department')).size > 1} />
             <p className="text-[11px] text-slate-400 mt-2">Click an employee to see their claims.</p>
           </>
         ) : (
           <>
-            <ClaimTable rows={rows} one={one} sign={sign && !one} first={first} totals={t} />
-            {bar}
+            <ClaimTable key={first} rows={rows} one={one} sign={sign && !one} first={first} totals={t} tall />
+            <div className={BAR}>{bar}</div>
           </>
         )}
       </section>
@@ -595,14 +597,20 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
   );
 };
 
+// On a computer a long table scrolls inside its own box, so its column names, its
+// Total and the sideways scrollbar are always on the screen (.scroll-table), clear of
+// the round assistant / chat buttons in the corner; so is the pager (BAR).
+const BOX = 'md:max-h-[max(20rem,calc(100dvh-27.5rem))] md:overflow-auto';
+const BAR = 'md:pr-14';
+
 // The claims as a table; `grouped` puts them under their department with a
 // subtotal. One page of a longer list: `first` claims come before it and
 // `totals` are the whole list's.
-const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grouped?: boolean; folded?: Set<string>; onFold?: (g: string) => void; first?: number; totals?: Totals }> = ({ rows, one, sign, grouped, folded, onFold, first = 0, totals }) => {
+const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grouped?: boolean; folded?: Set<string>; onFold?: (g: string) => void; first?: number; totals?: Totals; tall?: boolean }> = ({ rows, one, sign, grouped, folded, onFold, first = 0, totals, tall }) => {
   const num = 'px-2 py-1.5 text-right tabular-nums whitespace-nowrap';
   const th = 'px-2 py-2 text-left whitespace-nowrap';
   const thn = 'px-2 py-2 text-right whitespace-nowrap';
-  const lead = one ? 7 : grouped ? 7 : 10;
+  const lead = one ? 7 : grouped ? 7 : 8;
   const cols = lead + 4 + (sign ? 1 : 0);
   const line = (r: ClaimRow, i: number) => (
     <tr key={r.id}>
@@ -613,10 +621,17 @@ const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grou
           {r.code && <span className="block text-[10px] text-slate-400">{r.code}</span>}
         </td>
       )}
-      {!one && <td className="px-2 py-1.5">{r.designation}</td>}
-      {!one && !grouped && <td className="px-2 py-1.5">{r.department}</td>}
-      <td className="px-2 py-1.5">{r.claim_no}</td>
-      {!grouped && <td className="px-2 py-1.5 whitespace-nowrap">{dmy(r.created)}</td>}
+      {!one && (
+        <td className="px-2 py-1.5">
+          {r.designation}
+          {!grouped && r.department && <span className="block text-[10px] text-slate-500">{r.department}</span>}
+        </td>
+      )}
+      <td className="px-2 py-1.5 whitespace-nowrap">
+        {r.claim_no}
+        {!one && !grouped && <span className="block text-[10px] text-slate-500">{dmy(r.created)}</span>}
+      </td>
+      {one && <td className="px-2 py-1.5 whitespace-nowrap">{dmy(r.created)}</td>}
       <td className="px-2 py-1.5">{r.category}</td>
       {!grouped && <td className="px-2 py-1.5 text-slate-600 min-w-[140px]">{r.description || '—'}</td>}
       <td className="px-2 py-1.5 whitespace-nowrap">{dmy(r.claim_date)}</td>
@@ -633,7 +648,7 @@ const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grou
   const totalRow = (label: string, list: ClaimRow[], key: string, strong = false) => {
     const t = (strong && totals) || totalsOf(list);
     return (
-      <tr key={key} className={`bg-slate-50 ${strong ? 'font-extrabold' : 'font-bold'}`}>
+      <tr key={key} className={`bg-slate-50 ${strong ? 'grand-total font-extrabold' : 'font-bold'}`}>
         <td className="px-2 py-1.5" colSpan={lead}>
           {label}
         </td>
@@ -646,16 +661,15 @@ const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grou
     );
   };
   return (
-    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+    <div className={`overflow-x-auto border border-slate-200 rounded-xl ${tall ? `scroll-table ${BOX}` : ''}`}>
       <table className="min-w-full text-xs">
         <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase tracking-wider">
           <tr>
             <th className={th}>Sl</th>
             {!one && <th className={th}>Employee</th>}
-            {!one && <th className={th}>Designation</th>}
-            {!one && !grouped && <th className={th}>Department</th>}
-            <th className={th}>Claim No.</th>
-            {!grouped && <th className={th}>Created</th>}
+            {!one && <th className={th}>{grouped ? 'Designation' : <>Designation<span className="block font-medium normal-case tracking-normal">Department</span></>}</th>}
+            <th className={th}>{one || grouped ? 'Claim No.' : <>Claim No.<span className="block font-medium normal-case tracking-normal">Created</span></>}</th>
+            {one && <th className={th}>Created</th>}
             <th className={th}>Category</th>
             {!grouped && <th className={th}>Description</th>}
             <th className={th}>Claim Date</th>
@@ -698,7 +712,7 @@ const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grou
 // People one row each (their claims added up); a click opens that person's
 // claims below the row. `grouped` puts them under their department with a
 // subtotal.
-const EmployeeTable: React.FC<{ rows: ClaimRow[]; sign: boolean; grouped?: boolean }> = ({ rows, sign, grouped }) => {
+const EmployeeTable: React.FC<{ rows: ClaimRow[]; sign: boolean; grouped?: boolean; tall?: boolean }> = ({ rows, sign, grouped, tall }) => {
   const [open, setOpen] = useState<Set<number>>(new Set());
   const num = 'px-2 py-1.5 text-right tabular-nums whitespace-nowrap';
   const th = 'px-2 py-2 text-left whitespace-nowrap';
@@ -715,7 +729,7 @@ const EmployeeTable: React.FC<{ rows: ClaimRow[]; sign: boolean; grouped?: boole
   const totalRow = (label: string, list: ClaimRow[], key: string, strong = false) => {
     const t = totalsOf(list);
     return (
-      <tr key={key} className={`bg-slate-50 ${strong ? 'font-extrabold' : 'font-bold'}`}>
+      <tr key={key} className={`bg-slate-50 ${strong ? 'grand-total font-extrabold' : 'font-bold'}`}>
         <td className="px-2 py-1.5" colSpan={3}>
           {label} ({people(t.employees)})
         </td>
@@ -781,7 +795,7 @@ const EmployeeTable: React.FC<{ rows: ClaimRow[]; sign: boolean; grouped?: boole
     };
   return (
     <>
-    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+    <div key={shown[0] ? `${shown[0].g}-${shown[0].e.user_id}` : ''} className={`overflow-x-auto border border-slate-200 rounded-xl ${tall ? `scroll-table ${BOX}` : ''}`}>
       <table className="min-w-full text-xs">
         <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase tracking-wider">
           <tr>
@@ -817,7 +831,7 @@ const EmployeeTable: React.FC<{ rows: ClaimRow[]; sign: boolean; grouped?: boole
         </tbody>
       </table>
     </div>
-    {bar}
+    <div className={BAR}>{bar}</div>
     </>
   );
 };
