@@ -99,6 +99,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, token, onBack, o
     setMobileTab('settings');
     setPanel((p) => (p === 'book' ? 'contact' : p));
   }, [canServiceBook]);
+  // Personal Data, where the photo is added (from an "Add your profile photo" alert).
+  const showPhoto = () => {
+    if (window.matchMedia('(min-width: 768px)').matches) setPanel('personal');
+    else setShowPersonalData(true);
+  };
   const showServiceBook = () => {
     if (!canServiceBook) return;
     setPanel('book');
@@ -106,7 +111,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, token, onBack, o
   };
   useEffect(() => {
     try {
-      if (sessionStorage.getItem('profile_open') === 'service_book') showServiceBook();
+      const want = sessionStorage.getItem('profile_open');
+      if (want === 'service_book') showServiceBook();
+      if (want === 'photo') showPhoto();
       sessionStorage.removeItem('profile_open');
     } catch {
       // storage unavailable
@@ -117,6 +124,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ user, token, onBack, o
   useEffect(() => {
     const onOpen = (e: Event) => {
       if ((e as CustomEvent).detail === 'service_book') showServiceBook();
+      if ((e as CustomEvent).detail === 'photo') showPhoto();
       try {
         sessionStorage.removeItem('profile_open');
       } catch {

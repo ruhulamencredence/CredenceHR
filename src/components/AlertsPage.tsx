@@ -323,6 +323,9 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ token, onBack, onOpenLea
         : alert.type === 'interview'
         ? // Admin Panel -> Recruitment (ATS); opens only for an account with that module.
           () => window.dispatchEvent(new CustomEvent('credence:open-admin-module', { detail: 'recruitment' }))
+        : alert.type === 'profile_photo' && alert.related_type === 'profile_photo_reminder'
+        ? // Their own Profile, where the photo is added (App.tsx listens).
+          () => window.dispatchEvent(new CustomEvent('credence:open-profile-photo'))
         : alert.type === 'profile_photo' && alert.related_type === 'profile_photo_request'
         ? // Only the Profile photo approvals popup, over whatever page is open
           // (App.tsx listens; Superadmin) — no page change.

@@ -936,6 +936,25 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     if (!showChat) setChatAppMode(false);
   }, [showChat]);
 
+  // "Add your profile photo" (EmployeePhotos.ts): the Profile page, open on its photo.
+  const openProfilePhoto = () => {
+    try {
+      sessionStorage.setItem('profile_open', 'photo');
+    } catch {
+      // storage unavailable — the event below still opens it
+    }
+    setSelfServiceView(null);
+    setShowChat(false);
+    setShowAlertsPage(false);
+    setShowProfilePage(true);
+    setTimeout(() => window.dispatchEvent(new CustomEvent('credence:profile-open', { detail: 'photo' })), 0);
+  };
+  useEffect(() => {
+    window.addEventListener('credence:open-profile-photo', openProfilePhoto);
+    return () => window.removeEventListener('credence:open-profile-photo', openProfilePhoto);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Push notifications — registers this device's FCM token (no-op on web /
   // without Firebase configured, see pushNotifications.ts). Tapping a Chat
   // push while the app was backgrounded/closed jumps straight into that
@@ -957,6 +976,11 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
         setShowAlertsPage(false);
         setShowChat(false);
         refreshNotices();
+        return;
+      }
+      if (d.relatedType === 'profile_photo_reminder') {
+        setShowChat(false);
+        openProfilePhoto();
         return;
       }
       if (d.roomId && Number(d.roomId)) {
@@ -999,6 +1023,8 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
             refreshNotices();
             return;
           }
+          // "Add your profile photo": straight to where it is added.
+          if (a.relatedType === 'profile_photo_reminder') return openProfilePhoto();
           setShowAlertsPage(true);
         }
       });

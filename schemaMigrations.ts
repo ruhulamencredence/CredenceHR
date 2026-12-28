@@ -29,6 +29,7 @@ import { ensureHrQuickReportsSchema } from "./HrQuickReports";
 import { ensureLoanRequestSchema } from "./LoanRequestRoutes";
 import { ensureLoanPlanSchema } from "./LoanPlan";
 import { ensureProfilePhotoRequestSchema } from "./profileRoutes";
+import { ensureEmployeePhotoSchema } from "./EmployeePhotos";
 import { ensureMobileBillSchema } from "./MobileBillRoutes";
 import { ensureSimInventorySchema } from "./SimInventory";
 import { ensureAttendanceAdminEditSchema } from "./AttendanceAdminEdit";
@@ -109,6 +110,7 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   await ensureLoanPlanSchema(dbPool);
   // Profile photo approval (profileRoutes.ts) — after user_profile_details.
   await ensureProfilePhotoRequestSchema(dbPool);
+  await ensureEmployeePhotoSchema(dbPool);
   // Payroll -> Allowance & Adjustment (PayrollItemsRoutes.ts) — after
   // ensurePayrollSchema, since its tables point at payrolls.
   await ensurePayrollItemsSchema(dbPool);

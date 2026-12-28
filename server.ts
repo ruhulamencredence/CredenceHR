@@ -86,6 +86,7 @@ import { ensureMailSchema, registerMailRoutes } from "./MailRoutes";
 import { ensureRosterSchema, registerRosterRoutes } from "./RosterRoutes";
 import { ensureTrackingScheduleSchema, registerTrackingScheduleRoutes } from "./TrackingSchedule";
 import { registerEmployeeHeadcountRoutes } from "./EmployeeHeadcount";
+import { registerEmployeePhotoRoutes } from "./EmployeePhotos";
 import { registerSimInventoryRoutes } from "./SimInventory";
 import { registerAttendanceAdminEditRoutes } from "./AttendanceAdminEdit";
 import { ensureOvertimeSchema, registerOvertimeRoutes } from "./OvertimeRoutes";
@@ -621,7 +622,9 @@ const VEHICLE_LAYER_KEYS = ["read", "manage_drivers", "manage_vehicles", "pickup
 // Employees: "read" = everything the module did before; "employee_delete" =
 // delete an Employee record (only one with no pay / service records,
 // EmployeeRecordsGuard.ts). Explicit-only.
-const EMPLOYEE_LAYER_KEYS = ["read", "employee_delete", "emp_headcount", "emp_export"] as const;
+// "emp_photos" = Photos (who has no profile photo), "emp_photo_remind" = ask
+// them for one (EmployeePhotos.ts). Both explicit-only.
+const EMPLOYEE_LAYER_KEYS = ["read", "employee_delete", "emp_headcount", "emp_export", "emp_photos", "emp_photo_remind"] as const;
 // Document Vault: "read" = everything it did before (upload, view, send a
 // document for its own employee's signature); "sign_request" = ask anyone
 // else / several people in order to sign (ESignRoutes.ts). Explicit-only.
@@ -4191,6 +4194,8 @@ async function startServer() {
 
   // Employee Directory routes (Admin Panel -> Employees) live in EmployeeRoutes.ts.
   registerEmployeeHeadcountRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB });
+  // Employees -> Photos: who has no profile photo, and the reminder.
+  registerEmployeePhotoRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB });
   registerEmployeeRoutes(app, { ADMIN_MODULE_KEYS, EMPLOYEE_EXT_FIELDS, authenticateToken, getModulePermissionLayersForModule, normalizeEmployeeExtValue, queryDB, requireAdmin, requireModule, requireModuleLayer, todayInDhaka });
 
   // Notices routes live in NoticeRoutes.ts.
