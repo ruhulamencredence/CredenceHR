@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩১৬টি টেবিল, ৩৪১৯টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩১৮টি টেবিল, ৩৪৪৬টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -778,6 +778,18 @@ Unique: `uq_mail_uid`(account_id,folder_role,uid)
 | `created_at` | datetime | হ্যাঁ | default current_timestamp() | |
 | `updated_at` | datetime | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
 
+### `meeting_calendar_acks`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `group_id` | int(11) | না | PK  | |
+| `month` | char(7) | না | PK  | |
+| `department_id` | int(11) | না | PK  | FK → `departments.id` |
+| `on_paper` | tinyint(1) | না | default 0 | |
+| `user_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `name` | varchar(150) | হ্যাঁ |  | |
+| `acknowledged_at` | datetime | না | default current_timestamp() | |
+
 ### `meeting_calendar_departments`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -794,6 +806,31 @@ Unique: `uq_mail_uid`(account_id,folder_role,uid)
 | `shared_at` | datetime | হ্যাঁ |  | |
 | `shared_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
 | `copied_at` | datetime | হ্যাঁ |  | |
+| `sent_at` | datetime | হ্যাঁ |  | |
+| `sent_by` | int(11) | হ্যাঁ |  | |
+| `approver_id` | int(11) | হ্যাঁ |  | logical → `users` |
+| `sent_back_reason` | varchar(300) | হ্যাঁ |  | |
+| `notes` | text | হ্যাঁ |  | |
+| `prepared_name` | varchar(150) | হ্যাঁ |  | |
+| `prepared_title` | varchar(300) | হ্যাঁ |  | |
+| `prepared_on` | date | হ্যাঁ |  | |
+| `prepared_signature` | mediumblob | হ্যাঁ |  | |
+| `approved_name` | varchar(150) | হ্যাঁ |  | |
+| `approved_title` | varchar(300) | হ্যাঁ |  | |
+| `approved_on` | date | হ্যাঁ |  | |
+| `approved_signature` | mediumblob | হ্যাঁ |  | |
+| `ack_reminded_on` | date | হ্যাঁ |  | |
+
+### `meeting_calendar_settings`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `group_id` | int(11) | না | PK  | |
+| `notes` | text | হ্যাঁ |  | |
+| `prepared_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `approved_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `updated_by` | int(11) | হ্যাঁ |  | |
+| `updated_at` | datetime | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
 
 ### `notice_animations`
 

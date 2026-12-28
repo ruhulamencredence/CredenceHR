@@ -399,6 +399,15 @@ erDiagram
     time end_time
     varchar place
   }
+  meeting_calendar_acks {
+    int group_id PK
+    char month PK
+    int department_id PK,FK
+    int user_id FK
+    tinyint on_paper
+    varchar name
+    datetime acknowledged_at
+  }
   meeting_calendar_departments {
     int meeting_id PK,FK
     int department_id PK,FK
@@ -407,8 +416,15 @@ erDiagram
     int group_id PK
     char month PK
     int shared_by FK
+    int approver_id FK
     datetime shared_at
     datetime copied_at
+    datetime sent_at
+  }
+  meeting_calendar_settings {
+    int group_id PK
+    int prepared_by FK
+    text notes
   }
   notice_animations {
     int id PK
@@ -537,9 +553,13 @@ erDiagram
   users ||..o{ mail_signature_images : "user_id"
   users ||..o{ mail_tasks : "user_id"
   users ||..o{ mail_templates : "user_id"
+  departments ||--o{ meeting_calendar_acks : "department_id"
+  users ||--o{ meeting_calendar_acks : "user_id"
   departments ||--o{ meeting_calendar_departments : "department_id"
   meeting_calendar ||--o{ meeting_calendar_departments : "meeting_id"
   users ||--o{ meeting_calendar_months : "shared_by"
+  users ||..o{ meeting_calendar_months : "approver_id"
+  users ||--o{ meeting_calendar_settings : "prepared_by"
   notices ||--o{ notice_dismissals : "notice_id"
   users ||--o{ notice_dismissals : "user_id"
   notices ||--o{ notice_files : "notice_id"
