@@ -390,6 +390,26 @@ erDiagram
     varchar sender PK
     datetime sent_at
   }
+  meeting_calendar {
+    int id PK
+    int group_id
+    varchar title
+    date meeting_date
+    time start_time
+    time end_time
+    varchar place
+  }
+  meeting_calendar_departments {
+    int meeting_id PK,FK
+    int department_id PK,FK
+  }
+  meeting_calendar_months {
+    int group_id PK
+    char month PK
+    int shared_by FK
+    datetime shared_at
+    datetime copied_at
+  }
   notice_animations {
     int id PK
     varchar name
@@ -450,6 +470,9 @@ erDiagram
     decimal lng
   }
   all_employees {
+    int id PK
+  }
+  departments {
     int id PK
   }
   users {
@@ -514,6 +537,9 @@ erDiagram
   users ||..o{ mail_signature_images : "user_id"
   users ||..o{ mail_tasks : "user_id"
   users ||..o{ mail_templates : "user_id"
+  departments ||--o{ meeting_calendar_departments : "department_id"
+  meeting_calendar ||--o{ meeting_calendar_departments : "meeting_id"
+  users ||--o{ meeting_calendar_months : "shared_by"
   notices ||--o{ notice_dismissals : "notice_id"
   users ||--o{ notice_dismissals : "user_id"
   notices ||--o{ notice_files : "notice_id"

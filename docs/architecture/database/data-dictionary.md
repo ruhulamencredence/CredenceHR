@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩১৩টি টেবিল, ৩৩৯৪টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩১৬টি টেবিল, ৩৪১৯টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -756,6 +756,44 @@ Unique: `uq_mail_uid`(account_id,folder_role,uid)
 | `account_id` | int(11) | না | PK  | |
 | `sender` | varchar(255) | না | PK  | |
 | `sent_at` | datetime | না |  | |
+
+### `meeting_calendar`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `group_id` | int(11) | না | default 1 | |
+| `title` | varchar(150) | না |  | |
+| `meeting_date` | date | না |  | |
+| `start_time` | time | না |  | |
+| `end_time` | time | হ্যাঁ |  | |
+| `place` | varchar(150) | হ্যাঁ |  | |
+| `note` | varchar(1000) | হ্যাঁ |  | |
+| `all_departments` | tinyint(1) | না | default 0 | |
+| `cancelled_at` | datetime | হ্যাঁ |  | |
+| `cancel_reason` | varchar(300) | হ্যাঁ |  | |
+| `reminded_for` | date | হ্যাঁ |  | |
+| `created_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `updated_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `created_at` | datetime | হ্যাঁ | default current_timestamp() | |
+| `updated_at` | datetime | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+
+### `meeting_calendar_departments`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `meeting_id` | int(11) | না | PK  | FK → `meeting_calendar.id` |
+| `department_id` | int(11) | না | PK  | FK → `departments.id` |
+
+### `meeting_calendar_months`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `group_id` | int(11) | না | PK  | |
+| `month` | char(7) | না | PK  | |
+| `shared_at` | datetime | হ্যাঁ |  | |
+| `shared_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `copied_at` | datetime | হ্যাঁ |  | |
 
 ### `notice_animations`
 
@@ -2517,6 +2555,8 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_mobile_bill` | tinyint(1) | না | default 0 | |
 | `can_view_group_dashboard` | tinyint(1) | না | default 0 | |
 | `attendance_project_id` | int(11) | হ্যাঁ |  | FK → `projects.id` |
+| `can_view_chat_calendar` | tinyint(1) | না | default 0 | |
+| `can_manage_chat_calendar` | tinyint(1) | না | default 0 | |
 | `can_add_adhoc_approver` | tinyint(1) | না | default 0 | |
 | `can_view_approval_history` | tinyint(1) | না | default 0 | |
 | `can_use_assistant_voice` | tinyint(1) | না | default 0 | |
