@@ -2023,21 +2023,33 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 
 আগে Settle হওয়া (Full & Final paid) Exit শুধু Exit / Offboarding-এর লম্বা তালিকায় ছিল — ফিল্টার, তারিখ বা Excel ছাড়া; Pending তালিকা, Admin Dashboard, Management Dashboard বা Ready Reports-এ এর হিসাব ছিল না।
 
-- **Exit / Offboarding → Exit Report** (`ExitReport.tsx`, `GET /api/exit-requests/report`): উপরে "Exits / Exit Report" tab। From–To, তারিখ ধরা হবে শেষ কর্মদিবস / Settle (paid) হওয়ার দিন / আবেদনের দিন; Status (Settled, Clearance, Pending, Cancelled — কিছু না বাছলে সব), ধরন, বিভাগ, Branch / Project, কর্মী (type করে খোঁজা)। উপরে Exits, Settled (কতগুলো এখনো খোলা), মোট Net paid, শেষ দিন থেকে টাকা পেতে গড়ে কত দিন। টেবিল: কর্মী (ID · পদ · বিভাগ), ধরন, যোগদান → শেষ দিন, চাকরির সময়, clearance (কতটা, কোন বিভাগ বাকি), Net payable, Status, Settle হওয়ার দিন ও কে (Settlement approve / paid করেছেন যিনি)। "By department" / "By month" — মোট, Resignation / Termination, Settled, খোলা, Net paid। Excel (তালিকা, আর গ্রুপ দেখালে তার sheet), PDF (standard report)। সারি চাপলে Exits tab-এ সেই Exit খোলে। শুধু active company-র কর্মী (company scope); Employee record ছাড়া login-এর Exit আসে, অন্য company-র কর্মীর আসে না।
+- **Exit / Offboarding → Exit Report** (`ExitReport.tsx`, `GET /api/exit-requests/report`): উপরে "Report" বোতাম। From–To, তারিখ ধরা হবে শেষ কর্মদিবস / Settle (paid) হওয়ার দিন / আবেদনের দিন; Status (Settled, Clearance, Pending, Cancelled — কিছু না বাছলে সব), ধরন, বিভাগ, Branch / Project, কর্মী (type করে খোঁজা)। উপরে Exits, Settled (কতগুলো এখনো খোলা), মোট Net paid, শেষ দিন থেকে টাকা পেতে গড়ে কত দিন। টেবিল: কর্মী (ID · পদ · বিভাগ), ধরন, যোগদান → শেষ দিন, চাকরির সময়, clearance (কতটা, কোন বিভাগ বাকি), Net payable, Status, Settle হওয়ার দিন ও কে (Settlement approve / paid করেছেন যিনি)। "By department" / "By month" — মোট, Resignation / Termination, Settled, খোলা, Net paid। Excel (তালিকা, আর গ্রুপ দেখালে তার sheet), PDF (standard report)। সারি চাপলে Exits tab-এ সেই Exit খোলে। শুধু active company-র কর্মী (company scope); Employee record ছাড়া login-এর Exit আসে, অন্য company-র কর্মীর আসে না।
 - **Management Dashboard → Workforce:** "Left this month"-এর সংখ্যা এখন link — Exit Report সেই মাসে (শেষ কর্মদিবস ধরে, Settled + Clearance বাছা) খোলে; নিচে "Open Exit Report" বোতাম। দুটোই শুধু যাঁর Exit Report আছে।
 - **Admin Dashboard → কাজের তালিকা:** নতুন সারি "Exits settled this month" (এ মাসে F&F paid) — "N waiting"-এ গোনা হয় না; চাপলে Exit Report এ মাসে।
 - **HR Operations → Ready Reports:** নতুন preset "Left / settled in a period" (গত ৩০ দিনে Settle হওয়া; চলে যাওয়া কর্মীসহ); Report Builder-এ নতুন দুই কলাম "Exit — Last Working Day" আর "Exit — Settled On"। এখানে টাকা নেই।
 - **অনুমতি:** Exit / Offboarding module-এর নতুন layer **"Exit — Exit Report"** (`exit_report`) — শুধু দেখা, তাই layer save না থাকা account-এ আছে; layer save করা থাকলে টিক দিতে হয়। API `requireModuleLayer("exit_offboarding", "exit_report")`, পাতায় tab আর dashboard-এর link-ও একই layer দেখে।
 
+## Exit / Offboarding পাতা সহজ করা: এক তালিকা, এক পরের কাজ (২৮ ডিসেম্বর)
+
+আগে একই পাতায় দুটো তালিকা (Pending আর সব Exit) আর একজনের কার্ডে সব বোতাম একসাথে ছিল। এখন:
+
+- **এক তালিকা** (`ExitOffboardingPanel.tsx`): প্রতিজনের পাশে চারটা ধাপের দাগ আর একটাই বোতাম, পরের কাজের (`src/lib/exitSteps.ts`): Accept → Take things back → Department clearance → Final settlement। ভাগ: Past the last day, Leaving within 7 days, Later। Filter: In progress, To accept, To return (`exit_dues` থাকলে), To clear (কোন বিভাগে আটকে, সেটাও বাছা যায়), To pay, Finished (Cancelled সহ), সাথে Job Base ও Department।
+- **একজনের পাতা** (`ExitPersonView.tsx`): যে ধাপটা এখন করার, সেটাই খোলা; শেষ হলে পরেরটা খোলে। Asset Receive, SIM Not given, বিভাগের Clear / Undo, loan Deduct (আগের "Add to settlement"), Save draft, Mark paid and finish। কেন টাকা দেওয়া যাচ্ছে না বোতামের নিচে লেখা থাকে; আসল আটকানো আগের মতোই server-এ (409 হলে popup)। পাশে শেষ দিন, notice, ধরন, কারণ আর Documents (PDF / Email / Send for signing)। ফোনের Back আগে তালিকায় ফেরে।
+- **কর্মী বাছার তালিকা** এখন `GET /api/exit-people` (নাম, ID, পদ, বিভাগ), শুধু Exit module লাগে। আগে `/api/users` লাগত, তাই Users module ছাড়া HR-এর New exit আর approver বাছার তালিকা ফাঁকা থাকত।
+- **বাতিল Exit** শুধু দেখা যায়: Accept, Not given, Receive, Clear কোনো বোতাম নেই। PDF / Email থাকে।
+- **Paid হলে settlement আর বদলায় না:** `PUT /api/exit-requests/:id/settlement` তখন 409 (আগে draft save করলে paid Exit আবার unpaid হয়ে যেত)।
+- **Job Base:** "To accept" তালিকা Job Base অনুযায়ী ভাগ (Permanent, Probation, Contractual, Intern, Not set); নামের পাশে, Accept ধাপে (কবে থেকে), New exit popup-এ আর Exit Report-এর filter, column, Excel ও PDF-এ। শুধু দেখানো হয়, notice-এর দিনের কোনো নিয়ম নেই।
+- **অনুমতি:** Job Base-এর নতুন explicit layer `exit_job_base` ("Exit — Job Base of the person leaving"); না থাকলে API Job Base পাঠায়ই না, আর "To accept" সাধারণ ভাগেই থাকে। বাকি সব আগের layer-এই (`exit_dues`, `exit_sim_return`, `exit_asset_return`, `exit_pdf`, `exit_clearance_setup`, `exit_report`)।
+
 ## Exit পাতা থেকেই SIM ফেরত ("Not given") (২৭ ডিসেম্বর)
 
-- Exit / Offboarding → একটা Exit → "Dues from other modules" → Mobile SIM: নম্বরের পাশে **Not given** বোতাম (`ExitDuesCard.tsx`, `POST /api/exit-requests/:id/sims/:simId/not-given`)। জিজ্ঞেস করে, তারপর SIM চালু অবস্থাতেই stock-এ যায় (কারো কাছে নয়), আর Settlement-এর "Blocks payment" উঠে যায়।
+- Exit / Offboarding → একটা Exit → "Take things back" ধাপে SIM-এর পাশে **Not given** বোতাম (`ExitPersonView.tsx`, `POST /api/exit-requests/:id/sims/:simId/not-given`)। জিজ্ঞেস করে, তারপর SIM চালু অবস্থাতেই stock-এ যায় (কারো কাছে নয়), আর Settlement-এর "Blocks payment" উঠে যায়।
 - SIM-এর form-এ Employee ফাঁকা করলে যা হয় এখানেও তা-ই (`takeBackSim`, `SimContactLink.ts`): SIM Inventory-তে তাঁর সময়কাল বন্ধ, limit কর্মীর ধরন অনুযায়ী হলে default-এ, log-এ "Taken back from …", আর Contact No. এই নম্বর হলে তাঁর অন্য চালু SIM বা ফাঁকা।
 - **অনুমতি:** নতুন explicit layer `exit_sim_return` ("Exit — Take the SIM back"), সাথে `exit_dues` লাগে; SIM & Mobile Bill module লাগে না। বাতিল হওয়া Exit-এ চলে না।
 
 ## Exit পাতা থেকেই Asset ফেরত নেওয়া ("Receive") (২৭ ডিসেম্বর)
 
-- একই "Dues from other modules" → Assets: প্রতিটার পাশে **Receive** বোতাম (`POST /api/exit-requests/:id/assets/:assignmentId/receive`)। Asset Management-এর নিজের popup-ই খোলে (`ReceiveReturnModal`): কার কাছ থেকে পাওয়া, অবস্থা Good / Damaged / Lost, note। কর্মী নিজে আগে ফেরত পাঠালে তাঁর কথাও দেখায়, আর তালিকায় লেখা থাকে "sent back, not received yet"।
+- একই "Take things back" ধাপে প্রতিটা asset-এর পাশে **Receive** বোতাম (`POST /api/exit-requests/:id/assets/:assignmentId/receive`)। Asset Management-এর নিজের popup-ই খোলে (`ReceiveReturnModal`): কার কাছ থেকে পাওয়া, অবস্থা Good / Damaged / Lost, note। কর্মী নিজে আগে ফেরত পাঠালে তাঁর কথাও দেখায়, আর তালিকায় লেখা থাকে "sent back, not received yet"।
 - ফল Asset Management-এ ফেরত নেওয়ার মতোই (একই `recordAssetReturn`, `AssetManagementRoutes.ts`): Good → stock, Damaged → Maintenance, Lost → disposed; requisition log, asset-এর history আর কর্মীর notification-সহ। Settlement-এর বাধা উঠে যায়। হারানো বা নষ্ট জিনিসের টাকা নিজে কাটে না, "Other Deductions"-এ লিখতে হয়।
 - দুজন একসাথে একই জিনিস Receive করলে প্রথমজনেরটাই থাকে (Asset Management-এও)।
 - **অনুমতি:** explicit layer `exit_asset_return` ("Exit — Receive assets back"), সাথে `exit_dues`; Asset Management module লাগে না। বাতিল হওয়া Exit-এ চলে না।

@@ -99,10 +99,9 @@ export const ClearanceDepartments: React.FC<{ token: string; users: { id: number
     });
 
   return (
-    <div className="px-6 py-5 border-b border-slate-200 bg-slate-50/60">
+    <div>
       <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
         <div>
-          <p className="text-xs font-bold text-slate-700">Clearance Departments</p>
           <p className="text-[11px] text-slate-500 max-w-xl">
             Every NEW exit gets one clearance item per department below, in this order. The approver gets it in their Approve Application
             queue. Exits already raised keep what they were given.

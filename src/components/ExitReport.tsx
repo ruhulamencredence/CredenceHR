@@ -15,6 +15,7 @@ import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { apiUrl } from '../lib/api';
 import { SearchSelect } from './Combobox';
+import { JOB_BASES, sameBase } from '../lib/exitSteps';
 import { finalizePdfPageNumbers } from '../lib/pdfLetterhead';
 import { savePdfCrossPlatform } from '../lib/saveFile';
 import { drawStandardHeader, loadPdfCompany, standardTable } from '../lib/pdfStandard';
@@ -27,6 +28,8 @@ export interface ExitReportRow {
   designation: string;
   department: string;
   branch: string;
+  // Only with the layer "exit_job_base".
+  job_base?: string;
   joining_date: string | null;
   exit_type: 'resignation' | 'termination';
   reason: string;
@@ -79,6 +82,7 @@ export const ExitReport: React.FC<{ token: string; onOpen?: (exitId: number) => 
   const [department, setDepartment] = useState('');
   const [branch, setBranch] = useState('');
   const [person, setPerson] = useState('');
+  const [jobBase, setJobBase] = useState('');
   const [rows, setRows] = useState<ExitReportRow[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -112,9 +116,11 @@ export const ExitReport: React.FC<{ token: string; onOpen?: (exitId: number) => 
     for (const r of rows || []) if (!m.has(r.user_id)) m.set(r.user_id, r);
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [rows]);
+  // The API sends Job Base only to accounts that may see it.
+  const hasBase = !!rows?.some((r) => r.job_base !== undefined);
   const shown = useMemo(
-    () => (rows || []).filter((r) => (!department || r.department === department) && (!branch || r.branch === branch) && (!person || String(r.user_id) === person)),
-    [rows, department, branch, person]
+    () => (rows || []).filter((r) => (!jobBase || sameBase(r.job_base, jobBase)) && (!department || r.department === department) && (!branch || r.branch === branch) && (!person || String(r.user_id) === person)),
+    [rows, department, branch, person, jobBase]
   );
   const totals = useMemo(() => {
     const settled = shown.filter((r) => r.status === 'settled');
@@ -157,9 +163,10 @@ export const ExitReport: React.FC<{ token: string; onOpen?: (exitId: number) => 
     ['Status', statuses.size ? [...statuses].map(label).join(', ') : 'All'],
     ['Type', type ? label(type) : 'All'],
     ['Department', department || 'All'],
-    ['Branch / Project', branch || 'All']
+    ['Branch / Project', branch || 'All'],
+    ...(hasBase ? ([['Job Base', jobBase || 'All']] as [string, string][]) : [])
   ];
-  const head = ['Sl', 'Employee', 'Employee ID', 'Designation', 'Department', 'Branch / Project', 'Type', 'Joined', 'Last working day', 'Service', 'Clearance', 'Net payable', 'Status', 'Settled on', 'Settled by', 'Reason'];
+  const head = ['Sl', 'Employee', 'Employee ID', 'Designation', 'Department', 'Branch / Project', 'Type', 'Joined', 'Last working day', 'Service', 'Clearance', 'Net payable', 'Status', 'Settled on', 'Settled by', ...(hasBase ? ['Job Base'] : []), 'Reason'];
   const line = (r: ExitReportRow, i: number, num = false) => [
     i + 1,
     r.name,
@@ -176,6 +183,7 @@ export const ExitReport: React.FC<{ token: string; onOpen?: (exitId: number) => 
     label(r.status),
     dmy(r.settled_on),
     r.settled_by_name || '',
+    ...(hasBase ? [r.job_base || ''] : []),
     r.reason
   ];
   const gHead = [view === 'month' ? 'Month' : 'Department', 'Exits', 'Resignation', 'Termination', 'Settled', 'Still open', 'Net paid'];
@@ -193,7 +201,7 @@ export const ExitReport: React.FC<{ token: string; onOpen?: (exitId: number) => 
     const co = await loadPdfCompany(token);
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     const y = drawStandardHeader(doc, co, view === 'list' ? 'Exit Report' : `Exit Report — ${view === 'month' ? 'By month' : 'By department'}`, meta());
-    if (view === 'list') autoTable(doc, { ...standardTable(y), head: [head.slice(0, 15)], body: shown.map((r, i) => line(r, i).slice(0, 15)), styles: { fontSize: 6.5 } } as any);
+    if (view === 'list') autoTable(doc, { ...standardTable(y), head: [head.slice(0, -1)], body: shown.map((r, i) => line(r, i).slice(0, -1)), styles: { fontSize: 6.5 } } as any);
     else autoTable(doc, { ...standardTable(y), head: [gHead], body: groups.map((g) => gLine(g)) } as any);
     finalizePdfPageNumbers(doc);
     await savePdfCrossPlatform(doc, `${fileName}.pdf`);
@@ -250,7 +258,18 @@ export const ExitReport: React.FC<{ token: string; onOpen?: (exitId: number) => 
             ))}
           </SearchSelect>
         </div>
-        <div className="col-span-2">
+        {hasBase && (
+          <div>
+            <label className={lbl}>Job Base</label>
+            <select value={jobBase} onChange={(e) => setJobBase(e.target.value)} className={inp} aria-label="Job Base">
+              <option value="">All</option>
+              {JOB_BASES.map((b) => (
+                <option key={b}>{b}</option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className={hasBase ? '' : 'col-span-2'}>
           <label className={lbl}>Employee</label>
           <SearchSelect value={person} onChange={(e) => setPerson(e.target.value)} className={inp}>
             <option value="">— All employees —</option>
@@ -348,6 +367,7 @@ export const ExitReport: React.FC<{ token: string; onOpen?: (exitId: number) => 
             <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase tracking-wider">
               <tr>
                 <th className="px-3 py-2 text-left">Employee</th>
+                {hasBase && <th className="px-3 py-2 text-left">Job Base</th>}
                 <th className="px-3 py-2 text-left">Type</th>
                 <th className="px-3 py-2 text-left">Joined → Last day</th>
                 <th className="px-3 py-2 text-left">Service</th>
@@ -364,6 +384,7 @@ export const ExitReport: React.FC<{ token: string; onOpen?: (exitId: number) => 
                     <span className="font-semibold text-slate-800">{r.name}</span>
                     <span className="block text-[11px] text-slate-500">{[r.employee_code, r.designation, r.department].filter(Boolean).join(' · ')}</span>
                   </td>
+                  {hasBase && <td className="px-3 py-2">{r.job_base || '—'}</td>}
                   <td className="px-3 py-2">
                     <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${r.exit_type === 'termination' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>{label(r.exit_type)}</span>
                   </td>
