@@ -1842,6 +1842,12 @@ html[data-lglass][data-lglass] .solid-pop.solid-pop.solid-pop.solid-pop {
   background: rgba(255, 255, 255, 0.97) !important;
   -webkit-backdrop-filter: blur(calc(24px * var(--glass-k, 1))) saturate(160%); backdrop-filter: blur(calc(24px * var(--glass-k, 1))) saturate(160%);
 }
+/* A table in its own scrolling box: the column names stay at the top and the
+   Total at the bottom, near solid so the rows don't show through (Claim Report). */
+.scroll-table > table > thead > tr > th { position: sticky; top: 0; z-index: 2; background: #f8fafc; box-shadow: inset 0 -1px 0 #e2e8f0; }
+.scroll-table > table > tbody > tr.grand-total > td { position: sticky; bottom: 0; z-index: 2; background: #f8fafc; box-shadow: inset 0 1px 0 #e2e8f0; }
+html[data-dark] .scroll-table > table > thead > tr > th { background: #24272c; box-shadow: inset 0 -1px 0 #353940; }
+html[data-dark] .scroll-table > table > tbody > tr.grand-total > td { background: #24272c; box-shadow: inset 0 1px 0 #353940; }
 /* Chat: Contact / Group info — its parts parted by a band of the page's muted
    colour (WhatsApp's look), not hairlines. */
 .chat-info-sections > * + * { border-top: 8px solid var(--g-surface-muted, #f0f4f9); }
