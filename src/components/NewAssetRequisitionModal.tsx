@@ -9,6 +9,7 @@ import { X, AlertTriangle } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { UnitPicker } from './UnitPicker';
+import { EmptyAnswer, EmptyAsk, comesBack, emptyBody, emptyProblem, newEmptyAnswer, useReturnItems } from './AssetEmpties';
 
 // "My Asset" -> "+ New Requisition" — pulled out of AssetManagement.tsx's old
 // in-page "New Requisition" tab into its own popup, same portal/shell/close-
@@ -23,9 +24,11 @@ interface RequisitionItem {
   purpose: string;
   unit: string;
   quantity: number;
+  // Asked only for an item that comes back empty (toner, cartridge…).
+  empty: EmptyAnswer;
 }
 
-const emptyItem = (): RequisitionItem => ({ item_name: '', purpose: '', unit: 'pcs', quantity: 1 });
+const emptyItem = (): RequisitionItem => ({ item_name: '', purpose: '', unit: 'pcs', quantity: 1, empty: newEmptyAnswer() });
 
 function authHeaders(): HeadersInit {
   const token = localStorage.getItem('mpr_token');
@@ -42,6 +45,8 @@ export const NewAssetRequisitionModal: React.FC<NewAssetRequisitionModalProps> =
   const [meta, setMeta] = useState({ urgency: 'medium', target_date: '' });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const token = localStorage.getItem('mpr_token') || '';
+  const [returnItems] = useReturnItems(token);
 
   useBackButtonClose(true, submitting ? () => {} : onClose);
 
@@ -73,12 +78,17 @@ export const NewAssetRequisitionModal: React.FC<NewAssetRequisitionModalProps> =
         if (!it.purpose) throw new Error('Every item needs a purpose.');
         if (!it.unit) throw new Error('Every item needs a unit.');
         if (!it.quantity || it.quantity <= 0) throw new Error('Every item needs a quantity greater than 0.');
+        const p = comesBack(returnItems, it.item_name) ? emptyProblem(it.empty, it.quantity) : null;
+        if (p) throw new Error(`${it.item_name}: ${p}`);
       }
 
       const res = await fetch(apiUrl('/api/assets/requisitions'), {
         method: 'POST',
         headers: authHeaders(),
-        body: JSON.stringify({ items: cleanItems, ...meta })
+        body: JSON.stringify({
+          items: cleanItems.map(({ empty, ...it }) => ({ ...it, empty: comesBack(returnItems, it.item_name) ? emptyBody(empty, it.quantity) : undefined })),
+          ...meta
+        })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not submit request.');
@@ -139,17 +149,17 @@ export const NewAssetRequisitionModal: React.FC<NewAssetRequisitionModalProps> =
                   lays out side-by-side (sm+). Below that, columns stack
                   full-width, so each row keeps its own compact label
                   instead (see the sm:hidden labels below). */}
-              <div className="hidden sm:grid grid-cols-12 gap-2.5 px-3.5 pt-3 pb-1.5">
-                <div className="col-span-4 text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Item Name</div>
-                <div className="col-span-4 text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Purpose</div>
-                <div className="col-span-2 text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Unit</div>
-                <div className="col-span-1 text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Qty</div>
-                <div className="col-span-1" />
+              <div className="hidden sm:grid sm:grid-cols-[4fr_3.6fr_1.9fr_1.5fr_1.75rem] gap-2.5 px-3.5 pt-3 pb-1.5">
+                <div className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Item Name</div>
+                <div className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Purpose</div>
+                <div className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Unit</div>
+                <div className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Qty</div>
+                <div />
               </div>
               {items.map((it, idx) => (
                 <div key={idx} className="p-3.5">
-                  <div className="grid grid-cols-12 gap-2.5">
-                    <div className="col-span-12 sm:col-span-4">
+                  <div className="grid grid-cols-12 sm:grid-cols-[4fr_3.6fr_1.9fr_1.5fr_1.75rem] gap-2.5">
+                    <div className="col-span-12 sm:col-span-1">
                       <label className="block text-[10px] uppercase tracking-wide text-slate-400 mb-1 sm:hidden">Item Name</label>
                       <input
                         required
@@ -159,7 +169,7 @@ export const NewAssetRequisitionModal: React.FC<NewAssetRequisitionModalProps> =
                         className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-400"
                       />
                     </div>
-                    <div className="col-span-12 sm:col-span-4">
+                    <div className="col-span-12 sm:col-span-1">
                       <label className="block text-[10px] uppercase tracking-wide text-slate-400 mb-1 sm:hidden">Purpose</label>
                       <input
                         required
@@ -169,7 +179,7 @@ export const NewAssetRequisitionModal: React.FC<NewAssetRequisitionModalProps> =
                         className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-400"
                       />
                     </div>
-                    <div className="col-span-6 sm:col-span-2">
+                    <div className="col-span-6 sm:col-span-1">
                       <label className="block text-[10px] uppercase tracking-wide text-slate-400 mb-1 sm:hidden">Unit</label>
                       <UnitPicker
                         required
@@ -203,6 +213,9 @@ export const NewAssetRequisitionModal: React.FC<NewAssetRequisitionModalProps> =
                       )}
                     </div>
                   </div>
+                  {comesBack(returnItems, it.item_name) && it.quantity > 0 && (
+                    <EmptyAsk token={token} value={it.empty} quantity={it.quantity} onChange={(empty) => updateItem(idx, { empty })} />
+                  )}
                 </div>
               ))}
             </div>

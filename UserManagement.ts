@@ -511,7 +511,7 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
   app.get("/api/users", authenticateToken, requireAdmin, requireModule("users"), async (req: any, res) => {
     try {
       const users = await queryDB(
-        "SELECT id, name, email, username, role, created_at, last_login_lat, last_login_lng, last_login_at, can_edit_delivery_date, can_job_edit, can_use_attendance, can_view_login_location, can_access_user_panel, can_manage_leave, can_view_movement_claims, can_view_bill_claims, can_use_tracking, can_view_budget_module, can_view_leave_summary, can_view_timesheet, can_view_leave_application, can_view_my_leave, can_use_calls, can_use_disappearing, can_send_chat_video, can_use_link_preview, can_translate_chat, can_mention_all_chat, can_use_chat_bubbles, can_select_chat_messages, can_view_chat_albums, can_use_chat_notify_options, can_report_chat_messages, can_use_chat_join_controls, can_use_chat_linked_groups, can_summarize_chat, can_transcribe_chat, can_use_chat_threads, can_view_chat_notices, can_use_chat_groups_filter, can_view_chat_communities, can_share_screen, can_use_call_extras, can_add_call_people, can_share_to_chat, can_use_chat_privacy, can_use_chat_notes, can_use_chat_auto_reply, can_send_chat_audio, can_use_chat_quick_replies, can_select_chats, can_view_chat_calendar, can_manage_chat_calendar, can_edit_chat_photos, can_message_group_members, can_schedule_chat_message, can_use_chat_approvals, can_send_chat_contact, can_send_chat_location, can_send_chat_poll, can_use_chat, can_use_mail, can_view_mail_directory, can_use_mail_groups, can_receive_material, can_return_dispatch, can_give_feedback, can_use_fingerprint, can_view_roster, can_view_my_ot, can_approve_team_ot, can_view_team_checkinout, can_take_break, can_save_ride_places, can_update_check_out, can_add_adhoc_approver, can_view_approval_history, can_view_extension_list, can_use_assistant_voice, can_sign_documents, can_view_payslip, can_request_items, can_email_reports, can_view_group_dashboard, can_view_tasks, can_view_mobile_bill, can_view_service_book, can_view_loan_request, can_view_targets, can_use_ai_assistant, can_handle_assistant_support, can_export_assistant_reports, can_grant_module_access, attendance_project_id, is_blocked, blocked_reason, blocked_at FROM users ORDER BY created_at DESC"
+        "SELECT id, name, email, username, role, created_at, last_login_lat, last_login_lng, last_login_at, can_edit_delivery_date, can_job_edit, can_use_attendance, can_view_login_location, can_access_user_panel, can_manage_leave, can_view_movement_claims, can_view_bill_claims, can_use_tracking, can_view_budget_module, can_view_leave_summary, can_view_timesheet, can_view_leave_application, can_view_my_leave, can_use_calls, can_use_disappearing, can_send_chat_video, can_use_link_preview, can_translate_chat, can_mention_all_chat, can_use_chat_bubbles, can_select_chat_messages, can_view_chat_albums, can_use_chat_notify_options, can_report_chat_messages, can_use_chat_join_controls, can_use_chat_linked_groups, can_summarize_chat, can_transcribe_chat, can_use_chat_threads, can_view_chat_notices, can_use_chat_groups_filter, can_view_chat_communities, can_share_screen, can_use_call_extras, can_add_call_people, can_share_to_chat, can_use_chat_privacy, can_use_chat_notes, can_use_chat_auto_reply, can_send_chat_audio, can_use_chat_quick_replies, can_select_chats, can_view_chat_calendar, can_manage_chat_calendar, can_view_asset_empties, can_manage_asset_empties, can_edit_chat_photos, can_message_group_members, can_schedule_chat_message, can_use_chat_approvals, can_send_chat_contact, can_send_chat_location, can_send_chat_poll, can_use_chat, can_use_mail, can_view_mail_directory, can_use_mail_groups, can_receive_material, can_return_dispatch, can_give_feedback, can_use_fingerprint, can_view_roster, can_view_my_ot, can_approve_team_ot, can_view_team_checkinout, can_take_break, can_save_ride_places, can_update_check_out, can_add_adhoc_approver, can_view_approval_history, can_view_extension_list, can_use_assistant_voice, can_sign_documents, can_view_payslip, can_request_items, can_email_reports, can_view_group_dashboard, can_view_tasks, can_view_mobile_bill, can_view_service_book, can_view_loan_request, can_view_targets, can_use_ai_assistant, can_handle_assistant_support, can_export_assistant_reports, can_grant_module_access, attendance_project_id, is_blocked, blocked_reason, blocked_at FROM users ORDER BY created_at DESC"
       );
       // Attach each Admin's module_permissions so the Superadmin's "Module Access"
       // UI has them without a separate round trip per row. Only role='admin' rows
@@ -668,6 +668,8 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
         can_select_chats: u.role === "superadmin" ? true : !!Number(u.can_select_chats || 0),
         can_view_chat_calendar: u.role === "superadmin" ? true : !!Number(u.can_view_chat_calendar || 0),
         can_manage_chat_calendar: u.role === "superadmin" ? true : !!Number(u.can_manage_chat_calendar || 0),
+        can_view_asset_empties: u.role === "superadmin" ? true : !!Number(u.can_view_asset_empties || 0),
+        can_manage_asset_empties: u.role === "superadmin" ? true : !!Number(u.can_manage_asset_empties || 0),
         can_edit_chat_photos: u.role === "superadmin" ? true : !!Number(u.can_edit_chat_photos || 0),
         can_message_group_members: u.role === "superadmin" ? true : !!Number(u.can_message_group_members || 0),
         can_schedule_chat_message: u.role === "superadmin" ? true : !!Number(u.can_schedule_chat_message || 0),
@@ -2129,6 +2131,40 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
       }
       await queryDB("UPDATE users SET can_manage_chat_calendar = ? WHERE id = ?", [canUse ? 1 : 0, id]);
       res.json({ success: true, can_manage_chat_calendar: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // My Asset -> Empties due: see and receive (AssetEmpties.ts).
+  app.put("/api/users/:id/asset-empties-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_view_asset_empties;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_view_asset_empties = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_view_asset_empties: canUse });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // My Asset -> Empties due: which items ask for the empty one (AssetEmpties.ts).
+  app.put("/api/users/:id/asset-empties-manage-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const canUse = !!req.body?.can_manage_asset_empties;
+      const target: any = await queryDB("SELECT id, role FROM users WHERE id = ?", [id]);
+      if (target.length === 0) return res.status(404).json({ error: "User not found" });
+      if (target[0].role !== "admin" && target[0].role !== "user") {
+        return res.status(400).json({ error: "This only applies to Admin and User accounts." });
+      }
+      await queryDB("UPDATE users SET can_manage_asset_empties = ? WHERE id = ?", [canUse ? 1 : 0, id]);
+      res.json({ success: true, can_manage_asset_empties: canUse });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

@@ -22,9 +22,10 @@ import { X, Trash2, PackageCheck } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { Spinner } from './Spinner';
+import { EmptyInfo, ViaLine, emptyExpected, viaOf } from './AssetEmpties';
 import { PersonPicker, PersonValue, SELF_PERSON, personBody, personProblem } from './AssetHandover';
 
-export interface RequestedItem {
+export interface RequestedItem extends EmptyInfo {
   item_name: string;
   purpose?: string | null;
   unit?: string | null;
@@ -45,6 +46,9 @@ interface Line {
   // Which requested item this line hands over, and its requested quantity.
   requested_index: number;
   max_quantity: number | null;
+  // An item that comes back empty: what was promised, and how many the store got.
+  source: RequestedItem;
+  empty_received: string;
 }
 
 interface AssetFulfillModalProps {
@@ -76,6 +80,8 @@ export function AssetFulfillModal({ token, requisitionId, mode, requesterName, i
       note: '',
       category: it.item_name || undefined,
       requested_index: i,
+      source: it,
+      empty_received: String(Math.min(Number(it.empty_promised) || 0, emptyExpected(it, Number(it.quantity ?? 1)))),
       max_quantity: it.quantity != null && it.quantity !== '' && Number(it.quantity) > 0 ? Number(it.quantity) : null,
       requested: it.item_name ? `${it.item_name} × ${Number(it.quantity ?? 1)} ${it.unit || 'pcs'}${it.purpose ? ` — ${it.purpose}` : ''}` : undefined
     }))
@@ -88,6 +94,28 @@ export function AssetFulfillModal({ token, requisitionId, mode, requesterName, i
     const d = new Date(Date.now() - new Date().getTimezoneOffset() * 60e3);
     return d.toISOString().slice(0, 16);
   });
+  const expected = (l: Line) => emptyExpected(l.source, Number(l.quantity) || 0);
+  const emptyInput = (l: Line, idx: number) => (
+    <>
+      <input
+        type="number"
+        min={0}
+        max={expected(l)}
+        step="any"
+        value={l.empty_received}
+        onChange={(e) => update(idx, { empty_received: e.target.value })}
+        aria-label={`Empty ${l.source.item_name} received`}
+        className="w-12 max-sm:w-16 text-[11px] max-sm:text-sm px-1.5 py-1 max-sm:py-1.5 bg-white border border-slate-300 rounded-md text-right tabular-nums focus:ring-2 focus:ring-blue-600 focus:outline-none"
+      />{' '}
+      of {expected(l)}
+    </>
+  );
+  const askEmpty = lines.some((l) => l.source.empty_word);
+  const [emptyBy, setEmptyBy] = useState<PersonValue>(() => viaOf(items.find((it) => it.empty_word && Number(it.empty_promised) > 0)));
+  const anyEmpty = lines.some((l) => expected(l) > 0 && Number(l.empty_received) > 0);
+  const stillDue = lines
+    .map((l) => ({ name: l.source.item_name, strict: l.source.empty_strict, n: Math.round((expected(l) - (Number(l.empty_received) || 0)) * 100) / 100 }))
+    .filter((d) => d.n > 0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,9 +129,18 @@ export function AssetFulfillModal({ token, requisitionId, mode, requesterName, i
       if (l.max_quantity != null && Number(l.quantity) > l.max_quantity) {
         return setError(`Item #${i + 1}: at most ${l.max_quantity} ${l.unit || 'pcs'} were requested.`);
       }
+      const back = expected(l);
+      if (back > 0 && !(Number(l.empty_received) >= 0 && Number(l.empty_received) <= back)) {
+        return setError(`Item #${i + 1}: empty ones received must be between 0 and ${back}.`);
+      }
+      if (l.source.empty_strict && Number(l.empty_received) < back) {
+        return setError(`Item #${i + 1}: ${l.source.item_name} is given only when the empty ones are back.`);
+      }
     }
     const who = personProblem(handedTo, 'Handed over to');
     if (who) return setError(who);
+    const by = anyEmpty ? personProblem(emptyBy, 'Empty brought by') : null;
+    if (by) return setError(by);
     setSaving(true);
     try {
       const url =
@@ -118,9 +155,11 @@ export function AssetFulfillModal({ token, requisitionId, mode, requesterName, i
           remarks: remarks.trim() || undefined,
           handed_to: personBody(handedTo),
           handed_over_at: handedAt ? new Date(handedAt).toISOString() : undefined,
+          empty_by: anyEmpty ? personBody(emptyBy) : undefined,
           items: lines.map((l) => ({
             item_name: l.item_name.trim(),
             requested_index: l.requested_index,
+            empty_received: expected(l) > 0 ? Number(l.empty_received) || 0 : undefined,
             quantity: Number(l.quantity),
             unit: l.unit.trim() || 'pcs',
             serial_number: l.serial_number.trim() || undefined,
@@ -178,6 +217,7 @@ export function AssetFulfillModal({ token, requisitionId, mode, requesterName, i
                   <th className="px-1.5 py-2 border border-slate-200 font-semibold text-slate-700 text-left w-[20%]">Item handed over *</th>
                   <th className="px-1.5 py-2 border border-slate-200 font-semibold text-slate-700 text-right w-16">Qty *</th>
                   <th className="px-1.5 py-2 border border-slate-200 font-semibold text-slate-700 text-left w-16">Unit</th>
+                  {askEmpty && <th className="px-1.5 py-2 border border-slate-200 font-semibold text-slate-700 text-left w-28 max-sm:hidden">Empty received</th>}
                   <th className="px-1.5 py-2 border border-slate-200 font-semibold text-slate-700 text-left">Serial No</th>
                   <th className="px-1.5 py-2 border border-slate-200 font-semibold text-slate-700 text-left">Asset Tag</th>
                   <th className="px-1.5 py-2 border border-slate-200 font-semibold text-slate-700 text-left">Note</th>
@@ -208,6 +248,15 @@ export function AssetFulfillModal({ token, requisitionId, mode, requesterName, i
                     <td className="p-0 border border-slate-200 align-top">
                       <UnitPicker value={l.unit} onChange={(unit) => update(idx, { unit })} className={cellInput} />
                     </td>
+                    {askEmpty && (
+                      <td className="px-1.5 py-1 border border-slate-200 align-top whitespace-nowrap max-sm:hidden">
+                        {expected(l) > 0 ? (
+                          emptyInput(l, idx)
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                    )}
                     <td className="p-0 border border-slate-200 align-top">
                       <input value={l.serial_number} onChange={(e) => update(idx, { serial_number: e.target.value })} placeholder="Optional" className={cellInput} />
                     </td>
@@ -234,6 +283,33 @@ export function AssetFulfillModal({ token, requisitionId, mode, requesterName, i
               </tbody>
             </table>
           </div>
+
+          {askEmpty && (stillDue.length > 0 || anyEmpty) && (
+            <div className="space-y-2" data-testid="empty-handover">
+              {/* On a phone the table scrolls sideways, so the count is asked here. */}
+              {lines.map((l, idx) =>
+                expected(l) > 0 ? (
+                  <div key={idx} className="sm:hidden flex items-center justify-between gap-3 text-[13px]">
+                    <span className="min-w-0 font-semibold text-slate-800">Empty {l.source.item_name} received</span>
+                    <span className="shrink-0">{emptyInput(l, idx)}</span>
+                  </div>
+                ) : null
+              )}
+              <p className="text-[13px]">
+                {stillDue.length ? (
+                  <>
+                    <span className="font-semibold text-amber-700">
+                      {stillDue.map((d) => `${d.n} empty ${d.name}`).join(', ')} still due from {requesterName || 'the requester'}.
+                    </span>{' '}
+                    <span className="text-slate-500">{stillDue.some((d) => d.strict) ? 'No new one is given before it is back.' : 'They are reminded until the store gets it.'}</span>
+                  </>
+                ) : (
+                  <span className="font-semibold text-emerald-700">All empty ones received.</span>
+                )}
+              </p>
+              {anyEmpty && <ViaLine token={token} label="Empty brought by" selfLabel={requesterName || 'The requester'} value={emptyBy} onChange={setEmptyBy} />}
+            </div>
+          )}
 
           <p className="text-[11px] text-slate-400">Only the requested items can be handed over — remove a line or lower its quantity if something isn't given.</p>
 

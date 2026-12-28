@@ -35,6 +35,7 @@
 //     Superadmin, whoever raised it, its approvers, and accounts with
 //     Payroll's "See salary amounts"; everyone else gets "*****".
 
+import { emptyText, withEmptyInfo } from "./AssetEmpties";
 import { validInFor, dayOf } from "./OffsiteReconcile";
 import type { Express } from "express";
 
@@ -441,8 +442,8 @@ export function registerApprovalDetailsRoutes(app: Express, deps: Deps) {
         ["Supervisor's note", r.manager_remarks],
         ["Status", r.status]
       ]);
-      const items: any[] = (await queryDB("SELECT * FROM asset_requisition_items WHERE requisition_id = ? AND removed_at IS NULL ORDER BY id", [Number(r.id)]).catch(() => [])) || [];
-      if (items.length) table = { columns: ["Item", "Purpose", "Qty"], rows: items.map((i) => [i.item_name || "—", i.purpose || "—", `${Number(i.quantity)}${i.unit ? " " + i.unit : ""}`]) };
+      const items: any[] = await withEmptyInfo(queryDB, (await queryDB("SELECT * FROM asset_requisition_items WHERE requisition_id = ? AND removed_at IS NULL ORDER BY id", [Number(r.id)]).catch(() => [])) || [], () => Number(r.employee_user_id));
+      if (items.length) table = { columns: ["Item", "Purpose", "Qty"], rows: items.map((i) => [[i.item_name || "—", emptyText(i)].filter(Boolean).join(" · "), i.purpose || "—", `${Number(i.quantity)}${i.unit ? " " + i.unit : ""}`]) };
       if (r.attachment_filename) attachments = [{ label: r.attachment_filename }];
     } else if (t === "vehicle_requisition") {
       title = `Vehicle — ${r.pickup_location || ""} → ${r.destination || ""}`;

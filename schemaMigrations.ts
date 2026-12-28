@@ -31,6 +31,7 @@ import { ensureLoanPlanSchema } from "./LoanPlan";
 import { ensureProfilePhotoRequestSchema } from "./profileRoutes";
 import { ensureEmployeePhotoSchema } from "./EmployeePhotos";
 import { ensureMeetingCalendarSchema } from "./MeetingCalendar";
+import { ensureAssetEmptiesSchema } from "./AssetEmpties";
 import { ensureMobileBillSchema } from "./MobileBillRoutes";
 import { ensureSimInventorySchema } from "./SimInventory";
 import { ensureAttendanceAdminEditSchema } from "./AttendanceAdminEdit";
@@ -1690,6 +1691,8 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   }
   // Chat -> Calendar (MeetingCalendar.ts): its two switches and tables, which point at departments.
   await ensureMeetingCalendarSchema(dbPool);
+  // My Asset -> Empties due (AssetEmpties.ts): its two switches and tables, which point at requisitions.
+  await ensureAssetEmptiesSchema(dbPool);
   // Branches (Admin Panel -> Branches, its own AdminModuleKey/module
   // permission — see DepartmentsAndBranches.ts) — a GPS-pinned site, kept
   // separate from Projects since Projects also back MPR Entries, Bulk Add

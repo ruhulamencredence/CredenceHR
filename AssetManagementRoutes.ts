@@ -48,6 +48,7 @@
 
 import type { Express } from "express";
 import type { AlertType } from "./Alerts";
+import { registerAssetEmptiesRoutes, withEmptyInfo } from "./AssetEmpties";
 
 interface AssetManagementRouteDeps {
   authenticateToken: any;
@@ -480,13 +481,17 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
   // child rows, so it falls back to a single synthetic item built from its
   // own asset_category/reason/quantity-less legacy shape — old requests
   // still render fine in the itemized UI without a data migration.
+  // Items that come back empty carry what was promised and what is still due
+  // (AssetEmpties.ts).
   async function attachItems<T extends { id: number; asset_category: string; reason: string }>(rows: T[]): Promise<(T & { items: any[] })[]> {
     if (rows.length === 0) return rows as (T & { items: any[] })[];
     const ids = rows.map((r) => r.id);
-    const itemRows = await queryDB(
+    const lines: any[] = await queryDB(
       `SELECT * FROM asset_requisition_items WHERE requisition_id IN (${ids.map(() => "?").join(",")}) ORDER BY id ASC`,
       ids
     );
+    const employeeOf = new Map<number, number>(rows.map((r: any) => [Number(r.id), Number(r.employee_user_id)]));
+    const itemRows = await withEmptyInfo(queryDB, lines, (it) => employeeOf.get(Number(it.requisition_id)) || 0);
     const byRequisition = new Map<number, any[]>();
     for (const it of itemRows) {
       if (!byRequisition.has(it.requisition_id)) byRequisition.set(it.requisition_id, []);
@@ -793,6 +798,7 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
     if (!mobile) throw Object.assign(new Error(`${label}: type the person's mobile number.`), { statusCode: 400 });
     return { kind, employeeId: null, name, mobile };
   }
+  const empties = registerAssetEmptiesRoutes(app, { authenticateToken, queryDB, createAlert, readPerson, logEvent });
   const readWhen = (v: any) => {
     const t = String(v ?? "").trim();
     if (!t) return new Date();
@@ -1039,6 +1045,8 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
         return { item_name, purpose, unit, quantity };
       });
 
+      const promised = await empties.readPromised(Number(req.user.id), cleanItems, items);
+
       const urgencyLevel = ["low", "medium", "high"].includes(urgency) ? urgency : "medium";
       const { category, reason } = summarizeItems(cleanItems);
 
@@ -1062,12 +1070,14 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
         [req.user.id, category, reason, urgencyLevel, target_date || null, filename, mimetype, attachmentBuffer]
       );
 
-      for (const it of cleanItems) {
-        await queryDB(
+      for (const [i, it] of cleanItems.entries()) {
+        const ins: any = await queryDB(
           `INSERT INTO asset_requisition_items (requisition_id, item_name, purpose, unit, quantity)
            VALUES (?, ?, ?, ?, ?)`,
           [result.insertId, it.item_name, it.purpose, it.unit, it.quantity]
         );
+        const p = promised[i];
+        if (p) await empties.savePromised(Number(ins.insertId), p);
       }
 
       await logEvent(
@@ -1130,6 +1140,8 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
         `${req.user.name || "An employee"} submitted a request for ${category}.`,
         alreadyAlerted
       );
+
+      await empties.tellCarriers(req.user, Number(result.insertId), cleanItems, promised);
 
       res.json({ success: true, id: result.insertId });
     } catch (err: any) {
@@ -1551,7 +1563,8 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
     items: ReturnType<typeof cleanHandoverItems>,
     condition: string,
     actor: any,
-    handover: { person: Awaited<ReturnType<typeof readPerson>>; at: Date } = { person: { kind: "self", employeeId: null, name: null, mobile: null }, at: new Date() }
+    handover: { person: Awaited<ReturnType<typeof readPerson>>; at: Date },
+    empty: Awaited<ReturnType<typeof empties.readHandover>>
   ) {
     for (const it of items) {
       if (it.asset_tag) {
@@ -1597,7 +1610,7 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
       userId: requisition.employee_user_id,
       type: "asset_requisition" as AlertType,
       title: "Asset Handed Over",
-      message: `${actor.name || "The fulfiller"} handed over your requisition: ${summary}${handover.person.kind === "self" ? "" : ` — given to ${handover.person.name} on your behalf`}. Please check it in My Asset — Accept & Acknowledge, or report an issue if something is wrong.`,
+      message: `${actor.name || "The fulfiller"} handed over your requisition: ${summary}${handover.person.kind === "self" ? "" : ` — given to ${handover.person.name} on your behalf`}. Please check it in My Asset — Accept & Acknowledge, or report an issue if something is wrong.${empties.stillDue(empty)}`,
       // 'asset_handover' so a click opens My Asset on My Assets (where the
       // Accept button is) rather than the Status tab.
       relatedType: "asset_handover",
@@ -1611,6 +1624,7 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
       details: { items },
       notify: false
     });
+    await empties.saveHandover(requisition, empty, actor);
   }
 
   // POST /api/assets/requisitions/:id/fulfill — Digital Handover of an
@@ -1647,13 +1661,15 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
       if (overRequest) return res.status(400).json({ error: overRequest });
       const condition = ["new", "good"].includes(req.body?.condition_on_assign) ? req.body.condition_on_assign : "good";
       let handover;
+      let empty;
       try {
         handover = { person: await readPerson(req.body?.handed_to, "Handed over to"), at: readWhen(req.body?.handed_over_at) };
+        empty = await empties.readHandover(requisition, (await attachItems([requisition]))[0].items, req.body.items, items, req.body?.empty_by);
       } catch (e: any) {
         return res.status(400).json({ error: e.message });
       }
       try {
-        await handOverItems(requisition, items, condition, req.user, handover);
+        await handOverItems(requisition, items, condition, req.user, handover, empty);
       } catch (e: any) {
         if (String(e.message).startsWith("Asset Tag")) return res.status(400).json({ error: e.message });
         throw e;
@@ -1702,8 +1718,10 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
       const condition = ["new", "good"].includes(req.body?.condition_on_assign) ? req.body.condition_on_assign : "good";
       const remarks = typeof req.body?.remarks === "string" ? req.body.remarks.trim().slice(0, 1000) || null : null;
       let handover;
+      let empty;
       try {
         handover = { person: await readPerson(req.body?.handed_to, "Handed over to"), at: readWhen(req.body?.handed_over_at) };
+        empty = await empties.readHandover(requisition, (await attachItems([requisition]))[0].items, req.body.items, items, req.body?.empty_by);
       } catch (e: any) {
         return res.status(400).json({ error: e.message });
       }
@@ -1724,7 +1742,7 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
         [req.user.id, id]
       );
       try {
-        await handOverItems({ ...requisition, status: "approved" }, items, condition, req.user, handover);
+        await handOverItems({ ...requisition, status: "approved" }, items, condition, req.user, handover, empty);
       } catch (e: any) {
         await queryDB("UPDATE asset_requisitions SET status = 'pending', admin_decided_by = ?, admin_decided_at = NULL WHERE id = ?", [null, id]);
         if (String(e.message).startsWith("Asset Tag")) return res.status(400).json({ error: e.message });
@@ -1894,6 +1912,7 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
             "UPDATE asset_requisition_items SET item_name = ?, purpose = ?, unit = ?, quantity = ?, original_quantity = ?, edited_by = ? WHERE id = ?",
             [w.item_name, w.purpose, w.unit, w.quantity, originalQty, req.user.id, w.id]
           );
+          await empties.lineEdited(Number(requisition.employee_user_id), w.id);
           changes.push({
             action: "edited",
             item_name: w.item_name,
@@ -1907,6 +1926,7 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
             [id, w.item_name, w.purpose, w.unit, w.quantity]
           );
           await queryDB("UPDATE asset_requisition_items SET source = ?, edited_by = ? WHERE id = ?", ["supervisor", req.user.id, ins.insertId]);
+          await empties.lineEdited(Number(requisition.employee_user_id), Number(ins.insertId));
           changes.push({ action: "added", item_name: w.item_name, to: { quantity: w.quantity, unit: w.unit, purpose: w.purpose } });
         }
       }

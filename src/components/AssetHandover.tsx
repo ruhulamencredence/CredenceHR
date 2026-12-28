@@ -44,7 +44,7 @@ export const glassInput =
 const label = 'block text-[11px] font-semibold text-slate-600 mb-1';
 
 // The active Employees for the pickers, loaded once per popup.
-function usePeople(token: string, enabled: boolean) {
+export function usePeople(token: string, enabled: boolean) {
   const [people, setPeople] = useState<PersonOption[] | null>(null);
   useEffect(() => {
     if (!enabled || people) return;
@@ -163,7 +163,7 @@ function Chips({ value, options, onChange, name }: { value: string; options: [st
   );
 }
 
-function GlassModal({ title, sub, onClose, busy, children, footer }: { title: string; sub?: React.ReactNode; onClose: () => void; busy?: boolean; children: React.ReactNode; footer?: React.ReactNode }) {
+export function GlassModal({ title, sub, onClose, busy, children, footer }: { title: string; sub?: React.ReactNode; onClose: () => void; busy?: boolean; children: React.ReactNode; footer?: React.ReactNode }) {
   useBackButtonClose(true, onClose);
   return (
     <div className="fixed inset-0 z-[90] liquid-glass-backdrop flex items-end sm:items-center justify-center p-3 sm:p-4" onClick={() => !busy && onClose()}>

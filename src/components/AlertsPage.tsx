@@ -154,7 +154,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ token, onBack, onOpenLea
         : alert.type === 'bill_claim' || alert.type === 'conveyance_disbursed'
         ? onOpenBillClaim
         : alert.type === 'asset_requisition' && alert.related_type !== 'asset_return' && onOpenMyAsset
-        ? () => onOpenMyAsset(alert.related_type === 'asset_requisition' ? 'status' : alert.related_type === 'asset_return_incoming' ? 'returns' : 'my-assets')
+        ? () => onOpenMyAsset(alert.related_type === 'asset_requisition' ? 'status' : alert.related_type === 'asset_return_incoming' ? 'returns' : alert.related_type === 'asset_empties' ? 'empties' : 'my-assets')
         : alert.type === 'resignation'
         ? onOpenResignation
         : alert.type === 'grievance' || alert.type === 'disciplinary'

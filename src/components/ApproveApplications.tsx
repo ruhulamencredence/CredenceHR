@@ -13,6 +13,7 @@ import { ArrowLeft, ShieldCheck, Inbox, CheckCircle2, XCircle, RefreshCw, MapPin
 import { apiUrl } from '../lib/api';
 import { Spinner } from './Spinner';
 import { confirmDialog } from '../lib/confirmDialog';
+import { EmptyInfo, EmptyInfoText } from './AssetEmpties';
 import { AssetFulfillModal } from './AssetFulfillModal';
 import { AssetRequisitionEditItemsModal } from './AssetRequisitionEditItemsModal';
 import { ModulePath } from './ModulePath';
@@ -99,7 +100,7 @@ interface MyApprovalItem extends ClaimReviewFields {
     target_date: string | null;
     has_attachment: boolean;
     attachment_filename: string | null;
-    items: { id?: number; item_name: string; purpose: string; unit: string; quantity: number; source?: string; original_quantity?: number | null }[];
+    items: ({ id?: number; item_name: string; purpose: string; unit: string; quantity: number; source?: string; original_quantity?: number | null } & EmptyInfo)[];
   } | null;
   // True only for a 'vehicle_requisition' item sitting on its Template's
   // FINAL Layer, when that Layer's Approver Type is 'vehicle_maintainer'
@@ -1820,6 +1821,7 @@ useLiveRefresh(() => load(true));
                       <div>
                         <span className="font-medium text-slate-800">{it.item_name}</span>
                         <span className="text-slate-500"> — {it.purpose}</span>
+                        <EmptyInfoText it={it} />
                       </div>
                       <span className="shrink-0 font-semibold text-slate-700">{Number(it.quantity)} {it.unit}</span>
                     </div>
