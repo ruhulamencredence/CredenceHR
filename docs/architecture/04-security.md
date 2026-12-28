@@ -707,6 +707,8 @@ CredenceHR / Credence Chat icon যেটা চাপা হয় সেটা
 
 **Exit পাতা থেকে SIM ফেরত (২৭ ডিসেম্বর):** `POST /api/exit-requests/:id/sims/:simId/not-given` — Exit module + `exit_dues` + explicit layer `exit_sim_return` (শুরুতে শুধু Superadmin)। Server নিজে দেখে SIM-টা ওই Exit-এর কর্মীর নামেই আছে কি না; অন্য কারো SIM বা এর মধ্যে বদলে যাওয়া SIM হলে 409। কে করেছেন SIM-এর log-এ থাকে।
 
+**Employees → Photos (২৮ ডিসেম্বর):** explicit layer `emp_photos` (কার ছবি নেই, Excel) আর `emp_photo_remind` (মনে করানো); শুরুতে শুধু Superadmin। API ছবি পাঠায় না, শুধু আছে / নেই; কর্মী আসেন Department / কোম্পানি সীমার ভেতরে, Remind-ও শুধু তাঁদের, দিনে একবার। কেউ অন্যের ছবি দেখতে বা বদলাতে বাড়তি কিছু পান না।
+
 **Exit পাতায় Job Base (২৮ ডিসেম্বর):** explicit layer `exit_job_base` (শুরুতে শুধু Superadmin)। `GET /api/exit-requests`, `/report` আর `/api/exit-people` — layer না থাকলে Job Base পাঠায় না। `/api/exit-people` (কর্মী বাছার তালিকা) শুধু Exit module-এ, শুধু নাম, ID, পদ, বিভাগ; email বা অনুমতির তথ্য যায় না। নিজের resignation দেখা কর্মী বাড়তি কিছু পান না। Paid settlement আর বদলানো যায় না (409)।
 
 **Exit পাতা থেকে Asset ফেরত (২৭ ডিসেম্বর):** `POST /api/exit-requests/:id/assets/:assignmentId/receive` — Exit module + `exit_dues` + explicit layer `exit_asset_return` (শুরুতে শুধু Superadmin)। Assignment-টা ওই Exit-এর কর্মীরই কি না server দেখে, না হলে 409। কে নিয়েছেন `asset_assignments.received_by`-তে থাকে।

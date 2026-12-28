@@ -2029,6 +2029,15 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 - **HR Operations → Ready Reports:** নতুন preset "Left / settled in a period" (গত ৩০ দিনে Settle হওয়া; চলে যাওয়া কর্মীসহ); Report Builder-এ নতুন দুই কলাম "Exit — Last Working Day" আর "Exit — Settled On"। এখানে টাকা নেই।
 - **অনুমতি:** Exit / Offboarding module-এর নতুন layer **"Exit — Exit Report"** (`exit_report`) — শুধু দেখা, তাই layer save না থাকা account-এ আছে; layer save করা থাকলে টিক দিতে হয়। API `requireModuleLayer("exit_offboarding", "exit_report")`, পাতায় tab আর dashboard-এর link-ও একই layer দেখে।
 
+## Employees → Photos: কার profile photo নেই (২৮ ডিসেম্বর)
+
+Employees পাতায় Directory আর Change History-র পাশে **Photos** tab (`EmployeePhotos.tsx`, API `EmployeePhotos.ts`)। শুধু active কর্মী, আর যাঁকে account-টা এমনিতেই দেখতে পায় (Department / কোম্পানি সীমা)।
+
+- **চার অবস্থা:** Has a photo, Waiting for approval (ছবি দিয়েছেন, Superadmin approve করেননি), No photo, No login (login নেই বা blocked, তাই নিজে দিতে পারেন না)। ছবি থাকা অবস্থায় নতুন ছবি অপেক্ষায় থাকলে তিনি "Has a photo"।
+- তালিকা: খোঁজা, Department, বিভাগ অনুযায়ী গুনতি, Excel (No photo আর By department sheet)। "See photo" (শুধু Superadmin) Photo approvals popup খোলে, "Create login" আগের form।
+- **Remind** (`POST /api/employees/photos/remind`): একজন, বাছাই করা বা সবাইকে "Add your profile photo" alert ও push। একজনকে দিনে একবার (`users.photo_reminded_on`); যাঁর ছবি আছে, অপেক্ষায় বা login নেই, তাঁকে যায় না। Alert বা push-এ চাপলে নিজের Profile-এর Personal Data খোলে, যেখানে ছবি দেওয়া হয়।
+- **অনুমতি:** Employees module-এর দুটো explicit layer: `emp_photos` (তালিকা ও Excel) আর `emp_photo_remind` (Remind; তালিকার টিকও লাগে)।
+
 ## Exit / Offboarding পাতা সহজ করা: এক তালিকা, এক পরের কাজ (২৮ ডিসেম্বর)
 
 আগে একই পাতায় দুটো তালিকা (Pending আর সব Exit) আর একজনের কার্ডে সব বোতাম একসাথে ছিল। এখন:

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom';
 import { useElementHeight } from '../lib/useElementHeight';
 import {
+  Camera,
   Contact, Plus, Trash2, Edit2, X, Search, Eye, EyeOff, Mail, Phone, Briefcase, Building2, KeyRound, ShieldCheck,
   FolderKanban, LayoutGrid, UserCircle2, ClipboardList, MapPin, Users2, Star, Link2, ArrowLeftRight, History,
   Landmark, GraduationCap, FileSpreadsheet
@@ -24,6 +25,7 @@ import { SearchSelect, Combobox } from './Combobox';
 import { EmployeeTeamCard, SupervisorSourceTag } from './EmployeeTeamCard';
 import { UnlinkedLoginsPopup } from './UnlinkedLoginsPopup';
 import { EmployeeHeadcountSheet, employeeLayer, exportEmployees } from './EmployeeHeadcountSheet';
+import { EmployeePhotos } from './EmployeePhotos';
 import { DeptHeaderRow, GroupByBar, statsText, useDeptGrouping } from './DeptGroupRows';
 import { EmployeeFilterBar } from './EmployeeFilterBar';
 import { EmployeeViewPopup } from './EmployeeViewPopup';
@@ -389,7 +391,10 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const grouping = useDeptGrouping('employees');
   const [deptGroups, setDeptGroups] = useState<{ department: string; count: number; active: number; inactive: number; has_login: number }[]>([]);
   // Directory (the employee table) vs. all-employees Change History.
-  const [view, setView] = useState<'directory' | 'history'>('directory');
+  const [view, setView] = useState<'directory' | 'history' | 'photos'>('directory');
+  // Photos: who has no profile photo (EmployeePhotos.tsx).
+  const canPhotos = employeeLayer(user, 'employees', 'photos');
+  const [photosKey, setPhotosKey] = useState(0);
 
   // Project list for the Project Access checklist offered alongside "create a
   // login" — same source Admin Panel -> Users' own Project Access modal uses.
@@ -1152,6 +1157,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
       setMessage({ type: 'success', text: `Login account created for ${creatingLoginFor.name}.` });
       closeCreateLoginForm();
+      setPhotosKey((k) => k + 1);
       fetchAll();
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message || 'Something went wrong' });
@@ -1293,7 +1299,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
             The company-wide employee directory — Employee ID, Name, Designation, Department, Email, Phone.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {/* The Photos list has its own Excel; these belong to the directory. */}
+        <div className={`flex-wrap items-center gap-2 ${view === 'photos' ? 'hidden' : 'flex'}`}>
           {canHeadcount && (
             <button
               type="button"
@@ -1355,7 +1362,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
       <div className="inline-flex p-1 bg-slate-100 rounded-xl gap-1">
         {([
           ['directory', 'Directory', <Contact key="d" className="w-3.5 h-3.5" />],
-          ['history', 'Change History', <History key="h" className="w-3.5 h-3.5" />]
+          ['history', 'Change History', <History key="h" className="w-3.5 h-3.5" />],
+          ...(canPhotos ? [['photos', 'Photos', <Camera key="p" className="w-3.5 h-3.5" />]] : [])
         ] as [typeof view, string, React.ReactNode][]).map(([k, label, icon]) => (
           <button
             key={k}
@@ -1432,7 +1440,16 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
       {unlinkedOpen && <UnlinkedLoginsPopup token={token} onClose={() => setUnlinkedOpen(false)} onLinked={() => void fetchEmployees()} />}
 
-      {view === 'history' ? (
+      {view === 'photos' && canPhotos ? (
+        <EmployeePhotos
+          token={token}
+          canRemind={employeeLayer(user, 'employees', 'photo_remind')}
+          isSuperAdmin={isSuperAdmin}
+          onCreateLogin={(p) => openCreateLoginForm({ id: p.id, employee_id: p.employee_id || null, name: p.name, designation: p.designation, department: p.department, email: p.email, phone: null, is_active: true })}
+          onMessage={setMessage}
+          refreshKey={photosKey}
+        />
+      ) : view === 'history' ? (
         <EmployeeChangeHistory token={token} />
       ) : loading ? (
         <EmployeesTableSkeleton />
