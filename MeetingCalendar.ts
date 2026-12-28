@@ -18,6 +18,12 @@
 // a meeting is cancelled (struck through, with the reason), never removed.
 // The evening before a meeting its departments get a reminder. Only people
 // who can open the calendar are told anything.
+//
+// Notes and signatures (29 Dec 2026), as on the paper notice: the notes, who
+// prepares and who approves are set once and used every month. With somebody to
+// approve, a month is sent to them and their approval is what shares it. Then
+// each department's head acknowledges it (or signs the paper copy). A saved
+// signature is only ever put under what that person did themselves.
 
 import type { Express } from "express";
 import { createAlert } from "./Alerts";
@@ -78,6 +84,46 @@ export async function ensureMeetingCalendarSchema(dbPool: any) {
     PRIMARY KEY (group_id, month),
     FOREIGN KEY (shared_by) REFERENCES users(id) ON DELETE SET NULL
   )`);
+  // Used by every month from now on; a shared month keeps the notes and names it went out with.
+  await run(`CREATE TABLE IF NOT EXISTS meeting_calendar_settings (
+    group_id INT NOT NULL PRIMARY KEY,
+    notes TEXT NULL,
+    prepared_by INT NULL,
+    approved_by INT NULL,
+    updated_by INT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (prepared_by) REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL
+  )`);
+  await run(`CREATE TABLE IF NOT EXISTS meeting_calendar_acks (
+    group_id INT NOT NULL,
+    month CHAR(7) NOT NULL,
+    department_id INT NOT NULL,
+    on_paper TINYINT(1) NOT NULL DEFAULT 0,
+    user_id INT NULL,
+    name VARCHAR(150) NULL,
+    acknowledged_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (group_id, month, department_id),
+    FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+  )`);
+  for (const col of [
+    "sent_at DATETIME NULL",
+    "sent_by INT NULL",
+    "approver_id INT NULL",
+    "sent_back_reason VARCHAR(300) NULL",
+    "notes TEXT NULL",
+    "prepared_name VARCHAR(150) NULL",
+    "prepared_title VARCHAR(300) NULL",
+    "prepared_on DATE NULL",
+    "prepared_signature MEDIUMBLOB NULL",
+    "approved_name VARCHAR(150) NULL",
+    "approved_title VARCHAR(300) NULL",
+    "approved_on DATE NULL",
+    "approved_signature MEDIUMBLOB NULL",
+    "ack_reminded_on DATE NULL"
+  ])
+    await run(`ALTER TABLE meeting_calendar_months ADD COLUMN ${col}`);
 }
 
 // ---- dates (plain "YYYY-MM-DD", never a Date in the server's time zone) ----
@@ -170,6 +216,39 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
     }));
   };
   const one = async (group: number, id: any) => (await load("m.group_id = ? AND m.id = ?", [group, Number(id) || 0]))[0] || null;
+  // The month's own row, without the signature images.
+  const monthRow = async (group: number, month: string): Promise<any> =>
+    ((await queryDB(
+      `/*unscoped*/ SELECT shared_at, sent_at, sent_by, approver_id, sent_back_reason, notes, prepared_name, prepared_title, prepared_on, approved_name, approved_title, approved_on,
+        shared_by FROM meeting_calendar_months WHERE group_id = ? AND month = ?`,
+      [group, month]
+    )) || [])[0] || {};
+  // Who may see a month before it is shared: those who set meetings, and the person it was sent to for approval.
+  const maySee = (cal: any, row: any) => !!row.shared_at || cal.manage || (!!row.sent_at && Number(row.approver_id) === cal.userId);
+  // What the month looks like now: an approval counts only for what the approver had on screen.
+  const stampOf = async (group: number, month: string): Promise<{ n: number; stamp: string }> => {
+    const r = ((await queryDB("/*unscoped*/ SELECT COUNT(*) AS n, MAX(id) AS i, MAX(updated_at) AS u FROM meeting_calendar WHERE group_id = ? AND DATE_FORMAT(meeting_date, '%Y-%m') = ?", [group, month])) || [])[0] || {};
+    return { n: Number(r.n) || 0, stamp: `${Number(r.n) || 0}|${r.i || 0}|${r.u || ""}` };
+  };
+  const readNotes = (v: any): string[] => {
+    try {
+      const a = JSON.parse(v || "[]");
+      return Array.isArray(a) ? a.map(String) : [];
+    } catch {
+      return [];
+    }
+  };
+  const settingsOf = async (group: number) => {
+    const r = ((await queryDB("/*unscoped*/ SELECT notes, prepared_by, approved_by FROM meeting_calendar_settings WHERE group_id = ?", [group])) || [])[0] || {};
+    return { notes: readNotes(r.notes), prepared_by: Number(r.prepared_by) || null, approved_by: Number(r.approved_by) || null };
+  };
+  // Name and "Designation, Department" as printed under a signature.
+  const person = async (userId: number | null): Promise<{ id: number; name: string; title: string } | null> => {
+    if (!userId) return null;
+    const r = ((await queryDB("/*unscoped*/ SELECT u.id, COALESCE(e.name, u.name) AS name, e.designation, e.department FROM users u LEFT JOIN all_employees e ON e.user_id = u.id AND e.is_active = 1 WHERE u.id = ? LIMIT 1", [userId])) || [])[0];
+    return r ? { id: Number(r.id), name: String(r.name || ""), title: [r.designation, r.department].filter(Boolean).join(", ") } : null;
+  };
+  const signatureOf = async (userId: number) => ((await queryDB("/*unscoped*/ SELECT image FROM user_signatures WHERE user_id = ?", [userId]).catch(() => [])) || [])[0]?.image || null;
   const isShared = async (group: number, month: string) =>
     !!((await queryDB("/*unscoped*/ SELECT shared_at FROM meeting_calendar_months WHERE group_id = ? AND month = ?", [group, month])) || [])[0]?.shared_at;
 
@@ -199,6 +278,35 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
       (await queryDB(`/*unscoped*/ SELECT DISTINCT u.id FROM users u JOIN all_employees e ON e.user_id = u.id AND e.is_active = 1 ${DEPT_JOIN} WHERE ${CAN_OPEN} AND d.id IN (${ids.map(() => "?").join(",")})`, [group, ...ids])) || [];
     return rows.map((r) => Number(r.id));
   };
+  // The month's departments (their own meetings, not "All departments"), each with its head and whether it is acknowledged.
+  const acksOf = async (group: number, month: string) => {
+    const rows: any[] =
+      (await queryDB(
+        `/*unscoped*/ SELECT d.id, d.name, c.name AS company, u.id AS head_id, COALESCE(he.name, u.name) AS head, (u.id IS NOT NULL AND ${CAN_OPEN}) AS can_open, a.acknowledged_at, a.on_paper, a.name AS ack_name
+          FROM departments d JOIN companies c ON c.id = d.company_id
+          LEFT JOIN users u ON u.id = COALESCE(d.head_user_id, d.supervisor_user_id)
+          LEFT JOIN all_employees he ON he.user_id = u.id AND he.is_active = 1
+          LEFT JOIN meeting_calendar_acks a ON a.group_id = ? AND a.month = ? AND a.department_id = d.id
+         WHERE EXISTS (SELECT 1 FROM meeting_calendar_departments md JOIN meeting_calendar m ON m.id = md.meeting_id
+            WHERE md.department_id = d.id AND m.group_id = ? AND m.cancelled_at IS NULL AND DATE_FORMAT(m.meeting_date, '%Y-%m') = ?)
+         ORDER BY d.name, c.name`,
+        [group, group, month, group, month]
+      )) || [];
+    const n = new Map<string, number>();
+    const seen = new Set<number>();
+    const list = rows.filter((r) => !seen.has(Number(r.id)) && seen.add(Number(r.id)));
+    for (const r of list) n.set(String(r.name).toLowerCase(), (n.get(String(r.name).toLowerCase()) || 0) + 1);
+    return list.map((r) => ({
+      id: Number(r.id),
+      name: n.get(String(r.name).toLowerCase())! > 1 ? `${r.name} · ${r.company}` : (r.name as string),
+      head_id: Number(r.head_id) || null,
+      head: (r.head as string) || null,
+      can_open: !!Number(r.can_open),
+      acknowledged_on: r.acknowledged_at ? String(r.acknowledged_at).slice(0, 10) : null,
+      on_paper: !!Number(r.on_paper),
+      by: (r.ack_name as string) || null
+    }));
+  };
   const tell = async (people: number[], except: number | null, title: string, message: string, relatedType: string, relatedId: number) => {
     for (const userId of new Set(people)) {
       if (userId !== except) await createAlert(queryDB, { userId, type: "meeting_calendar", title, message, relatedType, relatedId });
@@ -218,8 +326,16 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
     const month = isMonth(req.query.month) ? req.query.month : today.slice(0, 7);
     const from = `${month}-01`;
     const to = `${month}-${pad(lastDay(month))}`;
-    const [shared, mine, branchType] = await Promise.all([isShared(group, month), myDepartments(userId), getEmployeeBranchTypeMap(queryDB, userId)]);
-    const seen = shared || canManage;
+    const [row, mine, branchType, settings] = await Promise.all([monthRow(group, month), myDepartments(userId), getEmployeeBranchTypeMap(queryDB, userId), settingsOf(group)]);
+    const shared = !!row.shared_at;
+    const seen = maySee(req.cal, row);
+    const pending = !shared && !!row.sent_at;
+    const [approver, sender, acks, now] = await Promise.all([
+      seen ? person(pending ? Number(row.approver_id) : settings.approved_by) : null,
+      pending || row.sent_back_reason ? person(Number(row.sent_by) || null) : null,
+      shared ? acksOf(group, month) : [],
+      seen && !shared ? stampOf(group, month) : null
+    ]);
     const [meetings, holidays, next] = await Promise.all([
       seen ? load("m.group_id = ? AND m.meeting_date BETWEEN ? AND ?", [group, from, to]) : [],
       getHolidayMap(queryDB, from, to, branchType.get(userId) || "head_office"),
@@ -239,14 +355,23 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
       my_departments: mine,
       meetings,
       holidays: Object.fromEntries([...holidays].map(([d, h]) => [d, h.title || (h.day_type === "weekend" ? "Weekend" : "Holiday")])),
-      next: next[0] || null
+      next: next[0] || null,
+      // Approval and acknowledgement.
+      approver: approver?.name || null,
+      i_am_approver: !!approver && approver.id === userId,
+      waiting: seen && pending,
+      sent_by: seen ? sender?.name || null : null,
+      sent_back: seen && !pending && !shared ? row.sent_back_reason || null : null,
+      stamp: now?.stamp || null,
+      to_acknowledge: acks.filter((a) => a.head_id === userId && !a.acknowledged_on).map((a) => a.name),
+      acknowledged: canManage && shared ? { done: acks.filter((a) => a.acknowledged_on).length, of: acks.length } : null
     });
   }));
 
   // Which day a notification is about (its meeting may have moved since).
   app.get("/api/calendar/meetings/:id", ...view, wrap(async (req, res) => {
     const m = await one(req.cal.group, req.params.id);
-    if (!m || !(req.cal.manage || (await isShared(req.cal.group, m.date.slice(0, 7))))) return res.status(404).json({ error: "That meeting is not on the calendar any more." });
+    if (!m || !maySee(req.cal, await monthRow(req.cal.group, m.date.slice(0, 7)))) return res.status(404).json({ error: "That meeting is not on the calendar any more." });
     res.json(m);
   }));
 
@@ -406,19 +531,213 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
     res.json({ success: true });
   }));
 
+  // ---- notes and signatures, approval, acknowledgement ----
+
+  app.get("/api/calendar/settings", ...manage, wrap(async (req, res) => {
+    res.json(await settingsOf(req.cal.group));
+  }));
+  // Everyone who could prepare or approve; can_open = the calendar is on for them (an approver needs it).
+  app.get("/api/calendar/people", ...manage, wrap(async (req, res) => {
+    const rows: any[] =
+      (await queryDB(
+        `/*unscoped*/ SELECT u.id, COALESCE(e.name, u.name) AS name, e.employee_id, e.designation, e.department, (${CAN_OPEN}) AS can_open
+          FROM users u LEFT JOIN all_employees e ON e.user_id = u.id AND e.is_active = 1
+         WHERE u.group_id = ? AND COALESCE(u.is_blocked, 0) = 0 AND COALESCE(u.is_onboarding, 0) = 0 ORDER BY name`,
+        [req.cal.group, req.cal.group]
+      )) || [];
+    res.json(rows.map((r) => ({ id: Number(r.id), label: [r.name, r.employee_id, r.designation, r.department].filter(Boolean).join(" · "), can_open: !!Number(r.can_open) })));
+  }));
+  const canOpen = async (group: number, userId: number) => ((await queryDB(`/*unscoped*/ SELECT u.id FROM users u WHERE u.id = ? AND ${CAN_OPEN}`, [userId, group])) || []).length > 0;
+
+  app.put("/api/calendar/settings", ...manage, wrap(async (req, res) => {
+    const { userId, group } = req.cal;
+    const notes = (Array.isArray(req.body?.notes) ? req.body.notes : []).map((t: any) => String(t ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
+    if (notes.length > 10) return res.status(400).json({ error: "At most 10 notes." });
+    if (notes.some((t: string) => t.length > 500)) return res.status(400).json({ error: "A note is too long (500 letters at most)." });
+    const prepared = Number(req.body?.prepared_by) || null;
+    const approver = Number(req.body?.approved_by) || null;
+    for (const id of [prepared, approver]) {
+      if (id && !((await queryDB("/*unscoped*/ SELECT id FROM users WHERE id = ? AND group_id = ? AND COALESCE(is_blocked, 0) = 0", [id, group])) || []).length) return res.status(400).json({ error: "That account is not active. Pick someone else." });
+    }
+    if (approver && !(await canOpen(group, approver))) return res.status(400).json({ error: `${(await person(approver))?.name} cannot open the calendar. Turn on "Chat: Calendar" in Module Access first.` });
+    await queryDB(
+      `/*unscoped*/ INSERT INTO meeting_calendar_settings (group_id, notes, prepared_by, approved_by, updated_by) VALUES (?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE notes = VALUES(notes), prepared_by = VALUES(prepared_by), approved_by = VALUES(approved_by), updated_by = VALUES(updated_by)`,
+      [group, JSON.stringify(notes), prepared, approver, userId]
+    );
+    // A month already waiting goes to the new approver; with nobody to approve it is a draft again.
+    const waiting: any[] = (await queryDB("/*unscoped*/ SELECT month FROM meeting_calendar_months WHERE group_id = ? AND sent_at IS NOT NULL AND shared_at IS NULL AND approver_id <> COALESCE(?, 0)", [group, approver])) || [];
+    if (waiting.length) await queryDB(`/*unscoped*/ UPDATE meeting_calendar_months SET approver_id = ?${approver ? "" : ", sent_at = NULL"} WHERE group_id = ? AND sent_at IS NOT NULL AND shared_at IS NULL`, [approver, group]);
+    res.json({ success: true });
+    if (approver && approver !== userId) later(async () => {
+      for (const w of waiting) await tell([approver], null, "Schedule to approve", `The meeting schedule for ${monthName(w.month)} is waiting for your approval.`, "calendar_month", monthId(w.month));
+    });
+  }));
+
+  const monthId = (m: string) => Number(m.replace("-", ""));
+  const claimRow = (group: number, month: string) => queryDB("/*unscoped*/ INSERT IGNORE INTO meeting_calendar_months (group_id, month) VALUES (?, ?)", [group, month]);
+  // Who prepared it, as printed. Their saved signature only when they sent or shared it themselves.
+  const preparedBy = async (group: number, actor: number) => {
+    const who = (await person((await settingsOf(group)).prepared_by || actor))!;
+    return [who.name, who.title, todayDhaka(), who.id === actor ? await signatureOf(actor) : null];
+  };
+  const PREPARED = "prepared_name = ?, prepared_title = ?, prepared_on = ?, prepared_signature = ?";
+  // It is out: everyone once, a department head also what is asked of them.
+  const announce = async (group: number, month: string, except: number) => {
+    const heads = new Map<number, string[]>();
+    for (const a of await acksOf(group, month)) if (a.head_id && !a.acknowledged_on) heads.set(a.head_id, [...(heads.get(a.head_id) || []), a.name]);
+    const out = `The meeting schedule for ${monthName(month)} is out.`;
+    for (const id of await everyone(group)) await tell([id], except, "Meeting schedule", heads.has(id) ? `${out} Please acknowledge it for ${heads.get(id)!.join(", ")}.` : out, "calendar_month", monthId(month));
+  };
+
+  // Shared straight away: only when nobody is set to approve.
   app.post("/api/calendar/months/:month/share", ...manage, wrap(async (req, res) => {
     const { userId, group } = req.cal;
     const month = req.params.month;
     if (!isMonth(month)) return res.status(400).json({ error: "Unknown month." });
-    const n = Number(((await queryDB("/*unscoped*/ SELECT COUNT(*) AS n FROM meeting_calendar WHERE group_id = ? AND DATE_FORMAT(meeting_date, '%Y-%m') = ?", [group, month])) || [])[0]?.n || 0);
-    if (!n) return res.status(409).json({ error: "There is no meeting in this month yet." });
-    await queryDB("/*unscoped*/ INSERT IGNORE INTO meeting_calendar_months (group_id, month) VALUES (?, ?)", [group, month]);
+    const settings = await settingsOf(group);
+    if (settings.approved_by) return res.status(409).json({ error: `Send it to ${(await person(settings.approved_by))?.name} for approval.` });
+    if (!(await stampOf(group, month)).n) return res.status(409).json({ error: "There is no meeting in this month yet." });
+    await claimRow(group, month);
     // Claimed first, so two people pressing Share together tell everyone once.
-    const r: any = await queryDB("/*unscoped*/ UPDATE meeting_calendar_months SET shared_at = NOW(), shared_by = ? WHERE group_id = ? AND month = ? AND shared_at IS NULL", [userId, group, month]);
-    const first = !!Number(r?.affectedRows);
-    const told = first && month >= todayDhaka().slice(0, 7);
+    const r: any = await queryDB(`/*unscoped*/ UPDATE meeting_calendar_months SET shared_at = NOW(), shared_by = ?, notes = ?, ${PREPARED} WHERE group_id = ? AND month = ? AND shared_at IS NULL`, [
+      userId,
+      JSON.stringify(settings.notes),
+      ...(await preparedBy(group, userId)),
+      group,
+      month
+    ]);
+    const told = !!Number(r?.affectedRows) && month >= todayDhaka().slice(0, 7);
     res.json({ success: true, told });
-    if (told) later(async () => tell(await everyone(group), userId, "Meeting schedule", `The meeting schedule for ${monthName(month)} is out.`, "calendar_month", Number(month.replace("-", ""))));
+    if (told) later(() => announce(group, month, userId));
+  }));
+
+  app.post("/api/calendar/months/:month/send", ...manage, wrap(async (req, res) => {
+    const { userId, group } = req.cal;
+    const month = req.params.month;
+    if (!isMonth(month)) return res.status(400).json({ error: "Unknown month." });
+    const approver = (await settingsOf(group)).approved_by;
+    if (!approver) return res.status(409).json({ error: "Nobody is set to approve. Pick someone in Notes and signatures, or share it." });
+    const who = await person(approver);
+    if (!(await canOpen(group, approver))) return res.status(409).json({ error: `${who?.name} cannot open the calendar. Turn on "Chat: Calendar" in Module Access, or pick someone else.` });
+    if (!(await stampOf(group, month)).n) return res.status(409).json({ error: "There is no meeting in this month yet." });
+    await claimRow(group, month);
+    const r: any = await queryDB(`/*unscoped*/ UPDATE meeting_calendar_months SET sent_at = NOW(), sent_by = ?, approver_id = ?, sent_back_reason = NULL, ${PREPARED} WHERE group_id = ? AND month = ? AND shared_at IS NULL AND sent_at IS NULL`, [
+      userId,
+      approver,
+      ...(await preparedBy(group, userId)),
+      group,
+      month
+    ]);
+    if (!Number(r?.affectedRows)) return res.status(409).json({ error: "It is already sent, or shared." });
+    res.json({ success: true, approver: who?.name });
+    if (approver !== userId) later(() => tell([approver], null, "Schedule to approve", `The meeting schedule for ${monthName(month)} is waiting for your approval.`, "calendar_month", monthId(month)));
+  }));
+
+  // Only the person it was sent to, a Superadmin included. Body: { stamp } = what they had on screen.
+  app.post("/api/calendar/months/:month/approve", ...view, wrap(async (req, res) => {
+    const { userId, group } = req.cal;
+    const month = req.params.month;
+    if (!isMonth(month)) return res.status(400).json({ error: "Unknown month." });
+    const row = await monthRow(group, month);
+    if (!row.sent_at || row.shared_at || Number(row.approver_id) !== userId) return res.status(409).json({ error: "This month is not waiting for your approval." });
+    const now = await stampOf(group, month);
+    if (!now.n) return res.status(409).json({ error: "There is no meeting in this month any more." });
+    if (now.stamp !== req.body?.stamp) return res.status(409).json({ code: "CHANGED", error: "The schedule was changed after you opened it. Look at it once more, then approve." });
+    const me = (await person(userId))!;
+    const r: any = await queryDB(
+      `/*unscoped*/ UPDATE meeting_calendar_months SET shared_at = NOW(), shared_by = ?, notes = ?, approved_name = ?, approved_title = ?, approved_on = ?, approved_signature = ?
+        WHERE group_id = ? AND month = ? AND shared_at IS NULL AND sent_at IS NOT NULL AND approver_id = ?`,
+      [userId, JSON.stringify((await settingsOf(group)).notes), me.name, me.title, todayDhaka(), await signatureOf(userId), group, month, userId]
+    );
+    if (!Number(r?.affectedRows)) return res.status(409).json({ error: "This month is not waiting for your approval." });
+    const told = month >= todayDhaka().slice(0, 7);
+    res.json({ success: true, told });
+    if (told) later(() => announce(group, month, userId));
+  }));
+
+  app.post("/api/calendar/months/:month/send-back", ...view, wrap(async (req, res) => {
+    const { userId, group } = req.cal;
+    const month = req.params.month;
+    const reason = String(req.body?.reason ?? "").replace(/\s+/g, " ").trim();
+    if (!isMonth(month)) return res.status(400).json({ error: "Unknown month." });
+    if (!reason) return res.status(400).json({ error: "Write what should change." });
+    if (reason.length > 300) return res.status(400).json({ error: "That is too long (300 letters at most)." });
+    const row = await monthRow(group, month);
+    const r: any = await queryDB(
+      "/*unscoped*/ UPDATE meeting_calendar_months SET sent_at = NULL, sent_back_reason = ?, prepared_name = NULL, prepared_title = NULL, prepared_on = NULL, prepared_signature = NULL WHERE group_id = ? AND month = ? AND shared_at IS NULL AND sent_at IS NOT NULL AND approver_id = ?",
+      [reason, group, month, userId]
+    );
+    if (!Number(r?.affectedRows)) return res.status(409).json({ error: "This month is not waiting for your approval." });
+    res.json({ success: true });
+    if (row.sent_by) later(async () => tell([Number(row.sent_by)], userId, "Schedule sent back", `${monthName(month)}: ${reason}`, "calendar_month", monthId(month)));
+  }));
+
+  // A department's head: every department of theirs in that month at once.
+  app.post("/api/calendar/months/:month/acknowledge", ...view, wrap(async (req, res) => {
+    const { userId, group } = req.cal;
+    const month = req.params.month;
+    if (!isMonth(month) || !(await isShared(group, month))) return res.status(409).json({ error: "This month is not shared." });
+    const mine = (await acksOf(group, month)).filter((a) => a.head_id === userId);
+    if (!mine.length) return res.status(403).json({ error: "Only the head of a department with a meeting this month can acknowledge it." });
+    const name = (await person(userId))!.name;
+    for (const a of mine) await queryDB("/*unscoped*/ INSERT IGNORE INTO meeting_calendar_acks (group_id, month, department_id, user_id, name, acknowledged_at) VALUES (?, ?, ?, ?, ?, ?)", [group, month, a.id, userId, name, `${todayDhaka()} 00:00:00`]);
+    res.json({ success: true });
+  }));
+
+  app.get("/api/calendar/months/:month/acks", ...manage, wrap(async (req, res) => {
+    if (!isMonth(req.params.month)) return res.status(400).json({ error: "Unknown month." });
+    res.json(await acksOf(req.cal.group, req.params.month));
+  }));
+  // Signed by hand on the printed copy; can be taken back, unlike a head's own acknowledgement.
+  app.put("/api/calendar/months/:month/acks/:department", ...manage, wrap(async (req, res) => {
+    const { userId, group } = req.cal;
+    const month = req.params.month;
+    const id = Number(req.params.department) || 0;
+    if (!isMonth(month) || !(await isShared(group, month))) return res.status(409).json({ error: "This month is not shared." });
+    if (req.body?.on_paper === false) await queryDB("/*unscoped*/ DELETE FROM meeting_calendar_acks WHERE group_id = ? AND month = ? AND department_id = ? AND on_paper = 1", [group, month, id]);
+    else {
+      if (!(await acksOf(group, month)).some((a) => a.id === id)) return res.status(404).json({ error: "That department has no meeting this month." });
+      await queryDB("/*unscoped*/ INSERT IGNORE INTO meeting_calendar_acks (group_id, month, department_id, on_paper, user_id, acknowledged_at) VALUES (?, ?, ?, 1, ?, ?)", [group, month, id, userId, `${todayDhaka()} 00:00:00`]);
+    }
+    res.json({ success: true });
+  }));
+  app.post("/api/calendar/months/:month/remind", ...manage, wrap(async (req, res) => {
+    const { group } = req.cal;
+    const month = req.params.month;
+    if (!isMonth(month) || !(await isShared(group, month))) return res.status(409).json({ error: "This month is not shared." });
+    const heads = new Map<number, string[]>();
+    for (const a of await acksOf(group, month)) if (a.head_id && a.can_open && !a.acknowledged_on) heads.set(a.head_id, [...(heads.get(a.head_id) || []), a.name]);
+    if (!heads.size) return res.status(409).json({ error: "Nobody to remind." });
+    const r: any = await queryDB("/*unscoped*/ UPDATE meeting_calendar_months SET ack_reminded_on = ? WHERE group_id = ? AND month = ? AND (ack_reminded_on IS NULL OR ack_reminded_on <> ?)", [todayDhaka(), group, month, todayDhaka()]);
+    if (!Number(r?.affectedRows)) return res.status(409).json({ error: "They were reminded today. Try again tomorrow." });
+    res.json({ success: true, sent: heads.size });
+    later(async () => {
+      for (const [id, names] of heads) await tell([id], null, "Please acknowledge", `The meeting schedule for ${monthName(month)}, for ${names.join(", ")}.`, "calendar_month", monthId(month));
+    });
+  }));
+
+  // What goes under the printed table. Signature images only for those who prepare or approve it.
+  app.get("/api/calendar/months/:month/sheet", ...view, wrap(async (req, res) => {
+    const { userId, group, manage: canManage } = req.cal;
+    const month = req.params.month;
+    if (!isMonth(month)) return res.status(400).json({ error: "Unknown month." });
+    const row = await monthRow(group, month);
+    if (!maySee(req.cal, row)) return res.status(404).json({ error: "This month is not shared yet." });
+    const settings = await settingsOf(group);
+    const [defPrepared, defApproved, acks] = await Promise.all([person(settings.prepared_by), person(settings.approved_by), acksOf(group, month)]);
+    const images = canManage || Number(row.approver_id) === userId ? ((await queryDB("/*unscoped*/ SELECT prepared_signature, approved_signature FROM meeting_calendar_months WHERE group_id = ? AND month = ?", [group, month])) || [])[0] || {} : {};
+    const png = (b: any) => (b ? `data:image/png;base64,${Buffer.from(b).toString("base64")}` : null);
+    const block = (name: any, title: any, on: any, image: any, def: any) => (name ? { name, title: title || "", on, signature: png(image) } : def ? { name: def.name, title: def.title, on: null, signature: null } : null);
+    // A month shared before this existed has no notes of its own yet: it shows today's.
+    const own = !!row.shared_at && row.notes != null;
+    res.json({
+      notes: own ? readNotes(row.notes) : settings.notes,
+      prepared: block(row.prepared_name, row.prepared_title, row.prepared_on, images.prepared_signature, own ? null : defPrepared),
+      approved: block(row.approved_name, row.approved_title, row.approved_on, images.approved_signature, own ? null : defApproved),
+      approval: own ? !!row.approved_name : !!defApproved,
+      departments: acks.map((a) => ({ name: a.name, by: a.on_paper ? null : a.by, on: a.on_paper ? null : a.acknowledged_on }))
+    });
   }));
 
   // Last month's meetings on the same weekday of the same week (2nd Monday -> 2nd Monday).

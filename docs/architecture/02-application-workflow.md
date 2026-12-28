@@ -2338,4 +2338,8 @@ Computer-এ Chat-এর বাঁ দিকের bar-এ Mail-এর নিচ
 - **সতর্কতা:** একই জায়গায় একই সময়ে অন্য meeting থাকলে বা দিনটা ছুটি হলে জিজ্ঞেস করে, চাইলে তবু রাখা যায়। শেষের সময় না দিলে ১ ঘণ্টা ধরা হয়।
 - **মনে করানো:** আগের দিন বিকেল ৫টার পর (ঢাকা) ঐ department-কে একবার "Meeting tomorrow" (`reminded_for`); ১০ মিনিট পরপর দেখে।
 - খবরে চাপলে Chat → Calendar ঐ দিনে খোলে (`credence:open-meeting-calendar`, App.tsx)। **Print the month** computer-এ এক পাতায় (`src/lib/printCalendar.ts`), বাতিল meeting বাদে; ফোনের app-এ নেই।
-- টেবিল: `meeting_calendar`, `meeting_calendar_departments`, `meeting_calendar_months`।
+- **Notes and signatures (২৯ ডিসেম্বর):** ⋮ → Notes and signatures-এ Notes, Prepared by আর Approved by একবার বসানো, প্রতি মাসে আসে। Share হওয়া মাস তার তখনকার Notes আর নাম রেখে দেয়।
+  - **Approve:** Approved by-তে কেউ থাকলে Share-এর বদলে **Send for approval**; শুধু তিনিই **Approve** করতে পারেন (করলেই মাস Share হয়) বা কারণ লিখে **Send back**। তিনি দেখার পরে schedule বদলালে Approve আটকায়, আবার দেখতে হয়। Approver বদলালে অপেক্ষায় থাকা মাস নতুন জনের কাছে যায়। কেউ না থাকলে আগের মতো সরাসরি Share।
+  - **Acknowledge:** যে department-এর ঐ মাসে (বাতিল নয় এমন) নিজের meeting আছে তার Head of Department (না থাকলে Department Supervisor) এক চাপে করেন; HR তালিকা দেখে, দিনে একবার **Remind**, বা **Signed on paper** দেয় (Undo করা যায়)।
+  - **Print:** Notes, department-দের acknowledgement আর দুটো সই একই পাতায়; বেশি হলে নিজে ছোট হয়।
+- টেবিল: `meeting_calendar`, `meeting_calendar_departments`, `meeting_calendar_months`, `meeting_calendar_settings`, `meeting_calendar_acks`।
