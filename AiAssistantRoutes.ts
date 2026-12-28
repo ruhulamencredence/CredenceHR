@@ -1180,9 +1180,10 @@ const TOOLS: Tool[] = [
       if (u.ok) {
         const rows: any[] = Array.isArray(u.body) ? u.body : u.body?.rows || [];
         const pend = rows.filter((x) => x.status === "pending");
-        data.bill_claims = { total: rows.length, pending: pend.length, pending_amount: pend.reduce((s, x) => s + (Number(x.amount) || 0), 0), recent: rows.slice(0, 5).map((x) => ({ date: x.claim_date, category: x.category, amount: x.amount, status: x.status })) };
+        const claimState = (x: any) => (x.is_disbursed ? "disbursed" : x.status);
+        data.bill_claims = { total: rows.length, pending: pend.length, pending_amount: pend.reduce((s, x) => s + (Number(x.amount) || 0), 0), recent: rows.slice(0, 5).map((x) => ({ date: x.claim_date, category: x.category, amount: x.amount, status: claimState(x) })) };
         parts.push(rows.length
-          ? `**Bill Claim:** মোট ${bn(rows.length)}টি, অপেক্ষমাণ ${bn(pend.length)}টি (${money(data.bill_claims.pending_amount)})\n` + rows.slice(0, 4).map((x) => `• ${bnDate(x.claim_date)} — ${x.category || "Bill"} ${money(x.amount)}: ${st(x.status)}`).join("\n")
+          ? `**Bill Claim:** মোট ${bn(rows.length)}টি, অপেক্ষমাণ ${bn(pend.length)}টি (${money(data.bill_claims.pending_amount)})\n` + rows.slice(0, 4).map((x) => `• ${bnDate(x.claim_date)} — ${x.category || "Bill"} ${money(x.amount)}: ${st(claimState(x))}`).join("\n")
           : "**Bill Claim:** কোনো claim নেই।");
         actions.push({ label: "Bill Claim খুলুন", nav: "claims:billClaim" });
       }

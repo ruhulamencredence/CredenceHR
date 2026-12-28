@@ -322,6 +322,8 @@ flowchart TD
 
 **Bill Disbursement-এর Employee তালিকা (২০ ডিসেম্বর):** Department বাছলে Employee ঘরে কর্মীর তালিকা আগে আসত `/api/users?slim=1` থেকে — সেটা Users module চায়, তাই শুধু Disbursement module যাঁর আছে তাঁর তালিকা খালি থাকত ("All in … (0)")। এখন তালিকা আসে পাতার নিজের `GET /api/conveyance-bills/filter-options`-এর `people` থেকে (যাঁদের bill আছে, নাম · Employee ID · পদ · Department · Branch) — Disbursement / Bill Claim-এর আগের অনুমতি ও scope-এই; নতুন অনুমতি নেই। পরে (একই দিন): bill থাক বা না থাক, Department-এর **সব active কর্মী** তালিকায় আসেন (Employee Directory-র সাথে মেলে); Department / Designation / Branch তালিকাতেও কর্মীদের মান যোগ হয়। Login account নেই এমন কর্মীর id ঋণাত্মক, বাছলে শুধু "কোনো bill নেই" দেখায়।
 
+**কর্মীর Bill Claim পাতায় Disbursed (২৮ ডিসেম্বর):** আগে টাকা দেওয়ার পরও কর্মী নিজের claim-এ শুধু "Approved" দেখতেন। এখন চারটা ট্যাব: Review, **Approved** (টাকা এখনও বাকি, "Payment pending"), **Disbursed** ("Paid <তারিখ>"), Rejected। Claim খুললে টাকা দেওয়ার তারিখ, পরিমাণ (bill-এর লাইনের টাকা), Voucher আর Bill নম্বর। Dashboard-এর My Requests-এও Disbursed। `bill_claims.status` বদলায় না ('approved'-ই থাকে); `GET /api/bill-claims/mine` claim-এর bill (`conveyance_bills.is_disbursed`) থেকে `is_disbursed`, `disbursed_at`, `disbursed_amount`, `voucher_no` পড়ে, তাই Undo করলে নিজে থেকেই Approved-এ ফেরে। শুধু নিজের claim, আগের Bill Claim switch-এই; নতুন অনুমতি নেই।
+
 ## Bill Disbursement → Claim Report (২ ডিসেম্বর)
 
 PiHR-এর Claim Report-এর মতো: Bill Disbursement-এ নতুন tab **Claim Report** (`ClaimReportPanel.tsx`, `BillClaimReport.ts`)।

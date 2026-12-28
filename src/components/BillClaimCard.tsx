@@ -7,7 +7,7 @@ import { useLiveRefresh } from '../lib/liveRefresh';
 import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Wallet, Plus, ChevronRight, Inbox, Paperclip } from 'lucide-react';
-import { BillClaim, BillClaimStatus } from '../types';
+import { BillClaim } from '../types';
 import { apiUrl } from '../lib/api';
 import { formatDate } from '../lib/formatDate';
 import { BillClaimStatusBadge } from './BillClaimStatusBadge';
@@ -31,7 +31,7 @@ interface BillClaimCardProps {
   canSeeApprovalHistory?: boolean;
 }
 
-type ClaimTab = BillClaimStatus;
+type ClaimTab = 'pending' | 'approved' | 'disbursed' | 'rejected';
 
 // One line under a claim in the list when it's back with the employee.
 const ClaimEditNote: React.FC<{ claim: BillClaim }> = ({ claim }) =>
@@ -41,9 +41,18 @@ const ClaimEditNote: React.FC<{ claim: BillClaim }> = ({ claim }) =>
     <div className="text-[11px] font-semibold text-amber-700 mt-0.5">You may correct it and resubmit</div>
   ) : null;
 
+// Under an approved claim: is the money still to come, or when it was paid.
+const PaidNote: React.FC<{ claim: BillClaim }> = ({ claim }) =>
+  claim.status !== 'approved' ? null : claim.is_disbursed ? (
+    <div className="text-[11px] text-slate-500 mt-0.5">Paid {formatDate(claim.disbursed_at)}</div>
+  ) : (
+    <div className="text-[11px] font-semibold text-amber-700 mt-0.5">Payment pending</div>
+  );
+
 const TABS: { key: ClaimTab; label: string }[] = [
   { key: 'pending', label: 'Review' },
   { key: 'approved', label: 'Approved' },
+  { key: 'disbursed', label: 'Disbursed' },
   { key: 'rejected', label: 'Rejected' }
 ];
 
@@ -138,10 +147,12 @@ useLiveRefresh(() => fetchClaims(true));
   // Counts for each tab's round badge, and the list filtered to whichever
   // tab is currently selected — same Review/Approved/Rejected split
   // LeaveReviewPage uses for Leave Applications.
-  const countFor = (key: ClaimTab) => claims.filter((c) => c.status === key).length;
-  const filtered = claims.filter((c) => c.status === tab);
+  // Approved = the money is still to come; Disbursed = it has been paid out.
+  const tabOf = (c: BillClaim): ClaimTab => (c.status === 'approved' && c.is_disbursed ? 'disbursed' : c.status);
+  const countFor = (key: ClaimTab) => claims.filter((c) => tabOf(c) === key).length;
+  const filtered = claims.filter((c) => tabOf(c) === tab);
   const emptyLabel =
-    tab === 'pending' ? 'Nothing waiting on review.' : tab === 'approved' ? 'No approved claims yet.' : 'No rejected claims.';
+    tab === 'pending' ? 'Nothing waiting on review.' : tab === 'approved' ? 'No approved claim is waiting for payment.' : tab === 'disbursed' ? 'No claims paid out yet.' : 'No rejected claims.';
 
   return (
     <>
@@ -211,7 +222,7 @@ useLiveRefresh(() => fetchClaims(true));
                 key={t.key}
                 type="button"
                 onClick={() => setTab(t.key)}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-full transition-colors ${
+                className={`flex-auto sm:flex-1 px-1 flex items-center justify-center gap-1 sm:gap-1.5 py-1.5 rounded-full max-sm:text-[11px] transition-colors ${
                   active ? 'text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'
                 }`}
                 // The app's accent colour, like every other page's tabs.
@@ -259,12 +270,13 @@ useLiveRefresh(() => fetchClaims(true));
                   title={`৳${Number(c.amount).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   sub={`${claimNo(c.id, (c as any).ref_no)} · ${formatDate(c.claim_date)} · ${c.category}`}
                   chips={[
-                    { label: c.status === 'approved' ? 'Approved' : c.status === 'rejected' ? 'Rejected' : 'Pending', tone },
+                    { label: c.is_disbursed ? 'Disbursed' : c.status === 'approved' ? 'Approved' : c.status === 'rejected' ? 'Rejected' : 'Pending', tone },
                     ...(c.has_file ? [{ label: 'File', icon: <Paperclip className="w-2.5 h-2.5" /> }] : [])
                   ]}
                   onClick={() => setViewingClaim(c)}
                 >
                   <ClaimEditNote claim={c} />
+                  <PaidNote claim={c} />
                   {c.status === 'pending' && c.edit_mode !== 'returned' && c.approval?.no_approver && (
                     <div className="text-[11px] text-amber-700">No approver set yet — tell HR</div>
                   )}
@@ -319,8 +331,9 @@ useLiveRefresh(() => fetchClaims(true));
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-xs">
                       <div className="flex items-center gap-1.5">
-                        <BillClaimStatusBadge status={c.status} />
+                        <BillClaimStatusBadge status={c.status} disbursed={c.is_disbursed} />
                       </div>
+                      <PaidNote claim={c} />
                       <ClaimEditNote claim={c} />
                       {c.status === 'pending' && c.edit_mode !== 'returned' && c.approval?.no_approver && (
                         <div className="text-[10px] text-amber-700 mt-0.5">No approver set yet — tell HR</div>
