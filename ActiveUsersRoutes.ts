@@ -154,7 +154,11 @@ export function registerActiveUsersRoutes(app: Express, deps: ActiveUsersDeps) {
   const { authenticateToken, requireSuperAdmin, queryDB } = deps;
   let lastPurge = 0;
 
-  // ?range=online (default) | today | 7d
+  // ?range=online (default) | today | 7d. With &limit= only one page comes
+  // back (&page=, &q= searches name, login, IP and device,
+  // &client=app | web; web includes the iPhone Home Screen app), and total /
+  // accounts count everything that matches. Without it, every sign-in (the
+  // assistant's summary).
   app.get("/api/active-users", authenticateToken, requireSuperAdmin, async (req: any, res) => {
     try {
       const now = Date.now();
@@ -214,6 +218,15 @@ export function registerActiveUsersRoutes(app: Express, deps: ActiveUsersDeps) {
         });
 
       // "On website" counts the iPhone Home Screen app too — it is the website, saved to the phone.
+      const limit = Math.min(200, Math.max(0, Math.floor(Number(req.query.limit)) || 0));
+      const needle = String(req.query.q || "").trim().toLowerCase();
+      const device = (x: any) => (x.client === "app" ? x.device_name || `${x.os} phone` : `${x.browser} on ${x.os}`);
+      const client = String(req.query.client || "");
+      const ofClient = client === "app" || client === "web" ? sessions.filter((x) => (x.client === "app") === (client === "app")) : sessions;
+      const matched = needle ? ofClient.filter((x) => [x.name, x.login, x.ip, device(x)].some((v) => String(v || "").toLowerCase().includes(needle))) : ofClient;
+      // A page that no longer exists (people went offline) becomes the last one.
+      const page = limit ? Math.min(Math.max(1, Math.floor(Number(req.query.page)) || 1), Math.max(1, Math.ceil(matched.length / limit))) : 1;
+
       const usersIn = (from: number, client?: string) =>
         new Set(rows.filter((r) => seen(r) >= from && (!client || r.client === client || (client === "web" && r.client === "pwa"))).map((r) => Number(r.user_id))).size;
       res.json({
@@ -230,7 +243,10 @@ export function registerActiveUsersRoutes(app: Express, deps: ActiveUsersDeps) {
           week_users: usersIn(now - 7 * 86400000),
           total_accounts: users.length
         },
-        sessions
+        total: matched.length,
+        accounts: new Set(matched.map((x) => x.user_id)).size,
+        page,
+        sessions: limit ? matched.slice((page - 1) * limit, page * limit) : matched
       });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || String(err) });
