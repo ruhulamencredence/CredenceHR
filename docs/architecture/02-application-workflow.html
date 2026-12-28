@@ -1635,6 +1635,14 @@ Admin Dashboard-এর "HR reports" কার্ডে এই ৫টাও (<cod
 <li><strong>HR Operations → Ready Reports:</strong> নতুন preset "Left / settled in a period" (গত ৩০ দিনে Settle হওয়া; চলে যাওয়া কর্মীসহ); Report Builder-এ নতুন দুই কলাম "Exit — Last Working Day" আর "Exit — Settled On"। এখানে টাকা নেই।</li>
 <li><strong>অনুমতি:</strong> Exit / Offboarding module-এর নতুন layer <strong>"Exit — Exit Report"</strong> (<code>exit_report</code>) — শুধু দেখা, তাই layer save না থাকা account-এ আছে; layer save করা থাকলে টিক দিতে হয়। API <code>requireModuleLayer("exit_offboarding", "exit_report")</code>, পাতায় tab আর dashboard-এর link-ও একই layer দেখে।</li>
 </ul>
+<h2 id="employees-photos-profile-photo">Employees → Photos: কার profile photo নেই (২৮ ডিসেম্বর)</h2>
+<p>Employees পাতায় Directory আর Change History-র পাশে <strong>Photos</strong> tab (<code>EmployeePhotos.tsx</code>, API <code>EmployeePhotos.ts</code>)। শুধু active কর্মী, আর যাঁকে account-টা এমনিতেই দেখতে পায় (Department / কোম্পানি সীমা)।</p>
+<ul>
+<li><strong>চার অবস্থা:</strong> Has a photo, Waiting for approval (ছবি দিয়েছেন, Superadmin approve করেননি), No photo, No login (login নেই বা blocked, তাই নিজে দিতে পারেন না)। ছবি থাকা অবস্থায় নতুন ছবি অপেক্ষায় থাকলে তিনি "Has a photo"।</li>
+<li>তালিকা: খোঁজা, Department, বিভাগ অনুযায়ী গুনতি, Excel (No photo আর By department sheet)। "See photo" (শুধু Superadmin) Photo approvals popup খোলে, "Create login" আগের form।</li>
+<li><strong>Remind</strong> (<code>POST /api/employees/photos/remind</code>): একজন, বাছাই করা বা সবাইকে "Add your profile photo" alert ও push। একজনকে দিনে একবার (<code>users.photo_reminded_on</code>); যাঁর ছবি আছে, অপেক্ষায় বা login নেই, তাঁকে যায় না। Alert বা push-এ চাপলে নিজের Profile-এর Personal Data খোলে, যেখানে ছবি দেওয়া হয়।</li>
+<li><strong>অনুমতি:</strong> Employees module-এর দুটো explicit layer: <code>emp_photos</code> (তালিকা ও Excel) আর <code>emp_photo_remind</code> (Remind; তালিকার টিকও লাগে)।</li>
+</ul>
 <h2 id="exit-offboarding">Exit / Offboarding পাতা সহজ করা: এক তালিকা, এক পরের কাজ (২৮ ডিসেম্বর)</h2>
 <p>আগে একই পাতায় দুটো তালিকা (Pending আর সব Exit) আর একজনের কার্ডে সব বোতাম একসাথে ছিল। এখন:</p>
 <ul>
