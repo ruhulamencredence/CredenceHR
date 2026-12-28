@@ -32,7 +32,7 @@ interface MyRequestsCardProps {
 
 // 'open' only ever comes from a Check In/Out — the one source here that
 // isn't approval-reviewed at all (see the mapping below).
-type RowStatus = 'pending' | 'approved' | 'rejected' | 'open' | 'cancelled' | 'withdrawn';
+type RowStatus = 'pending' | 'approved' | 'rejected' | 'open' | 'cancelled' | 'withdrawn' | 'disbursed';
 
 interface RequestRow {
   key: string;
@@ -53,6 +53,7 @@ interface RequestRow {
 const STATUS_STYLES: Record<RowStatus, { label: string; className: string }> = {
   pending: { label: 'Pending', className: 'bg-amber-50 text-amber-700 border-amber-200' },
   approved: { label: 'Approved', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  disbursed: { label: 'Disbursed', className: 'bg-emerald-600 text-white border-emerald-600' },
   rejected: { label: 'Rejected', className: 'bg-rose-50 text-rose-700 border-rose-200' },
   open: { label: 'Open', className: 'bg-blue-50 text-blue-700 border-blue-200' },
   cancelled: { label: 'Cancelled', className: 'bg-slate-100 text-slate-600 border-slate-200' },
@@ -165,7 +166,7 @@ export const MyRequestsCard: React.FC<MyRequestsCardProps> = ({
           title: 'Bill Claim',
           detail: `${c.category} · ৳${Number(c.amount).toLocaleString('en-BD', { minimumFractionDigits: 2 })}`,
           date: c.claim_date,
-          status: c.status,
+          status: c.status === 'approved' && c.is_disbursed ? ('disbursed' as const) : c.status,
           waitingOn: c.status === 'pending' && c.approval?.no_approver ? NO_APPROVER : null
         })),
         ...corrections.map((c) => ({

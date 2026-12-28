@@ -2001,16 +2001,32 @@ export function registerBillClaimRoutes(app: Express, deps: BillClaimRouteDeps) 
                 uc.file_name, uc.file_mimetype, (uc.file_data IS NOT NULL) AS has_file,
                 uc.status, uc.admin_remarks, uc.reviewed_by, r.name AS reviewed_by_name, uc.reviewed_at,
                 uc.created_at, uc.updated_at, i.id AS bill_item_id, i.bill_id, uc.filed_by, fb.name AS filed_by_name,
-                uc.version, uc.edit_state, uc.return_reason, uc.reclaim_allowed, uc.first_submitted_at
+                uc.version, uc.edit_state, uc.return_reason, uc.reclaim_allowed, uc.first_submitted_at,
+                cb.is_disbursed, cb.disbursed_at, cb.voucher_no, i.amount AS billed_amount
            FROM bill_claims uc
            LEFT JOIN users r ON r.id = uc.reviewed_by
            LEFT JOIN users fb ON fb.id = uc.filed_by
            LEFT JOIN conveyance_bill_items i ON i.bill_claim_id = uc.id
+           LEFT JOIN conveyance_bills cb ON cb.id = i.bill_id
           WHERE uc.user_id = ?${inApp ? " AND (uc.status NOT IN ('approved', 'rejected') OR COALESCE(uc.claim_date, uc.created_at) >= NOW() - INTERVAL 3 MONTH)" : ""}
           ORDER BY uc.id DESC`,
         [req.user.id]
       );
-      const withRefs = await attachBillClaimRefs(rows.map((r: any) => ({ ...r, amount: Number(r.amount), has_file: !!r.has_file })));
+      // Paid out or not follows the bill itself, so undoing a disbursement shows here at once.
+      const withRefs = await attachBillClaimRefs(
+        rows.map(({ billed_amount, ...r }: any) => {
+          const paid = !!Number(r.is_disbursed);
+          return {
+            ...r,
+            amount: Number(r.amount),
+            has_file: !!r.has_file,
+            is_disbursed: paid,
+            disbursed_at: paid ? r.disbursed_at : null,
+            voucher_no: paid ? r.voucher_no : null,
+            disbursed_amount: paid ? Number(billed_amount) : null
+          };
+        })
+      );
       const withApproval = await attachBillClaimApproval(withRefs);
       res.json(await attachEditState(await attachClaimItems(queryDB, withApproval)));
     } catch (err: any) {

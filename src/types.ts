@@ -2124,6 +2124,11 @@ export interface BillClaim {
   // Conveyance Bill (see POST /api/bill-claims/:id/decision) — null until then.
   bill_item_id?: number | null;
   bill_id?: number | null;
+  // The bill was paid out (Bill Disbursement): when, how much for this claim, and its voucher.
+  is_disbursed?: boolean;
+  disbursed_at?: string | null;
+  disbursed_amount?: number | null;
+  voucher_no?: string | null;
   created_at?: string;
   updated_at?: string;
   // Only present on rows from the Admin's GET /api/bill-claims list.

@@ -105,7 +105,7 @@ export const BillClaimDetailModal: React.FC<BillClaimDetailModalProps> = ({ clai
             <span className="text-xl font-bold text-slate-900">
               ৳{Number(claim.amount).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
-            <BillClaimStatusBadge status={claim.status} />
+            <BillClaimStatusBadge status={claim.status} disbursed={claim.is_disbursed} />
           </div>
 
           {claim.edit_mode === 'returned' && (
@@ -263,11 +263,23 @@ export const BillClaimDetailModal: React.FC<BillClaimDetailModalProps> = ({ clai
             </div>
           )}
 
-          {claim.status === 'approved' && (
-            <p className="text-[11px] text-slate-400">
-              Attached to Conveyance Bill #{claim.bill_id} for reimbursement processing.
-            </p>
-          )}
+          {claim.status === 'approved' &&
+            (claim.is_disbursed ? (
+              <div className="rounded-xl bg-emerald-50 text-emerald-800 px-3 py-2.5" data-testid="claim-paid">
+                <div className="flex items-center justify-between gap-3 text-sm font-semibold">
+                  <span>Paid on {formatDate(claim.disbursed_at)}</span>
+                  <span className="tabular-nums">৳{Number(claim.disbursed_amount ?? claim.amount).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+                <div className="text-xs text-emerald-700 mt-0.5">
+                  {[claim.voucher_no ? `Voucher ${claim.voucher_no}` : '', claim.bill_id ? `Bill CB-${claim.bill_id}` : ''].filter(Boolean).join(' · ')}
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-amber-50 text-amber-800 px-3 py-2.5">
+                <div className="text-sm font-semibold">Payment pending</div>
+                <div className="text-xs text-amber-700 mt-0.5">Approved. Accounts will pay it{claim.bill_id ? ` with Bill CB-${claim.bill_id}` : ''}.</div>
+              </div>
+            ))}
 
           {history.length > 1 && (
             <div>
