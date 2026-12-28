@@ -69,8 +69,11 @@ export function useCaptionMentions(box: React.RefObject<HTMLTextAreaElement | nu
     e.stopPropagation();
     return true;
   };
-  // The picked people still named in the caption.
-  const kept = (text: string, key = of) => keepMentions(text, people, picks.current.get(key) || []);
+  // The picked people still named in the caption (`before` = picked in the message box, before the file was attached).
+  const kept = (text: string, key = of, before: number[] = []) => {
+    const here = picks.current.get(key) || [];
+    return keepMentions(text, people, [...before.filter((x) => !here.includes(x)), ...here]);
+  };
   return { open, list, offerAll, at, read, insert, onKey, close, kept };
 }
 

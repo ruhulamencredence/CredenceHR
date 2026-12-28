@@ -50,6 +50,8 @@ export interface AttachDraft {
   ops?: EditOp[];
   /** Members picked from the @ list in the caption (worked out at Send). */
   mentionIds?: number[];
+  /** The caption was typed in the message box before the file was attached: it goes back there if the file is removed. */
+  fromBox?: boolean;
   /** 📎 -> Document: a photo goes as the file it is, not made smaller, turned or drawn on. */
   asFile?: boolean;
 }
@@ -459,8 +461,10 @@ export const ChatAttachPreview: React.FC<{
   sayTo?: boolean;
   /** "@all" may be offered (Chat: @all in groups). */
   canMentionAll?: boolean;
-}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, token = '', mentionMembers = [], canMentionAll = false, sayTo = false }) => {
-  const [activeKey, setActiveKey] = useState(drafts[0]?.key);
+  /** The file to show first (the one just added); otherwise the first. */
+  startKey?: string;
+}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, token = '', mentionMembers = [], canMentionAll = false, sayTo = false, startKey }) => {
+  const [activeKey, setActiveKey] = useState(startKey || drafts[0]?.key);
   const active = drafts.find((d) => d.key === activeKey) || drafts[0];
   const urls = useImageUrls(drafts);
   const pdfOf = usePdfPreviews(drafts);
@@ -517,7 +521,12 @@ export const ChatAttachPreview: React.FC<{
 
   useEffect(() => {
     // Full screen: the next photo doesn't bring the keyboard up over it.
-    if (!textAt && !full) captionRef.current?.focus();
+    if (!textAt && !full) {
+      const el = captionRef.current;
+      el?.focus();
+      // Words already there (typed before the file was attached): go on typing after them.
+      el?.setSelectionRange(el.value.length, el.value.length);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.key]);
   useEffect(() => {
@@ -819,8 +828,8 @@ export const ChatAttachPreview: React.FC<{
     if (tooBig.length || sending) return;
     // Picked @names still in each caption, as member ids.
     const withMentions = drafts.map((d) => {
-      const ids = captionNames.kept(d.caption, d.key);
-      return ids.length ? { ...d, mentionIds: ids } : d;
+      const ids = captionNames.kept(d.caption, d.key, d.mentionIds);
+      return ids.length || d.mentionIds ? { ...d, mentionIds: ids.length ? ids : undefined } : d;
     });
     drafts = withMentions;
     if (!drafts.some((d) => d.rotation || (d.ops && d.ops.length))) return onSend(drafts);

@@ -43,7 +43,9 @@ export const ChatCamera: React.FC<{
   onSend: (file: File, caption: string) => void;
   onGallery: () => void;
   onUnavailable: (reason: string) => void;
-}> = ({ canVideo, roomName, onClose, onSend, onGallery, onUnavailable }) => {
+  /** Words already in the message box. */
+  startCaption?: string;
+}> = ({ canVideo, roomName, onClose, onSend, onGallery, onUnavailable, startCaption = '' }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const micRef = useRef<MediaStream | null>(null);
@@ -60,7 +62,7 @@ export const ChatCamera: React.FC<{
   const [locked, setLocked] = useState(false);
   const [secs, setSecs] = useState(0);
   const [shot, setShot] = useState<Shot | null>(null);
-  const [caption, setCaption] = useState('');
+  const [caption, setCaption] = useState(startCaption);
 
   const stopStream = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -343,12 +345,14 @@ const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: str
       To: <b className="text-white">{roomName}</b>
     </div>
     <div className="flex gap-2 items-center">
-      <input
+      <textarea
+        rows={Math.min(4, caption.split('\n').length)}
         value={caption}
         onChange={(e) => setCaption(e.target.value)}
-        maxLength={1000}
+        maxLength={4000}
+        aria-label="Caption"
         placeholder="Add a caption…"
-        className="flex-1 min-w-0 rounded-full px-4 py-2.5 text-sm text-white placeholder-white/70 bg-white/15 border border-white/30 backdrop-blur focus:outline-none"
+        className="flex-1 min-w-0 resize-none rounded-[22px] px-4 py-2.5 text-sm leading-5 text-white placeholder-white/70 bg-white/15 border border-white/30 backdrop-blur focus:outline-none"
       />
       <button type="button" aria-label="Send" onClick={onSend} data-testid="chat-camera-send" className="liquid-glass-button rounded-full w-11 h-11 flex items-center justify-center shrink-0">
         <Send className="w-5 h-5" />
