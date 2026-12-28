@@ -107,6 +107,8 @@ export async function ensureMeetingCalendarSchema(dbPool: any) {
     FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
   )`);
+  // Cancelled with a new date: the meeting that takes its place.
+  await run("ALTER TABLE meeting_calendar ADD COLUMN moved_to_id INT NULL");
   for (const col of [
     "sent_at DATETIME NULL",
     "sent_by INT NULL",
@@ -156,6 +158,7 @@ interface Meeting {
   departments: { id: number; name: string }[];
   cancelled: boolean;
   cancel_reason: string | null;
+  moved_to: { date: string; start: string } | null;
 }
 const whereWhen = (m: { date: string; start: string; place: string }) => `${dayName(m.date)}, ${time12(m.start)}${m.place ? `, ${m.place}` : ""}`;
 
@@ -190,7 +193,7 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
   };
 
   const load = async (where: string, params: any[]): Promise<Meeting[]> => {
-    const rows: any[] = (await queryDB(`/*unscoped*/ SELECT m.* FROM meeting_calendar m WHERE ${where} ORDER BY m.meeting_date, m.start_time, m.id`, params)) || [];
+    const rows: any[] = (await queryDB(`/*unscoped*/ SELECT m.*, t.meeting_date AS moved_date, t.start_time AS moved_start FROM meeting_calendar m LEFT JOIN meeting_calendar t ON t.id = m.moved_to_id WHERE ${where} ORDER BY m.meeting_date, m.start_time, m.id`, params)) || [];
     const byId = new Map<number, { id: number; name: string }[]>();
     if (rows.length) {
       const ids = rows.map((r) => Number(r.id));
@@ -212,9 +215,12 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
       all: !!Number(r.all_departments),
       departments: byId.get(Number(r.id)) || [],
       cancelled: !!r.cancelled_at,
-      cancel_reason: r.cancel_reason || null
+      cancel_reason: r.cancel_reason || null,
+      moved_to: r.moved_date ? { date: String(r.moved_date).slice(0, 10), start: String(r.moved_start).slice(0, 5) } : null
     }));
   };
+  // Took the place of a cancelled meeting: not part of the month's regular plan.
+  const REPLACEMENT = "EXISTS (SELECT 1 FROM meeting_calendar o WHERE o.moved_to_id = m.id)";
   const one = async (group: number, id: any) => (await load("m.group_id = ? AND m.id = ?", [group, Number(id) || 0]))[0] || null;
   // The month's own row, without the signature images.
   const monthRow = async (group: number, month: string): Promise<any> =>
@@ -330,11 +336,12 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
     const shared = !!row.shared_at;
     const seen = maySee(req.cal, row);
     const pending = !shared && !!row.sent_at;
-    const [approver, sender, acks, now] = await Promise.all([
+    const [approver, sender, acks, now, planned] = await Promise.all([
       seen ? person(pending ? Number(row.approver_id) : settings.approved_by) : null,
       pending || row.sent_back_reason ? person(Number(row.sent_by) || null) : null,
       shared ? acksOf(group, month) : [],
-      seen && !shared ? stampOf(group, month) : null
+      seen && !shared ? stampOf(group, month) : null,
+      canManage && !shared ? load(`m.group_id = ? AND m.meeting_date BETWEEN ? AND ? AND NOT ${REPLACEMENT}`, [group, from, to]) : null
     ]);
     const [meetings, holidays, next] = await Promise.all([
       seen ? load("m.group_id = ? AND m.meeting_date BETWEEN ? AND ?", [group, from, to]) : [],
@@ -363,6 +370,7 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
       sent_by: seen ? sender?.name || null : null,
       sent_back: seen && !pending && !shared ? row.sent_back_reason || null : null,
       stamp: now?.stamp || null,
+      can_copy: !!planned && !planned.length,
       to_acknowledge: acks.filter((a) => a.head_id === userId && !a.acknowledged_on).map((a) => a.name),
       acknowledged: canManage && shared ? { done: acks.filter((a) => a.acknowledged_on).length, of: acks.length } : null
     });
@@ -505,6 +513,8 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
     }
   }));
 
+  // Body: { reason, move_to?: { date, start, end? }, anyway? }. With move_to the same meeting is set on
+  // the new day, in a month not shared yet too: its department is told the new day either way.
   app.post("/api/calendar/meetings/:id/cancel", ...manage, wrap(async (req, res) => {
     const { userId, group } = req.cal;
     const reason = String(req.body?.reason ?? "").replace(/\s+/g, " ").trim();
@@ -513,11 +523,35 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
     const m = await one(group, req.params.id);
     if (!m) return res.status(404).json({ error: "That meeting is not on the calendar any more." });
     if (!(await isShared(group, m.date.slice(0, 7)))) return res.status(409).json({ error: "This month is not shared yet. Remove the meeting instead." });
-    const r: any = await queryDB("/*unscoped*/ UPDATE meeting_calendar SET cancelled_at = NOW(), cancel_reason = ?, updated_by = ?, updated_at = NOW() WHERE id = ? AND cancelled_at IS NULL", [reason, userId, m.id]);
-    if (!Number(r?.affectedRows)) return res.status(409).json({ error: "This meeting is already cancelled." });
-    const told = m.date >= todayDhaka();
+    if (m.cancelled) return res.status(409).json({ error: "This meeting is already cancelled." });
+    let to: { id: number; date: string; start: string; end: string | null; place: string } | null = null;
+    if (req.body?.move_to) {
+      const v = await read(group, { ...m, departments: m.departments.map((d) => d.id), date: req.body.move_to.date, start: req.body.move_to.start, end: req.body.move_to.end });
+      if (typeof v === "string") return res.status(400).json({ error: v });
+      if (v.date < todayDhaka()) return res.status(400).json({ error: "The new date has already passed." });
+      if (v.date === m.date && v.start === m.start) return res.status(400).json({ error: "Pick another date or time." });
+      if (req.body.anyway !== true) {
+        const w = await warnings(group, [v.date], v, m.id);
+        if (w.length) return askFirst(res, w);
+      }
+      to = { ...v, id: await insert(group, userId, v, v.date) };
+    }
+    const r: any = await queryDB("/*unscoped*/ UPDATE meeting_calendar SET cancelled_at = NOW(), cancel_reason = ?, moved_to_id = ?, updated_by = ?, updated_at = NOW() WHERE id = ? AND cancelled_at IS NULL", [reason, to?.id || null, userId, m.id]);
+    if (!Number(r?.affectedRows)) {
+      // Someone else cancelled it a moment ago: theirs stands.
+      if (to) await queryDB("/*unscoped*/ DELETE FROM meeting_calendar WHERE id = ?", [to.id]);
+      return res.status(409).json({ error: "This meeting is already cancelled." });
+    }
+    const told = !!to || m.date >= todayDhaka();
     res.json({ success: true, told });
-    if (told) later(async () => tell(await peopleOf(group, m), userId, "Meeting cancelled", `${m.title}, ${whereWhen(m)}. Reason: ${reason}`, "calendar_meeting", m.id));
+    if (to) {
+      const moved = to;
+      later(async () => {
+        const out = await isShared(group, moved.date.slice(0, 7));
+        if (out) await noReminder(moved);
+        await tell(await peopleOf(group, m), userId, "Meeting moved", `${m.title}: now ${whereWhen(moved)}. It was ${whereWhen(m)}. Reason: ${reason}`, "calendar_meeting", out ? moved.id : m.id);
+      });
+    } else if (told) later(async () => tell(await peopleOf(group, m), userId, "Meeting cancelled", `${m.title}, ${whereWhen(m)}. Reason: ${reason}`, "calendar_meeting", m.id));
   }));
 
   // Only while nobody else has seen it. After Share a meeting is cancelled instead.
@@ -740,7 +774,8 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
     });
   }));
 
-  // Last month's meetings on the same weekday of the same week (2nd Monday -> 2nd Monday).
+  // Last month's meetings on the same weekday of the same week (2nd Monday -> 2nd Monday). One that was
+  // moved goes by its regular day, and meetings moved into this month do not stand in the way.
   app.post("/api/calendar/months/:month/copy", ...manage, wrap(async (req, res) => {
     const { userId, group } = req.cal;
     const month = req.params.month;
@@ -752,7 +787,7 @@ export function registerMeetingCalendarRoutes(app: Express, deps: { authenticate
     if (!Number(claim?.affectedRows)) return res.status(409).json({ error: "It is being copied already." });
     const from = prevMonth(month);
     const inMonth = "m.group_id = ? AND DATE_FORMAT(m.meeting_date, '%Y-%m') = ?";
-    const [there, source, hol] = await Promise.all([load(inMonth, [group, month]), load(`${inMonth} AND m.cancelled_at IS NULL`, [group, from]), getHolidayMap(queryDB, `${month}-01`, `${month}-${pad(lastDay(month))}`, "head_office")]);
+    const [there, source, hol] = await Promise.all([load(`${inMonth} AND NOT ${REPLACEMENT}`, [group, month]), load(`${inMonth} AND (m.cancelled_at IS NULL OR m.moved_to_id IS NOT NULL) AND NOT ${REPLACEMENT}`, [group, from]), getHolidayMap(queryDB, `${month}-01`, `${month}-${pad(lastDay(month))}`, "head_office")]);
     if (there.length) return res.status(409).json({ error: "This month already has meetings." });
     if (!source.length) return res.status(409).json({ error: `${monthName(from)} has no meetings to copy.` });
     const active = new Set((await departmentsOf(group)).map((d) => d.id));

@@ -18,6 +18,8 @@ export interface Meeting {
   departments: { id: number; name: string }[];
   cancelled: boolean;
   cancel_reason: string | null;
+  /** Cancelled with a new date: where it went. */
+  moved_to: { date: string; start: string } | null;
 }
 export interface CalendarMonth {
   month: string;
@@ -35,6 +37,8 @@ export interface CalendarMonth {
   sent_by: string | null;
   sent_back: string | null;
   stamp: string | null;
+  /** Nothing planned in this month yet (meetings moved into it do not count). */
+  can_copy: boolean;
   /** My departments that have not acknowledged this month yet. */
   to_acknowledge: string[];
   acknowledged: { done: number; of: number } | null;
