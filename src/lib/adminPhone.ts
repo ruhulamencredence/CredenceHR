@@ -83,6 +83,9 @@ function headsOf(table: HTMLTableElement): string[] {
 }
 function stackTable(table: HTMLTableElement) {
   if (table.closest('[role="dialog"], .fixed')) return;
+  // "hidden md:table": the page has its own phone list below, so making this
+  // one cards would show everyone twice (Users).
+  if (table.classList.contains('hidden')) return;
   const heads = headsOf(table);
   if (!heads.length) return;
   if (isGrid(table, heads)) {
