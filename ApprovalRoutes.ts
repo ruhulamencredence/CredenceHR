@@ -28,6 +28,7 @@
 // Approval Requests through them), so they're threaded through as deps
 // rather than duplicated or re-imported directly.
 
+import { withEmptyInfo } from "./AssetEmpties";
 import { dhakaDate, loadPolicy, itemFilesOf } from "./BillClaimPolicy";
 import { claimChangesFor } from "./BillClaimHistory";
 import type { Express } from "express";
@@ -1196,7 +1197,7 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
       const leaveApplicationMap = new Map<number, any>(leaveApplicationRows.map((l: any) => [Number(l.id), l]));
       const assetRequisitionMap = new Map<number, any>(assetRequisitionRows.map((r: any) => [Number(r.id), r]));
       const assetRequisitionItemsMap = new Map<number, any[]>();
-      for (const it of assetRequisitionItemRows) {
+      for (const it of await withEmptyInfo(queryDB, assetRequisitionItemRows, (x: any) => Number(assetRequisitionMap.get(Number(x.requisition_id))?.employee_user_id) || 0)) {
         const reqId = Number(it.requisition_id);
         if (!assetRequisitionItemsMap.has(reqId)) assetRequisitionItemsMap.set(reqId, []);
         // Items the Supervisor removed stay in the table for history but
@@ -1209,7 +1210,22 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
           unit: it.unit,
           quantity: Number(it.quantity),
           source: it.source || "requested",
-          original_quantity: it.original_quantity != null ? Number(it.original_quantity) : null
+          original_quantity: it.original_quantity != null ? Number(it.original_quantity) : null,
+          // Items that come back empty (AssetEmpties.ts).
+          ...(it.empty_word
+            ? {
+                empty_word: it.empty_word,
+                empty_promised: Number(it.empty_promised) || 0,
+                empty_reason: it.empty_reason,
+                empty_via_kind: it.empty_via_kind,
+                empty_via_employee_id: it.empty_via_employee_id,
+                empty_via_name: it.empty_via_name,
+                empty_via_mobile: it.empty_via_mobile,
+                empty_strict: !!it.empty_strict,
+                empty_due: it.empty_due || 0,
+                empty_due_since: it.empty_due_since || null
+              }
+            : {})
         });
       }
       const vehicleRequisitionMap = new Map<number, any>(vehicleRequisitionRows.map((r: any) => [Number(r.id), r]));

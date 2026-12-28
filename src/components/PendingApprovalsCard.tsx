@@ -1,4 +1,5 @@
 import { useLiveRefresh } from '../lib/liveRefresh';
+import { EmptyInfo, EmptyInfoText } from './AssetEmpties';
 import { RequestDetailsInline } from './RequestDetails';
 import React, { useEffect, useState } from 'react';
 import { readScreenCache, writeScreenCache } from '../lib/screenCache';
@@ -56,7 +57,7 @@ interface MyApprovalItem extends ClaimReviewFields {
     target_date: string | null;
     has_attachment: boolean;
     attachment_filename: string | null;
-    items: { id?: number; item_name: string; purpose: string; unit: string; quantity: number; source?: string; original_quantity?: number | null }[];
+    items: ({ id?: number; item_name: string; purpose: string; unit: string; quantity: number; source?: string; original_quantity?: number | null } & EmptyInfo)[];
   } | null;
   // See ApproveApplications.tsx's identical field — true only for a
   // vehicle_requisition item on its Template's FINAL Layer, when that
@@ -833,6 +834,7 @@ useLiveRefresh(() => load());
                       <div>
                         <span className="font-medium text-slate-800">{it.item_name}</span>
                         <span className="text-slate-500"> — {it.purpose}</span>
+                        <EmptyInfoText it={it} />
                       </div>
                       <span className="shrink-0 font-semibold text-slate-700">{Number(it.quantity)} {it.unit}</span>
                     </div>

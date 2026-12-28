@@ -1075,6 +1075,9 @@ export interface User {
   can_select_chats?: boolean;
   can_view_chat_calendar?: boolean;
   can_manage_chat_calendar?: boolean;
+  // My Asset -> Empties due (AssetEmpties.ts); both off until given.
+  can_view_asset_empties?: boolean;
+  can_manage_asset_empties?: boolean;
   // Chat -> edit photos before sending (draw, text, box, blur, crop).
   can_edit_chat_photos?: boolean;
   can_message_group_members?: boolean;

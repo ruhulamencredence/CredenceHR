@@ -39,6 +39,7 @@ import { AssetRequisitionHistoryModal } from './AssetRequisitionHistoryModal';
 import { ReturnAssetModal, ReturnsToReceive, AssetTimelineModal, HistoryButton, useReturnsToReceive } from './AssetHandover';
 import { useWideWeb } from '../lib/useWideWeb';
 import { takeQuickAccessTab } from '../lib/quickAccess';
+import { EmptiesDue, EmptyInfo, EmptyInfoText, MyEmptiesCard, useReturnItems } from './AssetEmpties';
 import { LoadingBlock } from './LoadingBlock';
 
 interface PendingClaim {
@@ -88,7 +89,7 @@ const ISSUE_TYPE_LABEL: Record<PendingClaim['issue_type'], string> = {
 // (purpose), and how much (unit + quantity). "New Requisition" lets an
 // Employee add as many of these as they need in a single submission
 // instead of filing one request per item.
-interface RequisitionItem {
+interface RequisitionItem extends EmptyInfo {
   item_name: string;
   purpose: string;
   unit: string;
@@ -174,7 +175,7 @@ function authHeaders(): HeadersInit {
   return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 }
 
-type AssetTab = 'my-assets' | 'status' | 'fulfill' | 'returns';
+type AssetTab = 'my-assets' | 'status' | 'fulfill' | 'returns' | 'empties';
 
 // Web list columns (same table-style rows as Book a Ride's Ride Status).
 const ASSET_LIST_COLS = 'grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.6fr)_260px]';
@@ -197,7 +198,7 @@ export function AssetManagement({ onBack }: AssetManagementProps) {
   // One-shot request from the Dashboard's My Asset quick access: a tab, or
   // 'new' to open the New Requisition popup straight away.
   const [quickAccess] = useState(() => takeQuickAccessTab('myAsset'));
-  const [tab, setTab] = useState<AssetTab>(quickAccess === 'status' ? 'status' : quickAccess === 'returns' ? 'returns' : 'my-assets');
+  const [tab, setTab] = useState<AssetTab>(quickAccess === 'status' ? 'status' : quickAccess === 'returns' ? 'returns' : quickAccess === 'empties' ? 'empties' : 'my-assets');
   const [myAssets, setMyAssets] = useState<AssignedAsset[]>([]);
   const [requisitions, setRequisitions] = useState<Requisition[]>([]);
   const [loading, setLoading] = useState(false);
@@ -218,6 +219,9 @@ export function AssetManagement({ onBack }: AssetManagementProps) {
   const [returning, setReturning] = useState<AssignedAsset | null>(null);
   const [timelineFor, setTimelineFor] = useState<number | null>(null);
   const returnsToReceive = useReturnsToReceive(localStorage.getItem('mpr_token') || '');
+  // Which items come back empty, and whether this account sees Empties due (AssetEmpties.tsx).
+  const [returnItems, setReturnItems] = useReturnItems(localStorage.getItem('mpr_token') || '');
+  const [emptiesDue, setEmptiesDue] = useState<number | null>(null);
   // Issues reported on items THIS account handed over — only returned when
   // the server's FULFILLER_CAN_RESOLVE_CLAIMS switch is on (currently off,
   // so this section stays hidden).
@@ -430,7 +434,8 @@ export function AssetManagement({ onBack }: AssetManagementProps) {
     // Only for an account something is coming back to.
     ...(returnsToReceive.rows.length > 0 || tab === 'returns'
       ? [{ key: 'returns' as AssetTab, label: 'Returns to receive', count: returnsToReceive.rows.length }]
-      : [])
+      : []),
+    ...(returnItems.can_view ? [{ key: 'empties' as AssetTab, label: 'Empties due', count: emptiesDue ?? returnItems.due }] : [])
   ];
 
   return (
@@ -563,6 +568,10 @@ export function AssetManagement({ onBack }: AssetManagementProps) {
           )}
 
           <div className={phoneUI ? 'pt-3' : ''}>
+            {tab === 'my-assets' && <MyEmptiesCard token={localStorage.getItem('mpr_token') || ''} />}
+            {tab === 'empties' && returnItems.can_view && (
+              <EmptiesDue token={localStorage.getItem('mpr_token') || ''} list={returnItems} onList={setReturnItems} onCount={setEmptiesDue} />
+            )}
             {tab === 'my-assets' && wideWeb && (
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className={`grid ${ASSET_LIST_COLS} gap-4 px-5 py-2.5 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500`}>
@@ -762,6 +771,7 @@ export function AssetManagement({ onBack }: AssetManagementProps) {
                               × {Number(it.quantity)} {it.unit}
                             </span>
                             <SupervisorEditMark it={it} />
+                            <EmptyInfoText it={it} due={false} />
                           </div>
                         ))}
                       </div>
@@ -821,6 +831,7 @@ export function AssetManagement({ onBack }: AssetManagementProps) {
                               <span>
                                 <span className="font-semibold text-slate-800">{it.item_name}</span> — {it.purpose}
                                 <SupervisorEditMark it={it} />
+                                <EmptyInfoText it={it} due={false} />
                               </span>
                               <span className="text-[11px] text-slate-500 shrink-0">
                                 {Number(it.quantity)} {it.unit}

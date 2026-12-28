@@ -959,6 +959,14 @@ Inventory-তে দুটো ভাগ: Vehicles আর Drivers। Driver য�
 - **গ্রহণ (Receive):** My Asset-এ "Returns to receive" ট্যাব শুধু তখনই দেখায় যখন কিছু ফেরত আসছে — store keeper নিজের দেওয়া item দেখেন, Asset Management সবগুলো (Admin Panel → Asset Management → Returns to receive-এও)। Receive-এ কার কাছ থেকে পেলেন (আগে থেকে ভরা) আর অবস্থা মিলিয়ে দেন: Good → stock-এ (available), Damaged → Maintenance, Lost → disposed। কর্মী "Return received" alert পান, item তাঁর নাম থেকে সরে যায়। store keeper না থাকলে বা তাঁর অ্যাকাউন্ট বন্ধ হলে Asset Management গ্রহণ করে।
 - **ইতিহাস:** প্রতিটা item-এ History — দেওয়া (কে, কার হাতে, কার হয়ে), Acknowledge, ফেরত পাঠানো (কার মাধ্যমে, কারণ), গ্রহণ (কে, কার কাছ থেকে, অবস্থা), নতুনটা উপরে (`GET /api/assets/:id/timeline`)। Asset Management সব দেখে; কর্মী নিজের অংশ; যে store keeper দিয়েছিলেন তিনিও।
 
+### খালি / শেষ হয়ে যাওয়া item ফেরত (toner, cartridge, পানির jar…) — `AssetEmpties.ts`
+
+- **তালিকা:** কোন item-এর খালিটা ফেরত আসে তা My Asset → Empties due → "Items that come back"-এ শব্দ দিয়ে ঠিক করা হয় (`asset_return_items`, group অনুযায়ী; "Toner" লিখলে "HP 17A Toner"-ও ধরে)। তালিকা খালি থাকলে requisition আগের মতোই থাকে। "No new one before the empty" টিক দিলে খালিটা না পাওয়া পর্যন্ত নতুনটা দেওয়া যায় না।
+- **চাওয়ার সময়:** New Requisition-এ ওই item লিখলে নিচে দুটো কথা জানতে চায়: কয়টা খালি ফেরত দিচ্ছেন (কম হলে কারণ: First time taking it / Will return later / Lost or thrown away), আর কার মাধ্যমে (নিজে, অন্য কর্মী, বাইরের কেউ — নাম ও মোবাইল)। অন্য কর্মী হলে তিনি alert পান। অনুমোদনকারী এটা দেখেন, সাথে ওই কর্মীর একই item-এর আগের কয়টা বাকি, কবে থেকে।
+- **দেওয়ার সময়:** Fulfill & Hand Over-এ store keeper লেখেন কয়টা খালি পেলেন আর কে এনেছেন (আগে থেকে ভরা)। বাকিটা কর্মীর নামে `asset_empties`-এ due থাকে; "First time" হলে শুধু যতটা দেবেন বলেছেন ততটাই আশা করা হয়।
+- **পরে ফেরত:** কর্মী My Asset-এর উপরের card থেকে "Send to store" দেন (কার মাধ্যমে সহ); যাঁদের Empties due চালু তাঁরা alert পান (কারও চালু না থাকলে Superadmin)। Store "Received" দেন (একসাথে সব না এলে যতটা এল ততটা, কে এনেছেন সহ), না এলে কারণ লিখে "Write off"। কর্মী দুই ক্ষেত্রেই alert পান।
+- **মনে করানো:** সপ্তাহে একবার, দিনের বেলা, একটা alert-এ সব বাকি item; পাঠানোর পর ৭ দিন আর "Lost" বলা item-এ মনে করানো হয় না। সব ধাপ requisition-এর History-তে থাকে।
+
 ## Admin Dashboard: Coming up — next 60 days
 
 HR Operations → Dashboard-এর "Coming up — next 60 days" (probation ও চুক্তি শেষ, ডকুমেন্টের মেয়াদ, অবসর, increment; ৩০ দিন আগের মেয়াদোত্তীর্ণ থেকে ৬০ দিন সামনে, পাশে Confirm / Extend / Renew / Increment বোতাম) Admin Dashboard-এও দেখায় — শুধু যাঁদের HR Operations আর তার "Reminders — receive & view" layer আছে। এটা দেখালে ছোট "HR Alerts" (৩০ দিন) বক্সটা আর আলাদা করে দেখায় না; layer না থাকলে আগের মতো HR Alerts থাকে।
