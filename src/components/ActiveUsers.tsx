@@ -9,9 +9,11 @@
 // and a laptop shows twice. Refreshes itself every 30 seconds. Also where
 // the Superadmin sets how long a sign-in lasts and ends one (SessionSecurity.ts).
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, ChevronDown, Globe, LogOut, Monitor, RefreshCw, Search, ShieldCheck, Smartphone, Users } from 'lucide-react';
 import { useCardOpen } from '../lib/useCardOpen';
+import { useVisibleInterval } from '../lib/useVisibleInterval';
+import { PagerBar } from './PagerBar';
 import { useHrApi, Notice, inputCls } from './HrOpsShared';
 import { confirmDialog } from '../lib/confirmDialog';
 import { LoadingBlock } from './LoadingBlock';
@@ -38,7 +40,11 @@ interface Data {
   online_minutes: number;
   proxy_hides_ip?: boolean;
   summary: { online_users: number; online_app: number; online_web: number; today_users: number; week_users: number; total_accounts: number };
+  // The rows of this page; total and accounts count everything that matches.
   sessions: Session[];
+  total: number;
+  accounts: number;
+  page: number;
 }
 type Range = 'online' | 'today' | '7d';
 interface Policy {
@@ -196,9 +202,24 @@ const ClientBadge: React.FC<{ s: Session }> = ({ s }) => (
   </span>
 );
 
+// The table or the phone's cards, never both drawn at once.
+const MEDIUM = '(min-width: 768px)';
+function useMediumScreen(): boolean {
+  const [wide, setWide] = useState(() => window.matchMedia(MEDIUM).matches);
+  useEffect(() => {
+    const m = window.matchMedia(MEDIUM);
+    const on = () => setWide(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return wide;
+}
+
 export const ActiveUsers: React.FC<{ token: string }> = ({ token }) => {
   const api = useHrApi(token);
   const [range, setRange] = useState<Range>('online');
+  // On app / On website: the cards narrow Online now to one of them.
+  const [client, setClient] = useState<'' | 'app' | 'web'>('');
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(false);
   const [q, setQ] = useState('');
@@ -216,26 +237,43 @@ export const ActiveUsers: React.FC<{ token: string }> = ({ token }) => {
   });
   const [msg, setMsg] = useState<Msg>(null);
 
+  // One page at a time: the server searches and counts, only these rows come
+  // here (every refresh used to bring and draw everybody's sign-in).
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [needle, setNeedle] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setNeedle(q.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q]);
+  const listTop = useRef<HTMLDivElement>(null);
+  const goTo = (n: number) => {
+    setPage(n);
+    listTop.current?.scrollIntoView({ block: 'start' });
+  };
+  // Only the newest request counts: an older, slower one must not put back
+  // the previous tab, search or page.
+  const asked = useRef(0);
   const load = useCallback(() => {
+    const mine = ++asked.current;
     setLoading(true);
     api
-      .get(`/api/active-users?range=${range}`)
-      .then((d) => setData(d))
-      .catch((e) => setMsg({ type: 'error', text: e.message }))
-      .finally(() => setLoading(false));
-  }, [api, range]);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 30000);
-    return () => clearInterval(t);
-  }, [load]);
-
-  const shown = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    const list = data?.sessions || [];
-    if (!needle) return list;
-    return list.filter((s) => [s.name, s.login, s.ip, deviceLabel(s)].some((v) => String(v || '').toLowerCase().includes(needle)));
-  }, [data, q]);
+      .get(`/api/active-users?range=${range}&limit=${pageSize}&page=${page}&q=${encodeURIComponent(needle)}&client=${client}`)
+      .then((d: Data) => {
+        if (mine !== asked.current) return;
+        setData(d);
+        setPage(d.page);
+      })
+      .catch((e) => mine === asked.current && setMsg({ type: 'error', text: e.message }))
+      .finally(() => mine === asked.current && setLoading(false));
+  }, [api, range, client, page, pageSize, needle]);
+  useEffect(() => load(), [load]);
+  useVisibleInterval(load, 30000);
+  const wide = useMediumScreen();
+  const shown = data?.sessions || [];
 
   const signOut = async (s: Session) => {
     if (!(await confirmDialog(`End this sign-in of ${s.name} (${deviceLabel(s)})? They will have to sign in again on it.`, { confirmLabel: 'Sign out', tone: 'danger' })))
@@ -248,7 +286,7 @@ export const ActiveUsers: React.FC<{ token: string }> = ({ token }) => {
       setMsg({ type: 'error', text: e.message });
     }
   };
-  const SignOutButton: React.FC<{ s: Session }> = ({ s }) => (
+  const signOutButton = (s: Session) => (
     <button
       type="button"
       onClick={() => void signOut(s)}
@@ -260,12 +298,18 @@ export const ActiveUsers: React.FC<{ token: string }> = ({ token }) => {
 
   if (!data) return <LoadingBlock />;
   const sum = data.summary;
-  const cards: [string, number, React.ReactNode, string][] = [
-    ['Online now', sum.online_users, <Activity className="w-4 h-4" />, 'text-emerald-600 bg-emerald-50'],
-    ['On app', sum.online_app, <Smartphone className="w-4 h-4" />, 'text-violet-600 bg-violet-50'],
-    ['On website', sum.online_web, <Globe className="w-4 h-4" />, 'text-sky-600 bg-sky-50'],
-    ['Used today', sum.today_users, <Users className="w-4 h-4" />, 'text-blue-600 bg-blue-50'],
-    ['Last 7 days', sum.week_users, <Users className="w-4 h-4" />, 'text-slate-600 bg-slate-100'],
+  // Each card opens the sign-ins it counts, in the list below.
+  const pick = (r: Range, c: typeof client = '') => {
+    setRange(r);
+    setClient(c);
+    setPage(1);
+  };
+  const cards: [string, number, React.ReactNode, string, Range, typeof client][] = [
+    ['Online now', sum.online_users, <Activity className="w-4 h-4" />, 'text-emerald-600 bg-emerald-50', 'online', ''],
+    ['On app', sum.online_app, <Smartphone className="w-4 h-4" />, 'text-violet-600 bg-violet-50', 'online', 'app'],
+    ['On website', sum.online_web, <Globe className="w-4 h-4" />, 'text-sky-600 bg-sky-50', 'online', 'web'],
+    ['Used today', sum.today_users, <Users className="w-4 h-4" />, 'text-blue-600 bg-blue-50', 'today', ''],
+    ['Last 7 days', sum.week_users, <Users className="w-4 h-4" />, 'text-slate-600 bg-slate-100', '7d', ''],
   ];
 
   return (
@@ -302,14 +346,22 @@ export const ActiveUsers: React.FC<{ token: string }> = ({ token }) => {
       <WelcomeSlidesCard api={api} onMsg={setMsg} />
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-        {cards.map(([label, n, icon, tone]) => (
-          <div key={label} className="rounded-xl border border-slate-200 bg-white p-3 flex items-center gap-3">
+        {cards.map(([label, n, icon, tone, r, c]) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={range === r && client === c}
+            onClick={() => pick(r, c)}
+            className={`rounded-xl border bg-white p-3 flex items-center gap-3 text-left transition-colors ${
+              range === r && client === c ? 'border-blue-600 ring-1 ring-blue-600' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+            }`}
+          >
             <span className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${tone}`}>{icon}</span>
             <div className="min-w-0">
               <div className="text-xl font-bold text-slate-900 leading-none">{n}</div>
               <div className="text-[11px] text-slate-500 mt-1 truncate">{label}</div>
             </div>
-          </div>
+          </button>
         ))}
       </div>
 
@@ -317,13 +369,14 @@ export const ActiveUsers: React.FC<{ token: string }> = ({ token }) => {
           table's column titles stay right under them (sticky; the table box
           clips instead of scrolling sideways so the sticky titles follow
           the page, not the box). */}
+      <div ref={listTop} className="scroll-mt-16 !mt-0" />
       <div ref={barRef} className="md:sticky md:top-16 z-20 -mx-1 px-1 py-2 bg-white/95 backdrop-blur-sm flex flex-wrap items-center gap-2">
         <div className="inline-flex p-0.5 rounded-lg bg-slate-100">
           {RANGES.map(([key, label]) => (
             <button
               key={key}
               type="button"
-              onClick={() => setRange(key)}
+              onClick={() => pick(key)}
               className={`text-xs font-semibold px-3 py-1.5 rounded-md transition-colors ${
                 range === key ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -342,19 +395,19 @@ export const ActiveUsers: React.FC<{ token: string }> = ({ token }) => {
           />
         </div>
         <span className="text-[11px] text-slate-500">
-          {shown.length} sign-in{shown.length === 1 ? '' : 's'} · {new Set(shown.map((s) => s.user_id)).size} account
-          {new Set(shown.map((s) => s.user_id)).size === 1 ? '' : 's'}
+          {data.total.toLocaleString()} sign-in{data.total === 1 ? '' : 's'} · {data.accounts.toLocaleString()} account{data.accounts === 1 ? '' : 's'}
         </span>
       </div>
 
       {shown.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-500">
-          {range === 'online' ? 'Nobody is using the app right now.' : 'No sign-ins in this period.'}
+          {needle ? 'Nothing matches the search.' : range === 'online' ? (client === 'web' ? 'Nobody is on the website right now.' : 'Nobody is using the app right now.') : 'No sign-ins in this period.'}
         </div>
       ) : (
         <>
           {/* Phone: one card per sign-in. */}
-          <div className="md:hidden space-y-2">
+          {!wide && (
+          <div className="space-y-2">
             {shown.map((s) => (
               <div key={s.id} className="rounded-xl border border-slate-200 bg-white p-3 text-xs space-y-1.5">
                 <div className="flex items-start justify-between gap-2">
@@ -376,15 +429,17 @@ export const ActiveUsers: React.FC<{ token: string }> = ({ token }) => {
                 </div>
                 {!s.current && (
                   <div className="flex justify-end">
-                    <SignOutButton s={s} />
+                    {signOutButton(s)}
                   </div>
                 )}
               </div>
             ))}
           </div>
+          )}
 
           {/* Wider screens: table. */}
-          <div className="hidden md:block overflow-clip rounded-xl border border-slate-200">
+          {wide && (
+          <div className="overflow-clip rounded-xl border border-slate-200">
             <table className="w-full text-xs">
               <thead className="sticky z-10 bg-slate-50 text-left text-[10px] uppercase tracking-wide text-slate-500 shadow-[0_1px_0_rgb(226,232,240)]" style={{ top: 64 + barH }}>
                 <tr>
@@ -424,13 +479,26 @@ export const ActiveUsers: React.FC<{ token: string }> = ({ token }) => {
                       <div className="text-[10px] text-slate-400">{ago(s.last_seen_at)}</div>
                     </td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                      {s.current ? <span className="text-[10px] text-slate-400">This sign-in</span> : <SignOutButton s={s} />}
+                      {s.current ? <span className="text-[10px] text-slate-400">This sign-in</span> : signOutButton(s)}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          )}
+          {data.total > 25 && (
+            <PagerBar
+              page={page}
+              pageSize={pageSize}
+              total={data.total}
+              onPage={goTo}
+              onPageSize={(n) => {
+                setPageSize(n);
+                goTo(1);
+              }}
+            />
+          )}
         </>
       )}
     </div>
