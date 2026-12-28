@@ -30,6 +30,7 @@ import type { Express } from "express";
 import type { AlertType } from "./Alerts";
 import { setAccountBlocked } from "./AccountBlock";
 import { takeBackSim } from "./SimContactLink";
+import { recordAssetReturn } from "./AssetManagementRoutes";
 
 // The clearance departments a new install starts with. The list itself is
 // per company and editable (Exit / Offboarding -> Clearance Departments,
@@ -46,7 +47,7 @@ interface ExitOffboardingRouteDeps {
   authenticateToken: any;
   requireAdmin: any;
   requireModule: (moduleKey: "exit_offboarding") => any;
-  requireModuleLayer: (moduleKey: "exit_offboarding", layer: "exit_dues" | "exit_sim_return" | "exit_pdf" | "exit_clearance_setup" | "exit_report") => any;
+  requireModuleLayer: (moduleKey: "exit_offboarding", layer: "exit_dues" | "exit_sim_return" | "exit_asset_return" | "exit_job_base" | "exit_pdf" | "exit_clearance_setup" | "exit_report") => any;
   hasModuleLayer: (user: any, moduleKey: "exit_offboarding", layer: string) => Promise<boolean>;
   queryDB: (sql: string, params?: any[]) => Promise<any>;
   getAdminModules: (userId: number) => Promise<string[]>;
@@ -213,6 +214,9 @@ export interface ExitDue {
   amount: number | null;
   blocking: boolean;
   added: boolean;
+  // An asset: what the receive popup shows (what the person said when they
+  // sent it back themselves, if they did).
+  asset?: { name: string; tag: string; sent: boolean; via_kind: string | null; via_name: string | null; reason: string | null; said: string | null; note: string | null };
 }
 
 const money = (v: any) => Math.round((Number(v) || 0) * 100) / 100;
@@ -251,10 +255,20 @@ export async function collectExitDues(queryDB: (sql: string, params?: any[]) => 
       key: `asset:${a.id}`,
       kind: "asset",
       label: asset ? `${asset.name}${asset.asset_tag ? ` (${asset.asset_tag})` : ""}` : `Asset #${a.asset_id}`,
-      detail: `Assigned ${String(a.assigned_date || "").slice(0, 10)} — not returned`,
+      detail: `Assigned ${String(a.assigned_date || "").slice(0, 10)} — ${a.return_requested_at ? "sent back, not received yet" : "not returned"}`,
       amount: null,
       blocking: true,
-      added: false
+      added: false,
+      asset: {
+        name: asset?.name || `Asset #${a.asset_id}`,
+        tag: asset?.asset_tag || "",
+        sent: !!a.return_requested_at,
+        via_kind: a.return_via_kind || null,
+        via_name: a.return_via_name || null,
+        reason: a.return_reason || null,
+        said: a.return_condition_said || null,
+        note: a.return_note || null
+      }
     });
   }
   for (const m of (sims || []).filter((x: any) => empIds.has(Number(x.employee_id)) && x.status === "active"))
@@ -480,7 +494,24 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       const rows: any = await queryDB("SELECT * FROM exit_requests");
       const scoped = canManage ? rows : rows.filter((r: any) => Number(r.user_id) === Number(req.user.id));
       const sorted = scoped.sort((a: any, b: any) => Number(b.id) - Number(a.id));
-      res.json(await Promise.all(sorted.map(serializeExit)));
+      const list = await Promise.all(sorted.map(serializeExit));
+      if (!canManage) return res.json(list);
+      // HR's list also says who the person is; the Job Base only with its layer.
+      const withBase = await hasModuleLayer(req.user, "exit_offboarding", "exit_job_base");
+      const emps: any[] = (await queryDB("SELECT user_id, employee_id, department, designation, job_base, job_base_effective_date FROM all_employees WHERE user_id IS NOT NULL").catch(() => [])) || [];
+      const empOf = new Map<number, any>(emps.map((e: any) => [Number(e.user_id), e]));
+      res.json(
+        list.map((x: any) => {
+          const e = empOf.get(x.user_id);
+          return {
+            ...x,
+            employee_code: e?.employee_id || null,
+            department: e?.department || null,
+            designation: e?.designation || null,
+            ...(withBase ? { job_base: e?.job_base || null, job_base_since: e?.job_base_effective_date || null } : {})
+          };
+        })
+      );
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -577,6 +608,40 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
         by_department: [...byDept.values()].map((d) => ({ department: d.department, open: d.open, approvers: [...d.approvers], exits: d.exits })).sort((a, b) => b.open - a.open),
         exits: list
       });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Who can be picked on the Exit pages (New exit, a department's approver).
+  // Its own short list: GET /api/users needs the Users module, and says far
+  // more about an account. The Job Base only with the layer "exit_job_base".
+  app.get("/api/exit-people", authenticateToken, requireAdmin, requireModule("exit_offboarding"), async (req: any, res) => {
+    try {
+      const withBase = await hasModuleLayer(req.user, "exit_offboarding", "exit_job_base");
+      const [users, emps]: [any, any] = await Promise.all([
+        queryDB("SELECT id, name, role, is_blocked FROM users ORDER BY name"),
+        queryDB("SELECT user_id, is_active, employee_id, designation, department, job_base FROM all_employees WHERE user_id IS NOT NULL")
+      ]);
+      const empOf = new Map<number, any>((emps || []).map((e: any) => [Number(e.user_id), e]));
+      res.json(
+        (users || [])
+          .map((u: any) => {
+            const e = empOf.get(Number(u.id));
+            return {
+              id: Number(u.id),
+              name: u.name,
+              role: u.role,
+              is_blocked: !!Number(u.is_blocked),
+              employee_active: e ? !!Number(e.is_active ?? 1) : null,
+              employee_code: e?.employee_id || null,
+              designation: e?.designation || null,
+              department: e?.department || null,
+              ...(withBase ? { job_base: e?.job_base || null } : {})
+            };
+          })
+          .filter((u: any) => u.role !== "superadmin" || !!u.employee_code)
+      );
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -929,6 +994,8 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       res.json({
         exit_dues: await hasModuleLayer(req.user, "exit_offboarding", "exit_dues"),
         exit_sim_return: await hasModuleLayer(req.user, "exit_offboarding", "exit_sim_return"),
+        exit_asset_return: await hasModuleLayer(req.user, "exit_offboarding", "exit_asset_return"),
+        exit_job_base: await hasModuleLayer(req.user, "exit_offboarding", "exit_job_base"),
         exit_pdf: await hasModuleLayer(req.user, "exit_offboarding", "exit_pdf"),
         exit_clearance_setup: await hasModuleLayer(req.user, "exit_offboarding", "exit_clearance_setup"),
         exit_report: await hasModuleLayer(req.user, "exit_offboarding", "exit_report")
@@ -972,7 +1039,7 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
         (await queryDB(
           `SELECT er.id, er.user_id, er.exit_type, er.reason, er.notice_date, er.last_working_day, er.status, er.created_at,
                   u.name AS user_name, rq.name AS requested_by_name,
-                  e.id AS emp_id, e.name AS emp_name, e.employee_id AS employee_code, e.designation, e.department, e.joining_date,
+                  e.id AS emp_id, e.name AS emp_name, e.employee_id AS employee_code, e.designation, e.department, e.joining_date, e.job_base,
                   COALESCE(NULLIF(TRIM(e.branch), ''), (SELECT b.branch_name FROM branches b WHERE b.id = e.branch_id)) AS branch,
                   fs.net_payable, fs.status AS settlement_status, fs.paid_at, ap.name AS settled_by_name,
                   (SELECT COUNT(*) FROM exit_clearance_items ci WHERE ci.exit_id = er.id) AS clearance_total,
@@ -998,6 +1065,7 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       const dept = String(q.department || "").trim();
       const branch = String(q.branch || "").trim();
       const ymd = (v: any) => (v ? String(v).replace("T", " ").slice(0, 10) : null);
+      const withBase = await hasModuleLayer(req.user, "exit_offboarding", "exit_job_base");
       const seen = new Set<number>();
       const list = rows
         .filter((r) => (r.emp_id || !elsewhere.has(Number(r.user_id))) && !seen.has(Number(r.id)) && seen.add(Number(r.id)))
@@ -1010,6 +1078,7 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
           designation: r.designation || "",
           department: r.department || "",
           branch: r.branch || "",
+          ...(withBase ? { job_base: r.job_base || "" } : {}),
           joining_date: ymd(r.joining_date),
           exit_type: r.exit_type,
           reason: r.reason || "",
@@ -1130,6 +1199,27 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
     }
   });
 
+  // An asset of the leaving person is received back from the dues card (layer
+  // "exit_asset_return") — recorded exactly as Asset Management does it.
+  app.post("/api/exit-requests/:id/assets/:assignmentId/receive", ...duesGate, requireModuleLayer("exit_offboarding", "exit_asset_return"), async (req: any, res) => {
+    try {
+      const exitRow = ((await queryDB("SELECT * FROM exit_requests WHERE id = ?", [Number(req.params.id)])) || [])[0];
+      if (!exitRow) return res.status(404).json({ error: "Exit request not found." });
+      if (exitRow.status === "cancelled") return res.status(409).json({ error: "This exit is cancelled — receive the item in Asset Management instead." });
+      const condition = req.body?.condition;
+      if (!["good", "damaged", "lost"].includes(condition)) return res.status(400).json({ error: "Pick the condition: good, damaged or lost." });
+      const a = ((await queryDB("SELECT * FROM asset_assignments WHERE id = ?", [Number(req.params.assignmentId)])) || [])[0];
+      if (!a || Number(a.employee_user_id) !== Number(exitRow.user_id)) return res.status(409).json({ error: "This item is not with this person — reload the page." });
+      const from = String(req.body?.received_from ?? "").trim().slice(0, 150) || a.return_via_name || null;
+      const note = String(req.body?.note ?? "").trim().slice(0, 500) || null;
+      if (a.returned_date || !(await recordAssetReturn(queryDB, createAlert, a, req.user, condition, from, note)))
+        return res.status(409).json({ error: "Already received back — reload the page." });
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // Adds the chosen loan / advance balances to the settlement's outstanding
   // dues (once each) and recomputes the net payable.
   app.post("/api/exit-requests/:id/settlement/add-dues", ...duesGate, async (req: any, res) => {
@@ -1172,13 +1262,15 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
         const balRows: any = await queryDB("SELECT * FROM leave_balances WHERE user_id = ?", [exitRow.user_id]);
         const bal = balRows[0];
         const suggestedLeaveDays = bal ? Number(bal.casual_leave || 0) + Number(bal.sick_leave || 0) : 0;
-        const result: any = await queryDB(
+        // Opened twice at the same moment: the first draft stays, both get it.
+        await queryDB(
           `INSERT INTO final_settlements
            (exit_id, user_id, unused_leave_days, unused_leave_encashment, gratuity_amount, outstanding_dues, other_additions, other_deductions, net_payable, status, prepared_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE exit_id = VALUES(exit_id)`,
           [exitId, exitRow.user_id, suggestedLeaveDays, 0, 0, 0, 0, 0, 0, "draft", req.user.id]
         );
-        const freshRows: any = await queryDB("SELECT * FROM final_settlements WHERE id = ?", [Number(result.insertId)]);
+        const freshRows: any = await queryDB("SELECT * FROM final_settlements WHERE exit_id = ?", [exitId]);
         settlement = freshRows[0];
       }
       res.json({
@@ -1219,6 +1311,8 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       const settlementRows: any = await queryDB("SELECT * FROM final_settlements");
       const settlement = settlementRows.find((s: any) => Number(s.exit_id) === exitId);
       if (!settlement) return res.status(404).json({ error: "Settlement not found — open it first to create the draft." });
+      // Paid is final: saving a draft over it would un-pay the exit.
+      if (settlement.status === "paid") return res.status(409).json({ error: "This settlement is already paid — it can't be changed." });
       if (status === "paid" && settlement.status !== "paid") {
         const exitRows: any = await queryDB("SELECT * FROM exit_requests WHERE id = ?", [exitId]);
         const blocking = exitRows[0] ? await settleBlockers(exitRows[0]) : [];

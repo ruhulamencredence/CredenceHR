@@ -326,6 +326,52 @@ const EVENT_ALERT_TITLE: Record<string, string> = {
   returned: "Asset Return Recorded"
 };
 
+// Records an item coming back: the assignment closes, the asset goes back
+// to stock (good), maintenance (damaged) or is disposed (lost), the
+// requisition log notes it and the employee is told. False when someone
+// already received it (two people at once): nothing is written then.
+// Also used by Exit / Offboarding (ExitOffboardingRoutes.ts).
+export type ReturnCondition = "good" | "damaged" | "lost";
+export async function recordAssetReturn(
+  queryDB: AssetManagementRouteDeps["queryDB"],
+  createAlert: AssetManagementRouteDeps["createAlert"],
+  a: any,
+  actor: any,
+  condition: ReturnCondition,
+  receivedFrom: string | null,
+  note: string | null
+): Promise<boolean> {
+  // Brought back in person: it came from the employee.
+  if (!receivedFrom) {
+    const e: any[] = (await queryDB("SELECT name FROM users WHERE id = ?", [a.employee_user_id])) || [];
+    receivedFrom = e[0]?.name ? String(e[0].name).slice(0, 150) : null;
+  }
+  const done: any = await queryDB(
+    "UPDATE asset_assignments SET returned_date = CURDATE(), condition_on_return = ?, received_by = ?, received_from_name = ?, received_at = NOW(), receive_note = ? WHERE id = ? AND returned_date IS NULL",
+    [condition, actor.id, receivedFrom, note, a.id]
+  );
+  if (!Number(done?.affectedRows)) return false;
+  const nextAssetStatus = condition === "good" ? "available" : condition === "damaged" ? "maintenance" : "disposed";
+  await queryDB("UPDATE assets SET status = ? WHERE id = ?", [nextAssetStatus, a.asset_id]);
+  const asset = (await queryDB("SELECT * FROM assets WHERE id = ?", [a.asset_id]))[0];
+  const what = asset ? `${asset.name} (${asset.asset_tag})` : "an item";
+  if (a.requisition_id) {
+    await queryDB("UPDATE asset_requisitions SET status = 'fulfilled' WHERE id = ? AND status = 'dispatched'", [a.requisition_id]);
+    await logAssetRequisitionEvent(queryDB, createAlert, { requisitionId: Number(a.requisition_id), actor, action: "returned", message: `${actor.name || "IT/Admin"} received ${what} back${receivedFrom ? ` from ${receivedFrom}` : ""} — condition: ${condition}.` });
+  }
+  if (Number(a.employee_user_id) !== Number(actor.id)) {
+    await createAlert(queryDB, {
+      userId: Number(a.employee_user_id),
+      type: "asset_requisition" as AlertType,
+      title: "Return received",
+      message: `${actor.name || "The store"} received ${what} back${receivedFrom ? ` from ${receivedFrom}` : ""} — condition: ${condition}. It is no longer in your name.`,
+      relatedType: "asset_handover",
+      relatedId: Number(a.requisition_id) || Number(a.id)
+    }).catch(() => {});
+  }
+  return true;
+}
+
 // Records one operation on an Asset Requisition in asset_requisition_events
 // and, unless the requester did it themselves (or notify is false because
 // the caller already sends its own alert), notifies the requester. Never
@@ -764,38 +810,8 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
     const u: any[] = (await queryDB("SELECT is_blocked FROM users WHERE id = ?", [user.id])) || [];
     return !!u.length && !Number(u[0].is_blocked);
   }
-  // Records an item coming back: the assignment closes, the asset goes back
-  // to stock (good), maintenance (damaged) or is disposed (lost), the
-  // requisition log notes it and the employee is told.
-  async function recordReturn(a: any, actor: any, condition: "good" | "damaged" | "lost", receivedFrom: string | null, note: string | null) {
-    // Brought back in person: it came from the employee.
-    if (!receivedFrom) {
-      const e: any[] = (await queryDB("SELECT name FROM users WHERE id = ?", [a.employee_user_id])) || [];
-      receivedFrom = e[0]?.name ? String(e[0].name).slice(0, 150) : null;
-    }
-    await queryDB(
-      "UPDATE asset_assignments SET returned_date = CURDATE(), condition_on_return = ?, received_by = ?, received_from_name = ?, received_at = NOW(), receive_note = ? WHERE id = ?",
-      [condition, actor.id, receivedFrom, note, a.id]
-    );
-    const nextAssetStatus = condition === "good" ? "available" : condition === "damaged" ? "maintenance" : "disposed";
-    await queryDB("UPDATE assets SET status = ? WHERE id = ?", [nextAssetStatus, a.asset_id]);
-    const asset = (await queryDB("SELECT * FROM assets WHERE id = ?", [a.asset_id]))[0];
-    const what = asset ? `${asset.name} (${asset.asset_tag})` : "an item";
-    if (a.requisition_id) {
-      await queryDB("UPDATE asset_requisitions SET status = 'fulfilled' WHERE id = ? AND status = 'dispatched'", [a.requisition_id]);
-      await logEvent(Number(a.requisition_id), actor, "returned", `${actor.name || "IT/Admin"} received ${what} back${receivedFrom ? ` from ${receivedFrom}` : ""} — condition: ${condition}.`);
-    }
-    if (Number(a.employee_user_id) !== Number(actor.id)) {
-      await createAlert(queryDB, {
-        userId: Number(a.employee_user_id),
-        type: "asset_requisition" as AlertType,
-        title: "Return received",
-        message: `${actor.name || "The store"} received ${what} back${receivedFrom ? ` from ${receivedFrom}` : ""} — condition: ${condition}. It is no longer in your name.`,
-        relatedType: "asset_handover",
-        relatedId: Number(a.requisition_id) || Number(a.id)
-      }).catch(() => {});
-    }
-  }
+  const recordReturn = (a: any, actor: any, condition: ReturnCondition, receivedFrom: string | null, note: string | null) =>
+    recordAssetReturn(queryDB, createAlert, a, actor, condition, receivedFrom, note);
   // The hand-to-hand story of one asset, newest first, built from its
   // assignments (handed over -> acknowledged -> return sent -> received).
   async function assetHistory(assetId: number, onlyUserId?: number) {
@@ -890,7 +906,7 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
       if (!["good", "damaged", "lost"].includes(condition)) return res.status(400).json({ error: "Pick the condition: good, damaged or lost." });
       const from = String(req.body?.received_from ?? "").trim().slice(0, 150) || a.return_via_name || null;
       const note = String(req.body?.note ?? "").trim().slice(0, 500) || null;
-      await recordReturn(a, req.user, condition, from, note);
+      if (!(await recordReturn(a, req.user, condition, from, note))) return res.status(400).json({ error: "Already received back." });
       res.json({ success: true });
     } catch (err: any) {
       res.status(err?.statusCode || 500).json({ error: err.message });
@@ -1976,7 +1992,7 @@ export function registerAssetManagementRoutes(app: Express, deps: AssetManagemen
 
         const from = String(req.body?.received_from ?? "").trim().slice(0, 150) || assignment.return_via_name || null;
         const note = String(req.body?.note ?? "").trim().slice(0, 500) || null;
-        await recordReturn(assignment, req.user, condition_on_return, from, note);
+        if (!(await recordReturn(assignment, req.user, condition_on_return, from, note))) return res.status(400).json({ error: "Already returned." });
 
         res.json({ success: true });
       } catch (err: any) {

@@ -706,3 +706,7 @@ CredenceHR / Credence Chat icon যেটা চাপা হয় সেটা
 **Contact No. ↔ SIM (২৬ ডিসেম্বর):** Employees module-এর account Contact No. save করলে stock-এর SIM সেই কর্মীর হতে পারে, আর Mobile Bill-এর account SIM দিলে / ফেরত নিলে Contact No. বদলাতে পারে — দুটোই শুধু ওই একটা নম্বরের জন্য, আর লগে কে করেছেন থাকে। কারো হাতে থাকা SIM এভাবে সরানো যায় না। `GET /api/employees/contact-sim` limit বা bill দেখায় না, শুধু নম্বরটা কার কাছে।
 
 **Exit পাতা থেকে SIM ফেরত (২৭ ডিসেম্বর):** `POST /api/exit-requests/:id/sims/:simId/not-given` — Exit module + `exit_dues` + explicit layer `exit_sim_return` (শুরুতে শুধু Superadmin)। Server নিজে দেখে SIM-টা ওই Exit-এর কর্মীর নামেই আছে কি না; অন্য কারো SIM বা এর মধ্যে বদলে যাওয়া SIM হলে 409। কে করেছেন SIM-এর log-এ থাকে।
+
+**Exit পাতায় Job Base (২৮ ডিসেম্বর):** explicit layer `exit_job_base` (শুরুতে শুধু Superadmin)। `GET /api/exit-requests`, `/report` আর `/api/exit-people` — layer না থাকলে Job Base পাঠায় না। `/api/exit-people` (কর্মী বাছার তালিকা) শুধু Exit module-এ, শুধু নাম, ID, পদ, বিভাগ; email বা অনুমতির তথ্য যায় না। নিজের resignation দেখা কর্মী বাড়তি কিছু পান না। Paid settlement আর বদলানো যায় না (409)।
+
+**Exit পাতা থেকে Asset ফেরত (২৭ ডিসেম্বর):** `POST /api/exit-requests/:id/assets/:assignmentId/receive` — Exit module + `exit_dues` + explicit layer `exit_asset_return` (শুরুতে শুধু Superadmin)। Assignment-টা ওই Exit-এর কর্মীরই কি না server দেখে, না হলে 409। কে নিয়েছেন `asset_assignments.received_by`-তে থাকে।
