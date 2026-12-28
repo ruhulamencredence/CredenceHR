@@ -907,6 +907,8 @@ export interface User {
   onboarding_expires_at?: string | null;
   // Null for bulk-created (Project Name + Password) users.
   email: string | null;
+  // The linked employee profile's email (Users list, for Change Login ID).
+  profile_email?: string | null;
   // Login ID for bulk-created users — the Project Name with spaces stripped +
   // lowercased. Null for regular email-based accounts.
   username?: string | null;
