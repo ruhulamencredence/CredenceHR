@@ -2051,6 +2051,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // chat / page keeps them — the bar above the box opens them again.
   const [attachDrafts, setAttachDrafts] = useChatState<AttachDraft[] | null>(null);
   const [attachOpen, setAttachOpen] = useChatState(false);
+  // What the message box holds now, for openAttach (read when files come, not kept in step with every key).
+  const boxNow = useRef({ text: '', editing: false, people: [] as { id: number; name: string }[], waiting: 0 });
+  boxNow.current = { text: messageInput, editing: !!editing, people: members.map((m) => ({ id: m.user_id, name: m.name || '' })), waiting: attachDrafts?.length || 0 };
+  const [attachStart, setAttachStart] = useChatState<string | undefined>(undefined);
   const openAttach = useCallback((files: FileList | File[] | null | undefined, asFile = false) => {
     if (!files || !files.length) return;
     // Read the files now: the picker's FileList empties once its value is reset.
@@ -2062,9 +2066,37 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       if (!list.length) return;
     }
     const drafts = toDrafts(list, asFile);
+    // Words already in the message box become the first file's caption, like WhatsApp (28 Dec 2026). Not while a sent
+    // message is being edited, and not when the text is longer than a caption may be: then it stays in the box.
+    const box = boxNow.current;
+    const text = box.text.trim();
+    if (text && !box.editing && text.length <= CHAT_TEXT_MAX && box.waiting < MAX_ATTACH_FILES && drafts.length) {
+      const mentionIds = keepMentions(text, box.people, mentionPicksRef.current);
+      drafts[0] = { ...drafts[0], caption: text, fromBox: true, ...(mentionIds.length ? { mentionIds } : {}) };
+      mentionPicksRef.current = [];
+      setMessageInput('');
+      setMentionQuery(null);
+    }
+    setAttachStart(box.waiting < MAX_ATTACH_FILES ? drafts[0]?.key : undefined);
     setAttachDrafts((prev) => [...(prev || []), ...drafts].slice(0, MAX_ATTACH_FILES));
     setAttachOpen(true);
   }, [canSendVideo]);
+  // Files changed or taken away in the preview, or discarded. Words that came from the message box are not lost with
+  // their file: they go to the file shown next, or back into the box.
+  const changeDrafts = (next: AttachDraft[]) => {
+    const now = attachDrafts || [];
+    const at = now.findIndex((d) => d.fromBox && d.caption.trim() && !next.some((n) => n.key === d.key));
+    if (at >= 0) {
+      const { caption, mentionIds } = now[at];
+      const to = Math.min(at, next.length - 1);
+      if (next[to] && !next[to].caption.trim()) next = next.map((d, i) => (i === to ? { ...d, caption, mentionIds, fromBox: true } : d));
+      else {
+        setMessageInput((cur) => (cur.trim() ? `${cur.trimEnd()}\n${caption}` : caption));
+        mentionPicksRef.current = [...mentionPicksRef.current, ...(mentionIds || [])];
+      }
+    }
+    setAttachDrafts(next.length ? next : null);
+  };
   // One message per file, in order, each with its own caption; the first
   // one carries the reply (if a message was being replied to).
   const sendDrafts = useCallback(
@@ -2103,6 +2135,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     },
     [activeRoomId, replyTo, uploadAttachmentMessage]
   );
+
+  const cameraCaption = !editing && messageInput.trim().length <= CHAT_TEXT_MAX ? messageInput.trim() : '';
 
   const sendAudioMessage = useCallback(
     (blob: Blob, seconds = 0) => {
@@ -4219,7 +4253,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   <span className="font-semibold">
                     {attachDrafts.length} {attachDrafts.length === 1 ? 'file' : 'files'} waiting to send
                   </span>{' '}
-                  · {attachDrafts.map((d) => d.file.name).join(', ')}
+                  · {attachDrafts.map((d) => (d.caption.trim() ? `${d.file.name} — “${d.caption.trim()}”` : d.file.name)).join(', ')}
                 </button>
                 <button type="button" data-testid="chat-attach-draft-open" onClick={() => setAttachOpen(true)} className="liquid-glass-button rounded-full px-3 py-1 text-xs font-semibold shrink-0">
                   Open
@@ -4228,7 +4262,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   type="button"
                   data-testid="chat-attach-draft-discard"
                   onClick={async () => {
-                    if (await confirmDialog(`Discard ${attachDrafts.length === 1 ? 'this file' : `these ${attachDrafts.length} files`}? They won't be sent.`, { tone: 'danger', confirmLabel: 'Discard' })) setAttachDrafts(null);
+                    if (await confirmDialog(`Discard ${attachDrafts.length === 1 ? 'this file' : `these ${attachDrafts.length} files`}? They won't be sent.`, { tone: 'danger', confirmLabel: 'Discard' })) changeDrafts([]);
                   }}
                   className="p-1 text-emerald-700/70 hover:text-emerald-900 shrink-0"
                   aria-label="Discard the files"
@@ -5184,9 +5218,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             setCameraOpen(false);
             fileInputRef.current?.click();
           }}
+          // Words already in the message box are the caption here too; they leave the box only when it is sent.
+          startCaption={cameraCaption}
           onSend={(file, caption) => {
             setCameraOpen(false);
-            void sendDrafts([{ key: `cam-${Date.now()}`, file, caption }]);
+            const mentionIds = keepMentions(caption, boxNow.current.people, mentionPicksRef.current);
+            if (cameraCaption) {
+              mentionPicksRef.current = [];
+              setMessageInput('');
+            }
+            void sendDrafts([{ key: `cam-${Date.now()}`, file, caption, ...(mentionIds.length ? { mentionIds } : {}) }]);
           }}
           onUnavailable={(reason) => {
             setCameraOpen(false);
@@ -5202,7 +5243,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           drafts={attachDrafts}
           roomName={roomDisplayName(activeRoom, user.id)}
           accept={attachAccept}
-          onChange={(d) => setAttachDrafts(d.length ? d : null)}
+          startKey={attachStart}
+          onChange={changeDrafts}
           // Closing keeps the files as this chat's draft; removing the last one ends it.
           onCancel={() => setAttachOpen(false)}
           onSend={(d) => void sendDrafts(d)}
