@@ -605,3 +605,6 @@ Module Access-এ যার "Extension numbers" switch চালু, আর Supe
 
 **প্রশ্ন: Job Base বদলালে Casual নিজে থেকে বদলায় — এতে কি Employees-এর যে কেউ কারও ছুটি বাড়াতে পারে? (২৭ ডিসেম্বর ২০২৬)**
 উত্তর: না। যিনি Job Base বদলাতে পারেন তিনি দিনের সংখ্যা বাছতে পারেন না; server Leave Manage-এর Joiner & Probation নিয়ম থেকে হিসাব করে, আর একই Save বারবার করলে আবার যোগ হয় না। কত দিন বদলাল তা শুধু "Joiner & Probation Rules" টিক থাকা account-কে দেখায়। পুরোনো গরমিলের তালিকা আর Fix-ও একই টিকের পেছনে, API-তেও আটকানো। প্রতিটি বদল কর্মীর change history-তে থাকে।
+
+**প্রশ্ন: Employee profile-এর email বদলালে কি Forgot password-এর code নতুন email-এ চলে যায়? (২৮ ডিসেম্বর ২০২৬)**
+উত্তর: না। Code শুধু login account-এর নিজের email-এ যায়। Users → Change Login ID খুললে, login-এ email না থাকলে, profile-এর email ঘরে বসানো থাকে, কিন্তু Users-এর `edit_add` অনুমতি থাকা কেউ Save চাপলে তবেই login-এ বসে। অন্য login-এ থাকা email server নেয় না।

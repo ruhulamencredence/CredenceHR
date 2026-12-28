@@ -552,7 +552,7 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
 
       // Whether the linked Employee record is active (no record: counts as active),
       // so pickers can leave out people who have left.
-      const empRows: any[] = (await queryDB("SELECT user_id, is_active, employee_id, designation, department, department_id FROM all_employees WHERE user_id IS NOT NULL").catch(() => [])) || [];
+      const empRows: any[] = (await queryDB("SELECT user_id, is_active, employee_id, designation, department, department_id, email FROM all_employees WHERE user_id IS NOT NULL").catch(() => [])) || [];
       const deptRows: any[] = (await queryDB("SELECT id, name FROM departments").catch(() => [])) || [];
       const deptName = new Map(deptRows.map((d: any) => [Number(d.id), String(d.name)]));
       const inactiveUsers = new Set(empRows.filter((e: any) => Number(e.is_active) === 0).map((e: any) => Number(e.user_id)));
@@ -603,6 +603,16 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
           (await queryDB("SELECT t.supervisor_user_id, d.name FROM department_teams t JOIN departments d ON d.id = t.department_id WHERE t.supervisor_user_id IS NOT NULL").catch(() => [])) || [];
         for (const t of sups) add(supervisorOf, t.supervisor_user_id, String(t.name));
       }
+      // The employee profile's email, offered in Change Login ID — only to those
+      // who can change it there.
+      const canEditLogins = req.user.role === "superadmin" || (!!deps.hasModuleLayer && (await deps.hasModuleLayer(req.user, "users", "edit_add").catch(() => false)));
+      const profileEmail = new Map<number, string>();
+      if (canEditLogins) {
+        for (const e of empRows) {
+          const mail = String(e.email || "").trim();
+          if (mail && !profileEmail.has(Number(e.user_id))) profileEmail.set(Number(e.user_id), mail);
+        }
+      }
       // Mobile App on (AppAccess.ts): the account's own switch, or the
       // workspace's "New accounts get the Mobile App" when it has none.
       const appRows: any[] = (await queryDB("SELECT id, can_use_app, group_id, role, is_platform_admin FROM users").catch(() => [])) || [];
@@ -618,6 +628,7 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
         department: departmentByUser.get(Number(u.id)) || null,
         employee_code: empByUser.get(Number(u.id))?.employee_code || null,
         designation: empByUser.get(Number(u.id))?.designation || null,
+        profile_email: canEditLogins ? profileEmail.get(Number(u.id)) || null : undefined,
         last_login_lat: canSeeLocation ? u.last_login_lat : undefined,
         last_login_lng: canSeeLocation ? u.last_login_lng : undefined,
         last_login_at: canSeeLocation ? u.last_login_at : undefined,

@@ -8768,7 +8768,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
               onOpenModules={() => openManageModules(mu)}
               onOpenProjects={() => openManageProjects(mu)}
               onChangeLoginId={() => {
-                setNewEmailInput(mu.email || '');
+                // A login with no email starts from the one in the employee's profile.
+                setNewEmailInput(mu.email || mu.profile_email || '');
                 setNewUsernameInput(mu.username || '');
                 setLoginIdError('');
                 setChangingEmailFor(mu);
@@ -9013,6 +9014,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                   placeholder="name@example.com"
                   className="w-full px-3 py-2 bg-white/80 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
+                {changingEmailFor.profile_email &&
+                  changingEmailFor.profile_email.toLowerCase() !== (changingEmailFor.email || '').toLowerCase() &&
+                  ((newEmailInput || '').trim() === changingEmailFor.profile_email ? (
+                    <p className="text-[11px] text-slate-500 mt-1">From the employee's profile. Save to use it for this login.</p>
+                  ) : (
+                    <button type="button" onClick={() => setNewEmailInput(changingEmailFor.profile_email || '')} className="mt-1 text-left text-[11px] font-semibold text-blue-600 hover:underline break-all">
+                      Use profile email: {changingEmailFor.profile_email}
+                    </button>
+                  ))}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">New username</label>
