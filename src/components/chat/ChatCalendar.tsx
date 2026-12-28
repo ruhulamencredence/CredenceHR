@@ -236,7 +236,7 @@ export const ChatCalendar: React.FC<{ token: string; onBack: () => void; target?
   const count = ready ? data!.meetings.length : 0;
   const dayList = on(day);
   const canPrint = canPrintHere() && ready && (data!.shared || manage);
-  const canCopy = manage && ready && !data!.shared && !count;
+  const canCopy = manage && ready && data!.can_copy;
   return (
     <div className="flex-1 min-w-0 h-full flex flex-col bg-white text-slate-800 text-sm" data-testid="chat-calendar">
       <div className="flex items-center gap-0 md:gap-1.5 px-2 md:px-5 pt-2.5 md:pt-3.5 pb-1.5 md:pb-3">
@@ -311,8 +311,10 @@ export const ChatCalendar: React.FC<{ token: string; onBack: () => void; target?
             if (!manage) return say(`The schedule for ${name} is not out yet.`);
             if (d.waiting) return say(`Waiting for ${d.approver} to approve. ${name} is shared with everyone once it is approved.`);
             if (!count) return say('Nothing set for this month yet.', <button type="button" onClick={copy} disabled={busy} data-testid="cal-copy" className={pill}>Copy last month</button>);
+            const copyToo = d.can_copy ? [<button type="button" onClick={copy} disabled={busy} data-testid="cal-copy" className={pill}>Copy last month</button>] : [];
             return say(
               d.sent_back ? <><b className="font-semibold">Sent back:</b> {d.sent_back}</> : `${count} ${count === 1 ? 'meeting' : 'meetings'}. Only people who can set meetings see this month.`,
+              ...copyToo,
               <button type="button" onClick={d.approver ? send : share} disabled={busy} data-testid="cal-share" className={strong}>{d.approver ? 'Send for approval' : 'Share'}</button>
             );
           })()}
@@ -355,6 +357,7 @@ export const ChatCalendar: React.FC<{ token: string; onBack: () => void; target?
                       {m.place && <div className="text-slate-500">{m.place}</div>}
                       {m.note && <div className="whitespace-pre-line mt-0.5">{m.note}</div>}
                       {m.cancelled && <div className="font-semibold text-rose-700">Cancelled: {m.cancel_reason}</div>}
+                      {m.moved_to && <div className="font-semibold text-slate-700">Moved to {longDate(m.moved_to.date)}, {time12(m.moved_to.start)}</div>}
                     </div>
                     {manage && !m.cancelled && (
                       <button type="button" onClick={() => edit(m)} aria-label={`Edit ${m.title}`} className={`${round} -mt-2 -mr-2.5`}><Pencil className="w-[18px] h-[18px]" /></button>
@@ -531,32 +534,60 @@ const MeetingForm: React.FC<{ initial: Form; call: Call; shared: boolean; onClos
   );
 };
 
-const CancelMeeting: React.FC<{ meeting: Meeting; call: Call; onClose: () => void; onDone: (text: string) => void }> = ({ meeting, call, onClose, onDone }) => (
-  <AskReason
-    title="Cancel this meeting?"
-    text={`${meeting.title}, ${longDate(meeting.date)}, ${time12(meeting.start)}. It stays on the calendar as cancelled, with your reason.`}
-    label="Reason"
-    placeholder="Moved to next week"
-    button="Cancel meeting"
-    danger
-    onClose={onClose}
-    onSend={async (reason) => {
-      const d = await call(`/meetings/${meeting.id}/cancel`, 'POST', { reason });
-      onDone(`Cancelled.${d.told ? ` ${meeting.all ? 'Everyone' : whoFor(meeting)} will be told.` : ''}`);
-    }}
-  />
-);
+// Cancelled for good, or with the day it is held instead: then its department is told both in one message.
+const CancelMeeting: React.FC<{ meeting: Meeting; call: Call; onClose: () => void; onDone: (text: string) => void }> = ({ meeting, call, onClose, onDone }) => {
+  const [to, setTo] = useState({ date: '', start: meeting.start, end: meeting.end || '' });
+  return (
+    <AskReason
+      title="Cancel this meeting?"
+      text={`${meeting.title}, ${longDate(meeting.date)}, ${time12(meeting.start)}. It stays on the calendar as cancelled, with your reason.`}
+      label="Reason"
+      placeholder={to.date ? 'The room is being repaired' : 'The room is not free'}
+      button={to.date ? 'Move meeting' : 'Cancel meeting'}
+      danger={!to.date}
+      missing="Write why it is cancelled."
+      onClose={onClose}
+      onSend={async (reason) => {
+        if (to.date && !to.start) throw new Error('Pick a start time.');
+        const send = (anyway: boolean) => call(`/meetings/${meeting.id}/cancel`, 'POST', { reason, move_to: to.date ? to : undefined, anyway });
+        const d = await send(false).catch(async (e) => {
+          if (e.code !== 'CHECK_FIRST') throw e;
+          return (await confirmDialog(`${e.message} Move it there anyway?`, { confirmLabel: 'Move anyway', cancelLabel: 'Go back', tone: 'default' })) ? send(true) : null;
+        });
+        if (!d) return false;
+        onDone(`${to.date ? `Moved to ${longDate(to.date)}, ${time12(to.start)}.` : 'Cancelled.'}${d.told ? ` ${meeting.all ? 'Everyone' : whoFor(meeting)} will be told.` : ''}`);
+      }}
+    >
+      <div className="mt-3">
+        <label className={labelCls} htmlFor="cal-move-date">New date, if it is held another day</label>
+        <input id="cal-move-date" type="date" value={to.date} onChange={(e) => setTo({ ...to, date: e.target.value })} className={inputCls} />
+      </div>
+      {to.date && (
+        <div className="grid grid-cols-2 gap-2.5 mt-3">
+          <div>
+            <label className={labelCls} htmlFor="cal-move-start">Starts</label>
+            <input id="cal-move-start" type="time" value={to.start} onChange={(e) => setTo({ ...to, start: e.target.value })} className={inputCls} />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="cal-move-end">Ends</label>
+            <input id="cal-move-end" type="time" value={to.end} onChange={(e) => setTo({ ...to, end: e.target.value })} className={inputCls} />
+          </div>
+        </div>
+      )}
+    </AskReason>
+  );
+};
 
-const AskReason: React.FC<{ title: string; text?: string; label: string; placeholder: string; button: string; danger?: boolean; onClose: () => void; onSend: (reason: string) => Promise<void> }> = ({ title, text, label, placeholder, button, danger, onClose, onSend }) => {
+const AskReason: React.FC<{ title: string; text?: string; label: string; placeholder: string; button: string; danger?: boolean; missing?: string; children?: React.ReactNode; onClose: () => void; onSend: (reason: string) => Promise<void | false> }> = ({ title, text, label, placeholder, button, danger, missing, children, onClose, onSend }) => {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const go = async () => {
     if (busy) return;
-    if (!reason.trim()) return setError(danger ? 'Write why it is cancelled.' : 'Write what should change.');
+    if (!reason.trim()) return setError(missing || 'Write what should change.');
     setBusy(true);
     try {
-      await onSend(reason);
+      if ((await onSend(reason)) === false) setBusy(false);
     } catch (e: any) {
       setError(e.message);
       setBusy(false);
@@ -577,6 +608,7 @@ const AskReason: React.FC<{ title: string; text?: string; label: string; placeho
       {text && <p className="text-sm text-slate-700 mb-3">{text}</p>}
       <label className={labelCls} htmlFor="cal-reason">{label}</label>
       <input id="cal-reason" value={reason} maxLength={300} autoFocus onChange={(e) => { setError(''); setReason(e.target.value); }} onKeyDown={(e) => e.key === 'Enter' && void go()} placeholder={placeholder} className={inputCls} />
+      {children}
       {error && <p role="alert" className="mt-2 text-sm font-semibold text-rose-700">{error}</p>}
     </Popup>
   );
