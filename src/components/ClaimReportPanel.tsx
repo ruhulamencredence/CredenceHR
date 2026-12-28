@@ -11,13 +11,14 @@
 // people one row each). Only with Bill Disbursement's "Claim Report"
 // layer; the API refuses anyone else.
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, FileText, RotateCcw } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { loadPdfCompany } from '../lib/pdfStandard';
 import { openPdfTabNow } from '../lib/saveFile';
 import { SearchSelect } from './Combobox';
 import { LoadingBlock } from './LoadingBlock';
+import { PagerBar, useClientPage } from './PagerBar';
 import {
   amt,
   byDepartment,
@@ -28,6 +29,7 @@ import {
   downloadClaimExcel,
   downloadClaimPdf,
   type ReportMode,
+  type Totals,
   statusLabel,
   totalsOf
 } from '../lib/claimReportExport';
@@ -95,7 +97,12 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
   const [cats, setCats] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState<ReportMode>('summary');
   const [sign, setSign] = useState(false);
-  const [rows, setRows] = useState<ClaimRow[] | null>(null);
+  // What the server sent, and for which report: Summary and Details come one
+  // page at a time (totals still cover every claim); Employee / Department
+  // wise need every claim to add up, and draw a page of people.
+  const [data, setData] = useState<{ mode: ReportMode; rows: ClaimRow[]; totals: Totals | null } | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [folded, setFolded] = useState<Set<string>>(new Set());
@@ -115,15 +122,10 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
   // Employee wise / Department wise make no sense for one person.
   const effMode: ReportMode = one && (mode === 'department' || mode === 'employee') ? 'summary' : mode;
 
-  const load = useCallback(() => {
-    if (one && !userId) {
-      setRows(null);
-      return;
-    }
-    if (!from || !to || from > to) {
-      setError('Pick a date range (From – To).');
-      return;
-    }
+  const paged = effMode === 'summary' || effMode === 'details';
+  const rows = data?.mode === effMode ? data.rows : null;
+
+  const query = useMemo(() => {
     const q = new URLSearchParams({ from, to, date_by: dateBy, employee_status: empStatus });
     if (one) q.set('user_id', userId);
     else {
@@ -133,17 +135,42 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
     if (statuses.size) q.set('statuses', [...statuses].join(','));
     if (cats.size) q.set('categories', [...cats].join(','));
     if (effMode === 'details') q.set('details', '1');
+    return q.toString();
+  }, [one, userId, empStatus, branch, department, from, to, dateBy, statuses, cats, effMode]);
+  useEffect(() => setPage(1), [query]);
+  const get = useCallback(
+    async (q: string) => {
+      const r = await fetch(apiUrl(`/api/claim-report?${q}`), { headers: auth });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Could not load the report.');
+      return { rows: (Array.isArray(d.rows) ? d.rows : []) as ClaimRow[], totals: (d.totals || null) as Totals | null, page: Number(d.page) || 1 };
+    },
+    [auth]
+  );
+  // Only the newest request counts: a slower, older one must not put back the
+  // previous filters or page.
+  const asked = useRef(0);
+  const load = useCallback(() => {
+    const mine = ++asked.current;
+    if (one && !userId) {
+      setData(null);
+      return;
+    }
+    if (!from || !to || from > to) {
+      setError('Pick a date range (From – To).');
+      return;
+    }
     setLoading(true);
     setError('');
-    fetch(apiUrl(`/api/claim-report?${q}`), { headers: auth })
-      .then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.error || 'Could not load the report.');
-        setRows(Array.isArray(d.rows) ? d.rows : []);
+    get(paged ? `${query}&limit=${pageSize}&page=${page}` : query)
+      .then((d) => {
+        if (mine !== asked.current) return;
+        setData({ mode: effMode, rows: d.rows, totals: d.totals });
+        if (paged) setPage(d.page);
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [auth, one, userId, empStatus, branch, department, from, to, dateBy, statuses, cats, effMode]);
+      .catch((e) => mine === asked.current && setError(e.message))
+      .finally(() => mine === asked.current && setLoading(false));
+  }, [get, query, paged, page, pageSize, effMode, one, userId, from, to]);
   useEffect(() => {
     const t = setTimeout(load, 250);
     return () => clearTimeout(t);
@@ -201,17 +228,37 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
     setExporting(kind);
     try {
       const spec = { mode: effMode, one, sign: sign && !one, meta, fileName: `Claim Report ${dmy(from)} to ${dmy(to)}${one && person ? ` — ${person.name}` : ''}` };
-      if (kind === 'pdf') await downloadClaimPdf(token, rows, spec, tab);
-      else downloadClaimExcel(rows, spec, (await loadPdfCompany(token)).name);
+      // The screen may hold one page only: the file always has every claim.
+      const all = paged && t.claims > rows.length ? (await get(query)).rows : rows;
+      if (kind === 'pdf') await downloadClaimPdf(token, all, spec, tab);
+      else downloadClaimExcel(all, spec, (await loadPdfCompany(token)).name);
     } catch (e) {
       tab?.close();
-      throw e;
+      setError((e as Error).message || 'Could not make the file.');
     } finally {
       setExporting('');
     }
   };
 
-  const t = totalsOf(rows || []);
+  const t = (rows && data?.totals) || totalsOf(rows || []);
+  const top = useRef<HTMLElement>(null);
+  const goTo = (n: number) => {
+    setPage(n);
+    top.current?.scrollIntoView({ block: 'start' });
+  };
+  const first = (page - 1) * pageSize;
+  const bar = paged && t.claims > 25 && (
+    <PagerBar
+      page={page}
+      pageSize={pageSize}
+      total={t.claims}
+      onPage={goTo}
+      onPageSize={(n) => {
+        setPageSize(n);
+        goTo(1);
+      }}
+    />
+  );
   const sel = 'w-full mt-1 px-2.5 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-400';
   const num = 'px-2 py-1.5 text-right tabular-nums whitespace-nowrap';
   const th = 'px-2 py-2 text-left whitespace-nowrap';
@@ -376,7 +423,7 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
         </div>
       </section>
 
-      <section className="bg-white border border-slate-200 rounded-2xl p-4 min-w-0" aria-label="Claim Report">
+      <section className="bg-white border border-slate-200 rounded-2xl p-4 min-w-0 scroll-mt-20" aria-label="Claim Report" ref={top}>
         <div className="mb-3">
           <h3 className="text-sm font-bold text-slate-800">Claim Report — {MODE_LABEL[effMode]}</h3>
           <p className="text-[11.5px] text-slate-500">{meta.map(([k, v]) => `${k}: ${v}`).join(' · ')}</p>
@@ -401,9 +448,9 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
           <p className="text-sm text-rose-600">{error}</p>
         ) : one && !userId ? (
           <p className="text-sm text-slate-400 text-center py-12">Pick an employee.</p>
-        ) : loading && !rows ? (
+        ) : !rows ? (
           <LoadingBlock />
-        ) : !rows?.length ? (
+        ) : !rows.length ? (
           <p className="text-sm text-slate-400 text-center py-12">No claim matches.</p>
         ) : effMode === 'details' ? (
           <div className="space-y-3">
@@ -468,6 +515,7 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
                 )}
               </div>
             ))}
+            {bar}
           </div>
         ) : effMode === 'department' ? (
           <>
@@ -537,15 +585,20 @@ export const ClaimReportPanel: React.FC<{ token: string }> = ({ token }) => {
             <p className="text-[11px] text-slate-400 mt-2">Click an employee to see their claims.</p>
           </>
         ) : (
-          <ClaimTable rows={rows} one={one} sign={sign && !one} />
+          <>
+            <ClaimTable rows={rows} one={one} sign={sign && !one} first={first} totals={t} />
+            {bar}
+          </>
         )}
       </section>
     </div>
   );
 };
 
-// The claims as a table; `grouped` puts them under their department with a subtotal.
-const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grouped?: boolean; folded?: Set<string>; onFold?: (g: string) => void }> = ({ rows, one, sign, grouped, folded, onFold }) => {
+// The claims as a table; `grouped` puts them under their department with a
+// subtotal. One page of a longer list: `first` claims come before it and
+// `totals` are the whole list's.
+const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grouped?: boolean; folded?: Set<string>; onFold?: (g: string) => void; first?: number; totals?: Totals }> = ({ rows, one, sign, grouped, folded, onFold, first = 0, totals }) => {
   const num = 'px-2 py-1.5 text-right tabular-nums whitespace-nowrap';
   const th = 'px-2 py-2 text-left whitespace-nowrap';
   const thn = 'px-2 py-2 text-right whitespace-nowrap';
@@ -553,7 +606,7 @@ const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grou
   const cols = lead + 4 + (sign ? 1 : 0);
   const line = (r: ClaimRow, i: number) => (
     <tr key={r.id}>
-      <td className="px-2 py-1.5">{i + 1}</td>
+      <td className="px-2 py-1.5">{first + i + 1}</td>
       {!one && (
         <td className="px-2 py-1.5 whitespace-nowrap">
           {r.name}
@@ -578,7 +631,7 @@ const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grou
     </tr>
   );
   const totalRow = (label: string, list: ClaimRow[], key: string, strong = false) => {
-    const t = totalsOf(list);
+    const t = (strong && totals) || totalsOf(list);
     return (
       <tr key={key} className={`bg-slate-50 ${strong ? 'font-extrabold' : 'font-bold'}`}>
         <td className="px-2 py-1.5" colSpan={lead}>
@@ -635,7 +688,7 @@ const ClaimTable: React.FC<{ rows: ClaimRow[]; one: boolean; sign: boolean; grou
                 ];
               })
             : rows.map(line)}
-          {totalRow(grouped ? 'Grand total' : 'Total', rows, 'grand', true)}
+          {totalRow(grouped ? 'Grand total' : totals && totals.claims > rows.length ? `Total (all ${totals.claims.toLocaleString()} claims)` : 'Total', rows, 'grand', true)}
         </tbody>
       </table>
     </div>
@@ -676,8 +729,18 @@ const EmployeeTable: React.FC<{ rows: ClaimRow[]; sign: boolean; grouped?: boole
       </tr>
     );
   };
-  const lines = (list: ClaimRow[]) =>
-    byEmployee(list).flatMap((e, i) => {
+  // Everyone in order, then one page of them. A department that runs over two
+  // pages has its name on both and its subtotal after its last person.
+  const everyone = useMemo(
+    () =>
+      (grouped ? byDepartment(rows) : ([['', rows]] as [string, ClaimRow[]][])).flatMap(([g, list]) => {
+        const all = byEmployee(list);
+        return all.map((e, i) => ({ g, list, e, i, last: i === all.length - 1 }));
+      }),
+    [rows, grouped]
+  );
+  const { rows: shown, bar } = useClientPage(everyone, rows);
+  const line = (e: ReturnType<typeof byEmployee>[number], i: number) => {
       const isOpen = open.has(e.user_id);
       return [
         <tr key={`e-${e.user_id}`} className="cursor-pointer hover:bg-orange-50/60" onClick={() => flip(e.user_id)} aria-expanded={isOpen} title={isOpen ? 'Hide the claims' : 'Show the claims'}>
@@ -715,8 +778,9 @@ const EmployeeTable: React.FC<{ rows: ClaimRow[]; sign: boolean; grouped?: boole
             ]
           : [])
       ];
-    });
+    };
   return (
+    <>
     <div className="overflow-x-auto border border-slate-200 rounded-xl">
       <table className="min-w-full text-xs">
         <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase tracking-wider">
@@ -736,20 +800,24 @@ const EmployeeTable: React.FC<{ rows: ClaimRow[]; sign: boolean; grouped?: boole
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {grouped
-            ? byDepartment(rows).flatMap(([g, list]) => [
-                <tr key={`h-${g}`} className="bg-orange-50">
-                  <td colSpan={cols} className="px-3 py-2 border-l-4 border-orange-500 font-bold text-orange-700 text-[13px]">
-                    {g}
-                  </td>
-                </tr>,
-                ...lines(list),
-                totalRow(`Subtotal — ${g}`, list, `t-${g}`)
-              ])
-            : lines(rows)}
+          {shown.flatMap(({ g, list, e, i, last }, k) => [
+            ...(grouped && (k === 0 || shown[k - 1].g !== g)
+              ? [
+                  <tr key={`h-${g}`} className="bg-orange-50">
+                    <td colSpan={cols} className="px-3 py-2 border-l-4 border-orange-500 font-bold text-orange-700 text-[13px]">
+                      {g}
+                    </td>
+                  </tr>
+                ]
+              : []),
+            ...line(e, i),
+            ...(grouped && last ? [totalRow(`Subtotal — ${g}`, list, `t-${g}`)] : [])
+          ])}
           {totalRow(grouped ? 'Grand Total' : 'Total', rows, 'grand', true)}
         </tbody>
       </table>
     </div>
+    {bar}
+    </>
   );
 };

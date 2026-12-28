@@ -177,19 +177,40 @@ export function registerBillClaimReportRoutes(app: Express, deps: Deps) {
         .filter((r) => !statuses.size || statuses.has(r.status))
         .filter((r) => !cats.size || list(r.category).some((c) => cats.has(c.toLowerCase())));
 
-      if (withDetails && out.length) {
+      // &limit= &page=: one page of claims (the screen's Summary and Details);
+      // totals always cover every claim that matches. Without a limit every
+      // claim comes back (Employee / Department wise, PDF and Excel).
+      const limit = Math.min(200, Math.max(0, Math.floor(Number(req.query.limit)) || 0));
+      const page = limit ? Math.min(Math.max(1, Math.floor(Number(req.query.page)) || 1), Math.max(1, Math.ceil(out.length / limit))) : 1;
+      const shown = limit ? out.slice((page - 1) * limit, page * limit) : out;
+      const sum = (k: "claim_amount" | "approved_amount" | "disbursed_amount" | "remaining_amount") => money(out.reduce((a, r) => a + r[k], 0));
+      const totals = {
+        claims: out.length,
+        employees: new Set(out.map((r) => r.user_id)).size,
+        claim: sum("claim_amount"),
+        approved: sum("approved_amount"),
+        disbursed: sum("disbursed_amount"),
+        remaining: sum("remaining_amount")
+      };
+
+      if (withDetails && shown.length) {
         // Details: each claim's bill lines and who approved it when.
-        const ids = out.map((r) => r.id);
+        const ids = shown.map((r) => r.id);
         const ph = ids.map(() => "?").join(",");
         const items: any[] = (await queryDB(`SELECT bill_claim_id, category_name, bill_date, amount, description FROM bill_claim_items WHERE bill_claim_id IN (${ph}) ORDER BY bill_date, id`, ids).catch(() => [])) || [];
         const reqs: any[] =
           (await queryDB(`SELECT source_id, status, actions_json, created_at FROM approval_requests WHERE source_type = 'bill_claim' AND source_id IN (${ph}) ORDER BY id`, ids).catch(() => [])) || [];
-        for (const r of out as any[]) {
-          r.items = items
-            .filter((i) => Number(i.bill_claim_id) === r.id)
-            .map((i) => ({ category: i.category_name, date: ymd(i.bill_date), amount: money(i.amount), description: i.description || "" }));
+        const byClaim = (list: any[], key: string) => {
+          const m = new Map<number, any[]>();
+          for (const x of list) m.set(Number(x[key]), [...(m.get(Number(x[key])) || []), x]);
+          return m;
+        };
+        const itemsOf = byClaim(items, "bill_claim_id");
+        const reqsOf = byClaim(reqs, "source_id");
+        for (const r of shown as any[]) {
+          r.items = (itemsOf.get(r.id) || []).map((i) => ({ category: i.category_name, date: ymd(i.bill_date), amount: money(i.amount), description: i.description || "" }));
           r.history = [];
-          for (const q of reqs.filter((x) => Number(x.source_id) === r.id)) {
+          for (const q of reqsOf.get(r.id) || []) {
             let actions: any[] = [];
             try {
               actions = JSON.parse(q.actions_json || "[]");
@@ -201,7 +222,7 @@ export function registerBillClaimReportRoutes(app: Express, deps: Deps) {
           }
         }
       }
-      res.json({ rows: out });
+      res.json({ rows: shown, totals, page });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
