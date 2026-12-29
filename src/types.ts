@@ -1075,6 +1075,8 @@ export interface User {
   can_use_chat_quick_replies?: boolean;
   // Chat list -> Select chats and Mark all as read (ChatSelectChats.ts); off until given.
   can_select_chats?: boolean;
+  // An open chat's ⋮ -> Export chat (ChatExport.ts); off until given.
+  can_export_chat?: boolean;
   can_view_chat_calendar?: boolean;
   can_manage_chat_calendar?: boolean;
   // My Asset -> Empties due (AssetEmpties.ts); both off until given.

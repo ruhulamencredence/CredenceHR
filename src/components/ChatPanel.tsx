@@ -52,6 +52,7 @@ import { ChatHeadsRow, useChatHeads } from './chat/ChatHeadsSwitch';
 import { useDarkMode } from '../lib/colorMode';
 import { STATUS_LAYER, useStatusIcons } from '../lib/statusBarIcons';
 import { useIsPhone } from '../lib/useScrolling';
+import { ChatExportPopup } from './chat/ChatExport';
 import { apiUrl } from '../lib/api';
 import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { getDraft, setDraft, useDraftsChanged } from '../lib/chatDrafts';
@@ -369,6 +370,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean; x: number; y: number }>({ timer: null, fired: false, x: 0, y: 0 });
   useBackButtonClose(showArchived && !rowMenu, () => setShowArchived(false));
   // ⋮ -> Select chats: the ticked chats (null = not selecting). Another tab, or in / out of Archived, ends it.
+  // An open chat's ⋮ -> Export chat (ChatExport.tsx): the chat being exported.
+  const canExportChat = user.role === 'superadmin' || !!user.can_export_chat;
+  const [exportFor, setExportFor] = useChatState<number | null>(null);
   const canSelectChats = user.role === 'superadmin' || !!user.can_select_chats;
   const [pickedIds, setPickedIds] = useChatState<number[] | null>(null);
   const picking = pickedIds !== null && canSelectChats;
@@ -3810,6 +3814,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             }}
           />
         )}
+        {canExportChat && exportFor !== null && activeRoom?.id === exportFor && <ChatExportPopup token={token} roomId={exportFor} roomName={roomDisplayName(activeRoom, user.id)} onClose={() => setExportFor(null)} />}
         {headMenu && activeRoom && (
           <ChatRoomMenu
             token={token}
@@ -3838,6 +3843,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 if (activeRoom.type !== 'direct') fetchMembers(activeRoom.id);
               },
               onSearch: openChatSearch,
+              onExport: canExportChat ? () => setExportFor(activeRoom.id) : undefined,
               onSelect: () => setSelectIds([]),
               onDisappearing: () => {
                 setShowInfoPanel(true);

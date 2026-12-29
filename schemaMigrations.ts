@@ -827,6 +827,12 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_select_chats column: " + err.message);
   }
   try {
+    // Chat -> export chat (ChatExport.ts): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_export_chat TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_export_chat column: " + err.message);
+  }
+  try {
     // Chat -> message yourself (ChatRoutes.ts /api/chat/self): OFF until given in Module Access.
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_use_chat_notes TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {
