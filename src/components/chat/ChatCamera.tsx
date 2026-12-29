@@ -353,10 +353,7 @@ const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: str
   }, [caption]);
   return (
   <div className="absolute bottom-0 inset-x-0 p-3 pb-[max(1.5rem,var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] bg-gradient-to-t from-black/75 to-transparent space-y-2" style={kb.open ? { bottom: kb.gap, paddingBottom: 12 } : undefined}>
-    <div className="text-white/80 text-[11px] px-1">
-      To: <b className="text-white">{roomName}</b>
-    </div>
-    <div className="flex gap-2 items-center">
+    <div className="flex">
       <textarea
         ref={box}
         rows={1}
@@ -367,6 +364,10 @@ const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: str
         placeholder="Add a caption…"
         className="flex-1 min-w-0 resize-none rounded-[22px] px-4 py-2.5 text-sm leading-5 text-white placeholder-white/70 bg-white/15 border border-white/30 backdrop-blur focus:outline-none"
       />
+    </div>
+    {/* As in the attach preview: who it goes to, then Send. */}
+    <div className="flex gap-3 items-center justify-between">
+      <span className="min-w-0 truncate rounded-full bg-[#1f2024] text-[#ffffff] text-[13px] px-3.5 py-1.5">{roomName}</span>
       <button type="button" aria-label="Send" onClick={onSend} data-testid="chat-camera-send" className="liquid-glass-button rounded-full w-11 h-11 flex items-center justify-center shrink-0">
         <Send className="w-5 h-5" />
       </button>

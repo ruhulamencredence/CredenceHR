@@ -3330,6 +3330,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     }
   };
 
+  // 📎: on a phone a panel under the message box, elsewhere a small menu over it (ChatRich.tsx).
+  const attachPanel = window.innerWidth < 768;
+  const openCamera = () => {
+    closeEmojiDock();
+    if (navigator.mediaDevices?.getUserMedia) setCameraOpen(true);
+    else cameraInputRef.current?.click();
+  };
+  const attachMenu = (
+    <AttachMenu
+      canPoll={canPoll}
+      canLocation={canLocation}
+      canContact={canContact}
+      canSchedule={canSchedule}
+      scheduledCount={scheduled.length}
+      canVideo={canSendVideo}
+      canAudio={canAudio}
+      canQuick={canQuick}
+      onFiles={pickFiles}
+      onPick={setRichComposer}
+      onClose={() => setAttachMenuOpen(false)}
+      onCamera={attachPanel ? openCamera : undefined}
+    />
+  );
   return (
     <div
       className={variant === 'modal' ? 'chat-font flex bg-white w-full h-full min-h-0' : 'chat-shell chat-font flex bg-white'}
@@ -4650,21 +4673,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       e.target.value = '';
                     }}
                   />
-                  {attachMenuOpen && (
-                    <AttachMenu
-                      canPoll={canPoll}
-                      canLocation={canLocation}
-                      canContact={canContact}
-                      canSchedule={canSchedule}
-                      scheduledCount={scheduled.length}
-                      canVideo={canSendVideo}
-                      canAudio={canAudio}
-                      canQuick={canQuick}
-                      onFiles={pickFiles}
-                      onPick={setRichComposer}
-                      onClose={() => setAttachMenuOpen(false)}
-                    />
-                  )}
+                  {attachMenuOpen && !attachPanel && attachMenu}
                   <button
                     type="button"
                     data-attach-toggle
@@ -4674,7 +4683,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       closeEmojiDock();
                       setAttachMenuOpen((v) => !v);
                     }}
-                    className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0"
+                    // A phone, as in WhatsApp: emoji, the text, 📎, camera, then the microphone / Send.
+                    className="max-md:order-2 p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0"
                   >
                     <Paperclip className="w-5 h-5" />
                   </button>
@@ -4693,7 +4703,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       e.target.value = '';
                     }}
                   />
-                  <button type="button" onClick={() => { closeEmojiDock(); if (navigator.mediaDevices?.getUserMedia) setCameraOpen(true); else cameraInputRef.current?.click(); }} data-testid="chat-camera-button" className="md:hidden p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
+                  <button type="button" onClick={openCamera} data-testid="chat-camera-button" className="md:hidden order-2 p-2.5 text-slate-600 hover:bg-slate-100 rounded-full shrink-0" aria-label="Camera" title="Camera">
                     <Camera className="w-5 h-5" />
                   </button>
                   <button
@@ -4774,6 +4784,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   />
                   {boxNames && <MentionOverlay ref={boxNamesRef}>{boxNames}</MentionOverlay>}
                   </div>
+                  <div className="order-3 shrink-0 flex">
                   {messageInput.trim() ? (
                     <button
                       type="button"
@@ -4810,10 +4821,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       <Mic className="w-5 h-5" />
                     </button>
                   )}
+                  </div>
                 </>
               )}
             </div>
             </div>
+            {attachMenuOpen && attachPanel && !isRecording && !cannotSend && attachMenu}
             </div>
             </div>
           </>

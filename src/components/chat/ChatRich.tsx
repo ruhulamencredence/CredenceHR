@@ -11,11 +11,12 @@
 //     LocationCard (a small map and an "Open map" link) and ContactCard.
 // Seeing and answering them needs no switch.
 import React, { useEffect, useRef, useState } from 'react';
-import { BarChart3, Check, FileText, Headphones, Images, MapPin, Phone, Mail, Plus, Trash2, UserRound, Loader2, MessageSquare, CalendarClock, Zap } from 'lucide-react';
+import { BarChart3, Camera, Check, FileText, Headphones, Images, MapPin, Phone, Mail, Plus, Trash2, UserRound, Loader2, MessageSquare, CalendarClock, Zap } from 'lucide-react';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { SearchSelect } from '../Combobox';
 import { UserAvatar } from '../UserAvatar';
 import { apiUrl } from '../../lib/api';
+import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { getCurrentCoords } from '../../lib/currentCoords';
 import type { ChatDirectoryUser, ChatMessage, ChatPoll } from '../../types';
 
@@ -35,7 +36,10 @@ export const AttachMenu: React.FC<{
   onFiles: (kind: 'document' | 'photos' | 'audio') => void;
   onPick: (k: RichKind) => void;
   onClose: () => void;
-}> = ({ canPoll, canLocation, canContact, canSchedule, scheduledCount, canVideo, canAudio, canQuick, onFiles, onPick, onClose }) => {
+  /** A phone: a panel of round buttons under the message box, as in WhatsApp, with the camera in it. */
+  onCamera?: () => void;
+}> = ({ canPoll, canLocation, canContact, canSchedule, scheduledCount, canVideo, canAudio, canQuick, onFiles, onPick, onClose, onCamera }) => {
+  useBackButtonClose(true, onClose);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const away = (ev: Event) => {
@@ -63,6 +67,28 @@ export const AttachMenu: React.FC<{
       </span>
     </button>
   );
+  if (onCamera) {
+    const cell = (key: string, icon: React.ReactNode, label: string, run: () => void) => (
+      <button key={key} type="button" data-testid={`attach-${key}`} onClick={() => { onClose(); run(); }} className="flex flex-col items-center gap-1.5 min-w-0 rounded-xl py-1.5 active:bg-slate-100">
+        <span className="w-[58px] h-9 rounded-full border border-slate-200 flex items-center justify-center">{icon}</span>
+        <span className="w-full text-xs leading-4 text-center text-slate-600">{label}</span>
+      </button>
+    );
+    const i = 'w-5 h-5 ';
+    return (
+      <div ref={ref} data-testid="attach-menu" className="mt-2 bg-white border border-slate-200/70 rounded-[26px] shadow-sm px-2 py-3 grid grid-cols-4 gap-x-1 gap-y-2">
+        {cell('files', <Images className={i + 'text-blue-600'} />, 'Gallery', () => onFiles('photos'))}
+        {cell('camera', <Camera className={i + 'text-rose-600'} />, 'Camera', onCamera)}
+        {canLocation && cell('location', <MapPin className={i + 'text-emerald-600'} />, 'Location', () => onPick('location'))}
+        {canContact && cell('contact', <UserRound className={i + 'text-sky-600'} />, 'Contact', () => onPick('contact'))}
+        {cell('document', <FileText className={i + 'text-violet-600'} />, 'Document', () => onFiles('document'))}
+        {canPoll && cell('poll', <BarChart3 className={i + 'text-amber-600'} />, 'Poll', () => onPick('poll'))}
+        {canAudio && cell('audio', <Headphones className={i + 'text-orange-600'} />, 'Audio', () => onFiles('audio'))}
+        {canSchedule && cell('schedule', <CalendarClock className={i + 'text-indigo-600'} />, scheduledCount ? `Schedule (${scheduledCount})` : 'Schedule', () => onPick('schedule'))}
+        {canQuick && cell('quick', <Zap className={i + 'text-yellow-600'} />, 'Quick replies', () => onPick('quick'))}
+      </div>
+    );
+  }
   return (
     <div ref={ref} className="absolute bottom-full left-2 mb-2 z-20 w-60 max-w-[calc(100%-1rem)]" data-testid="attach-menu">
       {/* solid-pop: near solid, so the messages behind don't show through the
