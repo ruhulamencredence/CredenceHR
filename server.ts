@@ -87,6 +87,7 @@ import { ensureRosterSchema, registerRosterRoutes } from "./RosterRoutes";
 import { ensureTrackingScheduleSchema, registerTrackingScheduleRoutes } from "./TrackingSchedule";
 import { registerEmployeeHeadcountRoutes } from "./EmployeeHeadcount";
 import { registerEmployeePhotoRoutes } from "./EmployeePhotos";
+import { registerAppUpdatesRoutes } from "./AppUpdates";
 import { registerMeetingCalendarRoutes } from "./MeetingCalendar";
 import { registerSimInventoryRoutes } from "./SimInventory";
 import { registerAttendanceAdminEditRoutes } from "./AttendanceAdminEdit";
@@ -459,7 +460,8 @@ const PERMISSION_LAYER_KEYS = ["read", "edit_add", "entry_upload", "delete_trash
 // AccountBlock.ts) and "password_requests" (Forgot password requests,
 // PasswordResetRoutes.ts) — neither part of the no-saved-layers default.
 // "merge_accounts" (explicit-only): Users -> Merge accounts (AccountMergeRoutes.ts).
-const USERS_LAYER_KEYS = [...PERMISSION_LAYER_KEYS, "block_account", "password_requests", "merge_accounts"] as const;
+// "app_updates" (explicit-only): Users -> App updates, with its reminder (AppUpdates.ts).
+const USERS_LAYER_KEYS = [...PERMISSION_LAYER_KEYS, "block_account", "password_requests", "merge_accounts", "app_updates"] as const;
 // Which modules currently enforce PERMISSION_LAYER_KEYS — mirrors
 // PERMISSION_LAYER_MODULES in src/types.ts. Rolled out module by module.
 const PERMISSION_LAYER_MODULES = ["editlog", "notices", "departments", "designations", "projects", "approvals", "users", "reports", "tracking", "payroll", "mobile_bill", "office_attendance", "bill_claim", "hr_operations", "exit_offboarding", "target_reports", "attendance_reports", "mail_admin", "duty_roster", "break_time", "user_feedback", "chat_reports", "document_vault", "employees", "recruitment", "data_import", "vehicle_management", "management_dashboard", "disbursement", "manage_extension", "developer_options"] as const;
@@ -3464,7 +3466,7 @@ async function startServer() {
   // on for a module is never a silent regression; a Superadmin only actually
   // restricts anything once they explicitly save a narrower set in the
   // Module Access modal.
-  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "exit_sim_return" | "exit_asset_return" | "exit_job_base" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "manage_stickers" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete" | "md_approve" | "ext_add" | "ext_edit" | "ext_delete" | "api_service" | "api_client") =>
+  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "app_updates" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "exit_sim_return" | "exit_asset_return" | "exit_job_base" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "manage_stickers" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete" | "md_approve" | "ext_add" | "ext_edit" | "ext_delete" | "api_service" | "api_client") =>
     async (req: any, res: any, next: any) => {
       if (!req.user) return res.status(401).json({ error: "Access token required" });
       if (req.user.onb) return res.status(403).json({ error: "Admin access required" });
@@ -4109,6 +4111,8 @@ async function startServer() {
   registerSessionSecurityRoutes(app, { authenticateToken, requireSuperAdmin, queryDB });
   // Forgot password: email code / ask HR (Users layer "password_requests").
   registerPasswordResetRoutes(app, { authenticateToken, requireAdmin, requireSuperAdmin, requireModuleLayer, queryDB, secret: JWT_SECRET, createAlert });
+  // Users -> App updates: whose phone has the newest Android app (layer "app_updates").
+  registerAppUpdatesRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB });
   registerWebPushRoutes(app, { authenticateToken, queryDB });
   registerEmployeeDirectoryRoutes(app, {
     authenticateToken,

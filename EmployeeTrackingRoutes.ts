@@ -66,8 +66,9 @@ export function registerEmployeeTrackingRoutes(app: Express, deps: RegisterEmplo
     return b < APK_BUILD_SCHEDULE_STOP || (latest != null && b < latest) ? "update" : "ok";
   };
 
-  // The Android app says which version it is, each time it opens.
-  app.post("/api/tracking/app-info", authenticateToken, requireTrackingAccess, async (req: any, res) => {
+  // The Android app says which version it is, each time it opens — every
+  // signed-in account, tracked or not (Users -> App updates, AppUpdates.ts).
+  app.post("/api/tracking/app-info", authenticateToken, async (req: any, res) => {
     try {
       const build = Number(req.body?.build);
       if (!Number.isInteger(build) || build < 0) return res.status(400).json({ error: "build is required." });

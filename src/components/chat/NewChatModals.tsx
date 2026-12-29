@@ -8,7 +8,7 @@
 
 import { UserAvatar } from '../UserAvatar';
 import { MultiSelectFilter } from '../MultiSelectFilter';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Search, X, Check, Users, Phone, MapPin, Bookmark, ChevronRight } from 'lucide-react';
 import { ChatRoom, ChatDirectoryUser } from '../../types';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
@@ -58,6 +58,20 @@ export const deptOptionsOf = (people: ChatDirectoryUser[]) => {
   return [...n.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([value, count]) => ({ value, label: value, count }));
 };
 
+// The picker's own filters. "Site Engineer", "site engineer" and one with a
+// double space are the same choice.
+const FACETS = [
+  { key: 'department', label: 'Department' },
+  { key: 'designation', label: 'Designation' },
+  { key: 'branch', label: 'Project / Branch' }
+] as const;
+type FacetKey = (typeof FACETS)[number]['key'];
+type FacetPick = Record<FacetKey, string[]>;
+const NO_FACETS: FacetPick = { department: [], designation: [], branch: [] };
+const facetText = (d: ChatDirectoryUser, k: FacetKey) => (d[k] || '').trim().replace(/\s+/g, ' ');
+const inFacets = (d: ChatDirectoryUser, picked: FacetPick, except?: FacetKey) =>
+  FACETS.every(({ key }) => key === except || !picked[key].length || picked[key].includes(facetText(d, key).toLowerCase()));
+
 // Shared "pick people from the directory" list used by both the New Chat/
 // Group/Community modal and the Add Members modal below.
 export const PICKER_BATCH = 40;
@@ -74,7 +88,7 @@ export const MemberPickerModal: React.FC<{
   onSelf?: () => void;
 }> = ({ directory, title, confirmLabel = 'Add', single = false, loaded = true, onClose, onConfirm, onSelf }) => {
   const [search, setSearch] = useState('');
-  const [depts, setDepts] = useState<string[]>([]);
+  const [facets, setFacets] = useState<FacetPick>(NO_FACETS);
   const [places, setPlaces] = useState<ChatPlace[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   useBackButtonClose(true, onClose);
@@ -83,17 +97,39 @@ export const MemberPickerModal: React.FC<{
   const keyboardInset = useKeyboardInset();
 
   const q = search.trim().toLowerCase();
+  // Each filter lists only what the other filters leave, with how many people;
+  // one already ticked stays in its list (0) so it can be unticked.
+  const facetOptions = useMemo(
+    () =>
+      FACETS.map(({ key, label }) => {
+        const all = new Map<string, { label: string; count: number }>();
+        for (const d of directory) {
+          const text = facetText(d, key);
+          if (!text) continue;
+          const o = all.get(text.toLowerCase()) || { label: text, count: 0 };
+          if (inPlaces(d, places) && inFacets(d, facets, key)) o.count++;
+          all.set(text.toLowerCase(), o);
+        }
+        const options = [...all.entries()]
+          .filter(([value, o]) => o.count > 0 || facets[key].includes(value))
+          .map(([value, o]) => ({ value, ...o }))
+          .sort((a, b) => a.label.localeCompare(b.label));
+        return { key, label, options };
+      }),
+    [directory, places, facets]
+  );
+  const anyFilter = places.length > 0 || FACETS.some(({ key }) => facets[key].length > 0);
   const filtered = directory.filter(
     (d) =>
       inPlaces(d, places) &&
-      (!depts.length || depts.includes((d.department || '').trim())) &&
+      inFacets(d, facets) &&
       `${d.name} ${d.employee_code || ''} ${d.department || ''} ${d.designation || ''} ${d.location || ''}`.toLowerCase().includes(q)
   );
   // Only the first batch is drawn: a company-wide list is hundreds of rows,
   // and each row asks the server for that person's photo — drawing them all
   // at once made "New chat" hang. Typing narrows the list; "Show more" adds.
   const [shown, setShown] = useState(PICKER_BATCH);
-  useEffect(() => setShown(PICKER_BATCH), [search, depts, places]);
+  useEffect(() => setShown(PICKER_BATCH), [search, facets, places]);
   const visible = filtered.slice(0, shown);
   const allShownOn = filtered.length > 0 && filtered.every((d) => selected.has(d.id));
   const toggleAllShown = () =>
@@ -114,14 +150,14 @@ export const MemberPickerModal: React.FC<{
       onClick={onClose}
     >
       <div
-        className="liquid-glass liquid-glass-in rounded-[32px] w-full md:w-96 flex flex-col overflow-hidden"
+        className="liquid-glass liquid-glass-in rounded-[32px] w-full md:w-[30rem] flex flex-col overflow-hidden"
         // Fixed height (not max-height): the popup used to grow and shrink
         // with every letter typed in the search box, so it jumped around.
         // 100% = the box this popup covers: the screen, or — opened from the
         // dashboard's chat head — the chat window, which shrinks to the part
         // above the keyboard; a fixed 600px sheet stood taller than that
         // window and its title and search box were cut off at the top.
-        style={{ height: keyboardInset ? `calc(100dvh - ${keyboardInset + 24}px)` : 'min(100%, 80dvh, 600px)', maxHeight: '100%' }}
+        style={{ height: keyboardInset ? `calc(100dvh - ${keyboardInset + 24}px)` : 'min(100%, 84dvh, 720px)', maxHeight: '100%' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 pt-4 pb-3 flex items-center justify-between shrink-0">
@@ -142,9 +178,26 @@ export const MemberPickerModal: React.FC<{
             />
           </div>
           <PlaceChips people={directory} selected={places} onChange={setPlaces} />
-          <div className="mt-2 flex items-center gap-2">
-            {directory.some((d) => d.department) && (
-              <MultiSelectFilter label="Department" options={deptOptionsOf(directory.filter((d) => inPlaces(d, places)))} selected={depts} onChange={setDepts} width={260} />
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {facetOptions.map(
+              (f) =>
+                f.options.length > 0 && (
+                  <MultiSelectFilter key={f.key} label={f.label} options={f.options} selected={facets[f.key]} onChange={(v) => setFacets((p) => ({ ...p, [f.key]: v }))} width={300} />
+                )
+            )}
+          </div>
+          <div className="mt-2 flex items-center gap-2 empty:hidden">
+            {anyFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPlaces([]);
+                  setFacets(NO_FACETS);
+                }}
+                className="text-xs font-semibold text-slate-600 hover:underline"
+              >
+                Clear filters
+              </button>
             )}
             {!single && filtered.length > 0 && (
               <button type="button" onClick={toggleAllShown} className="ml-auto text-xs font-semibold text-emerald-700 hover:underline">

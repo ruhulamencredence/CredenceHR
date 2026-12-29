@@ -234,6 +234,12 @@ export function latestApkBuild(): number | null {
   return v && Number.isFinite(Number(v.code)) ? Number(v.code) : null;
 }
 
+/** Older than this can't be used until updated (see "Update required" below). */
+export function minApkBuild(): number {
+  const v = Number(process.env.ANDROID_MIN_BUILD);
+  return Number.isFinite(v) && v >= 0 && String(process.env.ANDROID_MIN_BUILD ?? "").trim() !== "" ? v : 456877;
+}
+
 function currentApk(): { file: string; version: { code: number; name: string | null } | null } | null {
   const file = findApk(LOGIN_PAGE_APK) || findApk("CredenceHR.zip") || findApk("CredenceHR-android-debug.zip") || newestApk();
   const send = file && servable(file);
@@ -262,10 +268,6 @@ export function registerApkDownload(app: Express) {
   // update needed" in Employee Tracking. ANDROID_MIN_BUILD changes it (0 =
   // nobody is made to update). Only asked when the APK here is newer, so
   // there is always something to update to.
-  const minBuild = () => {
-    const v = Number(process.env.ANDROID_MIN_BUILD);
-    return Number.isFinite(v) && v >= 0 && String(process.env.ANDROID_MIN_BUILD ?? "").trim() !== "" ? v : 456877;
-  };
   app.get("/api/app/android-latest", (_req, res) => {
     res.setHeader("Cache-Control", "no-cache");
     const apk = currentApk();
@@ -275,7 +277,7 @@ export function registerApkDownload(app: Express) {
       version_code: apk.version.code,
       version_name: apk.version.name,
       url: `/downloads/${LOGIN_PAGE_APK}`,
-      min_version_code: Math.min(minBuild(), apk.version.code)
+      min_version_code: Math.min(minApkBuild(), apk.version.code)
     });
   });
 

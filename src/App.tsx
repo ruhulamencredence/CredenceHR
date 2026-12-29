@@ -142,7 +142,7 @@ import { clearAllDrafts } from './lib/formDraft';
 import { usePullToRefresh } from './lib/usePullToRefresh';
 import { applyStatusIcons } from './lib/statusBarIcons';
 import { apiUrl } from './lib/api';
-import { startBackgroundTracking, stopBackgroundTracking } from './lib/backgroundTracking';
+import { reportAppInfo, startBackgroundTracking, stopBackgroundTracking } from './lib/backgroundTracking';
 import { ensureLocationConsent } from './lib/locationDisclosure';
 import { connectChatSocket, disconnectChatSocket } from './lib/chatSocket';
 import { initPushNotifications, clearPushToken } from './lib/pushNotifications';
@@ -151,7 +151,7 @@ import { clearShareIn, setShareInEnabled, sharedWhat, startShareIn, useShareIn }
 import { chatCoverDone, type ChatAppLaunch, listenChatAppLaunch, setChatAppIcon, setChatTaskLook } from './lib/chatApp';
 import { skipBootIntro } from './lib/bootIntro';
 import { WebPushPrompt } from './components/WebPushPrompt';
-import { AppUpdatePrompt } from './components/AppUpdatePrompt';
+import { AppUpdatePrompt, OPEN_APP_UPDATE_EVENT } from './components/AppUpdatePrompt';
 import { setActiveCompanyId } from './lib/company';
 import { ACCOUNT_BLOCKED_EVENT, DEVICE_REVOKED_EVENT, SESSION_ENDED_EVENT, setSignedOutReason } from './lib/device';
 import { refreshNotices } from './lib/noticesLive';
@@ -813,6 +813,16 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     };
   }, [token]);
 
+  // Which Android app this phone has (Users -> App updates); again when the
+  // app comes back to the front, in case the first try had no internet.
+  useEffect(() => {
+    if (!token) return;
+    void reportAppInfo(token);
+    const again = () => document.visibilityState === 'visible' && void reportAppInfo(token);
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, [token]);
+
   // Employee Tracking (Admin Panel -> Employee Tracking): starts/stops the
   // APK's background location watcher whenever can_use_tracking changes for
   // the signed-in account — granted right after login, or picked up next
@@ -1048,6 +1058,12 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
           }
           // "Add your profile photo": straight to where it is added.
           if (a.relatedType === 'profile_photo_reminder') return openProfilePhoto();
+          // "Update the CredenceHR app": the update popup itself, even after "Later".
+          if (a.relatedType === 'app_update') {
+            setShowAlertsPage(false);
+            setTimeout(() => window.dispatchEvent(new CustomEvent(OPEN_APP_UPDATE_EVENT)), 800);
+            return;
+          }
           if (a.type === 'meeting_calendar') return openMeetingCalendar(a.relatedType, a.relatedId);
           setShowAlertsPage(true);
         }
