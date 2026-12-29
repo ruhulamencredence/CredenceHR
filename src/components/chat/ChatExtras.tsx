@@ -18,7 +18,8 @@ import { wordsOf } from '../../lib/chatFormat';
 import { THEME_CHANGE_EVENT } from '../../lib/stoneTheme';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Flag, PhoneCall, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, MessageSquareText, UserRound } from 'lucide-react';
+import { Download, FolderDown, Flag, PhoneCall, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, MessageSquareText, UserRound } from 'lucide-react';
+import { canAskWhere } from '../../lib/saveAs';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { ForwardIcon } from './ForwardIcon';
@@ -210,6 +211,10 @@ export const MessageMenu: React.FC<{
   // Translate (Module Access -> Chat: translate messages): shown only when allowed.
   onTranslate?: () => void;
   onTranscribe?: () => void;
+  // Save this photo / file; and, in a set of photos shown together, all of them (their number).
+  onSave?: () => void;
+  onSaveAll?: () => void;
+  saveAllCount?: number;
   // Select several messages (Module Access -> Chat: select several messages): shown only when allowed.
   onSelect?: () => void;
   // Report to HR (Module Access -> Chat: report a message): shown only when allowed, never on your own message.
@@ -227,7 +232,7 @@ export const MessageMenu: React.FC<{
   onHidden: () => void;
   onUnsent: () => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSelect, onReport, onMessageSender, onReplyPrivately, reactOnly, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSave, onSaveAll, saveAllCount = 0, onSelect, onReport, onMessageSender, onReplyPrivately, reactOnly, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // The "+" after the six quick reactions: any emoji.
@@ -341,6 +346,18 @@ export const MessageMenu: React.FC<{
       msg.message_type !== 'sticker' &&
       item('copy', <Copy className="w-4 h-4" />, 'Copy', () => {
         void navigator.clipboard?.writeText(msg.content || '').catch(() => {});
+        onClose();
+      }),
+    !unsent &&
+      !!onSave &&
+      item('save', <Download className="w-4 h-4" />, `Save ${msg.message_type === 'image' ? 'photo' : msg.message_type === 'video' ? 'video' : 'file'}${canAskWhere() ? ' as…' : ''}`, () => {
+        onSave();
+        onClose();
+      }),
+    !unsent &&
+      !!onSaveAll &&
+      item('save-all', <FolderDown className="w-4 h-4" />, `Save all ${saveAllCount} photos${canAskWhere() ? '…' : ''}`, () => {
+        onSaveAll();
         onClose();
       }),
     !unsent &&
