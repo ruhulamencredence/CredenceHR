@@ -18,7 +18,7 @@ import { wordsOf } from '../../lib/chatFormat';
 import { THEME_CHANGE_EVENT } from '../../lib/stoneTheme';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, FolderDown, Flag, PhoneCall, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, MessageSquareText, UserRound } from 'lucide-react';
+import { Download, FolderDown, Info, Flag, PhoneCall, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, MessageSquareText, UserRound } from 'lucide-react';
 import { GroupAvatar } from './GroupInfo';
 import { canAskWhere } from '../../lib/saveAs';
 import { choiceDialog } from '../../lib/confirmDialog';
@@ -204,6 +204,8 @@ export const MessageMenu: React.FC<{
   // Own text messages, within 15 minutes of sending.
   onEdit: () => void;
   onForward: () => void;
+  // Message info (Module Access -> Chat: message info): an own message, who has seen it.
+  onInfo?: () => void;
   // Pinned for everyone in the chat (up to 3) — or taken off.
   isPinned: boolean;
   onPin: () => void;
@@ -235,7 +237,7 @@ export const MessageMenu: React.FC<{
   onHidden: (ids: number[]) => void;
   onUnsent: (ids: number[]) => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSave, onSaveAll, onForwardAll, setIds = [], onSelect, onReport, onMessageSender, onReplyPrivately, reactOnly, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, onInfo, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSave, onSaveAll, onForwardAll, setIds = [], onSelect, onReport, onMessageSender, onReplyPrivately, reactOnly, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // The "+" after the six quick reactions: any emoji.
@@ -332,6 +334,12 @@ export const MessageMenu: React.FC<{
   );
   // WhatsApp's order: everyday actions first, Report and Delete last, under a line.
   const main = [
+    !unsent &&
+      !!onInfo &&
+      item('info', <Info className="w-4 h-4" />, 'Info', () => {
+        onInfo();
+        onClose();
+      }),
     !unsent &&
       item('reply', <Reply className="w-4 h-4" />, 'Reply', () => {
         onReply();

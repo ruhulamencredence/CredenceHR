@@ -342,6 +342,24 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       )
     `);
+    // When each person read how far (Message info: "Seen, 5:12 PM"). chat_room_reads keeps only the latest point; here is
+    // one row per step, for 90 days (runChatRetention). Read before this table existed: a row with no time, made once.
+    const [hadTimes]: any = await dbPool.query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'chat_read_times'");
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS chat_read_times (
+        room_id INT NOT NULL,
+        user_id INT NOT NULL,
+        up_to INT NOT NULL,
+        read_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (room_id, user_id, up_to),
+        KEY idx_chat_read_times_at (read_at),
+        FOREIGN KEY (room_id) REFERENCES chat_rooms(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+    if (!hadTimes.length) {
+      await dbPool.query("INSERT IGNORE INTO chat_read_times (room_id, user_id, up_to, read_at) SELECT room_id, user_id, last_read_message_id, NULL FROM chat_room_reads WHERE last_read_message_id > 0");
+    }
     // One row per (account, device) — a phone reinstalling the app or an
     // account signed in on two devices both get their own row. Push
     // delivery (notifyNewMessage below) is entirely best-effort: this table
@@ -1184,6 +1202,7 @@ export async function retentionPreview(queryDB: ChatRouteDeps["queryDB"], days: 
 // Erases messages (and their files) older than the retention period; returns how many. Does nothing
 // when no period is set. Called by the daily job and by "Run now" (Admin Panel -> Chat Data).
 export async function runChatRetention(queryDB: ChatRouteDeps["queryDB"], actorId: number | null): Promise<{ messages: number; rooms: number }> {
+  await queryDB("DELETE FROM chat_read_times WHERE read_at < NOW() - INTERVAL ? DAY", [READ_TIMES_DAYS + 1]).catch(() => {});
   const pol: any = ((await queryDB("SELECT retention_days FROM chat_policy WHERE id = 1").catch(() => [])) || [])[0];
   const days = Number(pol?.retention_days || 0);
   if (!days) {
@@ -1231,7 +1250,10 @@ async function upsertRead(queryDB: ChatRouteDeps["queryDB"], roomId: number, use
        delivered_up_to = GREATEST(COALESCE(delivered_up_to, 0), VALUES(delivered_up_to))`,
     [roomId, userId, messageId, messageId]
   );
+  // The time of this step (Message info). Never holds up the read itself.
+  await queryDB("INSERT IGNORE INTO chat_read_times (room_id, user_id, up_to) VALUES (?, ?, ?)", [roomId, userId, messageId]).catch(() => {});
 }
+const READ_TIMES_DAYS = 90;
 
 // "Delivered" = the message reached the person's device. A person with a live
 // connection in the room gets it the moment it is sent; someone who was away
@@ -2368,6 +2390,48 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const priv = await privacyOf(queryDB, [req.user.id, ...rows.map((r: any) => Number(r.id))]);
       if (priv.get(Number(req.user.id))?.receiptsOff) return res.json([]);
       res.json(rows.filter((r: any) => !priv.get(Number(r.id))?.receiptsOff));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // GET /api/chat/messages/:id/info — Message info on an own message (Module Access -> Chat: message info): who has seen
+  // it and when, who has only received it, who has not. Read receipts off, theirs or yours: shown as received only.
+  app.get("/api/chat/messages/:id/info", authenticateToken, requireChat, async (req: any, res) => {
+    try {
+      const me = Number(req.user.id);
+      const acc: any = ((await queryDB("SELECT role, can_view_message_info AS ok FROM users WHERE id = ?", [me])) || [])[0];
+      if (acc?.role !== "superadmin" && !Number(acc?.ok)) return res.status(403).json({ error: "Message info is not turned on for your account.", code: "MESSAGE_INFO_NOT_ALLOWED" });
+      const msg: any = ((await queryDB(
+        `SELECT id, room_id, sender_id, message_type, unsent_at, created_at, created_at < NOW() - INTERVAL ? DAY AS old
+         FROM chat_messages WHERE id = ? AND deleted_at IS NULL`, [READ_TIMES_DAYS, Number(req.params.id)])) || [])[0];
+      if (!msg || msg.message_type === "system" || msg.unsent_at) return res.status(404).json({ error: "Message not found." });
+      if (!(await isMember(queryDB, msg.room_id, me))) return res.status(403).json({ error: "Not a member of this room." });
+      if (Number(msg.sender_id) !== me) return res.status(403).json({ error: "Only the person who sent a message can see its info." });
+      const rows: any[] =
+        (await queryDB(
+          `SELECT u.id, u.name, m.joined_at > (SELECT created_at FROM chat_messages WHERE id = ?) AS later, COALESCE(rr.last_read_message_id, 0) >= ? AS seen, COALESCE(rr.delivered_up_to, 0) >= ? AS got,
+                  (SELECT COUNT(*) FROM chat_read_times t WHERE t.room_id = m.room_id AND t.user_id = m.user_id AND t.up_to >= ? AND t.read_at IS NULL) AS untimed,
+                  (SELECT MIN(t.read_at) FROM chat_read_times t WHERE t.room_id = m.room_id AND t.user_id = m.user_id AND t.up_to >= ?) AS read_at
+           FROM chat_room_members m JOIN users u ON u.id = m.user_id
+           LEFT JOIN chat_room_reads rr ON rr.room_id = m.room_id AND rr.user_id = m.user_id
+           WHERE m.room_id = ? AND m.user_id <> ? AND ${CHAT_PERSON_SQL("u")}
+           ORDER BY u.name`,
+          [msg.id, msg.id, msg.id, msg.id, msg.id, msg.room_id, me]
+        )) || [];
+      const priv = await privacyOf(queryDB, [me, ...rows.map((r) => Number(r.id))]);
+      const iHide = !!priv.get(me)?.receiptsOff;
+      const seen: any[] = [], delivered: any[] = [], waiting: any[] = [];
+      for (const r of rows) {
+        const who = { id: Number(r.id), name: r.name };
+        const read = !!Number(r.seen);
+        if (read && !iHide && !priv.get(who.id)?.receiptsOff) seen.push({ ...who, at: Number(msg.old) || Number(r.untimed) ? null : r.read_at });
+        else if (read || Number(r.got)) delivered.push(who);
+        else if (!Number(r.later)) waiting.push(who); // someone added afterwards was never sent it
+      }
+      // The latest to see it first; without a known time last.
+      seen.sort((a, b) => (b.at ? new Date(b.at).getTime() : 0) - (a.at ? new Date(a.at).getTime() : 0));
+      res.json({ sentAt: msg.created_at, receiptsOff: iHide, seen, delivered, waiting });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

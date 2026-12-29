@@ -88,6 +88,7 @@ type FlagKey =
   | 'can_use_chat_quick_replies'
   | 'can_select_chats'
   | 'can_export_chat'
+  | 'can_view_message_info'
   | 'can_view_chat_calendar'
   | 'can_manage_chat_calendar'
   | 'can_view_asset_empties'
@@ -165,6 +166,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_manage_asset_empties', label: 'My Asset: Empties due — item list', desc: 'Set which items ask for the empty one in a requisition, and which get no new one before the empty is back. Until the list has an item, requisitions stay as they are. Seeing Empties due comes with it.', section: 'general', endpoint: 'asset-empties-manage-access' },
   { key: 'can_select_chats', label: 'Chat: select several chats', desc: 'Two choices in the ⋮ of the chat list. Select chats: tick several chats, then mark as read or unread, archive, mute, pin, add to Favorites or a list, or clear them together. Mark all as read. Only their own view changes; leaving a group and deleting a chat stay one at a time.', section: 'general', endpoint: 'chat-select-chats-access', parent: 'can_use_chat' },
   { key: 'can_export_chat', label: 'Chat: export chat', desc: 'Export chat in the ⋮ of an open chat: its messages as an Excel sheet, for all time or chosen dates, alone or in a ZIP with the photos and files. Only chats they are in, and only what they can see there. Each export is in Chat Data -> Activity log. The file leaves the app, so give it to few people.', section: 'general', endpoint: 'chat-export-access', parent: 'can_use_chat' },
+  { key: 'can_view_message_info', label: 'Chat: message info', desc: 'An (i) beside their own messages, and Info in the message menu: how many have seen it, who and when, who has only received it and who has not. Only for messages they sent. People who turned read receipts off are not shown as having seen it.', section: 'general', endpoint: 'chat-message-info-access', parent: 'can_use_chat' },
   { key: 'can_use_chat_notes', label: 'Chat: message yourself', desc: 'A "My notes" chat (আমার নোট) at the top of Chats, like WhatsApp\'s own chat: keep text, photos, files, voice notes and links for yourself, and forward messages into it. Only you can see it; no calls or notifications.', section: 'general', endpoint: 'chat-notes-access', parent: 'can_use_chat' },
   { key: 'can_edit_chat_photos', label: 'Chat: edit photos before sending', desc: 'In the photo preview before sending: draw, write text, put a box or arrow, blur a part (a phone number, an amount), crop and rotate, with undo / redo. All done on their own device; the edited photo is what is sent. Without it only Rotate is there, as before.', section: 'general', endpoint: 'chat-photo-edit-access', parent: 'can_use_chat' },
   { key: 'can_share_to_chat', label: 'Chat: share from phone', desc: 'Android app: "Credence Chat" shows in the phone\'s own Share list (Gallery, File Manager, a browser…). Photos, videos and files go to up to 5 chats with a caption; a text or link goes into the message box. Needs the newest APK. While off, Credence Chat is not in that list.', section: 'general', endpoint: 'chat-share-in-access', parent: 'can_use_chat' },
