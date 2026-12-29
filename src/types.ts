@@ -2558,6 +2558,8 @@ export interface ChatDirectoryUser {
   department?: string | null;
   designation?: string | null;
   employee_code?: string | null;
+  // Their Branch / Project by name (the picker's Project / Branch filter).
+  branch?: string | null;
   // Head Office / Project, by the type of their Branch (blank when not set).
   place?: 'head_office' | 'project' | null;
   // Branch / Project · Division · Unit (blank when not set) — searchable in New Chat.

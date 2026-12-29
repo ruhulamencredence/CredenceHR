@@ -878,6 +878,8 @@ Admin Panel → **HR Data Import** নিজস্ব মডিউল (`data_imp
 
 **New Chat-এ project দিয়ে খোঁজা (১ ডিসেম্বর):** লোক বাছার popup-এর খোঁজে (New Chat / Group / Community / Add Members) নাম, ID, designation, department-এর সাথে এখন কোথায় কাজ করেন সেটাও মেলে — Branch / Project · Division · Unit, Employee Directory-র মতো (`/api/chat/directory` প্রত্যেকের `location` দেয়)। Project-এর নাম লিখলে তার মানুষ আসে, আর মিল জায়গা থেকে হলে নামের নিচে 📍 দিয়ে জায়গাটা দেখায়। নতুন permission নেই — Chat module যাঁর আছে তাঁর।
 
+**লোক বাছার popup-এ Designation আর Project / Branch filter (২৯ ডিসেম্বর):** New Chat / Group / Community / Add Members-এ Department-এর পাশে **Designation** আর **Project / Branch** — লিখে খোঁজা যায়, একসাথে অনেকগুলো টিক দেওয়া যায়। এক filter-এর ভেতরে যেকোনো একটা মিললেই হয়, আলাদা filter-গুলো একসাথে মিলতে হয়। প্রতিটার তালিকা ও সংখ্যা বাকি filter অনুযায়ী বদলায়। **Clear filters** শুধু filter মোছে, আগে টিক দেওয়া মানুষ থেকে যায় — তাই এক filter-এর সবাইকে নিয়ে আরেক filter থেকেও যোগ করা যায়। `/api/chat/directory` এখন `branch` দেয় (আগে `location`-এর ভেতরে ছিল)। নতুন permission নেই — Chat module যাঁর আছে তাঁর।
+
 **Enter-এ Send (৩০ নভেম্বর):** কম্পিউটারে Chat-এর লেখার ঘরে **Enter** চাপলে message চলে যায়, **Ctrl+Enter** (Mac-এ ⌘+Enter) বা Shift+Enter-এ নতুন লাইন — আগে উল্টো ছিল (Enter-এ নতুন লাইন, Ctrl+Enter-এ Send)। ফোন ও Android app-এ keyboard-এর return আগের মতো নতুন লাইন দেয়, Send বোতামে পাঠানো হয় (WhatsApp-এর মতো)। বাংলা লেখার IME-তে অক্ষর বাছার সময়ের Enter-এ পাঠায় না।
 
 ---

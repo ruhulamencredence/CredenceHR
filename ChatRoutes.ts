@@ -1371,7 +1371,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         queryDB("SELECT user_id, department, designation, employee_id, branch_id, branch, division, unit FROM all_employees WHERE user_id IS NOT NULL ORDER BY id").catch(() => []),
         loadBranchIndex(queryDB)
       ]);
-      const workOfUser = new Map<number, { department: any; designation: any; employee_code: any }>();
+      const workOfUser = new Map<number, { department: any; designation: any; employee_code: any; branch: any }>();
       const placeOfUser = new Map<number, "head_office" | "project" | null>();
       // Where they work (Branch / Project · Division · Unit), as the Employee
       // Directory shows it, so typing a project's name in New Chat finds its people.
@@ -1379,7 +1379,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       for (const e of (emps as any[]) || []) {
         const uid = Number(e.user_id);
         if (placeOfUser.has(uid)) continue;
-        workOfUser.set(uid, { department: e.department ?? null, designation: e.designation ?? null, employee_code: e.employee_id ?? null });
+        workOfUser.set(uid, { department: e.department ?? null, designation: e.designation ?? null, employee_code: e.employee_id ?? null, branch: e.branch ?? null });
         const kind = placeOf(e, branchIdx).kind;
         placeOfUser.set(uid, kind === "Project" ? "project" : kind === "Head Office" ? "head_office" : null);
         const parts = [e.branch, e.division, e.unit].map((v) => String(v || "").trim()).filter(Boolean);
@@ -1391,6 +1391,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           department: workOfUser.get(Number(r.id))?.department ?? null,
           designation: workOfUser.get(Number(r.id))?.designation ?? null,
           employee_code: workOfUser.get(Number(r.id))?.employee_code ?? null,
+          branch: workOfUser.get(Number(r.id))?.branch ?? null,
           place: placeOfUser.get(Number(r.id)) ?? null,
           location: locationOfUser.get(Number(r.id)) || null
         }))
