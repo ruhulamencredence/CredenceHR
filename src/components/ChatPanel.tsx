@@ -32,7 +32,8 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import { saveItems } from '../lib/saveAs';
-import { CalendarDays, Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, CheckSquare, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Music, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
+import { MessageInfoPopup } from './chat/MessageInfo';
+import { Info, CalendarDays, Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, CheckSquare, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Music, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
 import { QuickRepliesPopup, SlashReplyList, useQuickReplies, useSlashReplies } from './chat/ChatQuickReplies';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
 import { SelectActions, SelectBar, SelectBox, selectAction } from './chat/ChatSelectChats';
@@ -372,6 +373,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useBackButtonClose(showArchived && !rowMenu, () => setShowArchived(false));
   // ⋮ -> Select chats: the ticked chats (null = not selecting). Another tab, or in / out of Archived, ends it.
   // An open chat's ⋮ -> Export chat (ChatExport.tsx): the chat being exported.
+  // Message info on an own message: who has seen it, and when (chat/MessageInfo.tsx).
+  const canMessageInfo = user.role === 'superadmin' || !!user.can_view_message_info;
+  const [infoMsg, setInfoMsg] = useChatState<ChatMessage | null>(null);
   const canExportChat = user.role === 'superadmin' || !!user.can_export_chat;
   const [exportFor, setExportFor] = useChatState<number | null>(null);
   const canSelectChats = user.role === 'superadmin' || !!user.can_select_chats;
@@ -3008,6 +3012,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     {/* Computer: React and Forward beside your own message (WhatsApp-style); Reply etc. are in its menu. */}
                     {isMe && !unsent && !selecting && !msg._pending && (
                       <span className="hidden md:flex items-center gap-1.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
+                        {canMessageInfo && !activeRoom.is_self && (
+                          <button type="button" onClick={() => setInfoMsg(stat)} className={HOVER_CHIP} aria-label="Message info" title="Message info" data-testid="chat-hover-info">
+                            <Info className="w-[18px] h-[18px]" />
+                          </button>
+                        )}
                         <button type="button" onClick={(e) => openReact(msg, e.currentTarget)} className={HOVER_CHIP} aria-label="React" title="React" data-testid="chat-hover-react">
                           <Smile className="w-[18px] h-[18px]" />
                         </button>
@@ -3251,10 +3260,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         <ReactionChips key={m.id} reactions={m.reactions} meId={user.id} mine={isMe} onOpen={() => setWhoMsg(m)} />
                       ))}
                       {isMe && activeRoom.type !== 'direct' && stat.id === lastOwnMessageId && seenByLastOwnMessage.length > 0 && (
-                        <div className="text-[10px] text-slate-400 text-right mr-1 mt-0.5 truncate">
+                        // With Message info, a click lists everyone.
+                        <button
+                          type="button"
+                          disabled={!canMessageInfo || selecting}
+                          onClick={() => setInfoMsg(stat)}
+                          data-testid="chat-seen-by"
+                          className="block max-w-full self-end text-[10px] text-slate-400 text-right mr-1 mt-0.5 truncate enabled:hover:underline"
+                        >
                           Seen by {seenByLastOwnMessage.slice(0, 3).map((r) => r.name.split(' ')[0]).join(', ')}
                           {seenByLastOwnMessage.length > 3 ? ` +${seenByLastOwnMessage.length - 3}` : ''}
-                        </div>
+                        </button>
                       )}
                     </div>
                     {/* Computer: Forward and React beside someone else's message (WhatsApp-style); Reply, Reply privately… are in its menu. */}
@@ -5334,6 +5350,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             setReplyTo(menuMsg);
             messageInputRef.current?.focus();
           }}
+          onInfo={canMessageInfo && !activeRoom.is_self && menuMsg.sender_id === user.id && menuMsg.message_type !== 'system' && !menuMsg.unsent_at ? () => setInfoMsg(menuMsg) : undefined}
           onForward={() => setForwardMsg(menuMsg)}
           onForwardAll={menuAlbum.length > 1 ? () => forwardAll(menuMsg) : undefined}
           isPinned={pins.some((p) => p.message.id === menuMsg.id)}
@@ -5545,6 +5562,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             setTimeout(() => setToast(''), 3500);
             fetchRooms();
           }}
+        />
+      )}
+      {infoMsg && canMessageInfo && activeRoom && infoMsg.room_id === activeRoom.id && (
+        <MessageInfoPopup
+          token={token}
+          messageId={infoMsg.id}
+          preview={wordsOf(infoMsg) || (infoMsg.message_type === 'image' ? '📷 Photo' : infoMsg.message_type === 'video' ? '🎥 Video' : infoMsg.message_type === 'audio' ? '🎤 Voice message' : infoMsg.attachment_filename ? `📎 ${infoMsg.attachment_filename}` : 'Message')}
+          refreshKey={receipts.map((r) => `${Number(r.read >= infoMsg.id)}${Number(r.delivered >= infoMsg.id)}`).join('')}
+          onClose={() => setInfoMsg(null)}
         />
       )}
       {forwardMsg && (
