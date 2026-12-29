@@ -12,7 +12,7 @@
 // upload, which shrinks photos first).
 
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X, Zap, ZapOff, RefreshCcw, Image as ImageIcon, Send, RotateCw, Crop, Pencil, Undo2, Check } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 
@@ -63,6 +63,8 @@ export const ChatCamera: React.FC<{
   const [secs, setSecs] = useState(0);
   const [shot, setShot] = useState<Shot | null>(null);
   const [caption, setCaption] = useState(startCaption);
+  // While a caption is typed: the keyboard's height (the video preview ends above it).
+  const kb = useKeyboardGap();
 
   const stopStream = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -259,7 +261,7 @@ export const ChatCamera: React.FC<{
         onSend={send}
       />
     ) : (
-      <div className="fixed inset-0 z-[220] bg-black flex flex-col" data-testid="chat-camera-preview">
+      <div data-kb-self="" className="fixed inset-0 z-[220] bg-black flex flex-col" style={kb.gap ? { paddingBottom: kb.gap } : undefined} data-testid="chat-camera-preview">
         <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
         <div className="flex-1 min-h-0 pt-[max(4.5rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-36 flex">
           <video src={shot.url} poster={NO_POSTER} className="w-full h-full object-contain" controls autoPlay playsInline />
@@ -337,8 +339,18 @@ export const ChatCamera: React.FC<{
 };
 
 const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: string) => void; onSend: () => void }> = ({ roomName, caption, setCaption, onSend }) => {
-  // The keyboard covers the bottom of the screen: the caption sits right above it.
+  // The keyboard covers the bottom of the screen: the caption sits right above it. The screen
+  // around it is marked data-kb-self, else index.css lifts it too and the caption ends up
+  // twice as high, in the middle of the photo or off its top.
   const kb = useKeyboardGap();
+  // The box grows with what is typed (up to 4 lines), so the whole caption stays in sight.
+  const box = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 100) + 2}px`;
+  }, [caption]);
   return (
   <div className="absolute bottom-0 inset-x-0 p-3 pb-[max(1.5rem,var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] bg-gradient-to-t from-black/75 to-transparent space-y-2" style={kb.open ? { bottom: kb.gap, paddingBottom: 12 } : undefined}>
     <div className="text-white/80 text-[11px] px-1">
@@ -346,7 +358,8 @@ const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: str
     </div>
     <div className="flex gap-2 items-center">
       <textarea
-        rows={Math.min(4, caption.split('\n').length)}
+        ref={box}
+        rows={1}
         value={caption}
         onChange={(e) => setCaption(e.target.value)}
         maxLength={4000}
@@ -373,6 +386,8 @@ const PhotoEditor: React.FC<{
   onSend: () => void;
 }> = ({ canvas, onChange, roomName, caption, setCaption, onBack, onSend }) => {
   const [mode, setMode] = useState<'view' | 'crop' | 'draw'>('view');
+  // While the caption is typed the photo is centred in the room above the keyboard.
+  const kb = useKeyboardGap();
   const viewRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [crop, setCrop] = useState({ x: 0.1, y: 0.1, w: 0.8, h: 0.8 });
@@ -481,9 +496,14 @@ const PhotoEditor: React.FC<{
   const aspect = `${canvas.width} / ${canvas.height}`;
 
   return (
-    <div className="fixed inset-0 z-[220] bg-black flex items-center justify-center" data-testid="chat-camera-preview">
+    <div
+      data-kb-self=""
+      className="fixed inset-0 z-[220] bg-black flex items-center justify-center"
+      style={mode === 'view' && kb.gap ? { paddingBottom: kb.gap } : undefined}
+      data-testid="chat-camera-preview"
+    >
       <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
-      <div ref={boxRef} className="relative max-w-full max-h-full" style={{ aspectRatio: aspect, width: `min(100vw, calc(100vh * ${canvas.width / canvas.height}))` }}>
+      <div ref={boxRef} className="relative max-w-full max-h-full" style={{ aspectRatio: aspect, width: `min(100vw, calc((100vh - ${mode === 'view' ? kb.gap : 0}px) * ${canvas.width / canvas.height}))` }}>
         <canvas
           ref={viewRef}
           className="w-full h-full block touch-none"
