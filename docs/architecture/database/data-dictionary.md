@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩১৩টি টেবিল, ৩৩৯৩টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩২০টি টেবিল, ৩৪৮৫টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -756,6 +756,82 @@ Unique: `uq_mail_uid`(account_id,folder_role,uid)
 | `account_id` | int(11) | না | PK  | |
 | `sender` | varchar(255) | না | PK  | |
 | `sent_at` | datetime | না |  | |
+
+### `meeting_calendar`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `group_id` | int(11) | না | default 1 | |
+| `title` | varchar(150) | না |  | |
+| `meeting_date` | date | না |  | |
+| `start_time` | time | না |  | |
+| `end_time` | time | হ্যাঁ |  | |
+| `place` | varchar(150) | হ্যাঁ |  | |
+| `note` | varchar(1000) | হ্যাঁ |  | |
+| `all_departments` | tinyint(1) | না | default 0 | |
+| `cancelled_at` | datetime | হ্যাঁ |  | |
+| `cancel_reason` | varchar(300) | হ্যাঁ |  | |
+| `reminded_for` | date | হ্যাঁ |  | |
+| `created_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `updated_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `created_at` | datetime | হ্যাঁ | default current_timestamp() | |
+| `updated_at` | datetime | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+| `moved_to_id` | int(11) | হ্যাঁ |  | |
+
+### `meeting_calendar_acks`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `group_id` | int(11) | না | PK  | |
+| `month` | char(7) | না | PK  | |
+| `department_id` | int(11) | না | PK  | FK → `departments.id` |
+| `on_paper` | tinyint(1) | না | default 0 | |
+| `user_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `name` | varchar(150) | হ্যাঁ |  | |
+| `acknowledged_at` | datetime | না | default current_timestamp() | |
+
+### `meeting_calendar_departments`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `meeting_id` | int(11) | না | PK  | FK → `meeting_calendar.id` |
+| `department_id` | int(11) | না | PK  | FK → `departments.id` |
+
+### `meeting_calendar_months`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `group_id` | int(11) | না | PK  | |
+| `month` | char(7) | না | PK  | |
+| `shared_at` | datetime | হ্যাঁ |  | |
+| `shared_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `copied_at` | datetime | হ্যাঁ |  | |
+| `sent_at` | datetime | হ্যাঁ |  | |
+| `sent_by` | int(11) | হ্যাঁ |  | |
+| `approver_id` | int(11) | হ্যাঁ |  | logical → `users` |
+| `sent_back_reason` | varchar(300) | হ্যাঁ |  | |
+| `notes` | text | হ্যাঁ |  | |
+| `prepared_name` | varchar(150) | হ্যাঁ |  | |
+| `prepared_title` | varchar(300) | হ্যাঁ |  | |
+| `prepared_on` | date | হ্যাঁ |  | |
+| `prepared_signature` | mediumblob | হ্যাঁ |  | |
+| `approved_name` | varchar(150) | হ্যাঁ |  | |
+| `approved_title` | varchar(300) | হ্যাঁ |  | |
+| `approved_on` | date | হ্যাঁ |  | |
+| `approved_signature` | mediumblob | হ্যাঁ |  | |
+| `ack_reminded_on` | date | হ্যাঁ |  | |
+
+### `meeting_calendar_settings`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `group_id` | int(11) | না | PK  | |
+| `notes` | text | হ্যাঁ |  | |
+| `prepared_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `approved_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `updated_by` | int(11) | হ্যাঁ |  | |
+| `updated_at` | datetime | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
 
 ### `notice_animations`
 
@@ -2443,6 +2519,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_manage_leave` | tinyint(1) | না | default 0 | |
 | `can_view_movement_claims` | tinyint(1) | না | default 0 | |
 | `can_view_bill_claims` | tinyint(1) | না | default 0 | |
+| `photo_reminded_on` | date | হ্যাঁ |  | |
 | `can_save_ride_places` | tinyint(1) | না | default 0 | |
 | `chat_about` | varchar(140) | হ্যাঁ |  | |
 | `can_use_chat_join_controls` | tinyint(1) | না | default 1 | |
@@ -2516,6 +2593,11 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_mobile_bill` | tinyint(1) | না | default 0 | |
 | `can_view_group_dashboard` | tinyint(1) | না | default 0 | |
 | `attendance_project_id` | int(11) | হ্যাঁ |  | FK → `projects.id` |
+| `app_update_reminded_on` | date | হ্যাঁ |  | |
+| `can_view_chat_calendar` | tinyint(1) | না | default 0 | |
+| `can_manage_chat_calendar` | tinyint(1) | না | default 0 | |
+| `can_view_asset_empties` | tinyint(1) | না | default 0 | |
+| `can_manage_asset_empties` | tinyint(1) | না | default 0 | |
 | `can_add_adhoc_approver` | tinyint(1) | না | default 0 | |
 | `can_view_approval_history` | tinyint(1) | না | default 0 | |
 | `can_use_assistant_voice` | tinyint(1) | না | default 0 | |
@@ -4204,6 +4286,35 @@ Unique: `ucompany_uniq_leave_category_policy`(company_id,category_key)
 | `received_at` | datetime | হ্যাঁ |  | |
 | `receive_note` | varchar(500) | হ্যাঁ |  | |
 
+### `asset_empties`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `group_id` | int(11) | না | default 1 | |
+| `requisition_id` | int(11) | না |  | FK → `asset_requisitions.id` |
+| `requisition_item_id` | int(11) | না | UNI  | |
+| `employee_user_id` | int(11) | না |  | FK → `users.id` |
+| `word` | varchar(60) | না |  | |
+| `item_name` | varchar(150) | না |  | |
+| `unit` | varchar(50) | হ্যাঁ |  | |
+| `expected` | decimal(10,2) | না |  | |
+| `received` | decimal(10,2) | না | default 0.00 | |
+| `reason` | varchar(10) | হ্যাঁ |  | |
+| `status` | varchar(12) | না | default 'due' | |
+| `sent_at` | datetime | হ্যাঁ |  | |
+| `via_kind` | varchar(10) | হ্যাঁ |  | |
+| `via_employee_id` | int(11) | হ্যাঁ |  | |
+| `via_name` | varchar(150) | হ্যাঁ |  | |
+| `via_mobile` | varchar(30) | হ্যাঁ |  | |
+| `reminded_at` | datetime | হ্যাঁ |  | |
+| `closed_by` | int(11) | হ্যাঁ |  | |
+| `closed_at` | datetime | হ্যাঁ |  | |
+| `write_off_reason` | varchar(300) | হ্যাঁ |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+Unique: `uniq_asset_empty_item`(requisition_item_id)
+
 ### `asset_requisition_events`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -4233,6 +4344,13 @@ Unique: `ucompany_uniq_leave_category_policy`(company_id,category_key)
 | `edited_by` | int(11) | হ্যাঁ |  | |
 | `removed_at` | timestamp | হ্যাঁ |  | |
 | `removed_by` | int(11) | হ্যাঁ |  | |
+| `empty_word` | varchar(60) | হ্যাঁ |  | |
+| `empty_promised` | decimal(10,2) | হ্যাঁ |  | |
+| `empty_reason` | varchar(10) | হ্যাঁ |  | |
+| `empty_via_kind` | varchar(10) | হ্যাঁ |  | |
+| `empty_via_employee_id` | int(11) | হ্যাঁ |  | |
+| `empty_via_name` | varchar(150) | হ্যাঁ |  | |
+| `empty_via_mobile` | varchar(30) | হ্যাঁ |  | |
 
 ### `asset_requisitions`
 
@@ -4258,6 +4376,19 @@ Unique: `ucompany_uniq_leave_category_policy`(company_id,category_key)
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
 | `company_id` | int(11) | না | default 1 | কোম্পানি-মালিকানা (code-level scope) |
+
+### `asset_return_items`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `group_id` | int(11) | না | default 1 | |
+| `word` | varchar(60) | না |  | |
+| `strict` | tinyint(1) | না | default 0 | |
+| `created_by` | int(11) | হ্যাঁ |  | |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+Unique: `uniq_asset_return_word`(group_id,word)
 
 ### `asset_settings`
 

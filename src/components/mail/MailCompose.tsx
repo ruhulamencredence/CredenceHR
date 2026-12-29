@@ -78,11 +78,23 @@ type Suggestion = {
 };
 const SHOW_MAX = 150;
 
+// Why a colleague gets it through the mail server (MailRoutes.ts whyOutside),
+// short enough to sit beside the name; any other reason shows as it is.
+const shortReason = (reason?: string) =>
+  !reason
+    ? 'Not on Credence Mail'
+    : /hasn't connected their mailbox/.test(reason)
+    ? 'Mailbox not connected in Credence Mail'
+    : /has Credence Mail turned off/.test(reason)
+    ? 'Credence Mail is turned off'
+    : reason.charAt(0).toUpperCase() + reason.slice(1);
+
 // To / Cc / Bcc: type any address, or pick from the list — groups, employees
 // (all of them, from the dropdown button or as you type), your contacts and
 // people you've written with. Each address shows as a chip with the person's
 // name (tap it for the full address), wrapping onto more lines; while not
-// being edited, two lines at most and "+N more".
+// being edited, two lines at most and "+N more". While being edited the chips
+// scroll in a box of their own, so many people never push the mail off screen.
 const AddressField: React.FC<{ token: string; label: string; value: string; onChange: (v: string) => void; autoFocus?: boolean; right?: React.ReactNode }> = ({
   token, label, value, onChange, autoFocus, right
 }) => {
@@ -204,7 +216,9 @@ const AddressField: React.FC<{ token: string; label: string; value: string; onCh
   const [focused, setFocused] = useState(false);
   const [limit, setLimit] = useState<number | null>(null);
   const [width, setWidth] = useState(0);
-  const [openChip, setOpenChip] = useState<number | null>(null);
+  // The chip whose full address is showing, and where (the box scrolls, so the
+  // note can't sit inside it).
+  const [openChip, setOpenChip] = useState<{ i: number; left: number; top: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const chipsKey = committed.join('|');
   useEffect(() => {
@@ -228,6 +242,12 @@ const AddressField: React.FC<{ token: string; label: string; value: string; onCh
     setLimit(Math.max(1, fits ? firstHidden : firstHidden - 1));
   }, [focused, limit, chipsKey, width]);
   const visible = !focused && limit !== null ? limit : committed.length;
+  // What is being typed stays in view: on opening the field and on each new address.
+  const chipCount = useRef(0);
+  useLayoutEffect(() => {
+    if (focused && boxRef.current && committed.length >= chipCount.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
+    chipCount.current = committed.length;
+  }, [focused, committed.length]);
   useEffect(() => {
     if (openChip === null) return;
     const close = (e: PointerEvent) => {
@@ -245,7 +265,8 @@ const AddressField: React.FC<{ token: string; label: string; value: string; onCh
       <span className="text-sm text-slate-500 shrink-0 pt-2 w-7">{label}</span>
       <div
         ref={boxRef}
-        className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 py-1.5 cursor-text"
+        onScroll={() => openChip && setOpenChip(null)}
+        className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 py-1.5 px-px cursor-text max-h-32 overflow-y-auto"
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) {
             e.preventDefault();
@@ -262,7 +283,10 @@ const AddressField: React.FC<{ token: string; label: string; value: string; onCh
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setOpenChip(openChip === i ? null : i)}
+                onClick={(e) => {
+                  const at = e.currentTarget.getBoundingClientRect();
+                  setOpenChip(openChip?.i === i ? null : { i, left: Math.max(8, Math.min(at.left, window.innerWidth - 368)), top: at.bottom + 6 });
+                }}
                 title={[c.name, c.email, c.detail].filter(Boolean).join('\n')}
                 className="inline-flex items-center gap-1.5 min-w-0"
               >
@@ -286,8 +310,8 @@ const AddressField: React.FC<{ token: string; label: string; value: string; onCh
               >
                 <X className="w-3 h-3" />
               </button>
-              {openChip === i && (
-                <span className="absolute left-0 top-full mt-1.5 z-30 w-max max-w-[min(80vw,360px)] rounded-lg bg-slate-800 text-white px-3 py-2 shadow-xl text-left">
+              {openChip?.i === i && (
+                <span style={{ left: openChip.left, top: openChip.top }} className="fixed z-30 w-max max-w-[min(80vw,360px)] rounded-lg bg-slate-800 text-white px-3 py-2 shadow-xl text-left">
                   <span className="block text-xs font-semibold">{c.name || c.email}</span>
                   <span className="block text-[11px] text-slate-200 break-all">{c.email}</span>
                   {c.detail && <span className="block text-[11px] text-slate-300">{c.detail}</span>}
@@ -470,17 +494,24 @@ export const MailCompose: React.FC<{
     reasons: Record<string, string>;
     groups: { email: string; name: string; count: number; denied: boolean }[];
   } | null>(null);
+  // "Why?" — the names behind "N through the mail server".
+  const [whyOpen, setWhyOpen] = useState(false);
+  const [whoIs, setWhoIs] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (whyOpen) void loadDirectory(token).then((list) => setWhoIs(new Map(list.map((p) => [p.email.toLowerCase(), p.name]))));
+  }, [whyOpen, token]);
   useEffect(() => {
     if (!accountId || !(to + cc + bcc).trim()) return setRoute(null);
     let gone = false;
     const t = setTimeout(() => {
-      mailFetch<{ internal: string[]; external: string[]; ourDomains: string[]; enabled: boolean; reasons?: Record<string, string>; groups?: { email: string; name: string; count: number; denied: boolean }[] }>(token, '/route-preview', { method: 'POST', body: { accountId, to, cc, bcc, viaServer } })
+      mailFetch<{ viaServer?: boolean; internal: string[]; external: string[]; ourDomains: string[]; enabled: boolean; reasons?: Record<string, string>; groups?: { email: string; name: string; count: number; denied: boolean }[] }>(token, '/route-preview', { method: 'POST', body: { accountId, to, cc, bcc, viaServer } })
         .then((r) => {
           if (gone) return;
           const ours = new Set(r.ourDomains.map((d) => d.toLowerCase()));
-          // Ours that still go through the server — each with its reason.
+          // Ours that still go through the server — each with its reason. Not
+          // when the sender ticked it: then it is everyone, and they know why.
           const reasons = r.reasons || {};
-          setRoute({ internal: r.internal, external: r.external, ourOutside: r.external.filter((x) => ours.has(x.split('@')[1] || '') || (reasons[x] && reasons[x] !== 'outside address')), reasons, groups: r.groups || [] });
+          setRoute({ internal: r.internal, external: r.external, ourOutside: r.viaServer ? [] : r.external.filter((x) => ours.has(x.split('@')[1] || '') || (reasons[x] && reasons[x] !== 'outside address')), reasons, groups: r.groups || [] });
         })
         .catch(() => !gone && setRoute(null));
     }, 500);
@@ -926,7 +957,7 @@ export const MailCompose: React.FC<{
         {viaNote && <span className="text-emerald-700">{viaNote}</span>}
       </div>
       {route && (route.internal.length > 0 || route.external.length > 0 || route.groups.length > 0) && (
-        <div className="mx-4 py-1 border-b border-slate-200 text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5" title={[...route.internal.map((x) => `${x}: inside CredenceHR`), ...route.external.map((x) => `${x}: through the mail server`)].join('\n')}>
+        <div className="mx-4 py-1 border-b border-slate-200 text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5 max-h-36 overflow-y-auto" title={[...route.internal.map((x) => `${x}: inside CredenceHR`), ...route.external.map((x) => `${x}: through the mail server`)].join('\n')}>
           {route.groups.map((g) =>
             g.denied ? (
               <span key={g.email} className="basis-full text-rose-700">
@@ -941,14 +972,26 @@ export const MailCompose: React.FC<{
           {route.internal.length > 0 && <span className="text-emerald-700">{route.internal.length === 1 && !route.external.length ? 'Delivered inside CredenceHR' : `${route.internal.length} inside CredenceHR`}</span>}
           {route.external.length > 0 && (
             <span>
-              {route.internal.length ? `${route.external.length} through the mail server` : 'Through the mail server'}
+              {viaServer && !route.internal.length
+                ? `${route.external.length} ${route.external.length === 1 ? 'person' : 'people'} · through the mail server`
+                : `${route.external.length} through the mail server`}
             </span>
           )}
-          {route.ourOutside.map((x) => (
-            <span key={x} className="basis-full text-amber-700">
-              {x}: through the mail server — {route.reasons[x] || 'not on Credence Mail'}
-            </span>
-          ))}
+          {route.ourOutside.length > 0 && (
+            <button type="button" onClick={() => setWhyOpen((v) => !v)} aria-expanded={whyOpen} className="font-medium text-[#0b57d0] hover:underline">
+              {whyOpen ? 'Hide names' : 'Why?'}
+            </button>
+          )}
+          {whyOpen && route.ourOutside.length > 0 && (
+            <div className="basis-full my-1 max-h-24 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 px-3 py-1">
+              {route.ourOutside.map((x) => (
+                <div key={x} className="flex gap-3 py-0.5" title={`${x}: ${route.reasons[x] || 'not on Credence Mail'}`}>
+                  <span className="w-2/5 sm:w-44 shrink-0 truncate font-medium text-slate-700">{whoIs.get(x.toLowerCase()) || x}</span>
+                  <span className="min-w-0 flex-1 text-amber-700">{shortReason(route.reasons[x])}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
       <div className={fieldRow}>

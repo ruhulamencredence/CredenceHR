@@ -94,6 +94,41 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>✅</td>
 </tr>
 <tr>
+<td>Exit পাতা থেকে কে কর্মীর SIM ফেরত নিতে পারেন?</td>
+<td>যাঁর Exit / Offboarding-এ <code>exit_dues</code> আর <code>exit_sim_return</code> দুটো টিকই আছে (Superadmin সবসময়)। শুধু ওই Exit-এর কর্মীর নিজের SIM; অন্যের SIM server ফিরিয়ে দেয়।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Exit পাতা থেকে কে কর্মীর Asset ফেরত নিতে পারেন?</td>
+<td>যাঁর Exit / Offboarding-এ <code>exit_dues</code> আর <code>exit_asset_return</code> দুটো টিকই আছে (Superadmin সবসময়)। শুধু ওই Exit-এর কর্মীর নামে থাকা জিনিস।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Exit পাতায় কর্মীর Job Base কে দেখেন?</td>
+<td>যাঁর Exit / Offboarding-এ <code>exit_job_base</code> টিক আছে (Superadmin সবসময়)। টিক না থাকলে server Job Base পাঠায়ই না।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>কার profile photo নেই, কে দেখেন ও মনে করান?</td>
+<td>Employees-এ <code>emp_photos</code> টিক থাকলে তালিকা, <code>emp_photo_remind</code> থাকলে Remind (Superadmin সবসময়)। শুধু যাঁদের তিনি এমনিতেই দেখতে পান, আর একজনকে দিনে একবার।</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>কার কাছে খালি toner / cartridge বাকি, কে দেখেন?</td>
+<td>কর্মী শুধু নিজেরটা। সবারটা শুধু যাঁর Module Access-এ "My Asset: Empties due" চালু (শুরুতে বন্ধ) আর Superadmin; তালিকা বদলানোর switch আলাদা।</td>
+<td></td>
+</tr>
+<tr>
+<td>Chat-এর Calendar কে দেখেন, কে বদলান?</td>
+<td>Module Access-এ আলাদা দুটো switch, শুরুতে বন্ধ। Share না করা মাস শুধু যারা meeting বসান তারা দেখেন; বাতিল meeting কারণসহ থেকে যায়</td>
+<td><code>MeetingCalendar.ts</code></td>
+</tr>
+<tr>
+<td>Schedule-এ অন্যের সই বসানো যায়?</td>
+<td>না। Approve শুধু যাঁর কাছে পাঠানো, Acknowledge শুধু department-এর প্রধান; কাগজের সই আলাদা করে "Signed on paper" লেখা থাকে, নাম বসে না</td>
+<td><code>MeetingCalendar.ts</code></td>
+</tr>
+<tr>
 <td>HR Operations-এর Quick reports (probation, joiner, transfer, resignation, ধর্ম) আর Admin Dashboard-এর "HR reports" কার্ড কে দেখতে পারেন?</td>
 <td>শুধু যাঁর HR Operations module আর তার <code>quick_reports</code> layer আছে (Superadmin সবসময়)। Layer-টা শুধু দেখার, তাই HR Operations-এ কোনো layer টিক না থাকলে default-এ পান; layer টিক করা থাকলে এটাও টিক থাকতে হয়। না থাকলে কার্ড, tab, menu লুকানো আর <code>/api/hr-ops/quick/*</code> 403 দেয়। এই রিপোর্টে কোনো টাকার অঙ্ক নেই। টেস্ট: <code>docs/test-logs/2026-11-12/scripts/quick-api.mjs</code>, <code>quick-ui.mjs</code>।</td>
 <td>✅</td>
@@ -867,6 +902,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 - Replace-এ পুরনো হিসাব মোছা হয় না, Off হয়ে থাকে।</p>
 <p><strong>প্রশ্ন: কেউ Excel দিয়ে হাজিরা ঢোকালে পরে কি জানা যাবে কে, কেন?</strong> হ্যাঁ। Attendance import-এ কারণ না লিখলে server import নেয় না; প্রতিটা import <code>data_import_runs</code>-এ ফাইলের নাম, কে, কখন, কারণ আর প্রতিটা সারির ফলসহ থাকে, আর হাজিরার remarks-এ "Imported: &lt;কারণ&gt;" লেখা থাকে। HR Data Import → Import history-তে দেখা যায় (শুধু সেই import-এর অনুমতি যাঁর আছে)।</p>
 <p><strong>প্রশ্ন: অন্য project-এর relief guard কি যেকোনো সময় অন্য site-এ হাজিরা দিতে পারেন?</strong> না। Duty Roster → Guard Posts-এ (Guard Posts layer আছে এমন কেউ) তাঁকে নির্দিষ্ট দিনের নির্দিষ্ট shift-এ relief বসালেই কেবল সেই post-এর Project খোলে, আর শুধু shift শুরুর ৩০ মিনিট আগে থেকে শেষের ৩০ মিনিট পর পর্যন্ত। সময়টা server প্রতিটা check-in-এ নিজে হিসাব করে (ফোনের ঘড়ি নয়); relief সরালে সাথে সাথে বন্ধ। location-এর সীমা (radius) আগের মতোই যাচাই হয় (<code>GuardRoutes.ts</code> activeReliefDuties, <code>AttendanceRoutes.ts</code> getAllowedProjectIds)।</p>
+<p><strong>প্রশ্ন: App updates-এর জন্য ফোন থেকে কী তথ্য যায়? tracking বন্ধ থাকলেও কি location যায়?</strong> শুধু app-এর version (build নম্বর)। location, battery বা অন্য কিছু যায় না; সেগুলো আগের মতোই শুধু tracking চালু থাকলে। তালিকাটা দেখে শুধু Superadmin আর যাঁকে Users-এর "App updates" টিক দেওয়া হয়েছে।</p>
 <p><strong>প্রশ্ন: Merge accounts দিয়ে কেউ কি অন্যের account মুছে নিজের সাথে মিশিয়ে নিতে পারে?</strong> শুধু যাঁকে Superadmin Users-এর "Merge accounts" layer আলাদা করে দিয়েছেন (শুরুতে কারো নেই) — না থাকলে বোতাম দেখায় না, API 403। তাও Superadmin-এর account, নিজের account আর কোনো employee-র সাথে যুক্ত login মুছে দেওয়া যায় না; শুধু employee-ছাড়া (হাতে খোলা) login অন্য login-এ মেশে। আগে "What moves"-এ দেখায় কী সরবে, লাল confirm চায়, আর প্রতিটা merge <code>user_merge_log</code>-এ নাম-সময়সহ লেখা থাকে। ফেরানো যায় না, তাই লাইভে আগে backup।</p>
 <p><strong>প্রশ্ন: অন্য department-এর কাউকে নিজের টিমে নিয়ে নিলে কি তিনি অন্য department-এর Head-এর অধীনে চলে যান?</strong> না। টিমে নিলে শুধু প্রথম ধাপ (Supervisor) এই টিমের Supervisor হন; Head of Department-এর ধাপ সবসময় কর্মীর <strong>নিজের</strong> department-এর Head। টিমে কাউকে নেওয়া বা "new joiners" নিয়ম বসানো যায় শুধু Departments-এ edit অনুমতি থাকলে; সার্ভার যাচাই করে প্রতিটা মানুষ এই company-র চালু কর্মী। নিয়ম শুধু নিয়ম বসানোর পরে যোগ দেওয়াদের নেয়, আর হাতে বাদ দেওয়া কাউকে আবার ঢোকায় না।</p>
 <p><strong>প্রশ্ন: Credence Mail-এর folder মুছলে কি ভেতরের mail-ও মুছে যায়?</strong> না। Folder (আর তার sub-folder) মোছার আগে ভেতরের সব mail মেইল সার্ভারে INBOX-এ সরানো হয়, তারপর folder মোছে; লাল confirm-এ সেটা লেখা থাকে। Folder বানানো, সরানো, মোছা যায় শুধু নিজের mailbox-এ আর যাঁর Credence Mail চালু (folder Mail-এরই অংশ, আলাদা সুইচ নেই); Mail Administration থেকে অন্যের mailbox খুললে কিছুই বদলানো যায় না।</p>
@@ -1041,4 +1077,6 @@ Module Access-এ যার "Extension numbers" switch চালু, আর Supe
 <p><strong>Employees-এর account কি Contact No. বদলে অন্যের SIM নিয়ে নিতে পারে?</strong></p>
 <p>উত্তর: না। শুধু stock-এ থাকা (কাউকে না দেওয়া) চালু SIM যুক্ত হয়। অন্যের SIM সরাতে Mobile Bill module লাগে, আর প্রতিটা বদল SIM-এর activity log-এ থাকে (<code>SimContactLink.ts</code>)।</p>
 <p><strong>প্রশ্ন: Job Base বদলালে Casual নিজে থেকে বদলায় — এতে কি Employees-এর যে কেউ কারও ছুটি বাড়াতে পারে? (২৭ ডিসেম্বর ২০২৬)</strong>
-উত্তর: না। যিনি Job Base বদলাতে পারেন তিনি দিনের সংখ্যা বাছতে পারেন না; server Leave Manage-এর Joiner &amp; Probation নিয়ম থেকে হিসাব করে, আর একই Save বারবার করলে আবার যোগ হয় না। কত দিন বদলাল তা শুধু "Joiner &amp; Probation Rules" টিক থাকা account-কে দেখায়। পুরোনো গরমিলের তালিকা আর Fix-ও একই টিকের পেছনে, API-তেও আটকানো। প্রতিটি বদল কর্মীর change history-তে থাকে।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
+উত্তর: না। যিনি Job Base বদলাতে পারেন তিনি দিনের সংখ্যা বাছতে পারেন না; server Leave Manage-এর Joiner &amp; Probation নিয়ম থেকে হিসাব করে, আর একই Save বারবার করলে আবার যোগ হয় না। কত দিন বদলাল তা শুধু "Joiner &amp; Probation Rules" টিক থাকা account-কে দেখায়। পুরোনো গরমিলের তালিকা আর Fix-ও একই টিকের পেছনে, API-তেও আটকানো। প্রতিটি বদল কর্মীর change history-তে থাকে।</p>
+<p><strong>প্রশ্ন: Employee profile-এর email বদলালে কি Forgot password-এর code নতুন email-এ চলে যায়? (২৮ ডিসেম্বর ২০২৬)</strong>
+উত্তর: না। Code শুধু login account-এর নিজের email-এ যায়। Users → Change Login ID খুললে, login-এ email না থাকলে, profile-এর email ঘরে বসানো থাকে, কিন্তু Users-এর <code>edit_add</code> অনুমতি থাকা কেউ Save চাপলে তবেই login-এ বসে। অন্য login-এ থাকা email server নেয় না।</p></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>
