@@ -359,14 +359,6 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       )
     `);
-    if (!hadTimes.length) {
-      await dbPool.query("INSERT IGNORE INTO chat_receipt_times (room_id, user_id, kind, up_to, reached_at) SELECT room_id, user_id, 'read', last_read_message_id, NULL FROM chat_room_reads WHERE last_read_message_id > 0");
-      await dbPool.query(
-        `INSERT IGNORE INTO chat_receipt_times (room_id, user_id, kind, up_to, reached_at)
-         SELECT room_id, user_id, 'delivered', GREATEST(COALESCE(delivered_up_to, 0), COALESCE(last_read_message_id, 0)), NULL
-         FROM chat_room_reads WHERE delivered_up_to > 0 OR last_read_message_id > 0`
-      );
-    }
     // One row per (account, device) — a phone reinstalling the app or an
     // account signed in on two devices both get their own row. Push
     // delivery (notifyNewMessage below) is entirely best-effort: this table
@@ -480,6 +472,15 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
       await dbPool.query(sql).catch((err: any) => {
         if (err?.code !== ignore) console.warn("⚠️ Chat: " + err.message);
       });
+    }
+    // Only now: on a new database delivered_up_to has just been added above.
+    if (!hadTimes.length) {
+      await dbPool.query("INSERT IGNORE INTO chat_receipt_times (room_id, user_id, kind, up_to, reached_at) SELECT room_id, user_id, 'read', last_read_message_id, NULL FROM chat_room_reads WHERE last_read_message_id > 0");
+      await dbPool.query(
+        `INSERT IGNORE INTO chat_receipt_times (room_id, user_id, kind, up_to, reached_at)
+         SELECT room_id, user_id, 'delivered', GREATEST(COALESCE(delivered_up_to, 0), COALESCE(last_read_message_id, 0)), NULL
+         FROM chat_room_reads WHERE delivered_up_to > 0 OR last_read_message_id > 0`
+      );
     }
     // Old attachments still in the database go to the folder, in the background.
     void moveOldChatAttachments(dbPool);

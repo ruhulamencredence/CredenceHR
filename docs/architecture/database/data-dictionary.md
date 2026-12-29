@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩২১টি টেবিল, ৩৪৯২টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩২২টি টেবিল, ৩৪৯৮টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -339,6 +339,16 @@ Unique: `token`(token)
 | `updated_at` | datetime | না | default current_timestamp() on update current_timestamp() | |
 
 Unique: `uq_quick_reply`(user_id,shortcut)
+
+### `chat_receipt_times`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `room_id` | int(11) | না | PK  | FK → `chat_rooms.id` |
+| `user_id` | int(11) | না | PK  | FK → `users.id` |
+| `kind` | enum('delivered','read') | না | PK  | |
+| `up_to` | int(11) | না | PK  | |
+| `reached_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
 ### `chat_reports`
 
@@ -2568,6 +2578,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_use_chat_quick_replies` | tinyint(1) | না | default 0 | |
 | `can_select_chats` | tinyint(1) | না | default 0 | |
 | `can_export_chat` | tinyint(1) | না | default 0 | |
+| `can_view_message_info` | tinyint(1) | না | default 0 | |
 | `can_use_chat_notes` | tinyint(1) | না | default 0 | |
 | `can_edit_chat_photos` | tinyint(1) | না | default 0 | |
 | `can_message_group_members` | tinyint(1) | না | default 1 | |

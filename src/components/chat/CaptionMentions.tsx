@@ -4,7 +4,8 @@
 // is the caption's box itself, for both: it grows with the text up to four
 // lines, shows picked names bold and coloured, and has an emoji list.
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Smile, Users } from 'lucide-react';
+import { ImagePlus, Keyboard, Smile, Users } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { UserAvatar } from '../UserAvatar';
 import { EmojiPicker } from './EmojiPicker';
 import { IOS, boxMentions } from './MentionOverlay';
@@ -123,8 +124,10 @@ export const CaptionBox: React.FC<{
   onFocused: (on: boolean) => void;
   dark: boolean;
   placeholder?: string;
+  /** A phone's attach preview: a button at the left that adds more photos; while typing it is the emoji list's (WhatsApp's way). */
+  addMore?: () => void;
   testId: string;
-}> = ({ box, m, people, all, token, value, onChange, onSend, onFocused, dark, placeholder = 'Add a caption…', testId }) => {
+}> = ({ box, m, people, all, token, value, onChange, onSend, onFocused, dark, placeholder = 'Add a caption…', addMore, testId }) => {
   const names = useMemo(() => boxMentions(value, people.map((p) => p.name), all, false, dark ? darkTone : mentionTone), [value, people, all, dark]);
   const over = useRef<HTMLDivElement>(null);
   // As tall as its text, up to four lines; then it scrolls. The names drawn over it keep to its letters.
@@ -166,6 +169,7 @@ export const CaptionBox: React.FC<{
   }, [box]);
 
   const [emoji, setEmoji] = useState(false);
+  const [typing, setTyping] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   useBackButtonClose(emoji, () => setEmoji(false));
   useEffect(() => {
@@ -191,7 +195,7 @@ export const CaptionBox: React.FC<{
     if (value.length - (b - a) + e.length > 4000) return;
     onChange(value.slice(0, a) + e + value.slice(b));
     requestAnimationFrame(() => {
-      el?.focus();
+      if (!addMore) el?.focus();
       el?.setSelectionRange(a + e.length, a + e.length);
     });
   };
@@ -207,6 +211,24 @@ export const CaptionBox: React.FC<{
       )}
       <CaptionMentionList m={m} token={token} />
       <div className={`chat-caption-frame flex items-end rounded-[22px] border ${dark ? 'border-[#3d3f46] bg-[#1f2024] text-[#ffffff]' : 'border-slate-200 bg-white text-slate-900'}`}>
+        {addMore && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (!typing && !emoji) return addMore();
+              // The list takes the keyboard's place, and the keyboard the list's.
+              if (emoji) box.current?.focus();
+              else box.current?.blur();
+              setEmoji(!emoji);
+            }}
+            aria-label={emoji ? 'Keyboard' : typing ? 'Emoji' : 'Add more files'}
+            data-testid="caption-lead"
+            className="w-11 h-10 flex items-center justify-center shrink-0 text-[#ffffff]"
+          >
+            {emoji ? <Keyboard className="w-5 h-5" /> : typing ? <Smile className="w-5 h-5" /> : <ImagePlus className="w-5 h-5" />}
+          </button>
+        )}
         <div className="relative flex-1 min-w-0 flex">
           <textarea
             ref={box}
@@ -216,8 +238,9 @@ export const CaptionBox: React.FC<{
             data-testid={testId}
             aria-label="Caption"
             placeholder={placeholder}
-            onFocus={() => onFocused(true)}
+            onFocus={() => (setTyping(true), onFocused(true))}
             onBlur={() => {
+              setTyping(false);
               onFocused(false);
               m.close();
             }}
@@ -230,12 +253,14 @@ export const CaptionBox: React.FC<{
             onKeyUp={(e) => /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && m.read(e.currentTarget)}
             onKeyDown={(e) => {
               if (m.onKey(e)) return;
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              // A phone's return key starts a new line, as in the message box; its Send button sends.
+              const touch = Capacitor.isNativePlatform() || !!window.matchMedia?.('(pointer: coarse)').matches;
+              if (e.key === 'Enter' && !e.shiftKey && !touch && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 onSend();
               }
             }}
-            className={`chat-caption chat-scroll w-full min-w-0 select-text resize-none px-4 md:pr-1 py-2.5 text-sm leading-5 outline-none ${dark ? 'markup-caption placeholder:text-[#9aa3af]' : ''}`}
+            className={`chat-caption chat-scroll w-full min-w-0 select-text resize-none ${addMore ? 'pl-0.5 pr-4' : 'px-4'} md:pr-1 py-2.5 text-sm leading-5 outline-none ${dark ? 'markup-caption placeholder:text-[#9aa3af]' : ''}`}
             style={names ? { WebkitTextFillColor: 'transparent' } : undefined}
           />
           {names && (

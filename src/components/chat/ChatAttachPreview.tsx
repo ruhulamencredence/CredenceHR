@@ -24,10 +24,16 @@
 // at the side makes it bigger / smaller, the handle under it moves it, and a
 // tap on a text already there (Text tool on) opens it again. With any tool on,
 // two fingers or the + / − at the side zoom the photo, and one finger draws.
+// A phone (30 Dec 2026): WhatsApp's own way, as people know it — a photo opens
+// on the whole screen at once and without the keyboard; the tools at the top
+// (the rest, and the file's name, under ⋮), the other photos, the caption, then
+// who it goes to and Send at the bottom. While typing the caption moves above
+// the keyboard and the photo stays as it is. A computer keeps the layout above.
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, Music, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Minimize2, EllipsisVertical, Minus, Move } from 'lucide-react';
+import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, Music, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Minimize2, EllipsisVertical, Minus, Move, CaseSensitive } from 'lucide-react';
+import { MailPopup as Popup, inputCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, TEXT_FONT, TEXT_SIZE, applyOp, editedFile, loadBitmap, renderEdits, textEdge, textStepAt } from '../../lib/chatPhotoEdit';
 import { openPdf } from '../../lib/pdfjs';
 import { useFileDrop, DropHere } from './ChatDrop';
@@ -473,10 +479,15 @@ export const ChatAttachPreview: React.FC<{
   const selfRef = useRef<HTMLDivElement | null>(null);
   const chatBox = usePaneRect(selfRef);
   const [fullOn, setFullOn] = useState(false);
-  const full = fullOn && !!active && !!urls.get(active.key);
+  // A phone (see the top): a photo is on the whole screen from the start.
+  const phone = !chatBox && window.innerWidth < 768;
+  const wa = phone && !!active && !active.asFile && active.file.type.startsWith('image/');
+  const full = wa || (fullOn && !!active && !!urls.get(active.key));
   // Full screen: only the photo is left (the buttons hidden by a tap).
   const [bare, setBare] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  // ⋮ -> rename, on a phone (elsewhere the file's card has it).
+  const [newName, setNewName] = useState<string | null>(null);
   const pane = full ? null : chatBox;
   // Its colours are plain hex, never bg-white/10: the glass themes (index.css) turn every bg-white/… into white
   // frosted glass, which put white letters on white here (Light Glass, 23 Dec 2026).
@@ -519,8 +530,8 @@ export const ChatAttachPreview: React.FC<{
   const captionNames = useCaptionMentions(captionRef, mentionMembers, canMentionAll, active?.key || '', (caption) => active && onChange(drafts.map((d) => (d.key === active.key ? { ...d, caption } : d))));
 
   useEffect(() => {
-    // Full screen: the next photo doesn't bring the keyboard up over it.
-    if (!textAt && !full) {
+    // Full screen, a phone: the photo first, the keyboard only when the caption is tapped.
+    if (!textAt && !full && window.innerWidth >= 768) {
       const el = captionRef.current;
       el?.focus();
       // Words already there (typed before the file was attached): go on typing after them.
@@ -745,7 +756,14 @@ export const ChatAttachPreview: React.FC<{
     setFullOn(false);
     setMoreOpen(false);
   };
-  useBackButtonClose(full, closeFull);
+  // Back on a phone: out of the tool, then out of the preview (the files stay as a draft), not out of the chat.
+  useBackButtonClose(phone, onCancel);
+  useBackButtonClose(full && !wa, closeFull);
+  useBackButtonClose(wa && !!tool, () => {
+    (document.activeElement as HTMLElement | null)?.blur(); // a text being typed goes onto the photo
+    setCropRect(null);
+    setTool(null);
+  });
   // Esc: leaves a tool / crop first, then full screen, then closes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -761,13 +779,13 @@ export const ChatAttachPreview: React.FC<{
         setTool(null);
         return;
       }
-      if (full) return closeFull();
+      if (full && !wa) return closeFull();
       onCancel();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onCancel, tool, cropRect, textAt, full]);
+  }, [onCancel, tool, cropRect, textAt, full, wa]);
 
   const add = (files: FileList | File[] | null | undefined) => {
     if (!files || !files.length) return;
@@ -880,7 +898,8 @@ export const ChatAttachPreview: React.FC<{
       if (moreOpen) return setMoreOpen(false);
       // A tap beside the caption being typed only closes the keyboard.
       if (wasTyping.current) return captionRef.current?.blur();
-      setBare((b) => !b);
+      // A phone: the buttons stay (WhatsApp's way); only over a zoomed photo a tap hides them.
+      setBare((b) => (wa && zoom.scale <= 1 ? false : !b));
     },
     onSwipe: (step) => {
       const to = photos[photoAt + step];
@@ -920,6 +939,11 @@ export const ChatAttachPreview: React.FC<{
       {icon} {label}
     </button>
   );
+  const toolButton = (t: Exclude<Tool, null>, label: string, Icon: React.ComponentType<{ className?: string }>) => (
+    <button type="button" onClick={() => pick(t)} className={round(tool === t)} aria-label={label} title={label}>
+      <Icon className={Icon === CaseSensitive ? 'w-6 h-6' : 'w-[18px] h-[18px]'} />
+    </button>
+  );
   const btn = (on = false) =>
     `shrink-0 w-9 h-9 rounded-xl flex items-center justify-center transition-colors disabled:opacity-30 ${on ? (dark ? 'bg-[#4b4e56] text-white' : 'bg-orange-100 text-orange-700') : dark ? 'text-white/90 hover:bg-[#2b2d33]' : 'text-slate-600 hover:bg-slate-100'}`;
   const moreButton = (
@@ -932,6 +956,111 @@ export const ChatAttachPreview: React.FC<{
     commitText();
     setTool((cur) => (cur === t ? null : t));
   };
+  // ---- the bottom's parts (a phone and a computer put them in another order) ----
+  const captionPart = (
+    <>
+      {replyTo && (
+        <div className={`flex items-center rounded-xl overflow-hidden border-l-4 border-orange-500 text-xs ${dark ? 'bg-[#1f2024] text-white/80' : 'bg-white text-slate-600'}`}>
+          <div className="flex-1 min-w-0 px-3 py-1.5">
+            <div className="truncate">
+              Replying to <b>{replyTo.name}</b>
+            </div>
+            <QuoteWords quote={replyTo.quote} lines="line-clamp-1" />
+          </div>
+          <QuoteThumb token={token} quote={replyTo.quote} className="self-stretch !min-h-[44px]" />
+        </div>
+      )}
+      <div className="flex">
+        <CaptionBox
+          box={captionRef}
+          m={captionNames}
+          people={mentionMembers}
+          all={canMentionAll}
+          token={token}
+          value={active.caption}
+          onChange={setCaption}
+          onSend={() => void send()}
+          onFocused={setInCaption}
+          dark={dark}
+          addMore={phone && drafts.length < MAX_ATTACH_FILES ? () => addRef.current?.click() : undefined}
+          placeholder={drafts.length > 1 ? 'Add a caption for this file…' : undefined}
+          testId="attach-caption"
+        />
+      </div>
+    </>
+  );
+  const tiles = (
+    <>
+      {drafts.map((d) => {
+        const u = urls.get(d.key);
+        const on = d.key === active.key;
+        return (
+          <div key={d.key} className="relative group shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveKey(d.key)}
+              title={d.caption ? `${d.file.name} — ${d.caption}` : d.file.name}
+              aria-current={on ? 'true' : undefined}
+              // The file being shown: lifted, with a thick ring in the app's
+              // colour; the others are dimmed.
+              className={`w-14 h-14 rounded-xl overflow-hidden flex items-center justify-center border-2 transition-all ${dark ? 'bg-[#1f2024]' : 'bg-white'} ${
+                on ? '-translate-y-1 scale-105 border-transparent ring-[3px] ring-[var(--g-accent,#f97316)] ring-offset-2 shadow-lg' : `opacity-60 hover:opacity-100 ${dark ? 'border-white/15 ring-offset-black' : 'border-slate-200'}`
+              } ${on && dark ? 'ring-offset-black' : ''} ${d.file.size > MAX_BYTES ? '!border-red-500' : ''}`}
+            >
+              {u ? (
+                <img src={u} alt="" className="w-full h-full object-cover" style={d.rotation ? { transform: `rotate(${d.rotation}deg)` } : undefined} />
+              ) : pdfOf(d.key) ? (
+                <img src={pdfOf(d.key)!.url} alt="" className="w-full h-full object-cover object-top bg-white" />
+              ) : (
+                <VideoTile file={d.file} />
+              )}
+            </button>
+            {d.caption && <span className="absolute bottom-0.5 left-0.5 w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white" aria-label="Has a caption" />}
+            {d.ops && d.ops.length > 0 && <span className="absolute bottom-0.5 right-0.5 text-[9px] font-bold px-1 rounded bg-orange-500 text-white" aria-label="Edited">✎</span>}
+            <button
+              type="button"
+              onClick={() => remove(d.key)}
+              aria-label={`Remove ${d.file.name}`}
+              className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-slate-800 text-white flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        );
+      })}
+    </>
+  );
+  const addInput = (
+    <input
+      ref={addRef}
+      type="file"
+      multiple
+      accept={active.asFile ? undefined : accept}
+      className="hidden"
+      onChange={(e) => {
+        add(e.target.files);
+        e.target.value = '';
+      }}
+    />
+  );
+  const sendButton = (
+    <div className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => void send()}
+        disabled={tooBig.length > 0 || sending || busy}
+        className="liquid-glass-button w-14 h-14 rounded-full flex items-center justify-center disabled:opacity-50"
+        aria-label={`Send ${drafts.length} ${drafts.length === 1 ? 'file' : 'files'}`}
+        title="Send"
+      >
+        <Send className="w-5 h-5" />
+      </button>
+      {drafts.length > 1 && (
+        <span className="pointer-events-none absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-slate-900 text-white text-[11px] font-semibold flex items-center justify-center ring-2 ring-white">{drafts.length}</span>
+      )}
+    </div>
+  );
+
   const showStyle = tool === 'pen' || tool === 'box' || tool === 'arrow' || tool === 'text';
 
   return (
@@ -959,10 +1088,21 @@ export const ChatAttachPreview: React.FC<{
       {/* Top: close, undo / redo, the tools, copy / download */}
       {full && (
         <div className={`${floats()} flex items-center gap-1.5 px-2.5`} style={{ top: `calc(${safeTop} + 10px)` }} data-testid="attach-full-bar">
-          <button type="button" onClick={closeFull} className={round()} aria-label="Leave full screen" title="Leave full screen">
-            <Minimize2 className="w-[18px] h-[18px]" />
-          </button>
+          {!wa ? (
+            <button type="button" onClick={closeFull} className={round()} aria-label="Leave full screen" title="Leave full screen">
+              <Minimize2 className="w-[18px] h-[18px]" />
+            </button>
+          ) : tool && tool !== 'crop' ? (
+            <button type="button" onClick={() => pick(null)} className={`${round()} !w-auto px-4 text-sm font-semibold`}>
+              Done
+            </button>
+          ) : (
+            <button type="button" onClick={tool ? () => pick(null) : onCancel} className={round()} aria-label={tool ? 'Cancel crop' : 'Close — the files stay as a draft'}>
+              <X className="w-5 h-5" />
+            </button>
+          )}
           <span className="flex-1" />
+          {wa && editable && toolButton('crop', 'Crop', Crop)}
           {!active.asFile && canRotate(active.file) && (
             <button type="button" onClick={rotate} className={round()} aria-label="Rotate photo" title="Rotate photo (90°)">
               <RotateCw className="w-[18px] h-[18px]" />
@@ -970,28 +1110,40 @@ export const ChatAttachPreview: React.FC<{
           )}
           {editable && (
             <>
-              {(
-                [
-                  ['crop', 'Crop', Crop],
-                  ['pen', 'Draw', Pencil],
-                  ['text', 'Text', Type],
-                  ['emoji', 'Emoji', Smile]
-                ] as const
-              ).map(([t, label, Icon]) => (
-                <button key={t} type="button" onClick={() => pick(t)} className={round(tool === t)} aria-label={label} title={label}>
-                  <Icon className="w-[18px] h-[18px]" />
-                </button>
-              ))}
+              {wa ? (
+                <>
+                  {toolButton('emoji', 'Emoji', Smile)}
+                  {toolButton('text', 'Text', CaseSensitive)}
+                  {toolButton('pen', 'Draw', Pencil)}
+                </>
+              ) : (
+                <>
+                  {toolButton('crop', 'Crop', Crop)}
+                  {toolButton('pen', 'Draw', Pencil)}
+                  {toolButton('text', 'Text', Type)}
+                  {toolButton('emoji', 'Emoji', Smile)}
+                </>
+              )}
+            </>
+          )}
+          {(editable || wa) && (
+            <>
               <button type="button" onClick={() => setMoreOpen(!moreOpen)} className={round(tool === 'box' || tool === 'arrow' || tool === 'blur')} aria-label="More tools" aria-expanded={moreOpen} title="More tools">
                 <EllipsisVertical className="w-[18px] h-[18px]" />
               </button>
               {moreOpen && (
                 <div className="absolute right-2.5 top-12 w-48 py-1.5 rounded-2xl overflow-hidden bg-[#1f2024] border border-[#3d3f46] shadow-xl" data-testid="attach-full-more">
-                  {moreItem('Box', <Square className="w-[18px] h-[18px]" />, () => pick('box'))}
-                  {moreItem('Arrow', <MoveUpRight className="w-[18px] h-[18px]" />, () => pick('arrow'))}
-                  {moreItem('Blur', <Grid3x3 className="w-[18px] h-[18px]" />, () => pick('blur'))}
-                  {moreItem('Copy', <Copy className="w-[18px] h-[18px]" />, () => void copy())}
-                  {moreItem('Download', <Download className="w-[18px] h-[18px]" />, () => void download())}
+                  {editable && (
+                    <>
+                      {moreItem('Box', <Square className="w-[18px] h-[18px]" />, () => pick('box'))}
+                      {moreItem('Arrow', <MoveUpRight className="w-[18px] h-[18px]" />, () => pick('arrow'))}
+                      {moreItem('Blur', <Grid3x3 className="w-[18px] h-[18px]" />, () => pick('blur'))}
+                      {moreItem('Copy', <Copy className="w-[18px] h-[18px]" />, () => void copy())}
+                      {moreItem('Download', <Download className="w-[18px] h-[18px]" />, () => void download())}
+                    </>
+                  )}
+                  {wa && moreItem('নাম বদলান', <FileText className="w-[18px] h-[18px]" />, () => setNewName(splitName(active.file.name).base))}
+                  {wa && moreItem('নাম Caption-এ দিন', <Plus className="w-[18px] h-[18px]" />, addNameToCaption)}
                 </div>
               )}
             </>
@@ -1013,7 +1165,7 @@ export const ChatAttachPreview: React.FC<{
           </>
         )}
         {/* On a phone with the tools there, the tools get the room. */}
-        <div className={`min-w-0 flex-1 px-2 ${editable && url ? 'max-sm:hidden' : ''}`}>
+        <div className={`min-w-0 flex-1 px-2 ${phone || (editable && url) ? 'max-sm:hidden' : ''}`}>
           <p className={`text-[11px] ${dark ? 'text-white/60' : 'text-slate-500'}`}>Send to</p>
           <p className="text-sm font-semibold truncate">{roomName}</p>
         </div>
@@ -1223,7 +1375,7 @@ export const ChatAttachPreview: React.FC<{
                     : {})
               }}
             />
-          ) : pdfOf(active.key) ? (
+          ) : wa ? null : pdfOf(active.key) ? (
             <img src={pdfOf(active.key)!.url} alt={active.file.name} data-testid="attach-pdf-page" className="max-w-full max-h-full object-contain bg-white shadow-[0_6px_24px_rgba(0,0,0,0.18)]" />
           ) : active.file.type.startsWith('video/') ? (
             <VideoPreview key={active.key} file={active.file} />
@@ -1276,124 +1428,71 @@ export const ChatAttachPreview: React.FC<{
         {active.file.size > MAX_BYTES && !full && <p className="shrink-0 text-xs text-red-500 text-center">This file is over 50 MB — remove it to send the rest.</p>}
       </div>
 
-      {/* The message being replied to, then the caption */}
-      {/* Full screen: caption and Send side by side over the photo (not while a tool is used). */}
+      {addInput}
+      {phone ? (
+        // WhatsApp's order: the other files, the caption, then who it goes to and Send.
+        <div
+          className={`${full ? floats(bare || !!tool) : 'shrink-0'} px-2.5 pt-3 space-y-2`}
+          style={full ? { bottom: kb.open ? kb.gap : 0, paddingBottom: kb.open ? 8 : `calc(${safeBottom} + 12px)`, background: 'linear-gradient(to top, rgba(0,0,0,.8), rgba(0,0,0,.45) 70%, transparent)' } : { paddingBottom: kb.open ? 8 : 12 }}
+          data-testid="attach-bottom"
+        >
+          {active.file.size > MAX_BYTES && full && <p className="text-xs text-red-400 text-center">This file is over 50 MB — remove it to send the rest.</p>}
+          {drafts.length > 1 && !kb.open && (
+            <div className="flex gap-2 overflow-x-auto [scrollbar-width:none] px-1.5 py-2 [justify-content:safe_center]" data-testid="attach-strip">
+              {tiles}
+            </div>
+          )}
+          {captionPart}
+          <div className="flex items-center justify-between gap-3">
+            <span data-testid="attach-to" className="min-w-0 truncate rounded-full bg-[#1f2024] text-[#ffffff] text-[13px] px-3.5 py-1.5">{roomName}</span>
+            {sendButton}
+          </div>
+        </div>
+      ) : (
       <div
         className={full ? `${floats(bare || !!tool)} flex items-end gap-2 px-2.5 max-w-2xl mx-auto` : 'contents'}
         style={full ? { bottom: kb.open ? kb.gap + 10 : `calc(${safeBottom} + 46px)` } : undefined}
         data-testid="attach-bottom"
       >
-      <div className={full ? 'flex-1 min-w-0 space-y-1.5' : 'shrink-0 w-full max-w-2xl mx-auto px-3 pt-2 space-y-1.5'}>
-        {replyTo && (
-          <div className={`flex items-center rounded-xl overflow-hidden border-l-4 border-orange-500 text-xs ${dark ? 'bg-[#1f2024] text-white/80' : 'bg-white text-slate-600'}`}>
-            <div className="flex-1 min-w-0 px-3 py-1.5">
-              <div className="truncate">
-                Replying to <b>{replyTo.name}</b>
-              </div>
-              <QuoteWords quote={replyTo.quote} lines="line-clamp-1" />
-            </div>
-            <QuoteThumb token={token} quote={replyTo.quote} className="self-stretch !min-h-[44px]" />
+        {/* The message being replied to, then the caption. Full screen: caption and Send side by side over the photo (not while a tool is used). */}
+        <div className={full ? 'flex-1 min-w-0 space-y-1.5' : 'shrink-0 w-full max-w-2xl mx-auto px-3 pt-2 space-y-1.5'}>{captionPart}</div>
+        {/* Every file in this batch, + to add more, Send */}
+        <div className={full ? 'shrink-0' : 'shrink-0 flex items-center gap-3 px-3 sm:px-6 pt-2 pb-4'}>
+          <div className={full ? 'hidden' : 'flex-1 min-w-0 flex gap-2 overflow-x-auto px-1.5 py-2 -my-1 sm:justify-center'}>
+            {tiles}
+            {drafts.length < MAX_ATTACH_FILES && (
+              <button
+                type="button"
+                onClick={() => addRef.current?.click()}
+                className={`shrink-0 w-14 h-14 rounded-xl flex items-center justify-center border-2 ${dark ? 'border-white/15 text-white/70' : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'}`}
+                aria-label="Add more files"
+                title="Add more files"
+              >
+                <Plus className="w-6 h-6" />
+              </button>
+            )}
           </div>
-        )}
-        <div className="flex">
-          <CaptionBox
-            box={captionRef}
-            m={captionNames}
-            people={mentionMembers}
-            all={canMentionAll}
-            token={token}
-            value={active.caption}
-            onChange={setCaption}
-            onSend={() => void send()}
-            onFocused={setInCaption}
-            dark={dark}
-            placeholder={drafts.length > 1 ? 'Add a caption for this file…' : undefined}
-            testId="attach-caption"
-          />
+          {sendButton}
         </div>
       </div>
-
-      {/* Every file in this batch, + to add more, Send */}
-      <div className={full ? 'shrink-0' : 'shrink-0 flex items-center gap-3 px-3 sm:px-6 pt-2 pb-4'}>
-        <div className={full ? 'hidden' : 'flex-1 min-w-0 flex gap-2 overflow-x-auto px-1.5 py-2 -my-1 sm:justify-center'}>
-          {drafts.map((d) => {
-            const u = urls.get(d.key);
-            const on = d.key === active.key;
-            return (
-              <div key={d.key} className="relative group shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setActiveKey(d.key)}
-                  title={d.caption ? `${d.file.name} — ${d.caption}` : d.file.name}
-                  aria-current={on ? 'true' : undefined}
-                  // The file being shown: lifted, with a thick ring in the app's
-                  // colour; the others are dimmed.
-                  className={`w-14 h-14 rounded-xl overflow-hidden flex items-center justify-center border-2 transition-all ${dark ? 'bg-[#1f2024]' : 'bg-white'} ${
-                    on ? '-translate-y-1 scale-105 border-transparent ring-[3px] ring-[var(--g-accent,#f97316)] ring-offset-2 shadow-lg' : `opacity-60 hover:opacity-100 ${dark ? 'border-white/15 ring-offset-black' : 'border-slate-200'}`
-                  } ${on && dark ? 'ring-offset-black' : ''} ${d.file.size > MAX_BYTES ? '!border-red-500' : ''}`}
-                >
-                  {u ? (
-                    <img src={u} alt="" className="w-full h-full object-cover" style={d.rotation ? { transform: `rotate(${d.rotation}deg)` } : undefined} />
-                  ) : pdfOf(d.key) ? (
-                    <img src={pdfOf(d.key)!.url} alt="" className="w-full h-full object-cover object-top bg-white" />
-                  ) : (
-                    <VideoTile file={d.file} />
-                  )}
-                </button>
-                {d.caption && <span className="absolute bottom-0.5 left-0.5 w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white" aria-label="Has a caption" />}
-                {d.ops && d.ops.length > 0 && <span className="absolute bottom-0.5 right-0.5 text-[9px] font-bold px-1 rounded bg-orange-500 text-white" aria-label="Edited">✎</span>}
-                <button
-                  type="button"
-                  onClick={() => remove(d.key)}
-                  aria-label={`Remove ${d.file.name}`}
-                  className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-slate-800 text-white flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            );
-          })}
-          {drafts.length < MAX_ATTACH_FILES && (
-            <button
-              type="button"
-              onClick={() => addRef.current?.click()}
-              className={`shrink-0 w-14 h-14 rounded-xl flex items-center justify-center border-2 ${dark ? 'border-white/15 text-white/70' : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'}`}
-              aria-label="Add more files"
-              title="Add more files"
-            >
-              <Plus className="w-6 h-6" />
-            </button>
-          )}
-          <input
-            ref={addRef}
-            type="file"
-            multiple
-            accept={active.asFile ? undefined : accept}
-            className="hidden"
-            onChange={(e) => {
-              add(e.target.files);
-              e.target.value = '';
-            }}
-          />
-        </div>
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            onClick={() => void send()}
-            disabled={tooBig.length > 0 || sending || busy}
-            className="liquid-glass-button w-14 h-14 rounded-full flex items-center justify-center disabled:opacity-50"
-            aria-label={`Send ${drafts.length} ${drafts.length === 1 ? 'file' : 'files'}`}
-            title="Send"
-          >
-            <Send className="w-5 h-5" />
-          </button>
-          {drafts.length > 1 && (
-            <span className="pointer-events-none absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-slate-900 text-white text-[11px] font-semibold flex items-center justify-center ring-2 ring-white">{drafts.length}</span>
-          )}
-        </div>
-      </div>
-      </div>
-      {full && !kb.open && (
+      )}
+      {newName !== null && (
+        <Popup
+          title="নাম বদলান"
+          icon={<Pencil className="w-4 h-4" />}
+          size="md"
+          onClose={() => setNewName(null)}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button type="button" className={ghostBtn} onClick={() => setNewName(null)}>Cancel</button>
+              <button type="button" className={primaryBtn} disabled={!newName.trim()} onClick={() => (renameActive(newName), setNewName(null))}>Save</button>
+            </div>
+          }
+        >
+          <input autoFocus value={newName} maxLength={180} aria-label="File name" data-testid="attach-rename-input" onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (renameActive(newName), setNewName(null))} className={inputCls} />
+        </Popup>
+      )}
+      {full && !phone && !kb.open && (
         <div className={`${floats(bare || !!tool)} flex justify-between px-3 max-w-2xl mx-auto pointer-events-none`} style={{ bottom: `calc(${safeBottom} + 12px)` }}>
           <span className="min-w-0 truncate rounded-full bg-[#15171b]/85 text-white text-[13px] px-3 py-1">{roomName}</span>
           {photos.length > 1 && <span className="shrink-0 rounded-full bg-[#15171b]/85 text-white text-[13px] px-3 py-1">{photoAt + 1} / {photos.length}</span>}
