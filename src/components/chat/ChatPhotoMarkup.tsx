@@ -939,7 +939,7 @@ export const ChatPhotoMarkup: React.FC<{
   const aside = `transition-opacity duration-150 ${drawing ? 'opacity-0 [&_*]:pointer-events-none' : '[&_button]:pointer-events-auto [&_textarea]:pointer-events-auto [&_[role=toolbar]]:pointer-events-auto [&_[data-testid=markup-colors]]:pointer-events-auto [&_[data-testid=markup-emoji]]:pointer-events-auto'}`;
   const iconBtn = 'w-10 h-10 rounded-full bg-[#2a2d33] hover:bg-[#3a3e46] flex items-center justify-center shrink-0 disabled:opacity-40';
   return createPortal(
-    <div className="fixed inset-0 z-[96] flex flex-col bg-black text-white select-none" role="dialog" aria-modal="true" aria-label="Mark on photo" data-testid="chat-photo-markup">
+    <div data-kb-self="" className="fixed inset-0 z-[96] flex flex-col bg-black text-white select-none" role="dialog" aria-modal="true" aria-label="Mark on photo" data-testid="chat-photo-markup">
       <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
       <div className={full ? `absolute inset-x-0 top-0 z-20 pointer-events-none ${aside}` : 'contents'}>
       <div className="flex items-center gap-2 px-3 shrink-0" style={{ paddingTop: 'calc(var(--native-safe-area-inset-top, env(safe-area-inset-top, 0px)) + 0.6rem)', paddingBottom: '0.6rem' }}>
