@@ -1450,6 +1450,12 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   } catch (err: any) {
     console.warn("⚠️ Could not ensure tracking_device_state table exists: " + err.message);
   }
+  try {
+    // The day (Dhaka) this account was last asked to update the app (AppUpdates.ts).
+    await dbPool.query("ALTER TABLE users ADD COLUMN app_update_reminded_on DATE NULL");
+  } catch {
+    // already there
+  }
   // Which Android app the phone has (its versionCode / name), reported when
   // the app opens — Employee Tracking shows who still has an app too old to
   // stop at the end of their Tracking Schedule.

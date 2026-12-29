@@ -333,6 +333,9 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ token, onBack, onOpenLea
         ? // Only the Profile photo approvals popup, over whatever page is open
           // (App.tsx listens; Superadmin) — no page change.
           () => window.dispatchEvent(new CustomEvent('credence:photo-approvals-popup'))
+        : alert.type === 'app_update'
+        ? // The Android app's update popup (AppUpdatePrompt.tsx); nothing to open on the website.
+          () => window.dispatchEvent(new CustomEvent('credence:open-app-update'))
         : alert.type === 'password_request'
         ? // Admin Panel -> Users -> Password requests (AdminPanel.tsx listens).
           () => {

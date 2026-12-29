@@ -30,7 +30,8 @@ export const MailPopup: React.FC<{
   title: React.ReactNode;
   icon?: React.ReactNode;
   onClose: () => void;
-  size?: 'md' | 'lg' | 'xl';
+  // 'full': nearly the whole screen (long tables).
+  size?: 'md' | 'lg' | 'xl' | 'full';
   // Shown under the title, outside the scrolling body (tabs).
   head?: React.ReactNode;
   footer?: React.ReactNode;
@@ -38,7 +39,7 @@ export const MailPopup: React.FC<{
 }> = ({ title, icon, onClose, size = 'lg', head, footer, children }) => {
   const keyboardPad = useSheetKeyboardPad(0);
   useBackButtonClose(true, onClose);
-  const width = size === 'md' ? 'sm:max-w-md' : size === 'xl' ? 'sm:max-w-4xl' : 'sm:max-w-2xl';
+  const width = size === 'md' ? 'sm:max-w-md' : size === 'xl' ? 'sm:max-w-4xl' : size === 'full' ? 'sm:max-w-[110rem] h-full sm:h-[94vh] sm:!max-h-[94vh]' : 'sm:max-w-2xl';
   // Drawn at the top of the page (a portal), so a popup opened from inside a
   // table cell (e.g. HR Letters -> Signatures) doesn't take on the cell's
   // right-aligned, no-wrap text or get cut by its scrolling.
