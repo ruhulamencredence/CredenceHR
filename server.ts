@@ -519,7 +519,10 @@ const PAYROLL_LAYER_KEYS = ["read", "payroll_view", "salary_month", "salary_hold
 // Mobile Bill's layers: "read" = the module as it was; "limit_history" =
 // Reports -> Limit changes (who changed which SIM's limit, when). Both are
 // reading, so an account with Mobile Bill and no saved layers has both.
-const MOBILE_BILL_LAYER_KEYS = ["read", "limit_history", "sim_inventory"] as const;
+// "sim_report" = SIM Inventory -> Employees (who holds which SIM, by
+// department, as PDF / Excel): explicit-only.
+const MOBILE_BILL_LAYER_KEYS = ["read", "limit_history", "sim_inventory", "sim_report"] as const;
+const MOBILE_BILL_DEFAULT_LAYERS = ["read", "limit_history", "sim_inventory"] as const;
 // Office Attendance: "read" = the module as it was; "link_pins" = Unlinked
 // PINs — tie a device PIN that has punches to an Employee (edits the
 // Employee record, so never part of the no-saved-layers default).
@@ -3477,7 +3480,7 @@ async function startServer() {
   // on for a module is never a silent regression; a Superadmin only actually
   // restricts anything once they explicitly save a narrower set in the
   // Module Access modal.
-  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "app_updates" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "exit_sim_return" | "exit_asset_return" | "exit_job_base" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "manage_stickers" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete" | "md_approve" | "api_service" | "api_client" | "ext_add" | "ext_edit" | "ext_delete") =>
+  const requireModuleLayer = (moduleKey: AdminModuleKey, layer: typeof PERMISSION_LAYER_KEYS[number] | "submission_status" | "dispatch_material" | "dispatch_all" | "po_import" | "stay_report" | "live" | "salary_month" | "salary_hold" | "audit_approve" | "accounts_pay" | "access_log" | "payroll_view" | "block_account" | "merge_accounts" | "app_updates" | "merge_projects" | "limit_history" | "link_pins" | "on_behalf" | "onboarding_create" | "onboarding_review" | "onboarding_approve" | "exit_dues" | "exit_pdf" | "reminders_receive" | "salary_bulk_upload" | "approval_sheet" | "month_compare" | "top_sheet" | "target_export" | "target_cancel" | "exit_clearance_setup" | "exit_sim_return" | "exit_asset_return" | "exit_job_base" | "late_list" | "mail_open" | "mail_password" | "mail_settings" | "mail_groups" | "mail_signature" | "roster_manage" | "break_manage" | "feedback_resolve" | "report_resolve" | "manage_stickers" | "punch_rules" | "password_requests" | "sign_request" | "esign_settings" | "employee_delete" | "requisitions" | "email_candidates" | "edit_candidates" | "manage_drivers" | "manage_vehicles" | "notice_read_report" | "notice_create" | "notice_edit" | "notice_publish" | "notice_delete" | "notice_email" | "hrd_review" | "notice_animations" | "salary_amounts" | "ot_rules" | "ot_approve" | "guard_posts" | "quick_reports" | "quick_ot" | "p360_access" | "salary_adjust" | "loans_manage" | "bonus_manage" | "payroll_calculate" | "salary_setup" | "claim_report" | "attendance_edit_log" | "exit_report" | "bill_edit" | "bill_delete" | "md_approve" | "api_service" | "api_client" | "ext_add" | "ext_edit" | "ext_delete" | "sim_report") =>
     async (req: any, res: any, next: any) => {
       if (!req.user) return res.status(401).json({ error: "Access token required" });
       if (req.user.onb) return res.status(403).json({ error: "Admin access required" });
@@ -3519,7 +3522,7 @@ async function startServer() {
             : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management"
               ? ["read"]
               : moduleKey === "mobile_bill"
-                ? [...MOBILE_BILL_LAYER_KEYS]
+                ? [...MOBILE_BILL_DEFAULT_LAYERS]
                 : PERMISSION_LAYER_KEYS.filter((k) => k !== "permanent_delete");
         if (!effectiveLayers.includes(layer)) {
           return res.status(403).json({ error: "You don't have permission to do this. Ask your Superadmin to grant it." });
@@ -3569,7 +3572,7 @@ async function startServer() {
         : moduleKey === "editlog" || moduleKey === "office_attendance" || moduleKey === "target_reports" || moduleKey === "mail_admin" || moduleKey === "duty_roster" || moduleKey === "break_time" || moduleKey === "user_feedback" || moduleKey === "chat_reports" || moduleKey === "document_vault" || moduleKey === "recruitment" || moduleKey === "vehicle_management"
           ? ["read"]
           : moduleKey === "mobile_bill"
-            ? MOBILE_BILL_LAYER_KEYS
+            ? MOBILE_BILL_DEFAULT_LAYERS
             : PERMISSION_LAYER_KEYS.filter((k) => k !== "permanent_delete");
     return defaults.includes(layer);
   };

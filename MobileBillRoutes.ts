@@ -54,7 +54,7 @@ interface MobileBillRouteDeps {
   getCurrentStepApprovers: (request: any) => Promise<{ user_id: number; user_name: string | null }[]>;
   // Mobile Bill's permission layers (server.ts MOBILE_BILL_LAYER_KEYS):
   // "read" = the module as it was, "limit_history" = Reports -> Limit changes.
-  hasModuleLayer: (user: any, moduleKey: "mobile_bill", layer: "read" | "limit_history" | "sim_inventory") => Promise<boolean>;
+  hasModuleLayer: (user: any, moduleKey: "mobile_bill", layer: "read" | "limit_history" | "sim_inventory" | "sim_report") => Promise<boolean>;
 }
 
 export const MOBILE_OPERATORS = ["Grameenphone", "Robi", "Airtel", "Banglalink", "Teletalk"] as const;
@@ -457,6 +457,7 @@ export function registerMobileBillRoutes(app: Express, deps: MobileBillRouteDeps
         self: await hasSelf(req.user),
         limit_history: await hasModuleLayer(req.user, "mobile_bill", "limit_history"),
         sim_inventory: await hasModuleLayer(req.user, "mobile_bill", "sim_inventory"),
+        sim_report: await hasModuleLayer(req.user, "mobile_bill", "sim_report"),
         operators: MOBILE_OPERATORS
       });
     } catch (err: any) {

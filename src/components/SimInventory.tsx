@@ -8,15 +8,23 @@
 // have had it, its limit and its bills. Tap one for its whole story: every
 // holder with dates and days, every limit change, every month's bill (with
 // who held it that month), as one Excel too.
+// Employees (layer "sim_report"): one row per person with the SIMs they hold,
+// under their department; what the filters leave is what the PDF / Excel has.
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useElementHeight } from '../lib/useElementHeight';
 import * as XLSX from 'xlsx';
-import { FileSpreadsheet, History, Loader2, Search, X } from 'lucide-react';
+import jsPDF from '../lib/jspdf';
+import autoTable from 'jspdf-autotable';
+import { FileDown, FileSpreadsheet, History, Loader2, Search, X } from 'lucide-react';
 import { mbApi, monthLabel, fmtDate, OperatorBadge, tk } from './MobileBillParts';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { useIsPhone } from '../lib/useScrolling';
-import { saveWorkbookCrossPlatform } from '../lib/saveFile';
+import { savePdfCrossPlatform, saveWorkbookCrossPlatform } from '../lib/saveFile';
+import { finalizePdfPageNumbers } from '../lib/pdfLetterhead';
+import { drawStandardHeader, loadPdfCompany, pdfMoney, standardTable } from '../lib/pdfStandard';
+import { SearchSelect } from './Combobox';
+import { DeptHeaderRow, NO_DEPARTMENT, useDeptGrouping } from './DeptGroupRows';
 
 interface Holder {
   id: number | null;
@@ -58,20 +66,30 @@ interface SimStory {
   bills: { month: string; amount: number; limit_amount: number; over: number; holder: Holder | null; paid_at: string | null }[];
 }
 
+// A SIM someone holds, as the Employees view gets it.
+type HeldSim = Pick<InvSim, 'id' | 'phone_number' | 'operator' | 'status' | 'limit_amount'> & { holder: Holder };
+interface Person extends Holder {
+  department: string;
+  sims: HeldSim[];
+}
 const days = (n: number | null) => (n == null ? '' : n === 0 ? 'today' : n === 1 ? '1 day' : n < 60 ? `${n} days` : `${n} days (~${Math.round(n / 30)} mo)`);
 const KIND: Record<string, string> = { added: 'First limit', manual: 'Changed by HR', type: 'Employee type limit', permanent: 'Approved request (from then on)', month: 'Approved request (one month)' };
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
 
-export const SimInventoryTab: React.FC<{ token: string }> = ({ token }) => {
+export const SimInventoryTab: React.FC<{ token: string; canReport?: boolean }> = ({ token, canReport = false }) => {
   // Desktop: the sticky filter bar's height, so the column titles stick
   // right under it (lib/useElementHeight.ts).
   const [barRef, barH] = useElementHeight(110);
   const [sims, setSims] = useState<InvSim[] | null>(null);
+  const [heldSims, setHeldSims] = useState<HeldSim[] | null>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
   const [op, setOp] = useState('');
   const [where, setWhere] = useState<'' | 'person' | 'stock'>('');
   const [status, setStatus] = useState<'' | 'active' | 'inactive'>('');
+  const [dept, setDept] = useState('');
+  const [view, setView] = useState<'sims' | 'people'>('sims');
+  const fold = useDeptGrouping('sim-people');
   const [open, setOpen] = useState<number | null>(null);
 
   useEffect(() => {
@@ -83,18 +101,101 @@ export const SimInventoryTab: React.FC<{ token: string }> = ({ token }) => {
       });
   }, [token]);
 
+  // The Employees view asks for its own list, the first time it is opened.
+  useEffect(() => {
+    if (view !== 'people' || !canReport || heldSims) return;
+    setError('');
+    mbApi<HeldSim[]>(token, '/api/mobile-bill/inventory/employees')
+      .then(setHeldSims)
+      .catch((e) => {
+        setError(e.message);
+        setHeldSims([]);
+      });
+  }, [token, view, canReport, heldSims]);
+
   const operators = useMemo(() => Array.from(new Set((sims || []).map((s) => s.operator))).sort(), [sims]);
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
     return (sims || []).filter(
       (s) =>
+        (!dept || (s.holder && (s.holder.department || NO_DEPARTMENT) === dept)) &&
         (!op || s.operator === op) &&
         (!status || s.status === status) &&
         (!where || (where === 'person' ? !!s.holder : !s.holder)) &&
-        (!t || [s.phone_number, s.holder?.name, s.holder?.employee_code, s.holder?.department, s.duty_location, s.package_name].some((v) => String(v || '').toLowerCase().includes(t)))
+        (!t || [s.phone_number, s.holder?.name, s.holder?.employee_code, s.holder?.designation, s.holder?.department, s.duty_location, s.package_name].some((v) => String(v || '').toLowerCase().includes(t)))
     );
-  }, [sims, q, op, where, status]);
+  }, [sims, q, op, where, status, dept]);
+  const departments = useMemo(() => Array.from(new Set((sims || []).filter((s) => s.holder).map((s) => s.holder!.department || NO_DEPARTMENT))).sort(), [sims]);
+  // Employees: one row per person, by department then name, with every SIM they hold.
+  const groups = useMemo(() => {
+    const people = new Map<string, Person>();
+    const t = q.trim().toLowerCase();
+    for (const s of heldSims || []) {
+      if ((dept && (s.holder.department || NO_DEPARTMENT) !== dept) || (op && s.operator !== op) || (status && s.status !== status)) continue;
+      if (t && ![s.phone_number, s.holder.name, s.holder.employee_code, s.holder.designation, s.holder.department].some((v) => String(v || '').toLowerCase().includes(t))) continue;
+      const k = s.holder.id ? `e${s.holder.id}` : `n${s.holder.name}`;
+      if (!people.has(k)) people.set(k, { ...s.holder, department: s.holder.department || NO_DEPARTMENT, sims: [] });
+      people.get(k)!.sims.push(s);
+    }
+    const m = new Map<string, Person[]>();
+    for (const p of [...people.values()].sort((a, b) => a.department.localeCompare(b.department) || a.name.localeCompare(b.name))) {
+      if (!m.has(p.department)) m.set(p.department, []);
+      m.get(p.department)!.push(p);
+    }
+    return [...m.entries()];
+  }, [heldSims, q, op, status, dept]);
+  const people = groups.flatMap(([, l]) => l);
+  const slOf = new Map<Person, number>(people.map((p, i) => [p, i + 1]));
+  const loaded = view === 'people' ? heldSims : sims;
+  const held = people.reduce((n, p) => n + p.sims.length, 0);
+  const limitOf = (l: Person[]) => l.reduce((t, p) => t + p.sims.reduce((x, s) => x + s.limit_amount, 0), 0);
+  const fileName = (ext: string) => `Employee_SIM_Report_${dept ? dept.replace(/[^\w]+/g, '-') + '_' : ''}${today()}.${ext}`;
   const inStock = (sims || []).filter((s) => !s.holder).length;
+
+  const peopleExcel = () => {
+    const rows: (string | number)[][] = [['SL', 'Employee ID', 'Name', 'Designation', 'Department', 'SIM Number', 'Operator', 'Limit']];
+    people.forEach((p, i) => p.sims.forEach((s) => rows.push([i + 1, p.employee_code || '', p.name, p.designation || '', p.department, s.phone_number, s.operator, s.limit_amount])));
+    rows.push(['', '', 'Total', '', '', `${held} SIMs`, '', limitOf(people)]);
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = [6, 14, 28, 28, 28, 16, 14, 12].map((wch) => ({ wch }));
+    XLSX.utils.book_append_sheet(wb, ws, 'Employee SIMs');
+    void saveWorkbookCrossPlatform(wb, fileName('xlsx'));
+  };
+  const peoplePdf = async () => {
+    const co = await loadPdfCompany(token);
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const startY = drawStandardHeader(doc, co, 'Employee SIM Report', [
+      ['Department', dept || 'All'],
+      ['Employees', `${people.length}, with ${held} SIMs`],
+      ['Date', fmtDate(today())]
+    ]);
+    const body: any[] = [];
+    let sl = 0;
+    for (const [d, list] of groups) {
+      body.push([{ content: `${d}  (${list.length} ${list.length === 1 ? 'employee' : 'employees'}, ${list.reduce((n, p) => n + p.sims.length, 0)} SIMs)`, colSpan: 7, styles: { fontStyle: 'bold', fillColor: [255, 244, 232] } }]);
+      for (const p of list) {
+        sl++;
+        const n = p.sims.length;
+        const cell = (content: any, styles = {}) => ({ content: String(content ?? ''), rowSpan: n, styles });
+        p.sims.forEach((s, i) =>
+          body.push([...(i ? [] : [cell(sl, { halign: 'center' }), cell(p.employee_code), cell(p.name), cell(p.designation)]), s.phone_number, s.operator, { content: pdfMoney(s.limit_amount), styles: { halign: 'right' } }])
+        );
+      }
+    }
+    const std = standardTable(startY);
+    autoTable(doc, {
+      ...std,
+      head: [['SL', 'Employee ID', 'Name', 'Designation', 'SIM Number', 'Operator', 'Limit']],
+      body,
+      foot: [[{ content: 'Total', colSpan: 4, styles: { halign: 'left' } }, { content: `${held} SIMs`, colSpan: 2, styles: { halign: 'left' } }, pdfMoney(limitOf(people))]],
+      rowPageBreak: 'avoid', // or a department's name was cut in two at the foot of a page
+      styles: { ...std.styles, fontSize: 8 },
+      columnStyles: { 0: { cellWidth: 10 }, 1: { cellWidth: 23 }, 4: { cellWidth: 26 }, 5: { cellWidth: 24 }, 6: { cellWidth: 20 } }
+    });
+    finalizePdfPageNumbers(doc);
+    await savePdfCrossPlatform(doc, fileName('pdf'));
+  };
 
   const excel = () => {
     const rows: (string | number)[][] = [
@@ -131,15 +232,23 @@ export const SimInventoryTab: React.FC<{ token: string }> = ({ token }) => {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {[
-          ['SIMs', (sims || []).length],
-          ['With a person', (sims || []).length - inStock],
-          ['In stock', inStock],
-          ['Inactive', (sims || []).filter((s) => s.status !== 'active').length]
-        ].map(([l, v]) => (
+        {(view === 'people'
+          ? [
+              ['Departments', groups.length],
+              ['Employees', people.length],
+              ['SIMs', held],
+              ['Total limit', tk(limitOf(people))]
+            ]
+          : [
+              ['SIMs', (sims || []).length],
+              ['With a person', (sims || []).length - inStock],
+              ['In stock', inStock],
+              ['Inactive', (sims || []).filter((s) => s.status !== 'active').length]
+            ]
+        ).map(([l, v]) => (
           <div key={String(l)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
             <div className="text-[11px] font-semibold text-slate-500">{l}</div>
-            <div className="text-xl font-bold text-slate-900">{sims ? v : '—'}</div>
+            <div className="text-xl font-bold text-slate-900">{loaded ? v : '—'}</div>
           </div>
         ))}
       </div>
@@ -149,28 +258,106 @@ export const SimInventoryTab: React.FC<{ token: string }> = ({ token }) => {
           <Search className="w-3.5 h-3.5 text-slate-400" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Number, name, ID, department, location…" className="bg-transparent text-xs outline-none flex-1 min-w-0" />
         </label>
+        {canReport && (
+          <div className="inline-flex p-0.5 rounded-full bg-slate-100 border border-slate-200 order-first" role="group" aria-label="View">
+            {([['sims', 'SIMs'], ['people', 'Employees']] as const).map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setView(k)} aria-pressed={view === k} className={`px-3 py-1.5 rounded-full text-xs font-semibold ${view === k ? 'bg-teal-600 text-white' : 'text-slate-600'}`}>
+                {l}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="w-full sm:w-52">
+          <SearchSelect value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department" className="w-full text-xs px-3 py-1.5 rounded-full bg-white border border-slate-200">
+            <option value="">All departments</option>
+            {departments.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </SearchSelect>
+        </div>
         <select value={op} onChange={(e) => setOp(e.target.value)} className="text-xs px-3 py-1.5 rounded-full bg-white border border-slate-200">
           <option value="">All operators</option>
           {operators.map((o) => (
             <option key={o}>{o}</option>
           ))}
         </select>
-        <select value={where} onChange={(e) => setWhere(e.target.value as any)} className="text-xs px-3 py-1.5 rounded-full bg-white border border-slate-200">
-          <option value="">With anyone / in stock</option>
-          <option value="person">With a person</option>
-          <option value="stock">In stock</option>
-        </select>
+        {view === 'sims' && (
+          <select value={where} onChange={(e) => setWhere(e.target.value as any)} className="text-xs px-3 py-1.5 rounded-full bg-white border border-slate-200">
+            <option value="">With anyone / in stock</option>
+            <option value="person">With a person</option>
+            <option value="stock">In stock</option>
+          </select>
+        )}
         <select value={status} onChange={(e) => setStatus(e.target.value as any)} className="text-xs px-3 py-1.5 rounded-full bg-white border border-slate-200">
           <option value="">Active & inactive</option>
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
         </select>
-        <button type="button" onClick={excel} disabled={!sims} className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-700 disabled:opacity-50">
+        {view === 'people' && (
+          <button type="button" onClick={() => void peoplePdf()} disabled={!people.length} className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-700 disabled:opacity-50">
+            <FileDown className="w-3.5 h-3.5" /> PDF
+          </button>
+        )}
+        <button type="button" onClick={view === 'people' ? peopleExcel : excel} disabled={view === 'people' ? !people.length : !sims} className={`${view === 'people' ? '' : 'ml-auto'} inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-700 disabled:opacity-50`}>
           <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
         </button>
       </div>
       {error && <p className="text-xs text-rose-600">{error}</p>}
-      <div className="rounded-2xl border border-slate-200 bg-white overflow-x-auto xl:overflow-clip">
+      {view === 'people' && (
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-x-auto xl:overflow-clip">
+          <table className="w-full text-xs" data-phone-card>
+            <thead className="bg-slate-50 text-slate-500 sticky z-10 shadow-[0_1px_0_rgb(226,232,240)]" style={{ top: 64 + barH }}>
+              <tr className="text-left">
+                <th className="px-3 py-2.5 font-semibold w-12">SL</th>
+                <th className="px-3 py-2.5 font-semibold">Name</th>
+                <th className="px-3 py-2.5 font-semibold">Employee ID</th>
+                <th className="px-3 py-2.5 font-semibold">Designation</th>
+                <th className="px-3 py-2.5 font-semibold">SIM</th>
+                <th className="px-3 py-2.5 font-semibold text-right">Limit</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {people.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-slate-500">{heldSims ? 'Nobody with a SIM here.' : <Loader2 className="w-5 h-5 animate-spin text-slate-400 inline" />}</td>
+                </tr>
+              )}
+              {groups.map(([d, list]) => (
+                <React.Fragment key={d}>
+                  <DeptHeaderRow colSpan={6} department={d} stats={`${list.length} employee${list.length === 1 ? '' : 's'} · ${list.reduce((n, p) => n + p.sims.length, 0)} SIMs · ${tk(limitOf(list))}`} folded={fold.folded.has(d)} onToggle={() => fold.toggle(d)} />
+                  {!fold.folded.has(d) && list.map((p) => (
+                    <tr key={p.id || p.name} className="align-top">
+                      <td className="px-3 py-2.5 leading-[22px] text-slate-500" data-label="">
+                        <span className="max-md:hidden">{slOf.get(p)}</span>
+                        <span className="md:hidden text-slate-900">{p.name}</span>
+                      </td>
+                      <td className="px-3 py-2.5 leading-[22px] font-semibold text-slate-900 max-md:hidden!" data-label="Name">{p.name}</td>
+                      <td className="px-3 py-2.5 leading-[22px] text-slate-600" data-label="Employee ID">{p.employee_code || '—'}</td>
+                      <td className="px-3 py-2.5 leading-[22px] text-slate-600" data-label="Designation">{p.designation || '—'}</td>
+                      <td className="px-3 py-2.5" data-label="SIM">
+                        <span className="block space-y-1">
+                          {p.sims.map((s) => (
+                            <button key={s.id} type="button" onClick={() => setOpen(s.id)} className="flex items-center gap-2 h-[22px] font-semibold text-slate-900 hover:underline">
+                              {s.phone_number} <OperatorBadge op={s.operator} />
+                              {s.status !== 'active' && <span className="text-[10px] font-semibold text-slate-400">Inactive</span>}
+                            </button>
+                          ))}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-semibold text-slate-800" data-label="Limit">
+                        <span className="block space-y-1">{p.sims.map((s) => <span key={s.id} className="block h-[22px] leading-[22px]">{tk(s.limit_amount)}</span>)}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </React.Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className={`rounded-2xl border border-slate-200 bg-white overflow-x-auto xl:overflow-clip ${view === 'people' ? 'hidden' : ''}`}>
         <table className="w-full text-xs" data-phone-card>
           <thead className="bg-slate-50 text-slate-500 sticky z-10 shadow-[0_1px_0_rgb(226,232,240)]" style={{ top: 64 + barH }}>
             <tr className="text-left">
@@ -212,7 +399,7 @@ export const SimInventoryTab: React.FC<{ token: string }> = ({ token }) => {
                     {s.holder ? (
                       <>
                         <span className="block font-semibold text-slate-800">{s.holder.name}</span>
-                        <span className="block text-[11px] text-slate-500">{[s.holder.employee_code, s.holder.department].filter(Boolean).join(' · ')}</span>
+                        <span className="block text-[11px] text-slate-500">{[s.holder.employee_code, s.holder.designation, s.holder.department].filter(Boolean).join(' · ')}</span>
                       </>
                     ) : (
                       <span className="text-amber-700 font-semibold">In stock</span>

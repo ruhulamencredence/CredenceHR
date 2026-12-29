@@ -74,9 +74,13 @@ export const MobileBillAdmin: React.FC<{ token: string }> = ({ token }) => {
   }, [refreshPending]);
   // SIM Inventory tab: the Mobile Bill module's "SIM Inventory" layer.
   const [canInventory, setCanInventory] = useState(false);
+  const [canSimReport, setCanSimReport] = useState(false); // its Employees view ("sim_report")
   useEffect(() => {
-    mbApi<{ sim_inventory?: boolean }>(token, '/api/mobile-bill/access')
-      .then((a) => setCanInventory(!!a.sim_inventory))
+    mbApi<{ sim_inventory?: boolean; sim_report?: boolean }>(token, '/api/mobile-bill/access')
+      .then((a) => {
+        setCanInventory(!!a.sim_inventory);
+        setCanSimReport(!!a.sim_report);
+      })
       .catch(() => setCanInventory(false));
   }, [token]);
 
@@ -109,7 +113,7 @@ export const MobileBillAdmin: React.FC<{ token: string }> = ({ token }) => {
       </div>
       {tab === 'bills' && <BillsTab token={token} />}
       {tab === 'sims' && <SimsTab token={token} />}
-      {tab === 'inventory' && canInventory && <SimInventoryTab token={token} />}
+      {tab === 'inventory' && canInventory && <SimInventoryTab token={token} canReport={canSimReport} />}
       {tab === 'limits' && <LimitsTab token={token} />}
       {tab === 'requests' && <RequestsTab token={token} onChange={refreshPending} />}
       {tab === 'reports' && <MobileBillReports token={token} />}

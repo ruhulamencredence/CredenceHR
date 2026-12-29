@@ -15,7 +15,8 @@
 //     employees), with the current duty location on the current stretch.
 //
 // Reading needs the Mobile Bill module and its "SIM Inventory" layer
-// (sim_inventory); a Superadmin always may.
+// (sim_inventory); a Superadmin always may. The employee-wise report
+// (Employees view, PDF / Excel) also needs "sim_report".
 
 import type { Express } from "express";
 import { getStartupMarker, setStartupMarker } from "./startupOnce";
@@ -170,6 +171,15 @@ export function registerSimInventoryRoutes(app: Express, deps: Deps) {
     }
   };
 
+  const reportGate = async (req: any, res: any, next: any) => {
+    try {
+      if (req.user?.role === "superadmin" || (await hasModuleLayer(req.user, "mobile_bill", "sim_report"))) return next();
+      res.status(403).json({ error: "Employee SIM report access required." });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  };
+
   const loadEmployees = async () => {
     const rows: any[] = (await queryDB("SELECT id, employee_id, name, designation, department FROM all_employees")) || [];
     return new Map<number, any>(rows.map((e) => [Number(e.id), e]));
@@ -182,6 +192,30 @@ export function registerSimInventoryRoutes(app: Express, deps: Deps) {
         ? { id: null, name: fallback, employee_code: null, designation: null, department: null }
         : null;
   };
+
+  // The SIMs people hold, with who holds each: the employee-wise report.
+  app.get("/api/mobile-bill/inventory/employees", authenticateToken, gate, reportGate, async (_req: any, res: any) => {
+    try {
+      const [sims, emps]: any[] = await Promise.all([
+        queryDB("SELECT id, phone_number, operator, status, employee_id, limit_amount FROM mobile_sims WHERE employee_id IS NOT NULL ORDER BY phone_number"),
+        loadEmployees()
+      ]);
+      res.json(
+        (sims || [])
+          .map((s: any) => ({
+            id: Number(s.id),
+            phone_number: s.phone_number,
+            operator: s.operator,
+            status: s.status,
+            limit_amount: money(s.limit_amount),
+            holder: who(emps, s.employee_id, null)
+          }))
+          .filter((s: any) => s.holder)
+      );
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
   // Every SIM: where it is now, since when, how many holders, bills.
   app.get("/api/mobile-bill/inventory", authenticateToken, gate, async (_req: any, res: any) => {
