@@ -610,6 +610,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   unreadMarkRef.current = unreadMark;
   // Scrolled up away from the newest message: a ↓ button comes back to it.
   const [scrolledUp, setScrolledUp] = useChatState(false);
+  // Is the newest message in view? Kept up to date by the list's own scrolling. While it is not (someone is reading older
+  // messages), a new message neither moves the list nor counts as read: it is counted on the ↓ button instead.
+  const atEndRef = useRef(true);
+  const [newBelow, setNewBelow] = useChatState(0);
   // While the person scrolls: the day of the messages at the top of the thread (gone 1.5 s after scrolling stops).
   // Not for the scrolling the app does itself when a chat opens. Shown by changing only the pill itself (no React
   // state), so scrolling never re-renders the whole chat.
@@ -931,6 +935,88 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   // re-subscribe every time the user switches chats.
   const activeRoomIdRef = useRef<number | null>(null);
   const pendingReadRef = useRef<{ roomId: number; messageId: number } | null>(null);
+  // After a scroll to the newest message, the list keeps following the bottom for a moment (below).
+  const stickBottomUntil = useRef(0);
+  // When the list was last scrolled by hand.
+  const handAt = useRef(0);
+  const followsEnd = () => atEndRef.current || Date.now() < stickBottomUntil.current;
+  // The newest message is on screen: what waited to be read is read now.
+  const seenEnd = () => {
+    setNewBelow(0);
+    const p = pendingReadRef.current;
+    if (!p || chatPageHidden() || p.roomId !== activeRoomIdRef.current) return;
+    pendingReadRef.current = null;
+    getChatSocket()?.emit('mark_read', { roomId: p.roomId, messageId: p.messageId });
+    setRooms((prev) => prev.map((r) => (r.id === p.roomId && r.unread_count ? { ...r, unread_count: 0 } : r)));
+  };
+  // Older messages, 50 at a time, as the person scrolls up. The message they are looking at stays where it is.
+  const olderRef = useRef<{ roomId: number; busy: boolean; done: boolean }>({ roomId: 0, busy: false, done: false });
+  const [olderLoading, setOlderLoading] = useChatState(false);
+  const keepPlace = useRef<{ id: string; top: number }[] | null>(null);
+  const loadOlder = async () => {
+    const roomId = activeRoomId;
+    const first = messages[0];
+    if (!roomId || !first || loadingMessages || messagesRoomRef.current !== roomId) return;
+    if (olderRef.current.roomId !== roomId) olderRef.current = { roomId, busy: false, done: false };
+    const state = olderRef.current;
+    if (state.busy || state.done) return;
+    state.busy = true;
+    setOlderLoading(true);
+    try {
+      const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=50&beforeId=${first.id}`), { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return;
+      const older: ChatMessage[] = await res.json();
+      if (older.length < 50) state.done = true;
+      const box = messagesContainerRef.current;
+      if (!older.length || !box || activeRoomIdRef.current !== roomId) return;
+      const edge = box.getBoundingClientRect().top;
+      keepPlace.current = Array.from(box.querySelectorAll<HTMLElement>('[data-msg-id]'))
+        .map((el) => ({ id: el.dataset.msgId || '', at: el.getBoundingClientRect() }))
+        .filter((x) => x.at.bottom > edge)
+        .slice(0, 12)
+        .map((x) => ({ id: x.id, top: x.at.top }));
+      setMessages((prev) => {
+        const have = new Set(prev.map((m) => m.id));
+        return [...older.filter((m) => !have.has(m.id)), ...prev];
+      });
+    } catch {
+      // offline: the next scroll tries again
+    } finally {
+      state.busy = false;
+      setOlderLoading(false);
+    }
+  };
+  useLayoutEffect(() => {
+    const was = keepPlace.current;
+    if (!was) return;
+    keepPlace.current = null;
+    // Twice: some browsers move the list themselves (scroll anchoring) between the two.
+    const put = () => {
+      const box = messagesContainerRef.current;
+      for (const w of was) {
+        const el = box?.querySelector(`[data-msg-id="${w.id}"]`);
+        if (!box || !el) continue;
+        const off = el.getBoundingClientRect().top - w.top;
+        if (Math.abs(off) > 1) box.scrollTop += off;
+        return;
+      }
+    };
+    put();
+    const f = requestAnimationFrame(put);
+    return () => cancelAnimationFrame(f);
+  }, [messages]);
+  // Leaving the chat with messages below never seen: they stay unread in the list.
+  useEffect(() => {
+    atEndRef.current = true;
+    setNewBelow(0);
+    return () => {
+      const p = pendingReadRef.current;
+      if (!p || p.roomId !== activeRoomId) return;
+      pendingReadRef.current = null;
+      void fetchRooms();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRoomId]);
   useEffect(() => {
     activeRoomIdRef.current = activeRoomId;
   }, [activeRoomId]);
@@ -1122,8 +1208,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         // Read only if someone can see it: a phone tab in the background, or
         // the Android chat head's page kept while folded (ChatHeadService
         // sets __chatHeadHidden), waits until it is shown again (effect below).
+        // The same while the person is reading further up: read once they come down to it (seenEnd).
         if (msg.sender_id !== user.id) {
-          if (chatPageHidden()) pendingReadRef.current = { roomId: msg.room_id, messageId: msg.id };
+          if (chatPageHidden() || !followsEnd()) pendingReadRef.current = { roomId: msg.room_id, messageId: msg.id };
           else socket.emit('mark_read', { roomId: msg.room_id, messageId: msg.id });
         }
       }
@@ -1294,7 +1381,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           return lastKnown >= cutoff ? [...prev.filter((m) => m.id < cutoff), ...fresh] : fresh;
         });
         const lastId = fresh[fresh.length - 1].id;
-        socket.emit('mark_read', { roomId, messageId: lastId });
+        if (followsEnd()) socket.emit('mark_read', { roomId, messageId: lastId });
+        else pendingReadRef.current = { roomId, messageId: lastId };
       } catch {
         // still offline — the next reconnect tries again
       }
@@ -1609,8 +1697,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
   }, [lastOwnMessageId, activeRoom, token, seenByRefreshTick]);
 
-  // After a scroll to the newest message, the list keeps following the bottom for a moment (below).
-  const stickBottomUntil = useRef(0);
   const scrollMessagesToBottom = useCallback((smooth: boolean) => {
     const el = messagesContainerRef.current;
     if (!el) return;
@@ -1650,10 +1736,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     // Scrolling by hand (wheel / finger) ends that at once, so a photo loading never pulls the list back down.
     const handScroll = () => {
+      handAt.current = Date.now();
       stickBottomUntil.current = 0;
     };
     el.addEventListener('wheel', handScroll, { passive: true });
     el.addEventListener('touchstart', handScroll, { passive: true });
+    el.addEventListener('mousedown', handScroll, { passive: true });
+    el.addEventListener('keydown', handScroll, { passive: true });
     el.addEventListener('scroll', onScroll, { passive: true });
     el.addEventListener('load', onMediaLoad, true);
     el.addEventListener('loadedmetadata', onMediaLoad, true);
@@ -1671,6 +1760,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       grown.disconnect();
       el.removeEventListener('wheel', handScroll);
       el.removeEventListener('touchstart', handScroll);
+      el.removeEventListener('mousedown', handScroll);
+      el.removeEventListener('keydown', handScroll);
       el.removeEventListener('scroll', onScroll);
       el.removeEventListener('load', onMediaLoad, true);
       el.removeEventListener('loadedmetadata', onMediaLoad, true);
@@ -1722,7 +1813,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useEffect(() => {
     const onShown = () => {
       const p = pendingReadRef.current;
-      if (!p || chatPageHidden()) return;
+      if (!p || chatPageHidden() || (p.roomId === activeRoomIdRef.current && !followsEnd())) return;
       pendingReadRef.current = null;
       if (p.roomId !== activeRoomIdRef.current) return;
       getChatSocket()?.emit('mark_read', { roomId: p.roomId, messageId: p.messageId });
@@ -1735,18 +1826,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
   }, []);
 
-  // A new message while a chat is open scrolls down smoothly; opening a chat
-  // jumps straight to the newest message (no scrolling by hand), and keeps it
+  // A new message while a chat is open scrolls down smoothly if the newest message was in view, and always when it is
+  // one's own just being sent. Someone reading older messages is left where they are (29 Dec 2026): what came is
+  // counted on the ↓ button. Opening a chat jumps straight to the newest message (no scrolling by hand), and keeps it
   // there for a moment while pictures and files lay out and make the list taller.
   const openedScrollRoom = useRef<number | null>(null);
+  const tailRef = useRef({ last: 0, waiting: 0 });
   useEffect(() => {
     if (activeRoomId === null) {
       openedScrollRoom.current = null;
       return;
     }
     if (loadingMessages || !shownMessages.length) return;
+    const before = tailRef.current;
+    const last = messages.length ? messages[messages.length - 1].id : 0;
+    const waiting = shownMessages.length - messages.length;
+    tailRef.current = { last: Math.max(last, openedScrollRoom.current === activeRoomId ? before.last : 0), waiting };
     if (openedScrollRoom.current === activeRoomId) {
-      scrollMessagesToBottom(true);
+      if (waiting > before.waiting) return scrollMessagesToBottom(true);
+      const fresh = messages.filter((m) => m.id > before.last);
+      if (!fresh.length) return;
+      if (followsEnd()) return scrollMessagesToBottom(true);
+      const theirs = fresh.filter((m) => m.sender_id !== user.id && m.message_type !== 'system').length;
+      if (theirs) setNewBelow((c) => c + theirs);
       return;
     }
     openedScrollRoom.current = activeRoomId;
@@ -1757,9 +1859,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       const div = mark && mark.roomId === activeRoomId ? (el?.querySelector('[data-testid="chat-unread-divider"]') as HTMLElement | null) : null;
       if (el && div) el.scrollTop = Math.max(0, div.offsetTop - 12);
       else scrollMessagesToBottom(false);
+      if (el) atEndRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
     };
     place();
-    const timers = [60, 200, 500, 1000].map((ms) => setTimeout(place, ms));
+    // Not once the person has started scrolling.
+    const opened = Date.now();
+    const timers = [60, 200, 500, 1000].map((ms) => setTimeout(() => handAt.current < opened && place(), ms));
     return () => timers.forEach(clearTimeout);
   }, [shownMessages.length, activeRoomId, loadingMessages, scrollMessagesToBottom]);
 
@@ -1821,7 +1926,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         const { Keyboard } = await import('@capacitor/keyboard');
         willShowHandle = await Keyboard.addListener('keyboardWillShow', (info) => {
           setKeyboardHeight(info.keyboardHeight);
-          scrollMessagesToBottom(true);
+          // Not while reading (or answering) an older message.
+          if (atEndRef.current) scrollMessagesToBottom(true);
         });
         willHideHandle = await Keyboard.addListener('keyboardWillHide', () => {
           setKeyboardHeight(0);
@@ -4233,7 +4339,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               ref={messagesContainerRef}
               onScroll={(e) => {
                 const t = e.currentTarget;
-                const far = t.scrollHeight - t.scrollTop - t.clientHeight > 400;
+                const left = t.scrollHeight - t.scrollTop - t.clientHeight;
+                const far = left > 400;
+                atEndRef.current = left < 120;
+                if (atEndRef.current) seenEnd();
+                if (t.scrollTop < 800) void loadOlder();
                 setScrolledUp((v) => (v === far ? v : far));
                 showFloatDay(t);
               }}
@@ -4270,15 +4380,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               >
                 <span className="text-xs font-medium text-slate-600 bg-white/95 border border-white rounded-lg px-3 py-1 shadow-md" />
               </div>
-              {scrolledUp && (
+              {olderLoading && (
+                <div className="pointer-events-none absolute top-11 left-0 right-0 z-10 flex justify-center" role="status">
+                  <span className="text-xs text-slate-600 bg-white/95 border border-white rounded-lg px-3 py-1 shadow-md">Loading older messages…</span>
+                </div>
+              )}
+              {(scrolledUp || newBelow > 0) && (
                 <button
                   type="button"
                   data-testid="chat-scroll-bottom"
                   onClick={() => scrollMessagesToBottom(true)}
                   className="liquid-glass-chip absolute right-4 bottom-3 z-10 w-10 h-10 rounded-full flex items-center justify-center text-slate-700 shadow-lg"
-                  aria-label="Scroll to the newest message"
+                  aria-label={newBelow ? `${newBelow} new ${newBelow === 1 ? 'message' : 'messages'}. Scroll to the newest message` : 'Scroll to the newest message'}
                 >
                   <ChevronDown className="w-5 h-5" />
+                  {newBelow > 0 && (
+                    <span data-testid="chat-new-below" className="absolute -top-1.5 -right-1 min-w-5 h-5 px-1.5 rounded-full bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center">
+                      {newBelow > 99 ? '99+' : newBelow}
+                    </span>
+                  )}
                 </button>
               )}
             </div>
