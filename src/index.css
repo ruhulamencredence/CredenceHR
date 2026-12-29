@@ -777,6 +777,12 @@ html[data-ui="orange"] .leaflet-container [fill="#7F00FF" i] { fill: #e8650f; }
 
 /* Chat: a quoted message flashes when its reply's quote is tapped (ChatPanel.tsx). */
 .chat-flash { background-color: rgba(var(--g-accent-rgb, 127, 0, 255), 0.12); }
+/* Double-click beside a message: the row lights up for a moment as its reply starts. */
+.chat-flash-row { animation: chat-flash-row 650ms ease-out; }
+@keyframes chat-flash-row {
+  from { background-color: rgba(var(--g-accent-rgb, 127, 0, 255), 0.22); }
+  to { background-color: transparent; }
+}
 
 /* GlobalSidebar.tsx: a minimized sidebar icon's name, beside it on hover. */
 .gsidebar-tip {

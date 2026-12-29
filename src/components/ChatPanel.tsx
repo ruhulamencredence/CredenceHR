@@ -949,6 +949,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     getChatSocket()?.emit('mark_read', { roomId: p.roomId, messageId: p.messageId });
     setRooms((prev) => prev.map((r) => (r.id === p.roomId && r.unread_count ? { ...r, unread_count: 0 } : r)));
   };
+  // The message row at the height of a click on the empty space beside it; null on a message, a button or a phone.
+  const rowBeside = (e: React.MouseEvent<HTMLElement>): HTMLElement | null => {
+    if (e.button !== 0 || cannotSend || selectIds !== null || !window.matchMedia?.('(pointer: fine)').matches) return null;
+    if ((e.target as HTMLElement).closest('[data-swipe], button, a, input, textarea, [data-testid="chat-row-avatar"], [role="button"], [role="separator"]')) return null;
+    for (const row of Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-msg-id]'))) {
+      const at = row.getBoundingClientRect();
+      if (e.clientY >= at.top - 4 && e.clientY <= at.bottom + 4) return row;
+    }
+    return null;
+  };
   // Older messages, 50 at a time, as the person scrolls up. The message they are looking at stays where it is.
   const olderRef = useRef<{ roomId: number; busy: boolean; done: boolean }>({ roomId: 0, busy: false, done: false });
   const [olderLoading, setOlderLoading] = useChatState(false);
@@ -4348,6 +4358,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 showFloatDay(t);
               }}
               data-testid="chat-messages"
+              // Computer: a double-click on the empty space beside a message answers it, like WhatsApp Web (29 Dec
+              // 2026). On the message itself a double-click still marks a word. The phone pulls the message instead.
+              onMouseDown={(e) => {
+                if (e.detail > 1 && rowBeside(e)) e.preventDefault(); // or the browser marks the nearest text
+              }}
+              onDoubleClick={(e) => {
+                const row = rowBeside(e);
+                const msg = row && messages.find((m) => m.id === Number(row.dataset.msgId));
+                if (!row || !msg || msg.message_type === 'system' || msg.unsent_at || msg._pending) return;
+                setEditing(null);
+                setReplyTo(msg);
+                messageInputRef.current?.focus();
+                row.classList.remove('chat-flash-row');
+                void row.offsetWidth; // so it plays again on the same message
+                row.classList.add('chat-flash-row');
+                setTimeout(() => row.classList.remove('chat-flash-row'), 700);
+              }}
               className={`chat-scroll chat-msgs flex-1 min-h-0 overflow-y-auto pt-4 pb-3 space-y-2 ${loadingMessages ? '' : 'chat-msgs-low'} ${activeRoom.type !== 'direct' ? 'chat-msgs-group' : ''}`}
               onClick={(e) => {
                 // A phone (Messenger's way): a tap in the conversation that is
