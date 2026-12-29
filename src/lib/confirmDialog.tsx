@@ -133,6 +133,82 @@ export function confirmDialog(message: string, opts: ConfirmOptions = {}): Promi
   return result;
 }
 
+// The same card with a few answers to choose from, one under another (the first is the main one): the answer's key,
+// or null when closed. E.g. deleting one photo of a set, or all of them.
+export interface ChoiceOptions {
+  title?: string;
+  tone?: 'danger' | 'default';
+}
+
+function ChoiceCard({ message, choices, options, onDone }: { message: string; choices: { key: string; label: string }[]; options: ChoiceOptions; onDone: (key: string | null) => void }) {
+  const firstRef = useRef<HTMLButtonElement>(null);
+  const danger = options.tone === 'danger';
+  useEffect(() => {
+    firstRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onDone(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onDone]);
+  return (
+    <div className="liquid-glass-backdrop fixed inset-0 z-[1000] flex items-center justify-center p-4" onClick={() => onDone(null)} role="presentation">
+      <div className="w-full max-w-sm" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true" aria-label={options.title}>
+        <div className="liquid-glass liquid-glass-in rounded-[32px] p-5">
+          <div className="flex items-start gap-3.5">
+            <div className={`liquid-glass-inset w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${danger ? 'text-rose-600' : 'text-violet-600'}`}>
+              {danger ? <AlertTriangle className="w-5 h-5" /> : <HelpCircle className="w-5 h-5" />}
+            </div>
+            <div className="min-w-0 pt-0.5">
+              <h3 className="text-base font-bold text-slate-900">{options.title}</h3>
+              <p className="mt-1 text-sm text-slate-600 whitespace-pre-line break-words">{message}</p>
+            </div>
+          </div>
+          <div className="mt-5 flex flex-col gap-2">
+            {choices.map((c, i) => (
+              <button
+                key={c.key}
+                ref={i === 0 ? firstRef : undefined}
+                type="button"
+                onClick={() => onDone(c.key)}
+                className={`w-full rounded-full py-2.5 text-sm font-semibold ${i === 0 ? 'liquid-glass-button' : `liquid-glass-chip ${danger ? 'text-rose-600' : 'text-slate-700'}`}`}
+                style={i === 0 && danger ? ({ '--g-accent': '#e11d48' } as React.CSSProperties) : undefined}
+              >
+                {c.label}
+              </button>
+            ))}
+            <button type="button" onClick={() => onDone(null)} className="w-full rounded-full py-2 text-sm font-semibold text-slate-600">
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function choiceDialog(message: string, choices: { key: string; label: string }[], opts: ChoiceOptions = {}): Promise<string | null> {
+  const options = { ...opts, title: opts.title || 'Please choose' };
+  const result = pending.then(
+    () =>
+      new Promise<string | null>((resolve) => {
+        if (!host) {
+          host = document.createElement('div');
+          host.setAttribute('data-confirm-dialog', '');
+          document.body.appendChild(host);
+          root = createRoot(host);
+        }
+        const done = (key: string | null) => {
+          root!.render(<></>);
+          resolve(key);
+        };
+        root!.render(<ChoiceCard key={Date.now()} message={message} choices={choices} options={options} onDone={done} />);
+      })
+  );
+  pending = result.catch(() => undefined);
+  return result;
+}
+
 // The same card with a box to type in — e.g. why a ride starts early.
 // Resolves with the trimmed text, or null when cancelled.
 export interface PromptOptions {

@@ -19,13 +19,15 @@ import { THEME_CHANGE_EVENT } from '../../lib/stoneTheme';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, FolderDown, Flag, PhoneCall, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, MessageSquareText, UserRound } from 'lucide-react';
+import { GroupAvatar } from './GroupInfo';
 import { canAskWhere } from '../../lib/saveAs';
+import { choiceDialog } from '../../lib/confirmDialog';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
 import { ForwardIcon } from './ForwardIcon';
 import { formatDate } from '../../lib/formatDate';
 import type { ChatMessage, ChatReaction, ChatRoom, ChatDirectoryUser } from '../../types';
-import { UserAvatar } from '../UserAvatar';
+import { UserAvatar, avatarColorFor } from '../UserAvatar';
 import { EmojiPicker, readRecent, rememberEmoji } from './EmojiPicker';
 
 // ---- Wallpapers ---------------------------------------------------------------
@@ -211,11 +213,11 @@ export const MessageMenu: React.FC<{
   // Translate (Module Access -> Chat: translate messages): shown only when allowed.
   onTranslate?: () => void;
   onTranscribe?: () => void;
-  // Save this photo / file; and, in a set of photos sent together, save / forward all of them (their number).
+  // Save this photo / file; and, in a set of photos sent together, save / forward / delete all of them (their ids).
   onSave?: () => void;
   onSaveAll?: () => void;
   onForwardAll?: () => void;
-  setCount?: number;
+  setIds?: number[];
   // Select several messages (Module Access -> Chat: select several messages): shown only when allowed.
   onSelect?: () => void;
   // Report to HR (Module Access -> Chat: report a message): shown only when allowed, never on your own message.
@@ -230,10 +232,10 @@ export const MessageMenu: React.FC<{
   at?: { x: number; y: number } | null;
   onClose: () => void;
   onReacted: (reactions: ChatReaction[]) => void;
-  onHidden: () => void;
-  onUnsent: () => void;
+  onHidden: (ids: number[]) => void;
+  onUnsent: (ids: number[]) => void;
   confirm: (message: string) => Promise<boolean>;
-}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSave, onSaveAll, onForwardAll, setCount = 0, onSelect, onReport, onMessageSender, onReplyPrivately, reactOnly, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
+}> = ({ token, msg, meId, isRoomAdmin, onReply, onEdit, onForward, isPinned, onPin, onUnpin, onStarred, onTranslate, onTranscribe, onSave, onSaveAll, onForwardAll, setIds = [], onSelect, onReport, onMessageSender, onReplyPrivately, reactOnly, at, onClose, onReacted, onHidden, onUnsent, confirm }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // The "+" after the six quick reactions: any emoji.
@@ -262,6 +264,12 @@ export const MessageMenu: React.FC<{
     } finally {
       setBusy('');
     }
+  };
+  // A photo of a set: all of them, or only this one? Null = changed their mind.
+  const whichToDelete = async (one: string, several: string): Promise<number[] | null> => {
+    if (setIds.length < 2) return (await confirm(one)) ? [msg.id] : null;
+    const pick = await choiceDialog(several, [{ key: 'all', label: `All ${setIds.length} photos` }, { key: 'one', label: 'Only this photo' }], { title: 'Delete photos', tone: 'danger' });
+    return pick === 'all' ? [...setIds] : pick === 'one' ? [msg.id] : null;
   };
   const reactWith = async (e: string) => {
     rememberEmoji(e);
@@ -357,13 +365,13 @@ export const MessageMenu: React.FC<{
       }),
     !unsent &&
       !!onSaveAll &&
-      item('save-all', <FolderDown className="w-4 h-4" />, `Save all ${setCount} photos${canAskWhere() ? '…' : ''}`, () => {
+      item('save-all', <FolderDown className="w-4 h-4" />, `Save all ${setIds.length} photos${canAskWhere() ? '…' : ''}`, () => {
         onSaveAll();
         onClose();
       }),
     !unsent &&
       !!onForwardAll &&
-      item('forward-all', <ForwardIcon className="w-4 h-4" />, `Forward all ${setCount} photos`, () => {
+      item('forward-all', <ForwardIcon className="w-4 h-4" />, `Forward all ${setIds.length} photos`, () => {
         onForwardAll();
         onClose();
       }),
@@ -436,19 +444,27 @@ export const MessageMenu: React.FC<{
         onClose();
       }),
     item('hide', <Trash2 className="w-4 h-4" />, 'Delete for me', async () => {
-      if (!(await confirm('Delete this message for you? Others still see it.'))) return;
-      if (await call('hide', '/api/chat/messages/hide', { messageIds: [msg.id] })) {
-        onHidden();
+      const ids = await whichToDelete('Delete this message for you? Others still see it.', 'Delete for you? Others still see them.');
+      if (!ids) return;
+      if (await call('hide', '/api/chat/messages/hide', { messageIds: ids })) {
+        onHidden(ids);
         onClose();
       }
     }, true),
     canUnsend &&
       item('unsend', <Ban className="w-4 h-4" />, mine ? 'Delete for everyone (unsend)' : 'Delete for everyone (as admin)', async () => {
-        if (!(await confirm('Delete this message for everyone? It is replaced by "This message was deleted".'))) return;
-        if (await call('unsend', `/api/chat/messages/${msg.id}/unsend`)) {
-          onUnsent();
-          onClose();
+        const ids = await whichToDelete(
+          'Delete this message for everyone? It is replaced by "This message was deleted".',
+          'Delete for everyone? They are replaced by "This message was deleted".'
+        );
+        if (!ids) return;
+        const gone: number[] = [];
+        for (const id of ids) {
+          if (!(await call('unsend', `/api/chat/messages/${id}/unsend`))) break; // the reason is shown in the menu
+          gone.push(id);
         }
+        if (gone.length) onUnsent(gone);
+        if (gone.length === ids.length) onClose();
       }, true)
   ].filter(Boolean);
   const note = mine && !unsent && (!canEdit || !canUnsend) && (
@@ -636,7 +652,7 @@ export interface ChatProfile {
   };
   links?: { message_id: number; url: string; created_at: string; sender_name: string }[];
   person: null | { id: number; name: string; username: string; about: string; email: string; phone: string; extension_no?: string; designation: string; department: string; branch: string; employee_id: string };
-  commonGroups: { id: number; type: string; title: string | null }[];
+  commonGroups: (Pick<ChatRoom, 'id' | 'type' | 'has_avatar' | 'avatar_version'> & { title: string | null })[];
   media: { id: number; message_type: 'image' | 'file' | 'audio' | 'video'; attachment_filename: string | null; content?: string | null; created_at: string; sender_id?: number; sender_name: string; payload?: string | null; is_forwarded?: unknown }[];
   starredCount?: number;
 }
@@ -772,15 +788,13 @@ export const SharedMedia: React.FC<{
   );
 };
 
-export const CommonGroups: React.FC<{ groups: ChatProfile['commonGroups']; onOpen: (id: number) => void }> = ({ groups, onOpen }) =>
+export const CommonGroups: React.FC<{ token: string; groups: ChatProfile['commonGroups']; onOpen: (id: number) => void }> = ({ token, groups, onOpen }) =>
   groups.length ? (
     <div className="px-4 py-3">
       <div className="text-xs font-semibold uppercase text-slate-400 mb-1">{groups.length} group{groups.length === 1 ? '' : 's'} in common</div>
       {groups.map((g) => (
         <button key={g.id} type="button" onClick={() => onOpen(g.id)} className="w-full flex items-center gap-3 py-2 text-left hover:bg-slate-50 rounded-lg px-1">
-          <span className="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center">
-            {g.type === 'community' ? <Shield className="w-4 h-4" /> : <Users className="w-4 h-4" />}
-          </span>
+          <GroupAvatar token={token} room={g} color={avatarColorFor(g.title || 'Group')} className="w-8 h-8" iconClass="w-4 h-4" />
           <span className="text-sm text-slate-800 truncate">{g.title || 'Group'}</span>
         </button>
       ))}
@@ -984,13 +998,18 @@ export const ForwardPopup: React.FC<{
           {roomRows.map((r) =>
             row(
               `r:${r.id}`,
-              <UserAvatar
-                userId={r.type === 'direct' ? r.other_participant?.id : null}
-                name={roomName(r)}
-                token={token}
-                className="w-9 h-9 text-xs"
-                fallback={r.is_self ? <Bookmark className="w-4 h-4" /> : r.type === 'community' ? <Shield className="w-4 h-4" /> : r.type === 'group' ? <Users className="w-4 h-4" /> : undefined}
-              />,
+              // A group with its own photo, as in the chat list.
+              r.type !== 'direct' && r.has_avatar ? (
+                <GroupAvatar token={token} room={r} color={avatarColorFor(roomName(r))} className="w-9 h-9" iconClass="w-4 h-4" />
+              ) : (
+                <UserAvatar
+                  userId={r.type === 'direct' ? r.other_participant?.id : null}
+                  name={roomName(r)}
+                  token={token}
+                  className="w-9 h-9 text-xs"
+                  fallback={r.is_self ? <Bookmark className="w-4 h-4" /> : r.type === 'community' ? <Shield className="w-4 h-4" /> : r.type === 'group' ? <Users className="w-4 h-4" /> : undefined}
+                />
+              ),
               roomName(r),
               r.is_self ? 'নিজের কাছে রেখে দিন' : r.type === 'direct' ? '' : r.type === 'community' ? 'Community' : 'Group'
             )
