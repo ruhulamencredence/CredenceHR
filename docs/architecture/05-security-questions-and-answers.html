@@ -812,6 +812,8 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 উত্তর: না। অন্যজন শুধু আপনার লেখা আর শেষ দিনটা দেখে; ছুটির ধরন বা কারণ কোনো উত্তরে থাকে না। "Away till" শুধু সে-ই দেখে যার সাথে আপনার দুজনের চ্যাট আছে। Auto reply শুধু মানুষের পাঠানো message-এর পর যায়, auto reply-এর পর কখনো না, আর একজনকে ২০ ঘণ্টায় একবার (<code>ChatAutoReply.ts</code>)। সুবিধাটা আলাদা switch, শুরুতে সবার বন্ধ।</p>
 <p><strong>প্রশ্ন: Select chats দিয়ে একসাথে অনেক chat clear করলে অন্যদের message কি মুছে যায়?</strong>
 উত্তর: না। শুধু নিজের পর্দা থেকে সরে, starred message থাকে, অন্যরা আগের মতোই দেখেন। কাজটা সার্ভার শুধু নিজের সদস্য থাকা chat-এ করে, আর <strong>Chat: select several chats</strong> switch লাগে (<code>ChatSelectChats.ts</code>)।</p>
+<p><strong>প্রশ্ন: Export chat দিয়ে কেউ কি অন্যের chat বা মুছে ফেলা message নামিয়ে নিতে পারেন? (২৯ ডিসেম্বর ২০২৬)</strong>
+উত্তর: না। যাঁকে Module Access-এ "Chat: export chat" দেওয়া হয়েছে তিনি শুধু নিজে যে chat-এ আছেন সেটাই নিতে পারেন, আর তাতে যা পর্দায় দেখতে পান শুধু তা-ই থাকে। Server প্রতিবার switch ও সদস্যপদ দেখে, আর প্রতিটা export Chat Data → Activity log-এ লেখা থাকে। তবে নামানো ফাইল app-এর নিয়ন্ত্রণের বাইরে, তাই অল্প মানুষকে দিন।</p>
 <p><strong>প্রশ্ন: Chat-এ bold, list এসব আসায় কেউ message-এর ভেতর code বা script চালাতে পারবে কি?</strong>
 উত্তর: না। Message শুধু লেখা হিসেবেই জমা থাকে, HTML হিসেবে কখনো দেখানো হয় না; <code>*bold*</code>-এর মতো কয়েকটা চিহ্ন app নিজে চিনে সাজায় (<code>src/lib/chatFormat.ts</code>)। Code বোতাম শুধু অক্ষরের চেহারা বদলায়, কিছু চালায় না।</p>
 <p><strong>প্রশ্ন: আমার Quick replies অন্য কেউ দেখতে পারে কি? আর Document দিয়ে ছবি পাঠালে বাড়তি কিছু জানা যায় কি?</strong>

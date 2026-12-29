@@ -477,6 +477,15 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <td>ব্রাউজারে PDF পাতা আঁকা, ডাউনলোড ছাড়াই।</td>
 </tr>
 <tr>
+<td>Caladea (ফন্ট ফাইল, প্যাকেজ নয়)</td>
+<td>1.x</td>
+<td>OFL-1.1</td>
+<td>1</td>
+<td><code>src/assets/fonts/caladea/</code>, <code>pdfCambria.ts</code></td>
+<td>যেসব PDF-এ Cambria ফন্ট ভরা নেই (ERP-এর MRR রিপোর্ট), সেখানে Cambria-র বদলি</td>
+<td>Cambria-র সমান মাপের অক্ষর, তাই ফাঁক ঠিক থাকে; ফ্রি। শুধু এমন PDF খুললে নামে।</td>
+</tr>
+<tr>
 <td><code>react</code></td>
 <td>19.3.1</td>
 <td>MIT</td>
@@ -884,7 +893,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <ul>
 <li>Admin Panel-এর প্রতিটা module-এর পাতা আলাদা ফাইল (<code>lazyPanel</code> in <code>AdminPanel.tsx</code>) — সব module-ওয়ালা account (Superadmin) আর সব পাতা একসাথে download করে না।</li>
 <li>Profile, CredenceHR AI Assistant, Profile → Service Book / My Asset, মানচিত্রের popup, Tracking report: খুললে তবেই।</li>
-<li>Excel / PDF export: বোতাম চাপলে লাইব্রেরি নামে; PDF দেখা <code>src/lib/pdfjs.ts</code> দিয়ে।</li>
+<li>Excel / PDF export: বোতাম চাপলে লাইব্রেরি নামে; PDF দেখা <code>src/lib/pdfjs.ts</code>-এর <code>openPdf</code> দিয়ে। PDF-এ Cambria ফন্ট ভরা না থাকলে <code>pdfCambria.ts</code> দেখানোর আগে (শুধু স্ক্রিনের কপিতে, ফাইলে নয়) ফন্টের নম্বরগুলোকে অক্ষরে ফেরায়, নইলে মোবাইলে <code>GRL (12"x24")</code> ভাঙা চিহ্ন হয়ে আসত (২৯ ডিসেম্বর)। পাসওয়ার্ড-সুরক্ষিত PDF বদলানো হয় না।</li>
 <li>অ্যানিমেশন JSON: <code>useLottieJson</code> (<code>LazyLottie.tsx</code>)।</li>
 <li>অ্যানিমেশনের player: <code>lottie-react</code>-এর index তিনটা player (full, svg, light) একসাথে আনত — ২০৪ KB gzip, প্রথম অ্যানিমেশন দেখালেই। এখন <code>vite.config.ts</code>-এর alias <code>lottie-react/full</code> ও <code>lottie-react/light</code> দিয়ে <code>LazyLottie.tsx</code> শুধু যেটা লাগে সেটা আনে: Leave card / spinner-এ full (~৮৪ KB gzip), notice popup-এ light (~৫৩ KB gzip); svg player আর নামে না (২০২৬-১১-১৯)।</li>
 <li><strong>Android app-এ হালকা glass (২০২৬-১১-১৯):</strong> frosted blur (<code>backdrop-filter</code>) প্রতিটা frame-এ পেছনের পুরো পাতা নতুন করে ঝাপসা করে — কম দামি ফোনের WebView-এ এটাই ঝাঁকুনির মূল কারণ ছিল (More sheet scroll: ৩০ fps)। <code>main.tsx</code> Android app-এ <code>html[data-lite-glass]</code> বসায় (৪ core বা ৪ GB-এর কম ফোনে <code>"low"</code>); <code>index.css</code>-এর প্রতিটা blur <code>blur(calc(Npx * var(--glass-k, 1)))</code> — website ও iPhone-এ মান ঠিক আগের মতো, Android-এ ছোট (Tailwind-এর <code>--blur-*</code>-ও)। Popup-এর পেছনের blur পুরো থাকে (দেখতে একই), তার ওপরের card আর দ্বিতীয়বার blur করে না, একটু ঘন রঙ পায় — More sheet ৩০ → ~৪২ fps।</li>

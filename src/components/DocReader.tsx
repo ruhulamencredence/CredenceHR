@@ -10,7 +10,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpenCheck, CheckCircle2, Loader2 } from 'lucide-react';
-import { loadPdfjs } from '../lib/pdfjs';
+import { openPdf } from '../lib/pdfjs';
 import { apiUrl } from '../lib/api';
 import { esignFetch } from '../lib/esign';
 import { MailPopup as Popup } from './mail/MailPopup';
@@ -39,8 +39,7 @@ export const DocReader: React.FC<{ token: string; docId: number; title: string; 
           url = URL.createObjectURL(new Blob([bytes], { type }));
           if (!cancelled) setImage(url);
         } else {
-          const pdfjsLib = await loadPdfjs();
-          const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+          const pdf = await openPdf(bytes);
           if (cancelled) return;
           setPages(pdf.numPages);
           const width = Math.min(820, (box.current?.clientWidth || 600) - 16);

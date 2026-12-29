@@ -24,7 +24,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { Ban, ChevronDown, ChevronUp, Download, Flag, Loader2, MessageSquareShare, MoreVertical, Pin, PinOff, Reply, Search, Share2, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { UserAvatar } from '../UserAvatar';
-import { loadPdfjs } from '../../lib/pdfjs';
+import { loadPdfjs, openPdf } from '../../lib/pdfjs';
 import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { chatAttachmentUrl, type ChatViewerActions } from './ChatImageViewer';
@@ -99,8 +99,7 @@ export const ChatDocViewer: React.FC<{
         const url = await chatAttachmentUrl(token, id);
         if (!url) throw new Error('Could not open the file.');
         const data = new Uint8Array(await (await fetch(url)).arrayBuffer());
-        const pdfjs = await loadPdfjs();
-        const d = await pdfjs.getDocument({ data }).promise;
+        const d = await openPdf(data);
         if (cancelled) return;
         const s: { w: number; h: number }[] = [];
         for (let n = 1; n <= d.numPages; n++) {

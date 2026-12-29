@@ -14,7 +14,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Download, FileText, Loader2, Paperclip, Share2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { apiUrl } from '../lib/api';
-import { loadPdfjs } from '../lib/pdfjs';
+import { openPdf } from '../lib/pdfjs';
 import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../lib/saveFile';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 
@@ -95,8 +95,7 @@ export const AttachmentViewer: React.FC<{
           made = URL.createObjectURL(b);
           setImgUrl(made);
         } else if (k === 'pdf') {
-          const pdfjsLib = await loadPdfjs();
-          const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await b.arrayBuffer()) }).promise;
+          const pdf = await openPdf(new Uint8Array(await b.arrayBuffer()));
           if (cancelled) return;
           setPages(pdf.numPages);
           const width = Math.min(860, (boxRef.current?.clientWidth || 600) - 24);
