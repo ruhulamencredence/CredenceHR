@@ -13,7 +13,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArchiveRestore, Pin, PinOff, MailOpen, Mail, Heart, HeartOff, ListPlus, Eraser, Trash2, LogOut, ChevronRight, ChevronDown, Check, Plus, X, Info, Search, CheckSquare, Bell, BellOff, Timer, Palette, XCircle } from 'lucide-react';
+import { Archive, ArchiveRestore, Pin, PinOff, MailOpen, Mail, Heart, HeartOff, ListPlus, Eraser, Trash2, LogOut, ChevronRight, ChevronDown, Check, Plus, X, Info, Search, CheckSquare, Bell, BellOff, Timer, Palette, XCircle, Download } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
 import { confirmDialog, promptDialog } from '../../lib/confirmDialog';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
@@ -233,12 +233,14 @@ export interface ChatHeaderActions {
   onDisappearing: () => void;
   onWallpaper: () => void;
   onCloseChat: () => void;
+  // Export chat (ChatExport.tsx): only for an account that has it.
+  onExport?: () => void;
 }
 
 // The menu for one chat: a small glass card next to the ⌄ (computer), or a
 // glass sheet from the bottom (phone, `anchor` null). With `header` it is the
 // open chat's ⋮ menu instead: Contact / Group info, Search, Select messages,
-// Mute, Disappearing messages, Chat wallpaper, Favorites, lists, Close chat,
+// Mute, Disappearing messages, Chat wallpaper, Favorites, lists, Export chat, Close chat,
 // Clear and Delete / Exit — no Archive / Pin / Mark unread (those stay on the row).
 export const ChatRoomMenu: React.FC<{
   token: string;
@@ -442,6 +444,11 @@ export const ChatRoomMenu: React.FC<{
           <button type="button" className={item} onClick={() => setShowLists(true)}>
             <ListPlus className={ic} /> <span className="flex-1">Add to list</span> <ChevronRight className="w-4 h-4 text-slate-400" />
           </button>
+          {header?.onExport && (
+            <button type="button" className={item} onClick={go(header.onExport)} data-testid="chat-head-export">
+              <Download className={ic} /> Export chat
+            </button>
+          )}
           {header && (
             <button type="button" className={item} onClick={go(header.onCloseChat)} data-testid="chat-head-close">
               <XCircle className={ic} /> Close chat

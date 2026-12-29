@@ -64,6 +64,7 @@ import { ensureQuickRepliesSchema, registerQuickReplyRoutes } from "./ChatQuickR
 import { autoReplyFor, ensureAutoReplySchema, registerAutoReplyRoutes } from "./ChatAutoReply";
 import { keepMentions } from "./src/lib/chatMentions";
 import { BATCH_ID } from "./src/lib/chatPhotoBatch";
+import { registerChatExportRoutes } from "./ChatExport";
 import { hasFormat, isFormatted, stripFormat, wordsOf } from "./src/lib/chatFormat";
 
 interface ChatRouteDeps {
@@ -2992,6 +2993,11 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   registerSelectChatsRoutes(app, {
     authenticateToken, requireChat, queryDB, muteFor: MUTE_FOR, maxPins: MAX_PINS, markRead: markRoomsRead,
     changed: (userId) => io.to(`user:${userId}`).emit("my_rooms_changed"),
+  });
+  registerChatExportRoutes(app, {
+    authenticateToken, requireChat, queryDB,
+    canOpen: async (roomId, user) => (await isMember(queryDB, roomId, user.id)) && !(await selfRoomLocked(queryDB, roomId, user)),
+    audit: (actorId, action, roomId, detail) => chatAudit(queryDB, actorId, action, roomId, detail),
   });
   const ensureSettings = (userId: number, roomId: number) =>
     queryDB("INSERT IGNORE INTO chat_room_settings (user_id, room_id) VALUES (?, ?)", [userId, roomId]);
