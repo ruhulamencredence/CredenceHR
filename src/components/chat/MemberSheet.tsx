@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { X, MessageSquareText, Phone, PhoneCall, Mail, Briefcase, Building2, IdCard, Users, Shield, Trash2, Loader2, MapPin } from 'lucide-react';
+import { avatarColorFor } from '../UserAvatar';
+import { GroupAvatar } from './GroupInfo';
+import type { ChatProfile } from './ChatExtras';
+import { X, MessageSquareText, Phone, PhoneCall, Mail, Briefcase, Building2, IdCard, Shield, Trash2, Loader2, MapPin } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
 import { PersonPhoto } from './PersonPhoto';
 
@@ -39,7 +42,7 @@ export const MemberSheet: React.FC<{
   onRemove: () => void;
 }> = ({ token, roomId, member, isRoomAdmin, isMe = false, onClose, onMessage, onCall, onOpenGroup, onToggleAdmin, onRemove }) => {
   const [person, setPerson] = useState<Person | null>(null);
-  const [groups, setGroups] = useState<{ id: number; type: string; title: string }[]>([]);
+  const [groups, setGroups] = useState<ChatProfile['commonGroups']>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -136,7 +139,7 @@ export const MemberSheet: React.FC<{
               <div className="liquid-glass-inset rounded-[20px] divide-y divide-black/5">
                 {groups.slice(0, 8).map((g) => (
                   <button key={g.id} type="button" onClick={() => onOpenGroup(g.id)} className="w-full flex items-center gap-3 px-4 py-2 text-left text-sm hover:bg-black/5">
-                    <Users className="w-4 h-4 text-slate-400 shrink-0" />
+                    <GroupAvatar token={token} room={g} color={avatarColorFor(g.title || 'Group')} className="w-7 h-7" iconClass="w-3.5 h-3.5" />
                     <span className="truncate">{g.title}</span>
                   </button>
                 ))}

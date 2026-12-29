@@ -726,7 +726,7 @@ async function personCard(queryDB: ChatRouteDeps["queryDB"], userId: number, vie
   };
   const commonGroups =
     (await queryDB(
-      `SELECT r.id, r.type, r.title FROM chat_rooms r
+      `SELECT r.id, r.type, r.title, (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version FROM chat_rooms r
         JOIN chat_room_members a ON a.room_id = r.id AND a.user_id = ?
         JOIN chat_room_members b ON b.room_id = r.id AND b.user_id = ?
        WHERE r.type <> 'direct' ORDER BY r.title`,

@@ -5082,7 +5082,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               )}
             </div>
             {activeRoom.type === 'direct' && profile && (
-              <CommonGroups
+              <CommonGroups token={token}
                 groups={profile.commonGroups}
                 onOpen={(id) => {
                   setShowInfoPanel(false);
