@@ -278,9 +278,9 @@
  "L. Assets & Vehicles": [
   "asset_assignment_claims",
   "asset_assignments",
+  "asset_empties",
   "asset_requisition_events",
   "asset_requisition_items",
-  "asset_empties",
   "asset_requisitions",
   "asset_return_items",
   "asset_settings",
