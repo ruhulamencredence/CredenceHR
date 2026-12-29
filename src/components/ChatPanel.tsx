@@ -5315,7 +5315,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onTranscribe={canTranscribe ? () => void transcribeMessage(menuMsg) : undefined}
           onSave={menuMsg.has_attachment && !menuMsg.unsent_at && menuMsg.message_type !== 'sticker' ? () => void saveFiles([menuMsg]) : undefined}
           onSaveAll={menuAlbum.length > 1 ? () => void saveFiles(menuAlbum) : undefined}
-          setCount={menuAlbum.length}
+          setIds={menuAlbum.map((m) => m.id)}
           onSelect={canSelect ? () => setSelectIds(selectableIdsOf(menuMsg.id).slice(0, SELECT_MAX)) : undefined}
           onReport={canReport ? () => setReportMsg(menuMsg) : undefined}
           onReplyPrivately={
@@ -5349,8 +5349,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             setTimeout(() => messageInputRef.current?.focus(), 50);
           }}
           onReacted={(reactions) => patchMessage(menuMsg.id, { reactions })}
-          onHidden={() => setMessages((prev) => prev.filter((m) => m.id !== menuMsg.id))}
-          onUnsent={() => patchMessage(menuMsg.id, unsentPatch)}
+          onHidden={(ids) => setMessages((prev) => prev.filter((m) => !ids.includes(m.id)))}
+          onUnsent={(ids) => ids.forEach((id) => patchMessage(id, unsentPatch))}
         />
       )}
       {canNotices && showNotices && (
