@@ -63,7 +63,7 @@ import { registerSelectChatsRoutes } from "./ChatSelectChats";
 import { ensureQuickRepliesSchema, registerQuickReplyRoutes } from "./ChatQuickReplies";
 import { autoReplyFor, ensureAutoReplySchema, registerAutoReplyRoutes } from "./ChatAutoReply";
 import { keepMentions } from "./src/lib/chatMentions";
-import { BATCH_ID } from "./src/lib/chatPhotoBatch";
+import { BATCH_ID, batchOf, sentTogether } from "./src/lib/chatPhotoBatch";
 import { registerChatExportRoutes } from "./ChatExport";
 import { hasFormat, isFormatted, stripFormat, wordsOf } from "./src/lib/chatFormat";
 
@@ -2452,7 +2452,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       return [];
     }
   };
-  const forwardInto = async (req: any, src: any, roomId: number): Promise<boolean> => {
+  // batch: photos forwarded together stay one set (src/lib/chatPhotoBatch.ts).
+  const forwardInto = async (req: any, src: any, roomId: number, batch: string | null = null): Promise<boolean> => {
     if (!(await roomRules(queryDB, roomId, req.user))?.canSend) return false;
     const message = await insertChatMessage(queryDB, {
       roomId,
@@ -2465,6 +2466,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       attachmentFilename: src.attachment_filename,
       // Which sticker it is.
       payload: src.message_type === "sticker" ? (typeof src.payload === "string" ? src.payload : JSON.stringify(src.payload)) : null,
+      batch,
       forwarded: true,
       mentionIds: pickedOf(src.payload),
       formatted: isFormatted(src.payload)
@@ -2479,7 +2481,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
     void answerIfAway(io, queryDB, message);
     return true;
   };
-  const FORWARD_COLUMNS = "id, room_id, message_type, content, attachment_filename, attachment_mimetype, attachment_path, attachment_data, unsent_at, payload";
+  const FORWARD_COLUMNS = "id, room_id, sender_id, created_at, is_forwarded, message_type, content, attachment_filename, attachment_mimetype, attachment_path, attachment_data, unsent_at, payload";
 
   // Several at once (Chat: select several messages): up to 20 messages, oldest first, into up to 5 chats. Needs the
   // Module Access switch — checked here, not only by hiding the button. Messages that cannot be forwarded (a
@@ -2488,13 +2490,19 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   app.post("/api/chat/messages/forward-many", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const me: any[] = (await queryDB("SELECT role, can_select_chat_messages AS ok FROM users WHERE id = ?", [req.user.id])) || [];
-      if (me[0]?.role !== "superadmin" && !Number(me[0]?.ok)) return res.status(403).json({ error: "Forwarding several messages is not turned on for your account.", code: "SELECT_NOT_ALLOWED" });
+      const mayPick = me[0]?.role === "superadmin" || !!Number(me[0]?.ok);
       const ids = [...new Set<number>((Array.isArray(req.body?.messageIds) ? req.body.messageIds : []).map(Number).filter((n: number) => n > 0))];
       if (!ids.length) return res.status(400).json({ error: "Pick at least one message." });
       if (ids.length > 20) return res.status(400).json({ error: "You can forward up to 20 messages at a time." });
       const srcs: any[] = (await queryDB(`SELECT ${FORWARD_COLUMNS} FROM chat_messages WHERE id IN (${ids.map(() => "?").join(",")}) AND deleted_at IS NULL ORDER BY id`, ids)) || [];
       if (srcs.length !== ids.length) return res.status(404).json({ error: "A message was not found." });
       for (const src of srcs) if (!(await isMember(queryDB, src.room_id, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      // One set of photos (sent together, at most 10) is one bubble: anyone in the chat may forward it whole.
+      const together = (a: any) => ({ ...a, caption: a.content, batch: batchOf(typeof a.payload === "string" ? a.payload : a.payload && JSON.stringify(a.payload)) });
+      const oneSet =
+        srcs.length <= 10 &&
+        srcs.every((m, i) => m.message_type === "image" && m.room_id === srcs[0].room_id && (!i || sentTogether(together(srcs[i - 1]), together(m))));
+      if (!mayPick && !oneSet) return res.status(403).json({ error: "Forwarding several messages is not turned on for your account.", code: "SELECT_NOT_ALLOWED" });
       const ok = srcs.filter((m) => !forwardable(m));
       if (!ok.length) return res.status(400).json({ error: "None of these messages can be forwarded." });
       const t = await forwardTargets(req);
@@ -2502,7 +2510,13 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const sent: number[] = [];
       for (const roomId of t.roomIds) {
         let any = false;
-        for (const src of ok) any = (await forwardInto(req, src, roomId)) || any;
+        // A new id for each set, so its copies are shown together too.
+        const sets = new Map<string, string>();
+        for (const src of ok) {
+          const from = src.message_type === "image" ? together(src).batch || (oneSet ? "set" : null) : null;
+          if (from && !sets.has(from)) sets.set(from, crypto.randomUUID());
+          any = (await forwardInto(req, src, roomId, from ? sets.get(from)! : null)) || any;
+        }
         if (any) sent.push(roomId);
       }
       res.json({ forwarded: sent.length, roomIds: sent, messages: ok.length, skipped: srcs.length - ok.length });
