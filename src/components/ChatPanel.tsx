@@ -17,7 +17,7 @@
 import type { CalendarTarget } from './chat/ChatCalendar';
 import { quoteOfMessage, quoteOfReply } from '../lib/chatQuote';
 import { QuoteThumb, QuoteWords } from './chat/ChatQuote';
-import { ChatImageViewer, photoItem, type ChatImageItem, type ChatViewerActions } from './chat/ChatImageViewer';
+import { ChatImageViewer, photoItem, type ChatImageItem, type ChatViewerActions, chatAttachmentUrl } from './chat/ChatImageViewer';
 import { ChatDocViewer, type ChatDocItem } from './chat/ChatDocViewer';
 import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
@@ -31,6 +31,7 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
+import { saveItems } from '../lib/saveAs';
 import { CalendarDays, Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, CheckSquare, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Music, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
 import { QuickRepliesPopup, SlashReplyList, useQuickReplies, useSlashReplies } from './chat/ChatQuickReplies';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
@@ -1170,6 +1171,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const head = albums.memberOf.get(id);
     const members = head !== undefined ? albums.heads.get(head) : null;
     return members ? members.filter((m) => !m._pending && !m.unsent_at).map((m) => m.id) : [id];
+  };
+  // Save photos and files from the message menu or the select bar (lib/saveAs.ts asks where, on a computer).
+  const savable = (m: ChatMessage) => !!m.has_attachment && !m.unsent_at && !m._pending && m.message_type !== 'sticker';
+  const menuAlbum = menuMsg ? selectableIdsOf(menuMsg.id).map((id) => messages.find((m) => m.id === id)).filter((m): m is ChatMessage => !!m && savable(m)) : [];
+  const saveFiles = async (list: ChatMessage[]) => {
+    const n = await saveItems(
+      list.map((m) => ({
+        name: m.attachment_filename || `${m.message_type}-${m.id}.${(m.attachment_mimetype?.split('/')[1]?.split(/[;+]/)[0] || 'jpg').replace('jpeg', 'jpg')}`,
+        load: async () => {
+          const url = await chatAttachmentUrl(token, m.id);
+          if (!url) throw new Error('not loaded');
+          return (await fetch(url)).blob();
+        }
+      }))
+    );
+    // The Android app shows its own "Saved to Gallery" for one.
+    if (n === null || (n === 1 && list.length === 1 && Capacitor.isNativePlatform())) return;
+    setToast(n === list.length ? (n === 1 ? 'Saved.' : `Saved ${n} files.`) : n ? `Saved ${n} of ${list.length}. Try the rest again.` : 'Could not save. Try again.');
+    setTimeout(() => setToast(''), 3000);
   };
   // The message the "N unread messages" line sits above: the first one from someone else after where reading stopped
   // (or the oldest loaded one when the unread run starts before it).
@@ -4295,6 +4315,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         }}>
                         <Star className="w-4 h-4" />
                       </button>
+                      <button type="button" disabled={none || !chosen.some(savable)} className={btn} aria-label="Save" title="Save" data-testid="chat-select-save"
+                        onClick={() => {
+                          void saveFiles(chosen.filter(savable));
+                          setSelectIds(null);
+                        }}>
+                        <Download className="w-4 h-4" />
+                      </button>
                       <button type="button" disabled={none} className={btn} aria-label="Forward" title="Forward" data-testid="chat-select-forward"
                         onClick={() => setForwardMany(chosen)}>
                         <ForwardIcon className="w-4 h-4" />
@@ -5280,6 +5307,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           confirm={(m) => confirmDialog(m, { tone: 'danger' })}
           onTranslate={canTranslate ? () => void translateMessage(menuMsg) : undefined}
           onTranscribe={canTranscribe ? () => void transcribeMessage(menuMsg) : undefined}
+          onSave={menuMsg.has_attachment && !menuMsg.unsent_at && menuMsg.message_type !== 'sticker' ? () => void saveFiles([menuMsg]) : undefined}
+          onSaveAll={menuAlbum.length > 1 ? () => void saveFiles(menuAlbum) : undefined}
+          saveAllCount={menuAlbum.length}
           onSelect={canSelect ? () => setSelectIds(selectableIdsOf(menuMsg.id).slice(0, SELECT_MAX)) : undefined}
           onReport={canReport ? () => setReportMsg(menuMsg) : undefined}
           onReplyPrivately={
