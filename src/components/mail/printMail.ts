@@ -20,13 +20,16 @@ const PAGE_CSS = `
   body { margin: 0; font: 13px/1.5 "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif; color: #111827; }
   h1 { font-size: 19px; line-height: 1.3; margin: 0 0 12px; overflow-wrap: anywhere; }
   section { border-top: 1px solid #9ca3af; padding: 10px 0 18px; }
+  section:last-of-type { padding-bottom: 0; } /* the space after the last mail alone could take one more, empty page */
   .head { break-inside: avoid; break-after: avoid; margin-bottom: 12px; font-size: 12px; overflow-wrap: anywhere; }
   .head b { display: inline-block; min-width: 44px; color: #4b5563; font-weight: 600; }
   .files { margin-top: 12px; font-size: 12px; break-inside: avoid; overflow-wrap: anywhere; }
 `;
 const BODY_CSS = `
   :host { display: block; overflow-wrap: anywhere; }
-  img { max-width: 100%; height: auto; }
+  /* A picture taller than the page (a phone photo) is fitted into one page: it used to be cut across two, after an empty one.
+     100vh = the page on paper; 900px = the lowest upright one (Letter), should a browser measure vh by the frame. Both leave room for the line and padding under the picture, else those alone take one more page. */
+  img { max-width: 100%; height: auto; max-height: min(100vh - 48px, 900px) !important; object-fit: contain; object-position: left top; break-inside: avoid; }
   table { max-width: 100%; }
   pre { white-space: pre-wrap; font-family: inherit; margin: 0; }
   blockquote { margin: 0 0 0 .6em; padding-left: .8em; border-left: 3px solid #cbd5e1; color: #475569; }
