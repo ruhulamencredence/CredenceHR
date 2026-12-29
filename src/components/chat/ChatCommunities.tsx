@@ -5,11 +5,11 @@
 
 // Chat — the Communities section (Module Access -> Chat: Communities, off by default; the server checks it too):
 // every community this person is in, each with its groups. A group they are in opens like any chat; a group of the
-// community they are not in shows by name and member count only, with Ask to join (its admins
+// community they are not in shows by photo, name and member count only, with Ask to join (its admins
 // always decide; a Superadmin joins at once). Server: ChatRoutes.ts — GET /api/chat/communities/:id/groups, POST …/groups/:groupId/join.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Shield, Users, Plus, Link as LinkIcon, Loader2, ChevronRight } from 'lucide-react';
+import { Shield, Plus, Link as LinkIcon, Loader2, ChevronRight } from 'lucide-react';
 import type { ChatRoom } from '../../types';
 import { apiUrl } from '../../lib/api';
 import { GroupAvatar } from './GroupInfo';
@@ -18,6 +18,8 @@ import { avatarColor, roomDisplayName } from './ChatMessageParts';
 interface CommunityGroup {
   id: number;
   title: string;
+  has_avatar?: boolean;
+  avatar_version?: number;
   member_count: number;
   is_member: boolean;
   needs_approval: boolean;
@@ -150,13 +152,13 @@ export const ChatCommunities: React.FC<{
                   return (
                     <div key={g.id} className={`flex items-center gap-3 pl-8 pr-4 py-2 ${activeRoomId === g.id ? 'bg-blue-50' : ''}`} data-testid="community-group">
                       <button type="button" disabled={!open} onClick={() => open && onOpen(g.id)} className="flex-1 min-w-0 flex items-center gap-3 text-left disabled:cursor-default">
-                        {mine ? (
-                          <GroupAvatar token={token} room={mine} color={avatarColor(g.title)} className="w-10 h-10" iconClass="w-4 h-4" />
-                        ) : (
-                          <span className="w-10 h-10 rounded-full flex items-center justify-center text-white shrink-0" style={{ background: avatarColor(g.title) }}>
-                            <Users className="w-4 h-4" />
-                          </span>
-                        )}
+                        <GroupAvatar
+                          token={token}
+                          room={mine || { id: g.id, type: 'group', has_avatar: !!g.has_avatar, avatar_version: g.avatar_version }}
+                          color={avatarColor(g.title)}
+                          className="w-10 h-10"
+                          iconClass="w-4 h-4"
+                        />
                         <span className="flex-1 min-w-0">
                           <span className="block text-sm font-medium text-slate-900 truncate">{g.title}</span>
                           <span className={`block text-xs ${note?.id === g.id && note.bad ? 'text-rose-600' : 'text-slate-500'}`}>
