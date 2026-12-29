@@ -24,3 +24,9 @@ export function loadPdfjs(): Promise<typeof import('pdfjs-dist')> {
   }
   return pending;
 }
+
+/** Open a PDF to show it. Every viewer opens it here (see pdfCambria.ts). */
+export async function openPdf(data: Uint8Array) {
+  const [pdfjs, { withCambria }] = await Promise.all([loadPdfjs(), import('./pdfCambria')]);
+  return pdfjs.getDocument({ data: await withCambria(data) }).promise;
+}

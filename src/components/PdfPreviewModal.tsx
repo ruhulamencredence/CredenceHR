@@ -9,7 +9,7 @@ import { Lottie, useLottieJson } from './LazyLottie';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { Entry } from '../types';
 // pdf.js and its worker are fetched when a PDF is first shown (lib/pdfjs.ts).
-import { loadPdfjs } from '../lib/pdfjs';
+import { openPdf } from '../lib/pdfjs';
 const loadBusinessPlanAnimation = () => import('../assets/business-plan.json');
 
 const ZOOM_MIN = 0.5;
@@ -275,10 +275,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
         // pdf.js detaches/transfers the buffer it's given, so hand it a copy —
         // otherwise a second preview of the same doc (e.g. reopening after
         // Download) would fail with an already-detached-buffer error.
-        const pdfjsLib = await loadPdfjs();
-        if (cancelled) return;
-        const loadingTask = pdfjsLib.getDocument({ data: pdfBytes.slice() });
-        const pdf = await loadingTask.promise;
+        const pdf = await openPdf(pdfBytes.slice());
         if (cancelled || !pageStackRef.current) return;
 
         pageStackRef.current.innerHTML = '';

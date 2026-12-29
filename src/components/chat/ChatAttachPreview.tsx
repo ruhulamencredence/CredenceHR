@@ -29,7 +29,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { X, Plus, Send, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Film, Music, RotateCw, Undo2, Redo2, Crop, Pencil, Type, Square, MoveUpRight, Grid3x3, Smile, Copy, Download, Check, Minimize2, EllipsisVertical, Minus, Move } from 'lucide-react';
 import { EditOp, EDIT_COLORS, EDIT_WIDTHS, TEXT_FONT, TEXT_SIZE, applyOp, editedFile, loadBitmap, renderEdits, textEdge, textStepAt } from '../../lib/chatPhotoEdit';
-import { loadPdfjs } from '../../lib/pdfjs';
+import { openPdf } from '../../lib/pdfjs';
 import { useFileDrop, DropHere } from './ChatDrop';
 import type { Quote } from '../../lib/chatQuote';
 import { QuoteThumb, QuoteWords } from './ChatQuote';
@@ -359,8 +359,7 @@ function usePdfPreviews(drafts: AttachDraft[]) {
       made.current.set(d.key, null);
       (async () => {
         try {
-          const pdfjs = await loadPdfjs();
-          const doc = await pdfjs.getDocument({ data: new Uint8Array(await d.file.arrayBuffer()) }).promise;
+          const doc = await openPdf(new Uint8Array(await d.file.arrayBuffer()));
           const page = await doc.getPage(1);
           const v1 = page.getViewport({ scale: 1 });
           const viewport = page.getViewport({ scale: Math.min(2, 1100 / v1.width) });

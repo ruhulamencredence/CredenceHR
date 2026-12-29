@@ -1,12 +1,11 @@
 // A PDF's first page as a small JPEG (about 480 px wide, under 300 KB) and its
 // page count — drawn on the sender's device right after a PDF is sent in Chat,
 // so the bubble can show the page like WhatsApp (ChatRoutes.ts /thumb).
-import { loadPdfjs } from './pdfjs';
+import { openPdf } from './pdfjs';
 
 export async function makePdfThumb(file: Blob, width = 480): Promise<{ jpeg: Blob; pages: number } | null> {
   try {
-    const pdfjs = await loadPdfjs();
-    const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const doc = await openPdf(new Uint8Array(await file.arrayBuffer()));
     const page = await doc.getPage(1);
     const v1 = page.getViewport({ scale: 1 });
     const viewport = page.getViewport({ scale: width / v1.width });

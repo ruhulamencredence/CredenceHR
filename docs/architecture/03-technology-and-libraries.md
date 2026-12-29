@@ -71,6 +71,7 @@
 | `lottie-react` | 3.1.2 | MIT | 9 | `AuthHeroLottie.tsx`, `BookRideCard.tsx` | অ্যানিমেশন (লগইন, কার্ড) | ছোট JSON অ্যানিমেশন, ভিডিওর চেয়ে হালকা। |
 | `lucide-react` | 0.546.0 | ISC | 209 | `App.tsx`, `AccessTemplatesModal.tsx` | আইকন | হালকা, একরকম স্টাইল; ২০৯ ফাইলে ব্যবহৃত। |
 | `pdfjs-dist` | 6.4.299 | Apache-2.0 | 2 | `DocReader.tsx`, `PdfPreviewModal.tsx` | PDF দেখানো (DocReader, preview) | ব্রাউজারে PDF পাতা আঁকা, ডাউনলোড ছাড়াই। |
+| Caladea (ফন্ট ফাইল, প্যাকেজ নয়) | 1.x | OFL-1.1 | 1 | `src/assets/fonts/caladea/`, `pdfCambria.ts` | যেসব PDF-এ Cambria ফন্ট ভরা নেই (ERP-এর MRR রিপোর্ট), সেখানে Cambria-র বদলি | Cambria-র সমান মাপের অক্ষর, তাই ফাঁক ঠিক থাকে; ফ্রি। শুধু এমন PDF খুললে নামে। |
 | `react` | 19.3.1 | MIT | 242 | `App.tsx`, `ChatStandalone.tsx` | UI লাইব্রেরি (কম্পোনেন্ট, state) | বড় ইকোসিস্টেম; পেজ ছোট ছোট অংশে ভাগ করা যায়; JSX-এ লেখা ডিফল্টে escape হয় (XSS কম)। (Blade-এর বদলে) |
 | `react-dom` | 19.3.1 | MIT | 32 | `AlertsBell.tsx`, `AttendanceCorrectionModal.tsx` | React-কে ব্রাউজারে আঁকা | React-এর অংশ। |
 | `socket.io-client` | 4.8.4 | MIT | 1 | `chatSocket.ts` | Chat-এর ক্লায়েন্ট | socket.io সার্ভারের সাথে জোড়া। |
@@ -147,7 +148,7 @@
 
 - Admin Panel-এর প্রতিটা module-এর পাতা আলাদা ফাইল (`lazyPanel` in `AdminPanel.tsx`) — সব module-ওয়ালা account (Superadmin) আর সব পাতা একসাথে download করে না।
 - Profile, CredenceHR AI Assistant, Profile → Service Book / My Asset, মানচিত্রের popup, Tracking report: খুললে তবেই।
-- Excel / PDF export: বোতাম চাপলে লাইব্রেরি নামে; PDF দেখা `src/lib/pdfjs.ts` দিয়ে।
+- Excel / PDF export: বোতাম চাপলে লাইব্রেরি নামে; PDF দেখা `src/lib/pdfjs.ts`-এর `openPdf` দিয়ে। PDF-এ Cambria ফন্ট ভরা না থাকলে `pdfCambria.ts` দেখানোর আগে (শুধু স্ক্রিনের কপিতে, ফাইলে নয়) ফন্টের নম্বরগুলোকে অক্ষরে ফেরায়, নইলে মোবাইলে `GRL (12"x24")` ভাঙা চিহ্ন হয়ে আসত (২৯ ডিসেম্বর)। পাসওয়ার্ড-সুরক্ষিত PDF বদলানো হয় না।
 - অ্যানিমেশন JSON: `useLottieJson` (`LazyLottie.tsx`)।
 - অ্যানিমেশনের player: `lottie-react`-এর index তিনটা player (full, svg, light) একসাথে আনত — ২০৪ KB gzip, প্রথম অ্যানিমেশন দেখালেই। এখন `vite.config.ts`-এর alias `lottie-react/full` ও `lottie-react/light` দিয়ে `LazyLottie.tsx` শুধু যেটা লাগে সেটা আনে: Leave card / spinner-এ full (~৮৪ KB gzip), notice popup-এ light (~৫৩ KB gzip); svg player আর নামে না (২০২৬-১১-১৯)।
 - **Android app-এ হালকা glass (২০২৬-১১-১৯):** frosted blur (`backdrop-filter`) প্রতিটা frame-এ পেছনের পুরো পাতা নতুন করে ঝাপসা করে — কম দামি ফোনের WebView-এ এটাই ঝাঁকুনির মূল কারণ ছিল (More sheet scroll: ৩০ fps)। `main.tsx` Android app-এ `html[data-lite-glass]` বসায় (৪ core বা ৪ GB-এর কম ফোনে `"low"`); `index.css`-এর প্রতিটা blur `blur(calc(Npx * var(--glass-k, 1)))` — website ও iPhone-এ মান ঠিক আগের মতো, Android-এ ছোট (Tailwind-এর `--blur-*`-ও)। Popup-এর পেছনের blur পুরো থাকে (দেখতে একই), তার ওপরের card আর দ্বিতীয়বার blur করে না, একটু ঘন রঙ পায় — More sheet ৩০ → ~৪২ fps।
