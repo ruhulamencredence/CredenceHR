@@ -1350,6 +1350,59 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       // a note is a nicety — the change itself is already saved
     }
   };
+  // ---- A community's people come from its groups (WhatsApp Community) ----------
+  // Everyone in a community's groups is in the community too. Those this puts in are marked auto_linked: once they are
+  // in none of its groups they are taken out again. People an admin added to the community by hand, and its admins,
+  // stay; someone who left it (or was taken out) on purpose is not put back (chat_link_optout). Runs after every change
+  // to a group's members, and with the 10-minute job for anything missed.
+  const syncCommunity = async (communityId: number, actorId?: number): Promise<{ added: number; removed: number }> => {
+    const room = ((await queryDB("SELECT id, type, created_by FROM chat_rooms WHERE id = ?", [communityId])) || [])[0];
+    if (!room || room.type !== "community") return { added: 0, removed: 0 };
+    const inGroups = "SELECT gm.user_id FROM chat_room_members gm JOIN chat_rooms g ON g.id = gm.room_id WHERE g.parent_room_id = ? AND g.type = 'group'";
+    const missing: any[] =
+      (await queryDB(
+        `SELECT u.id FROM users u WHERE u.id IN (${inGroups}) AND ${CHAT_ON_SQL("u")} AND ${CHAT_PERSON_SQL("u")}
+            AND NOT EXISTS (SELECT 1 FROM chat_room_members m WHERE m.room_id = ? AND m.user_id = u.id)
+            AND NOT EXISTS (SELECT 1 FROM chat_link_optout o WHERE o.room_id = ? AND o.user_id = u.id)`,
+        [communityId, communityId, communityId]
+      )) || [];
+    const gone: any[] =
+      (await queryDB(`SELECT user_id FROM chat_room_members WHERE room_id = ? AND auto_linked = 1 AND role <> 'admin' AND user_id NOT IN (${inGroups})`, [communityId, communityId])) || [];
+    const added: number[] = [];
+    const removed: number[] = [];
+    for (const m of missing) {
+      const r = await queryDB("INSERT IGNORE INTO chat_room_members (room_id, user_id, role, auto_linked) VALUES (?, ?, 'member', 1)", [communityId, m.id]);
+      if (!r?.affectedRows) continue;
+      added.push(Number(m.id));
+      io.in(`user:${m.id}`).socketsJoin(`room:${communityId}`);
+    }
+    for (const m of gone) {
+      const r = await queryDB("DELETE FROM chat_room_members WHERE room_id = ? AND user_id = ? AND auto_linked = 1", [communityId, m.user_id]);
+      if (!r?.affectedRows) continue;
+      removed.push(Number(m.user_id));
+      io.in(`user:${m.user_id}`).emit("members_changed", { roomId: communityId });
+      io.in(`user:${m.user_id}`).socketsLeave(`room:${communityId}`);
+    }
+    if (added.length || removed.length) {
+      const say = async (ids: number[]) => (ids.length <= 3 ? await namesOf(ids) : `${ids.length} people`);
+      const parts = [
+        added.length ? `${await say(added)} joined from this community's groups` : "",
+        removed.length ? `${await say(removed)} left (no longer in any of its groups)` : ""
+      ].filter(Boolean);
+      await postSystem(communityId, actorId || Number(room.created_by), parts.join("; "));
+      io.to(`room:${communityId}`).emit("members_changed", { roomId: communityId });
+    }
+    return { added: added.length, removed: removed.length };
+  };
+  // After a group's members changed: bring its community (if it is in one) in step. Never fails the change itself.
+  const groupMembersChanged = async (groupId: number, actorId?: number) => {
+    try {
+      const parent = Number(((await queryDB("SELECT parent_room_id FROM chat_rooms WHERE id = ?", [groupId])) || [])[0]?.parent_room_id || 0);
+      if (parent) await syncCommunity(parent, actorId);
+    } catch (err: any) {
+      console.warn("⚠️ Could not bring the community's members in step: " + err.message);
+    }
+  };
   const DISAPPEAR_LABEL: Record<number, string> = { 86400: "24 hours", 604800: "7 days", 7776000: "90 days" };
 
 
@@ -1647,7 +1700,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!(await isRoomAdmin(queryDB, communityId, req.user))) {
         return res.status(403).json({ error: "Only a Community admin can attach a group." });
       }
-      const group = await queryDB("SELECT id, type FROM chat_rooms WHERE id = ?", [groupRoomId]);
+      const group = await queryDB("SELECT id, type, parent_room_id FROM chat_rooms WHERE id = ?", [groupRoomId]);
       if (group.length === 0 || group[0].type !== "group") {
         return res.status(404).json({ error: "Group not found." });
       }
@@ -1655,7 +1708,11 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         return res.status(403).json({ error: "You must be an admin of that group too." });
       }
       await queryDB("UPDATE chat_rooms SET parent_room_id = ? WHERE id = ?", [communityId, groupRoomId]);
-      res.json({ success: true });
+      // Its people join the community now; a community it was in before lets go of those it had only through it.
+      const { added } = await syncCommunity(communityId, req.user.id);
+      const before = Number(group[0].parent_room_id || 0);
+      if (before && before !== communityId) await syncCommunity(before, req.user.id).catch(() => {});
+      res.json({ success: true, added });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1732,6 +1789,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         io.in(`user:${req.user.id}`).socketsJoin(`room:${groupId}`);
         await postSystem(groupId, req.user.id, `${await nameOf(req.user.id)} joined from the community "${c.title}"`);
         io.to(`room:${groupId}`).emit("members_changed", { roomId: groupId });
+        await groupMembersChanged(groupId, req.user.id);
       }
       res.json({ id: groupId });
     } catch (err: any) {
@@ -1786,7 +1844,14 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       for (const memberId of added) io.in(`user:${memberId}`).socketsJoin(`room:${roomId}`);
       if (added.length) await postSystem(roomId, req.user.id, `${await nameOf(req.user.id)} added ${await namesOf(added)}`);
+      if (room[0].type === "community" && ids.length) {
+        // Picked by hand: they stay whatever groups they are in, even someone who had left before.
+        const marks = ids.map(() => "?").join(",");
+        await queryDB(`UPDATE chat_room_members SET auto_linked = 0 WHERE room_id = ? AND user_id IN (${marks})`, [roomId, ...ids]);
+        await queryDB(`DELETE FROM chat_link_optout WHERE room_id = ? AND user_id IN (${marks})`, [roomId, ...ids]);
+      }
       io.to(`room:${roomId}`).emit("members_changed", { roomId });
+      if (added.length) await groupMembersChanged(roomId, req.user.id);
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1805,12 +1870,13 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       const r = await queryDB("DELETE FROM chat_room_members WHERE room_id = ? AND user_id = ?", [roomId, targetUserId]);
       if (r?.affectedRows) {
-        // A linked group does not put someone back who left / was taken out on purpose.
-        await queryDB("INSERT IGNORE INTO chat_link_optout (room_id, user_id) SELECT id, ? FROM chat_rooms WHERE id = ? AND link_type IS NOT NULL", [targetUserId, roomId]).catch(() => {});
+        // A linked group, or a community filled from its groups, does not put someone back who left / was taken out on purpose.
+        await queryDB("INSERT IGNORE INTO chat_link_optout (room_id, user_id) SELECT id, ? FROM chat_rooms WHERE id = ? AND (link_type IS NOT NULL OR type = 'community')", [targetUserId, roomId]).catch(() => {});
         io.in(`user:${targetUserId}`).socketsLeave(`room:${roomId}`);
         await postSystem(roomId, req.user.id, isSelf ? `${await nameOf(req.user.id)} left` : `${await nameOf(req.user.id)} removed ${await nameOf(targetUserId)}`);
       }
       io.to(`room:${roomId}`).emit("members_changed", { roomId });
+      if (r?.affectedRows) await groupMembersChanged(roomId, req.user.id);
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2260,7 +2326,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   app.delete("/api/chat/rooms/:id", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const roomId = Number(req.params.id);
-      const room = ((await queryDB("SELECT id, type, title FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
+      const room = ((await queryDB("SELECT id, type, title, parent_room_id FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
       if (!room) return res.status(404).json({ error: "Chat not found." });
       if (room.type === "direct") return res.status(400).json({ error: "A one-to-one chat can't be deleted for everyone." });
       if (!(await isRoomAdmin(queryDB, roomId, req.user))) return res.status(403).json({ error: "Only an admin of this group can delete it." });
@@ -2274,6 +2340,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       await queryDB("DELETE FROM chat_rooms WHERE id = ?", [roomId]);
       // A file a forwarded copy in another chat still uses stays.
       for (const f of files) await removeChatFileIfUnused(queryDB, f.attachment_path);
+      if (Number(room.parent_room_id)) await syncCommunity(Number(room.parent_room_id), req.user.id).catch(() => {});
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -3715,6 +3782,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       io.in(`user:${reqRow.user_id}`).socketsJoin(`room:${roomId}`);
       await postSystem(roomId, reqRow.user_id, `${await nameOf(reqRow.user_id)} joined (approved by ${await nameOf(deciderId)})`);
       io.to(`room:${roomId}`).emit("members_changed", { roomId });
+      await groupMembersChanged(roomId, deciderId);
     }
   };
   app.post("/api/chat/invite/:code/join", authenticateToken, requireChat, async (req: any, res) => {
@@ -3741,6 +3809,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         io.in(`user:${req.user.id}`).socketsJoin(`room:${room.id}`);
         await postSystem(room.id, req.user.id, `${await nameOf(req.user.id)} joined using this group's invite link`);
         io.to(`room:${room.id}`).emit("members_changed", { roomId: room.id });
+        await groupMembersChanged(Number(room.id), req.user.id);
       }
       res.json({ id: room.id });
     } catch (err: any) {
@@ -3840,6 +3909,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const actor = Number(((await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ? AND role = 'admin' ORDER BY joined_at LIMIT 1", [roomId]).catch(() => [])) || [])[0]?.user_id || 0) || Number(((await queryDB("SELECT created_by FROM chat_rooms WHERE id = ?", [roomId])) || [])[0]?.created_by || 0);
       if (actor) await postSystem(roomId, actor, `Updated from the ${room.link_type} "${src.name}": ${toAdd.length} added, ${toRemove.length} removed`);
       io.to(`room:${roomId}`).emit("members_changed", { roomId });
+      await groupMembersChanged(roomId, actor || undefined);
     }
     return { added: toAdd.length, removed: toRemove.length };
   };
@@ -3898,6 +3968,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       try {
         const rooms: any[] = (await queryDB("SELECT id FROM chat_rooms WHERE link_type IS NOT NULL")) || [];
         for (const r of rooms) await reconcileLinkedRoom(Number(r.id)).catch(() => {});
+        // Communities made before their groups' people joined by themselves (29 Dec 2026), and anything missed.
+        const communities: any[] = (await queryDB("SELECT id FROM chat_rooms WHERE type = 'community'")) || [];
+        for (const c of communities) await syncCommunity(Number(c.id)).catch(() => {});
       } catch {
         // next round
       }

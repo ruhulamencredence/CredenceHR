@@ -363,29 +363,25 @@ export const LinkGroupModal: React.FC<{
 }> = ({ candidateGroups, onClose, onConfirm }) => {
   useBackButtonClose(true, onClose);
   return (
-    <div className="fixed inset-0 bg-black/40 z-30 flex items-end md:items-center justify-center" onClick={onClose}>
-      <div className="bg-white w-full md:w-96 md:rounded-2xl rounded-t-2xl max-h-[70vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+    <div className="fixed inset-0 liquid-glass-backdrop z-30 flex items-end md:items-center justify-center p-2 md:p-4" onClick={onClose}>
+      <div className="liquid-glass liquid-glass-in rounded-[32px] w-full md:w-96 max-h-[70vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <div className="px-5 pt-4 pb-1 flex items-center justify-between shrink-0">
           <h3 className="font-bold text-slate-900">Link an existing group</h3>
-          <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700">
-            <X className="w-5 h-5" />
+          <button type="button" onClick={onClose} aria-label="Close" className="liquid-glass-chip w-8 h-8 rounded-full flex items-center justify-center text-slate-600">
+            <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto">
+        <p className="px-5 pb-3 text-xs text-slate-600 shrink-0">Everyone in the group joins the community too.</p>
+        <div className="liquid-glass-inset mx-3 mb-3 rounded-2xl flex-1 min-h-0 overflow-y-auto">
           {candidateGroups.length === 0 && (
-            <div className="p-6 text-center text-sm text-slate-400">
+            <div className="p-6 text-center text-sm text-slate-500">
               You need to be an admin of a standalone group (not already linked to a community) to attach it here.
             </div>
           )}
           {candidateGroups.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() => onConfirm(g.id)}
-              className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 text-left"
-            >
-              <Users className="w-5 h-5 text-slate-400" />
-              <span className="text-sm text-slate-900">{g.title}</span>
+            <button key={g.id} type="button" onClick={() => onConfirm(g.id)} className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/50 text-left">
+              <Users className="w-5 h-5 text-slate-500 shrink-0" />
+              <span className="text-sm text-slate-900 truncate">{g.title}</span>
             </button>
           ))}
         </div>
@@ -393,4 +389,3 @@ export const LinkGroupModal: React.FC<{
     </div>
   );
 };
-
