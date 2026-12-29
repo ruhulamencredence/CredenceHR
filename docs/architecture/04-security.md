@@ -717,3 +717,10 @@ CredenceHR / Credence Chat icon যেটা চাপা হয় সেটা
 **Exit পাতায় Job Base (২৮ ডিসেম্বর):** explicit layer `exit_job_base` (শুরুতে শুধু Superadmin)। `GET /api/exit-requests`, `/report` আর `/api/exit-people` — layer না থাকলে Job Base পাঠায় না। `/api/exit-people` (কর্মী বাছার তালিকা) শুধু Exit module-এ, শুধু নাম, ID, পদ, বিভাগ; email বা অনুমতির তথ্য যায় না। নিজের resignation দেখা কর্মী বাড়তি কিছু পান না। Paid settlement আর বদলানো যায় না (409)।
 
 **Exit পাতা থেকে Asset ফেরত (২৭ ডিসেম্বর):** `POST /api/exit-requests/:id/assets/:assignmentId/receive` — Exit module + `exit_dues` + explicit layer `exit_asset_return` (শুরুতে শুধু Superadmin)। Assignment-টা ওই Exit-এর কর্মীরই কি না server দেখে, না হলে 409। কে নিয়েছেন `asset_assignments.received_by`-তে থাকে।
+
+## Team-এর Approval Template (২৯ ডিসেম্বর)
+
+- `GET` ও `PUT /api/team-template-assignments` (`TeamApprovalTemplates.ts`) দুটোতেই Approvals module + আলাদা layer `team_templates` লাগে। Layer-টা explicit-only: শুরুতে শুধু Superadmin, কারণ এটা দিয়ে একসাথে অনেকের approver বদলায়।
+- Layer না থাকলে "Assign to Teams" ট্যাব ও Team filter দেখা যায় না, API-ও team-এর নাম পাঠায় না; তবে কোন Template সত্যিই চলছে তা ঠিকই দেখায়।
+- `PUT` শুধু চলতি কোম্পানির team ও Template মানে; অন্য Request Type-এর বা inactive Template দিলে 400।
+- কারও নিজের pick সরাতে আগের মতোই Edit/Add layer লাগে।

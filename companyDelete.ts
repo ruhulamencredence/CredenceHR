@@ -32,7 +32,7 @@ const NEVER_CASCADE = new Set(["all_employees", "users", "companies", "company_g
 // A company's own records that point at another of its records by a column
 // that isn't their group link (a permission on a project, a pay grade's
 // component, a template assignment).
-const COMPANY_CASCADE_EXTRA = new Set(["user_project_permissions", "employee_template_assignments", "pay_grade_components"]);
+const COMPANY_CASCADE_EXTRA = new Set(["user_project_permissions", "employee_template_assignments", "department_team_templates", "pay_grade_components"]);
 
 const ident = (s: string) => "`" + String(s).replace(/`/g, "") + "`";
 const int = (n: number) => String(Math.trunc(Number(n)) || 0);

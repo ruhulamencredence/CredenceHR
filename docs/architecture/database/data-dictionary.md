@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩২০টি টেবিল, ৩৪৮৫টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩২১টি টেবিল, ৩৪৯২টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -2567,6 +2567,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_send_chat_audio` | tinyint(1) | না | default 0 | |
 | `can_use_chat_quick_replies` | tinyint(1) | না | default 0 | |
 | `can_select_chats` | tinyint(1) | না | default 0 | |
+| `can_export_chat` | tinyint(1) | না | default 0 | |
 | `can_use_chat_notes` | tinyint(1) | না | default 0 | |
 | `can_edit_chat_photos` | tinyint(1) | না | default 0 | |
 | `can_message_group_members` | tinyint(1) | না | default 1 | |
@@ -3559,6 +3560,19 @@ Unique: `unique_workspace_code`(workspace_code)
 | `created_at` | datetime | হ্যাঁ | default current_timestamp() | |
 
 Unique: `uniq_team_member`(employee_id)
+
+### `department_team_templates`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `team_id` | int(11) | না |  | FK → `department_teams.id` |
+| `request_type` | varchar(30) | না |  | |
+| `template_id` | int(11) | না |  | FK → `approval_templates.id` |
+| `assigned_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+
+Unique: `uniq_team_request_type`(team_id,request_type)
 
 ### `department_teams`
 

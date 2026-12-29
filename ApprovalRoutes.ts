@@ -32,6 +32,7 @@ import { withEmptyInfo } from "./AssetEmpties";
 import { dhakaDate, loadPolicy, itemFilesOf } from "./BillClaimPolicy";
 import { claimChangesFor } from "./BillClaimHistory";
 import type { Express } from "express";
+import { loadTeamMap, teamTemplateRows, teamsUsingTemplate } from "./TeamApprovalTemplates";
 import { buildQueue, QUEUE_GROUPS, QUEUE_SORTS } from "./src/lib/approvalQueue";
 import { autoStepCount, isMyTurn, loadTurnContext, onHeadStep } from "./approvalTurn";
 import type { AlertType } from "./Alerts";
@@ -51,6 +52,7 @@ interface ApprovalRouteDeps {
   // (see requireSuperAdmin further down), so it never needs this. See
   // requireModuleLayer() in server.ts for the exact semantics.
   requireModuleLayer: (moduleKey: any, layer: string) => any;
+  hasModuleLayer: (user: any, moduleKey: any, layer: string) => Promise<boolean>;
   queryDB: (sql: string, params?: any[]) => Promise<any>;
   getApprovalChain: () => Promise<any[]>;
   performApprovalAction: (...args: any[]) => Promise<any>;
@@ -92,6 +94,7 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
     requireSuperAdmin,
     requireModule,
     requireModuleLayer,
+    hasModuleLayer,
     queryDB,
     getApprovalChain,
     performApprovalAction,
@@ -1997,7 +2000,23 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
         const namesByStep = new Map<number, string[]>();
         for (const a of approvers) namesByStep.set(Number(a.step_id), [...(namesByStep.get(Number(a.step_id)) || []), a.user_name || "Unknown"]);
         const assigned: any[] = (await queryDB("SELECT request_type, template_id, COUNT(*) AS cnt FROM employee_template_assignments GROUP BY request_type, template_id")) || [];
-        const accounts = Number(((await queryDB("SELECT COUNT(*) AS n FROM users")) || [])[0]?.n || 0);
+        // Who each template covers: own picks, then the team's, then the default.
+        const accounts: number[] = ((await queryDB("SELECT id FROM users")) || []).map((u: any) => Number(u.id));
+        const picks: any[] = (await queryDB("SELECT employee_user_id, request_type FROM employee_template_assignments")) || [];
+        const teamRows = (await teamTemplateRows(queryDB)).filter((x) => x.is_active === 1);
+        const viaTeam = new Map<number, number>(); // template -> accounts through their team
+        const teamsOf = new Map<number, number>(); // template -> teams
+        const viaTeamByType = new Map<string, number>();
+        if (teamRows.length) {
+          const { byUser } = await loadTeamMap(queryDB);
+          const picked = new Set(picks.map((p) => `${p.request_type}:${Number(p.employee_user_id)}`));
+          for (const tr of teamRows) {
+            const n = accounts.filter((id) => byUser.get(id)?.id === tr.team_id && !picked.has(`${tr.request_type}:${id}`)).length;
+            viaTeam.set(tr.template_id, (viaTeam.get(tr.template_id) || 0) + n);
+            teamsOf.set(tr.template_id, (teamsOf.get(tr.template_id) || 0) + 1);
+            viaTeamByType.set(tr.request_type, (viaTeamByType.get(tr.request_type) || 0) + n);
+          }
+        }
         const assignedOf = (id: number) => Number(assigned.find((r) => Number(r.template_id) === id)?.cnt || 0);
         const pickedFor = (type: string) => assigned.filter((r) => r.request_type === type).reduce((n, r) => n + Number(r.cnt), 0);
         return res.json(
@@ -2012,7 +2031,11 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
               // Layer 1 is the employee's own Supervisor unless the template says otherwise.
               uses_supervisor: !Number(t.skip_auto_supervisor),
               chain: own.map((x) => ({ step_order: Number(x.step_order), label: x.label || null, approver_type: x.approver_type, approvers: namesByStep.get(Number(x.id)) || [] })),
-              employee_count: assignedOf(Number(t.id)) + (isDefault && Number(t.is_active) ? Math.max(0, accounts - pickedFor(t.request_type)) : 0)
+              employee_count:
+                assignedOf(Number(t.id)) +
+                (viaTeam.get(Number(t.id)) || 0) +
+                (isDefault && Number(t.is_active) ? Math.max(0, accounts.length - pickedFor(t.request_type) - (viaTeamByType.get(t.request_type) || 0)) : 0),
+              team_count: teamsOf.get(Number(t.id)) || 0
             };
           })
         );
@@ -2119,6 +2142,9 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
         const assignedCount = await queryDB("SELECT COUNT(*) AS cnt FROM employee_template_assignments WHERE template_id = ?", [id]);
         if (Number(assignedCount[0]?.cnt || 0) > 0) {
           return res.status(400).json({ error: "This template is assigned to one or more employees — create a new template instead of changing its Request Type." });
+        }
+        if (await teamsUsingTemplate(queryDB, id)) {
+          return res.status(400).json({ error: "This template is set for one or more teams — create a new template instead of changing its Request Type." });
         }
       }
       const steps = await validateTemplateSteps(req.body?.steps, requestType);
@@ -2228,6 +2254,10 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
       if (Number(assignedCount[0]?.cnt || 0) > 0) {
         return res.status(400).json({ error: `${assignedCount[0].cnt} employee(s) are assigned this template — reassign them first.` });
       }
+      const teamsOn = await teamsUsingTemplate(queryDB, id);
+      if (teamsOn > 0) {
+        return res.status(400).json({ error: `${teamsOn} team(s) are set to this template (Assign to Teams) — give them another one first.` });
+      }
       await queryDB("DELETE FROM approval_templates WHERE id = ?", [id]);
       res.json({ success: true });
     } catch (err: any) {
@@ -2309,12 +2339,23 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
       try {
         for (const e of await queryDB("SELECT * FROM all_employees")) if (e.user_id) profiles.set(Number(e.user_id), e);
       } catch { /* filters just come up empty */ }
+      // Their team and its Template (Assign to Teams). Everyone here sees which
+      // Template really applies; the team itself only with "team_templates".
+      const [{ byUser: teamOf }, teamRows, seesTeams] = await Promise.all([
+        loadTeamMap(queryDB),
+        teamTemplateRows(queryDB, requestType),
+        hasModuleLayer(req.user, "approvals", "team_templates")
+      ]);
+      const userName = new Map<number, string>(users.map((u: any) => [Number(u.id), u.name]));
+      const teamTpl = new Map(teamRows.filter((x) => x.is_active === 1).map((x) => [x.team_id, x]));
 
       res.json({
         default_template: defaultTemplate,
         employees: users.map((u: any) => {
           const a = assignmentByUser.get(Number(u.id));
           const prof = profiles.get(Number(u.id));
+          const team = teamOf.get(Number(u.id));
+          const viaTeam = team ? teamTpl.get(team.id) : undefined;
           return {
             employee_user_id: u.id,
             employee_name: u.name,
@@ -2324,9 +2365,15 @@ export function registerApprovalRoutes(app: Express, deps: ApprovalRouteDeps) {
             designation: prof?.designation || null,
             assigned_template_id: a ? a.template_id : null,
             assigned_template_name: a ? a.template_name : null,
-            effective_template_id: a ? a.template_id : defaultTemplate?.id || null,
-            effective_template_name: a ? a.template_name : defaultTemplate?.name || null,
-            uses_default: !a
+            effective_template_id: a ? a.template_id : viaTeam?.template_id || defaultTemplate?.id || null,
+            effective_template_name: a ? a.template_name : viaTeam?.template_name || defaultTemplate?.name || null,
+            // What applies without an own pick, when it comes from the team.
+            team_template_name: viaTeam?.template_name || null,
+            team_id: seesTeams ? team?.id || null : null,
+            team_name: seesTeams ? team?.name || null : null,
+            team_department: seesTeams ? team?.department || null : null,
+            team_supervisor: seesTeams && team?.supervisor_user_id ? userName.get(team.supervisor_user_id) || null : null,
+            uses_default: !a && !viaTeam
           };
         })
       });

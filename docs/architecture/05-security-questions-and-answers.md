@@ -613,3 +613,6 @@ Module Access-এ যার "Extension numbers" switch চালু, আর Supe
 
 **প্রশ্ন: Employee profile-এর email বদলালে কি Forgot password-এর code নতুন email-এ চলে যায়? (২৮ ডিসেম্বর ২০২৬)**
 উত্তর: না। Code শুধু login account-এর নিজের email-এ যায়। Users → Change Login ID খুললে, login-এ email না থাকলে, profile-এর email ঘরে বসানো থাকে, কিন্তু Users-এর `edit_add` অনুমতি থাকা কেউ Save চাপলে তবেই login-এ বসে। অন্য login-এ থাকা email server নেয় না।
+
+**প্রশ্ন: একটা team-এর Approval Template কে বদলাতে পারে, আর তাতে অপেক্ষায় থাকা আবেদন কি অন্যের কাছে চলে যায়? (২৯ ডিসেম্বর ২০২৬)**
+উত্তর: শুধু Superadmin আর যাঁদের Approvals-এ "Assign Templates to Teams" টিক আছে। টিকটা শুরুতে কারও নেই; API-তেও আটকানো। অপেক্ষায় থাকা আবেদন যে chain-এ জমা হয়েছিল সেখানেই শেষ হয়, নতুন Template শুধু নতুন আবেদনে লাগে।
