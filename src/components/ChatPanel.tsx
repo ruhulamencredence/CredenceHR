@@ -32,7 +32,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
 import { saveItems } from '../lib/saveAs';
-import { MessageInfoPopup } from './chat/MessageInfo';
+import { MessageInfoPanel } from './chat/MessageInfo';
 import { Info, CalendarDays, Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, CheckSquare, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Music, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
 import { QuickRepliesPopup, SlashReplyList, useQuickReplies, useSlashReplies } from './chat/ChatQuickReplies';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
@@ -1043,6 +1043,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useBackButtonClose(!!showNewChatModal, () => setShowNewChatModal(null));
   useBackButtonClose(showChatInstall, () => setShowChatInstall(false));
   useBackButtonClose(showInfoPanel, () => setShowInfoPanel(false));
+  // Message info: the third panel on the right; only one of them is open at a time.
+  const infoShown = canMessageInfo && infoMsg !== null && infoMsg.room_id === activeRoomId;
+  const openMessageInfo = (m: ChatMessage) => {
+    setShowInfoPanel(false);
+    setMsgSearchOpen(false);
+    setInfoMsg(m);
+  };
+  useBackButtonClose(infoShown, () => setInfoMsg(null));
+  useEffect(() => setInfoMsg(null), [activeRoomId]);
+  useEffect(() => { if (showInfoPanel || msgSearchOpen) setInfoMsg(null); }, [showInfoPanel, msgSearchOpen]);
   useEffect(() => {
     if (!showInfoPanel || !infoFocus) return;
     const t = setTimeout(() => {
@@ -2002,7 +2012,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useEffect(() => {
     closeEmojiDock();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRoomId, showInfoPanel, msgSearchOpen]);
+  }, [activeRoomId, showInfoPanel, msgSearchOpen, infoShown]);
 
   const handleTyping = useCallback(
     (text: string, cursorPos: number) => {
@@ -3013,7 +3023,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     {isMe && !unsent && !selecting && !msg._pending && (
                       <span className="hidden md:flex items-center gap-1.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
                         {canMessageInfo && !activeRoom.is_self && (
-                          <button type="button" onClick={() => setInfoMsg(stat)} className={HOVER_CHIP} aria-label="Message info" title="Message info" data-testid="chat-hover-info">
+                          <button type="button" onClick={() => openMessageInfo(stat)} className={HOVER_CHIP} aria-label="Message info" title="Message info" data-testid="chat-hover-info">
                             <Info className="w-[18px] h-[18px]" />
                           </button>
                         )}
@@ -3264,7 +3274,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         <button
                           type="button"
                           disabled={!canMessageInfo || selecting}
-                          onClick={() => setInfoMsg(stat)}
+                          onClick={() => openMessageInfo(stat)}
                           data-testid="chat-seen-by"
                           className="block max-w-full self-end text-[10px] text-slate-400 text-right mr-1 mt-0.5 truncate enabled:hover:underline"
                         >
@@ -3422,7 +3432,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         // Full screen: its right edge can be dragged (ChatListResizer); the open chat always keeps room for itself.
         // A tablet has no room for three columns: the list steps aside while the info / search panel is open.
         style={variant === 'fullscreen' ? listWidth : undefined}
-        className={`chat-list relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''} ${calendarOpen ? '!hidden' : ''} ${activeRoomId && (showInfoPanel || msgSearchOpen) ? 'max-lg:!hidden' : ''}`}
+        className={`chat-list relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen || infoShown ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''} ${calendarOpen ? '!hidden' : ''} ${activeRoomId && (showInfoPanel || msgSearchOpen || infoShown) ? 'max-lg:!hidden' : ''}`}
       >
         {variant === 'fullscreen' && <ChatListResizer />}
         <div className="pl-5 pr-3 pt-4 pb-1 flex items-center justify-between gap-1">
@@ -4928,6 +4938,37 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           </div>
         </div>
       )}
+      {infoShown && infoMsg && activeRoom && !mailOpen && !calendarOpen && !showInfoPanel && !msgSearchOpen && (
+        <MessageInfoPanel
+          key={infoMsg.id}
+          token={token}
+          messageId={infoMsg.id}
+          direct={activeRoom.type === 'direct'}
+          background={wallpaperCss(activeRoom.wallpaper || usualWallpaper)}
+          refreshKey={receipts.map((r) => `${Number(r.read >= infoMsg.id)}${Number(r.delivered >= infoMsg.id)}`).join('')}
+          onClose={() => setInfoMsg(null)}
+        >
+          <div
+            className={`chat-bubble-me max-w-full min-w-0 rounded-[18px] border border-[rgba(var(--g-accent-rgb,127,0,255),0.14)] text-[14.2px] leading-5 text-slate-900 ${infoMsg.message_type === 'image' ? 'p-1.5' : 'px-3 py-1.5'}`}
+            style={{ background: 'linear-gradient(rgba(var(--g-accent-rgb,127,0,255),0.14), rgba(var(--g-accent-rgb,127,0,255),0.14)), #ffffff' }}
+          >
+            {infoMsg.message_type === 'image' && infoMsg.has_attachment ? (
+              <div className="w-48 h-48 max-w-full rounded-[13px] overflow-hidden">
+                <AttachmentImage tile token={token} messageId={infoMsg.id} onOpen={() => setPhotoViewer({ images: conversationPhotos(), startId: infoMsg.id })} />
+              </div>
+            ) : infoMsg.message_type !== 'text' ? (
+              <p className="break-words">{infoMsg.message_type === 'video' ? '🎥 Video' : infoMsg.message_type === 'audio' ? '🎤 Voice message' : infoMsg.message_type === 'file' ? `📎 ${infoMsg.attachment_filename || 'File'}` : ({ poll: '📊 Poll', location: '📍 Location', contact: '👤 Contact', sticker: 'Sticker' } as Record<string, string>)[infoMsg.message_type] || 'Message'}</p>
+            ) : null}
+            {infoMsg.content && ['text', 'image', 'video', 'file', 'audio'].includes(infoMsg.message_type) && (
+              <p className={`whitespace-pre-wrap break-words ${infoMsg.message_type === 'image' ? 'px-1.5 pt-1' : ''}`}>{renderMessageContent(infoMsg.content, members, messageMentionsAll(infoMsg), mentionLink(infoMsg), isFormatted(infoMsg.payload))}</p>
+            )}
+            <div className="flex items-center justify-end gap-1 text-[11px] text-slate-500">
+              {timeOnly(infoMsg.created_at)}
+              {minRead > 0 && infoMsg.id <= minRead ? <CheckCheck size={14} className="text-sky-500" /> : minDelivered > 0 && infoMsg.id <= minDelivered ? <CheckCheck size={14} /> : <Check size={14} />}
+            </div>
+          </div>
+        </MessageInfoPanel>
+      )}
       {showInfoPanel && activeRoom && !mailOpen && !calendarOpen && (
         // Phone: covers the conversation, but inside .chat-shell's safe-area
         // padding — `inset-0` would put its header under the status bar.
@@ -5350,7 +5391,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             setReplyTo(menuMsg);
             messageInputRef.current?.focus();
           }}
-          onInfo={canMessageInfo && !activeRoom.is_self && menuMsg.sender_id === user.id && menuMsg.message_type !== 'system' && !menuMsg.unsent_at ? () => setInfoMsg(menuMsg) : undefined}
+          onInfo={canMessageInfo && !activeRoom.is_self && menuMsg.sender_id === user.id && menuMsg.message_type !== 'system' && !menuMsg.unsent_at ? () => openMessageInfo(menuMsg) : undefined}
           onForward={() => setForwardMsg(menuMsg)}
           onForwardAll={menuAlbum.length > 1 ? () => forwardAll(menuMsg) : undefined}
           isPinned={pins.some((p) => p.message.id === menuMsg.id)}
@@ -5562,15 +5603,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             setTimeout(() => setToast(''), 3500);
             fetchRooms();
           }}
-        />
-      )}
-      {infoMsg && canMessageInfo && activeRoom && infoMsg.room_id === activeRoom.id && (
-        <MessageInfoPopup
-          token={token}
-          messageId={infoMsg.id}
-          preview={wordsOf(infoMsg) || (infoMsg.message_type === 'image' ? '📷 Photo' : infoMsg.message_type === 'video' ? '🎥 Video' : infoMsg.message_type === 'audio' ? '🎤 Voice message' : infoMsg.attachment_filename ? `📎 ${infoMsg.attachment_filename}` : 'Message')}
-          refreshKey={receipts.map((r) => `${Number(r.read >= infoMsg.id)}${Number(r.delivered >= infoMsg.id)}`).join('')}
-          onClose={() => setInfoMsg(null)}
         />
       )}
       {forwardMsg && (

@@ -236,7 +236,7 @@ export const LINKED_TABLES = new Map<string, [string, string]>([
   ["chat_messages", ["room_id", "chat_rooms"]],
   ["chat_room_members", ["room_id", "chat_rooms"]],
   ["chat_room_reads", ["room_id", "chat_rooms"]],
-  ["chat_read_times", ["room_id", "chat_rooms"]],
+  ["chat_receipt_times", ["room_id", "chat_rooms"]],
   ["chat_push_tokens", ["user_id", "users"]],
   ["chat_message_hidden", ["message_id", "chat_messages"]],
   ["chat_message_reactions", ["message_id", "chat_messages"]],
