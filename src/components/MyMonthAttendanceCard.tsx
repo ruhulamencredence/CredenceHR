@@ -141,7 +141,7 @@ export const MyMonthAttendanceCard: React.FC<MyMonthAttendanceCardProps> = ({ to
         </h3>
         <p className="text-xs text-slate-500 mt-0.5">
           {summary.working_days_so_far} of {summary.working_days} working days so far · office starts at{' '}
-          {summary.policy.shift_start_time?.slice(0, 5)} ({summary.policy.grace_minutes} min grace)
+          {summary.policy.shift_start_time?.slice(0, 5)}
         </p>
       </div>
 
