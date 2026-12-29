@@ -93,6 +93,7 @@ import { registerSimInventoryRoutes } from "./SimInventory";
 import { registerAttendanceAdminEditRoutes } from "./AttendanceAdminEdit";
 import { ensureOvertimeSchema, registerOvertimeRoutes } from "./OvertimeRoutes";
 import { ensureGuardSchema, registerGuardRoutes } from "./GuardRoutes";
+import { ensureTeamTemplatesSchema, registerTeamTemplateRoutes, resolveTeamTemplate } from "./TeamApprovalTemplates";
 import { ensureDepartmentTeamsSchema, registerDepartmentTeamsRoutes, resolveTeamSupervisor, resolveDepartmentHead, teamSkipsHead } from "./DepartmentTeams";
 import { ensureTrackingScopeSchema } from "./TrackingScope";
 import { ensureBreakSchema, registerBreakRoutes } from "./BreakRoutes";
@@ -337,6 +338,7 @@ async function initDB() {
     await ensureOvertimeSchema(dbPool);
     await ensureGuardSchema(dbPool);
     await ensureDepartmentTeamsSchema(dbPool);
+    await ensureTeamTemplatesSchema(dbPool);
     // Employee Tracking: whom each account may see (TrackingScope.ts).
     await ensureTrackingScopeSchema(dbPool);
     // Break Time tables (BreakRoutes.ts).
@@ -686,7 +688,8 @@ const MODULE_LAYER_KEY_SETS: Record<string, readonly string[]> = {
   designations: PERMISSION_LAYER_KEYS,
   // Projects -> Merge projects (ProjectMergeRoutes.ts), explicit-only.
   projects: [...PERMISSION_LAYER_KEYS, "merge_projects"],
-  approvals: PERMISSION_LAYER_KEYS,
+  // Approvals -> Templates -> Assign to Teams (TeamApprovalTemplates.ts), explicit-only.
+  approvals: [...PERMISSION_LAYER_KEYS, "team_templates"],
   users: USERS_LAYER_KEYS,
   reports: REPORT_LAYER_KEYS,
   editlog: EDITLOG_LAYER_KEYS,
@@ -915,7 +918,8 @@ async function createApprovalRequest(
 
 // Employee-specific assignment first (must point at an ACTIVE template — a
 // deactivated assignment is treated the same as no assignment at all, not an
-// error), else that request_type's active default, else null.
+// error), else their team's Template, else that request_type's active
+// default, else null.
 async function resolveApprovalTemplate(employeeUserId: number, requestType: "bill_claim" | "leave" | "timesheet" | "asset" | "vehicle" | "mobile" | "loan"): Promise<any | null> {
   try {
     const assigned = await queryDB(
@@ -927,6 +931,13 @@ async function resolveApprovalTemplate(employeeUserId: number, requestType: "bil
     if (assigned.length > 0) return assigned[0];
   } catch (err: any) {
     console.warn("⚠️ Could not resolve employee template assignment: " + err.message);
+  }
+  // Else their team's (Approvals -> Templates -> Assign to Teams).
+  try {
+    const team = await resolveTeamTemplate(queryDB, employeeUserId, requestType);
+    if (team) return team;
+  } catch (err: any) {
+    console.warn("⚠️ Could not resolve the team's template: " + err.message);
   }
   try {
     const allTemplates = await queryDB("SELECT * FROM approval_templates");
@@ -4174,7 +4185,9 @@ async function startServer() {
   }
   // "Details" of any request, for whoever approves it (ApprovalDetailsRoutes.ts).
   registerApprovalDetailsRoutes(app, { authenticateToken, queryDB, getAdminModules, getApprovalChain, getCurrentStepApprovers, toDateOnlyString, hasModuleLayer });
+  registerTeamTemplateRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB, onChange: () => requestApprovalReconcile() });
   registerApprovalRoutes(app, {
+    hasModuleLayer,
     rehomeAwaitingApprovals,
     reconcilePendingApprovals,
     authenticateToken,

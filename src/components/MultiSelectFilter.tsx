@@ -12,6 +12,10 @@ export interface MultiOption {
   label: string;
   /** How many rows it would show — 0 is greyed out. */
   count?: number;
+  /** A heading over the options that share it (give them in that order). */
+  group?: string;
+  /** Small grey words after the label; searched too. */
+  hint?: string;
 }
 
 export const MultiSelectFilter: React.FC<{
@@ -61,7 +65,7 @@ export const MultiSelectFilter: React.FC<{
 
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return t ? options.filter((o) => o.label.toLowerCase().includes(t)) : options;
+    return t ? options.filter((o) => `${o.label} ${o.hint || ''} ${o.group || ''}`.toLowerCase().includes(t)) : options;
   }, [options, q]);
   const chosen = new Set(selected);
   const toggle = (v: string) => onChange(chosen.has(v) ? selected.filter((x) => x !== v) : [...selected, v]);
@@ -103,14 +107,17 @@ export const MultiSelectFilter: React.FC<{
             {shown.length === 0 ? (
               <div className="px-3 py-4 text-xs text-slate-400 text-center">Nothing matches.</div>
             ) : (
-              shown.slice(0, 300).map((o) => (
-                <button key={o.value} type="button" onClick={() => toggle(o.value)} className="w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-xs hover:bg-slate-50">
+              shown.slice(0, 300).map((o, i, list) => (
+                <React.Fragment key={o.value}>
+                {o.group && o.group !== list[i - 1]?.group && <div className="px-3 pt-2.5 pb-1 text-[11px] font-bold text-slate-500">{o.group}</div>}
+                <button type="button" onClick={() => toggle(o.value)} className="w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-xs hover:bg-slate-50">
                   <span className={`w-4 h-4 shrink-0 rounded border flex items-center justify-center ${chosen.has(o.value) ? 'bg-blue-600 border-blue-600' : 'border-slate-300'}`}>
                     {chosen.has(o.value) && <Check className="w-3 h-3 text-white" />}
                   </span>
-                  <span className={`truncate ${o.count === 0 ? 'text-slate-400' : 'text-slate-800'}`}>{o.label}</span>
+                  <span className={`truncate ${o.count === 0 ? 'text-slate-400' : 'text-slate-800'}`}>{o.label}{o.hint && <span className="text-slate-400"> · {o.hint}</span>}</span>
                   {o.count !== undefined && <span className="ml-auto pl-2 text-[11px] text-slate-400 tabular-nums">{o.count}</span>}
                 </button>
+                </React.Fragment>
               ))
             )}
             {shown.length > 300 && <div className="px-3 py-2 text-[11px] text-slate-400">Showing the first 300 — type to narrow.</div>}

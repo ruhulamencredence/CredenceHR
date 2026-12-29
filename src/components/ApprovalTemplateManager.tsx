@@ -2,7 +2,7 @@ import { activePeople } from '../lib/activePeople';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  LayoutTemplate, Users2, Plus, Trash2, X, GripVertical, Star, StarOff, Power, AlertCircle, CheckCircle2, Pencil, ChevronUp, ChevronDown, Search, ArrowRight
+  LayoutTemplate, Users2, Plus, Trash2, X, GripVertical, Star, StarOff, Power, AlertCircle, CheckCircle2, Pencil, ChevronUp, ChevronDown, Search, ArrowRight, Network
 } from 'lucide-react';
 import { ApprovalTemplate, ApprovalTemplateStep, ApprovalRequestType, User, EXPLICIT_ONLY_LAYERS } from '../types';
 import { apiUrl } from '../lib/api';
@@ -11,6 +11,7 @@ import { LoadingBlock } from './LoadingBlock';
 
 import { SearchSelect } from './Combobox';
 import { MultiSelectFilter } from './MultiSelectFilter';
+import { TeamTemplateAssign } from './TeamTemplateAssign';
 import { personLabel, personDetails } from '../lib/personLabel';
 interface ApprovalTemplateManagerProps {
   token: string;
@@ -99,7 +100,7 @@ const isAdminRole = (role: string) => role === 'admin' || role === 'superadmin';
 // actually reads these when a Conveyance/Leave/Timesheet request is submitted.
 export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = ({ token, user, users }) => {
   const isSuperAdmin = user.role === 'superadmin';
-  const [subView, setSubView] = useState<'templates' | 'assign'>('templates');
+  const [subView, setSubView] = useState<'templates' | 'teams' | 'assign'>('templates');
   const [requestType, setRequestType] = useState<ApprovalRequestType>('bill_claim');
 
   // Every request type's templates, with their chains (?with=chain); the
@@ -151,6 +152,7 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
   const [savingAssignFor, setSavingAssignFor] = useState<number | null>(null);
   // Assign screen filters (empty = no filter) + the template to give everyone shown
   const [fDept, setFDept] = useState<string[]>([]);
+  const [fTeam, setFTeam] = useState<string[]>([]);
   const [fDesig, setFDesig] = useState<string[]>([]);
   const [fUser, setFUser] = useState<string[]>([]);
   const [fTemplate, setFTemplate] = useState<string[]>([]);
@@ -161,6 +163,10 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
     const saved = user.module_permission_layers?.approvals;
     return saved && saved.length > 0 ? saved.includes('edit_add') : !EXPLICIT_ONLY_LAYERS.includes('edit_add');
   })();
+
+  // "Assign to Teams", and Team in the Assign screen's filter and grouping:
+  // the explicit-only layer team_templates (the server enforces it too).
+  const canTeams = isSuperAdmin || !!user.module_permission_layers?.approvals?.includes('team_templates');
 
   const userMap = new Map<number, User>(users.map((u) => [u.id, u]));
 
@@ -199,7 +205,7 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
   useEffect(() => {
     // The Assign view's pickers need the templates too.
     fetchTemplates();
-    if (subView !== 'templates') fetchAssignments();
+    if (subView === 'assign') fetchAssignments();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subView, requestType]);
 
@@ -410,13 +416,17 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
   };
 
   const DEFAULT_KEY = '__default';
+  const TEAM_KEY = '__team';
+  const NO_TEAM = '__none';
   // Each filter only offers what the OTHER filters still leave on screen
   // (with how many), so a combination can't end in an empty list by accident;
   // anything already ticked stays in its list so it can be unticked.
-  type FKey = 'dept' | 'desig' | 'user' | 'tpl';
-  const tplKey = (r: any) => (r.assigned_template_id ? String(r.assigned_template_id) : DEFAULT_KEY);
+  type FKey = 'dept' | 'team' | 'desig' | 'user' | 'tpl';
+  const tplKey = (r: any) => (r.assigned_template_id ? String(r.assigned_template_id) : r.team_template_name ? TEAM_KEY : DEFAULT_KEY);
+  const teamKey = (r: any) => (r.team_id ? String(r.team_id) : NO_TEAM);
   const passes = (r: any, skip?: FKey) =>
     (skip === 'dept' || !fDept.length || fDept.includes((r.department || '').trim())) &&
+    (skip === 'team' || !canTeams || !fTeam.length || fTeam.includes(teamKey(r))) &&
     (skip === 'desig' || !fDesig.length || fDesig.includes((r.designation || '').trim())) &&
     (skip === 'user' || !fUser.length || fUser.includes(String(r.employee_user_id))) &&
     (skip === 'tpl' || !fTemplate.length || fTemplate.includes(tplKey(r)));
@@ -437,16 +447,22 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
     return [...seen.entries()].map(([value, v]) => ({ value, label: v.label, count: v.count })).sort((x, y) => x.label.localeCompare(y.label));
   };
   const deptOptions = facet('dept', (r) => (r.department || '').trim(), (k) => k, fDept);
+  const teamOptions = facet('team', teamKey, (k, r) => (k === NO_TEAM ? 'In no team' : r.team_name), fTeam)
+    .map((o) => {
+      const r = o.value === NO_TEAM ? null : assignRows.find((x) => teamKey(x) === o.value);
+      return { ...o, group: r ? String(r.team_department || '') : 'No team', hint: (r?.team_supervisor as string) || undefined };
+    })
+    .sort((x, y) => Number(x.value === NO_TEAM) - Number(y.value === NO_TEAM) || x.group.localeCompare(y.group) || x.label.localeCompare(y.label, undefined, { numeric: true }));
   const desigOptions = facet('desig', (r) => (r.designation || '').trim(), (k) => k, []);
   const userOptions = facet('user', (r) => String(r.employee_user_id), (_k, r) => [r.employee_name, r.employee_code, r.designation, r.department].filter(Boolean).join(' · '), []);
   const templateFilterOptions = facet(
     'tpl',
     tplKey,
-    (k) => (k === DEFAULT_KEY ? 'Using the default' : templates.find((t) => String(t.id) === k)?.name || `Template #${k}`),
+    (k) => (k === DEFAULT_KEY ? 'Using the default' : k === TEAM_KEY ? "Using their team's" : templates.find((t) => String(t.id) === k)?.name || `Template #${k}`),
     fTemplate
   );
   // Assign view: Group by (Template / Department / Designation) and Sort.
-  const [aGroup, setAGroup] = useState<'none' | 'template' | 'dept' | 'desig'>(() => {
+  const [aGroup, setAGroup] = useState<'none' | 'template' | 'dept' | 'team' | 'desig'>(() => {
     try {
       return (JSON.parse(localStorage.getItem('chr_approval_assign_view') || '{}') || {}).group || 'none';
     } catch {
@@ -468,10 +484,12 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
     }
   }, [aGroup, aSort]);
   const assignGroupOf = (r: any): string =>
-    aGroup === 'template'
+    aGroup === 'team' && canTeams
+      ? r.team_id ? `${r.team_name} (${r.team_department})` : 'In no team'
+      : aGroup === 'template'
       ? r.assigned_template_id
         ? templates.find((t) => String(t.id) === String(r.assigned_template_id))?.name || r.effective_template_name || 'Own pick'
-        : `Default${defaultTemplate ? ` — ${defaultTemplate.name}` : ' (none — auto-approve)'}`
+        : r.team_template_name ? `From their team — ${r.team_template_name}` : `Default${defaultTemplate ? ` — ${defaultTemplate.name}` : ' (none — auto-approve)'}`
       : aGroup === 'dept'
         ? (r.department || '').trim() || 'No department'
         : aGroup === 'desig'
@@ -491,7 +509,7 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
   // Department -> Designation -> User narrow each other: picking a Department
   // drops ticked Designations / Users outside it, so the User list (and the
   // table) only ever holds people of the chosen Departments.
-  const inDept = (r: any) => !fDept.length || fDept.includes((r.department || '').trim());
+  const inDept = (r: any) => (!fDept.length || fDept.includes((r.department || '').trim())) && (!canTeams || !fTeam.length || fTeam.includes(teamKey(r)));
   const inDesig = (r: any) => !fDesig.length || fDesig.includes((r.designation || '').trim());
   useEffect(() => {
     setFDesig((cur) => {
@@ -499,21 +517,21 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
       return next.length === cur.length ? cur : next;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fDept, assignRows]);
+  }, [fDept, fTeam, assignRows]);
   useEffect(() => {
     setFUser((cur) => {
       const next = cur.filter((id) => assignRows.some((r) => String(r.employee_user_id) === id && inDept(r) && inDesig(r)));
       return next.length === cur.length ? cur : next;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fDept, fDesig, assignRows]);
-  const anyFilter = fDept.length + fDesig.length + fUser.length + fTemplate.length > 0;
-  const clearFilters = () => { setFDept([]); setFDesig([]); setFUser([]); setFTemplate([]); };
+  }, [fDept, fTeam, fDesig, assignRows]);
+  const anyFilter = fDept.length + (canTeams ? fTeam.length : 0) + fDesig.length + fUser.length + fTemplate.length > 0;
+  const clearFilters = () => { setFDept([]); setFTeam([]); setFDesig([]); setFUser([]); setFTemplate([]); };
 
   const handleBulkAssign = async () => {
     if (!shownRows.length) return;
     const tpl = templates.find((t) => String(t.id) === bulkTemplate);
-    const what = tpl ? `the template “${tpl.name}”` : 'the default template';
+    const what = tpl ? `the template “${tpl.name}”` : "their team's or the default template (own picks removed)";
     if (!(await confirmDialog(`Assign ${what} to ${shownRows.length} employee${shownRows.length === 1 ? '' : 's'} for ${REQUEST_TYPES.find((r) => r.key === requestType)?.label}?`))) return;
     setBulkBusy(true);
     try {
@@ -533,6 +551,26 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
     }
   };
 
+  // A template's Layers, Supervisor first unless it says otherwise.
+  const layersOf = (t: ApprovalTemplate) => {
+    const out: { label: string; who: string }[] = [];
+    if (t.uses_supervisor) out.push({ label: LAYER_NAMES[t.request_type]?.[1] || 'Supervisor', who: "Employee's own supervisor" });
+    (t.chain || []).forEach((c) =>
+      out.push({
+        label: c.label || layerLabel(t.request_type, out.length),
+        who:
+          c.approver_type === 'vehicle_maintainer'
+            ? 'Vehicle maintainer'
+            : c.approver_type === 'asset_fulfiller'
+              ? 'Asset fulfiller'
+              : c.approver_type === 'conveyance_disburser'
+                ? 'Conveyance disburser'
+                : c.approvers.join(' or ') || '—'
+      })
+    );
+    return out;
+  };
+
   return (
     <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       <div className="p-6 border-b border-slate-200 flex flex-col gap-4">
@@ -542,8 +580,8 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
               <LayoutTemplate className="w-4 h-4 text-blue-600" /> Approval Templates
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Build named, ordered multi-step approval chains per Request Type, then assign one to each
-              Employee (or leave a company-wide default in place).
+              Build named, ordered multi-step approval chains per Request Type, then assign one to each{' '}
+              {canTeams ? 'Team or Employee' : 'Employee'} (or leave a company-wide default in place).
             </p>
           </div>
           {subView === 'templates' && isSuperAdmin && (
@@ -568,6 +606,17 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
             >
               <LayoutTemplate className="w-3.5 h-3.5" /> Templates
             </button>
+            {canTeams && (
+              <button
+                type="button"
+                onClick={() => setSubView('teams')}
+                className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors ${
+                  subView === 'teams' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
+                }`}
+              >
+                <Network className="w-3.5 h-3.5" /> Assign to Teams
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSubView('assign')}
@@ -579,7 +628,7 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
             </button>
           </div>
 
-          {subView === 'assign' && (
+          {subView !== 'templates' && (
           <select
             value={requestType}
             onChange={(e) => setRequestType(e.target.value as ApprovalRequestType)}
@@ -609,24 +658,6 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
       {/* --- TEMPLATES LIST --- every request type at once, each with its whole chain */}
       {subView === 'templates' && (() => {
         const typeLabel = (k: string) => REQUEST_TYPES.find((r) => r.key === k)?.label || k;
-        const layersOf = (t: ApprovalTemplate) => {
-          const out: { label: string; who: string }[] = [];
-          if (t.uses_supervisor) out.push({ label: LAYER_NAMES[t.request_type]?.[1] || 'Supervisor', who: "Employee's own supervisor" });
-          (t.chain || []).forEach((c) =>
-            out.push({
-              label: c.label || layerLabel(t.request_type, out.length),
-              who:
-                c.approver_type === 'vehicle_maintainer'
-                  ? 'Vehicle maintainer'
-                  : c.approver_type === 'asset_fulfiller'
-                    ? 'Asset fulfiller'
-                    : c.approver_type === 'conveyance_disburser'
-                      ? 'Conveyance disburser'
-                      : c.approvers.join(' or ') || '—'
-            })
-          );
-          return out;
-        };
         const needle = tSearch.trim().toLowerCase();
         const list = allTemplates
           .filter((t) => !tTypes.length || tTypes.includes(t.request_type))
@@ -842,13 +873,26 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
         );
       })()}
 
+      {/* --- ASSIGN TO TEAMS --- */}
+      {subView === 'teams' && canTeams && (
+        <TeamTemplateAssign
+          token={token}
+          requestType={requestType}
+          typeLabel={REQUEST_TYPES.find((r) => r.key === requestType)?.label || requestType}
+          templates={templates}
+          canClearPicks={canAssign}
+          layerWho={(t) => layersOf(t).slice(t.uses_supervisor ? 1 : 0)}
+          onMessage={setMessage}
+        />
+      )}
+
       {/* --- ASSIGN TO EMPLOYEES --- */}
       {subView === 'assign' && (
         <div className="overflow-x-auto">
           <div className="px-4 pt-4 text-xs text-slate-500">
             {defaultTemplate ? (
               <>
-                Anyone without an explicit pick below falls back to the default template:{' '}
+                Anyone without an explicit pick below follows their team&apos;s template if it has one, else the default template:{' '}
                 <span className="font-semibold text-slate-700">{defaultTemplate.name}</span>.
               </>
             ) : (
@@ -861,6 +905,7 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
           {!assignLoading && (
             <div className="px-4 pt-3 flex flex-wrap items-center gap-2">
               <MultiSelectFilter label="Department" options={deptOptions} selected={fDept} onChange={setFDept} />
+              {canTeams && <MultiSelectFilter label="Team" options={teamOptions} selected={fTeam} onChange={setFTeam} width={320} />}
               <MultiSelectFilter label="Designation" options={desigOptions} selected={fDesig} onChange={setFDesig} />
               <MultiSelectFilter label="User" options={userOptions} selected={fUser} onChange={setFUser} width={360} />
               <MultiSelectFilter label="Template" options={templateFilterOptions} selected={fTemplate} onChange={setFTemplate} />
@@ -869,10 +914,11 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
               )}
               <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
                 Group by
-                <select value={aGroup} onChange={(e) => setAGroup(e.target.value as any)} className="text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl">
+                <select value={aGroup === 'team' && !canTeams ? 'none' : aGroup} onChange={(e) => setAGroup(e.target.value as any)} className="text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl">
                   <option value="none">No grouping</option>
                   <option value="template">Template</option>
                   <option value="dept">Department</option>
+                  {canTeams && <option value="team">Team</option>}
                   <option value="desig">Designation</option>
                 </select>
               </label>
@@ -895,7 +941,7 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
                 onChange={(e) => setBulkTemplate(e.target.value)}
                 className="w-64 text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-600 focus:outline-none"
               >
-                <option value="">{defaultTemplate ? `Use default (${defaultTemplate.name})` : 'Use default (none — auto-approve)'}</option>
+                <option value="">{shownRows.some((r) => r.team_template_name) ? 'No own pick (team’s, else default)' : defaultTemplate ? `Use default (${defaultTemplate.name})` : 'Use default (none — auto-approve)'}</option>
                 {templates.filter((t) => t.is_active).map((t) => (
                   <option key={t.id} value={t.id}>{t.name}</option>
                 ))}
@@ -952,10 +998,11 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-900">{row.employee_name}</div>
                       <div className="text-[11px] text-slate-500">
-                        {[row.employee_role, row.employee_code, row.designation, row.department].filter(Boolean).join(' · ')}
+                        {[row.employee_role, row.employee_code, row.designation, row.department, row.team_name].filter(Boolean).join(' · ')}
                       </div>
                     </td>
                     <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-2">
                       <SearchSelect
                         value={row.assigned_template_id || ''}
                         disabled={savingAssignFor === row.employee_user_id}
@@ -963,7 +1010,7 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
                         className="w-64 text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-600 focus:outline-none disabled:opacity-50"
                       >
                         <option value="">
-                          {defaultTemplate ? `Use default (${defaultTemplate.name})` : 'Use default (none — auto-approve)'}
+                          {row.team_template_name ? `Use team’s (${row.team_template_name})` : defaultTemplate ? `Use default (${defaultTemplate.name})` : 'Use default (none — auto-approve)'}
                         </option>
                         {templates
                           .filter((t) => t.is_active)
@@ -973,6 +1020,12 @@ export const ApprovalTemplateManager: React.FC<ApprovalTemplateManagerProps> = (
                             </option>
                           ))}
                       </SearchSelect>
+                      {row.assigned_template_id ? (
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">Own pick</span>
+                      ) : row.team_template_name ? (
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">From team{row.team_name ? ` ${row.team_name}` : ''}</span>
+                      ) : null}
+                      </div>
                     </td>
                   </tr>
                   </React.Fragment>
