@@ -3800,7 +3800,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             meId={user.id}
             rooms={rooms}
             activeRoomId={activeRoomId}
-            reloadKey={rooms.map((r) => `${r.id}:${r.parent_room_id || 0}`).join(',')}
+            reloadKey={`${profileTick}|${rooms.map((r) => `${r.id}:${r.parent_room_id || 0}`).join(',')}`}
             onOpen={(id) => void openRoom(id)}
             onNewCommunity={() => setShowNewChatModal('community')}
             onLinkGroup={(id) => setLinkGroupFor(id)}

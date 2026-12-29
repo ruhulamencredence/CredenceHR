@@ -5,8 +5,8 @@
 
 // Chat — the Communities section (Module Access -> Chat: Communities, off by default; the server checks it too):
 // every community this person is in, each with its groups. A group they are in opens like any chat; a group of the
-// community they are not in shows by name and member count only, with Join — or Ask to join when its admins approve
-// new members. Server: ChatRoutes.ts — GET /api/chat/communities/:id/groups, POST …/groups/:groupId/join.
+// community they are not in shows by name and member count only, with Ask to join (its admins
+// always decide; a Superadmin joins at once). Server: ChatRoutes.ts — GET /api/chat/communities/:id/groups, POST …/groups/:groupId/join.
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Shield, Users, Plus, Link as LinkIcon, Loader2, ChevronRight } from 'lucide-react';
@@ -21,6 +21,8 @@ interface CommunityGroup {
   member_count: number;
   is_member: boolean;
   needs_approval: boolean;
+  // How many asked to get in (only for this group's admins).
+  waiting?: number;
   pending: boolean;
 }
 
@@ -72,7 +74,7 @@ export const ChatCommunities: React.FC<{
       if (!res.ok) {
         setNote({ id: g.id, text: data?.error || 'Could not join — try again.', bad: true });
       } else if (data?.pending) {
-        setNote({ id: g.id, text: 'Asked — a group admin will let you in.' });
+        setNote({ id: g.id, text: 'Asked. A group admin will decide.' });
         await load(communityId);
       } else {
         await load(communityId);
@@ -89,7 +91,8 @@ export const ChatCommunities: React.FC<{
     <div className={`flex flex-col min-h-0 ${className}`} data-testid="chat-communities">
       <div className="p-4 border-b border-slate-200 flex items-center gap-2">
         <h2 className="font-bold text-slate-900 text-lg flex-1">Communities</h2>
-        <button type="button" onClick={onNewCommunity} className="p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="New community" aria-label="New community">
+        {/* The chat list's own ⋮ (and, on a computer, its orange + with New Community) stay on top at the right: leave them room. */}
+        <button type="button" onClick={onNewCommunity} className="md:hidden mr-10 p-2 text-slate-600 hover:bg-slate-100 rounded-full" title="New community" aria-label="New community">
           <Plus className="w-5 h-5" />
         </button>
       </div>
@@ -158,6 +161,7 @@ export const ChatCommunities: React.FC<{
                           <span className="block text-sm font-medium text-slate-900 truncate">{g.title}</span>
                           <span className={`block text-xs ${note?.id === g.id && note.bad ? 'text-rose-600' : 'text-slate-500'}`}>
                             {note?.id === g.id ? note.text : `${g.member_count} ${g.member_count === 1 ? 'member' : 'members'}`}
+                            {!!g.waiting && note?.id !== g.id && <span className="font-semibold text-amber-700"> · {g.waiting} asked to join</span>}
                           </span>
                         </span>
                         {open && mine!.unread_count > 0 && (

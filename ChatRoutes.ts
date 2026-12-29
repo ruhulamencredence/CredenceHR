@@ -1403,6 +1403,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       console.warn("⚠️ Could not bring the community's members in step: " + err.message);
     }
   };
+  // A join request still to be decided: not from someone who got in another way meanwhile (added by hand, by a link).
+  const WAITING_SQL = "q.status = 'pending' AND NOT EXISTS (SELECT 1 FROM chat_room_members jm WHERE jm.room_id = q.room_id AND jm.user_id = q.user_id)";
   const DISAPPEAR_LABEL: Record<number, string> = { 86400: "24 hours", 604800: "7 days", 7776000: "90 days" };
 
 
@@ -1742,12 +1744,14 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if ("status" in c) return res.status(c.status).json(c.body);
       const rows: any[] =
         (await queryDB(
-          `SELECT r.id, r.title, r.join_approval,
+          `SELECT r.id, r.title,
                   (SELECT COUNT(*) FROM chat_room_members m WHERE m.room_id = r.id) AS member_count,
                   EXISTS(SELECT 1 FROM chat_room_members m WHERE m.room_id = r.id AND m.user_id = ?) AS is_member,
-                  (SELECT q.status FROM chat_join_requests q WHERE q.room_id = r.id AND q.user_id = ?) AS my_request
+                  (SELECT q.status FROM chat_join_requests q WHERE q.room_id = r.id AND q.user_id = ?) AS my_request,
+                  (SELECT COUNT(*) FROM chat_join_requests q WHERE q.room_id = r.id AND ${WAITING_SQL}
+                     AND EXISTS (SELECT 1 FROM chat_room_members a WHERE a.room_id = r.id AND a.user_id = ? AND a.role = 'admin')) AS waiting
            FROM chat_rooms r WHERE r.parent_room_id = ? AND r.type = 'group' ORDER BY r.title`,
-          [req.user.id, req.user.id, c.id]
+          [req.user.id, req.user.id, req.user.id, c.id]
         )) || [];
       res.json(
         rows.map((r) => ({
@@ -1755,8 +1759,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           title: r.title || "Group",
           member_count: Number(r.member_count || 0),
           is_member: !!Number(r.is_member),
-          needs_approval: !!Number(r.join_approval),
-          pending: r.my_request === "pending"
+          needs_approval: req.user.role !== "superadmin",
+          pending: r.my_request === "pending",
+          // People asking to get in: only told to this group's own admins.
+          waiting: Number(r.waiting || 0)
         }))
       );
     } catch (err: any) {
@@ -1768,18 +1774,22 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const c = await communityFor(req);
       if ("status" in c) return res.status(c.status).json(c.body);
       const groupId = Number(req.params.groupId);
-      const g: any = ((await queryDB("SELECT id, title, join_approval FROM chat_rooms WHERE id = ? AND parent_room_id = ? AND type = 'group'", [groupId, c.id])) || [])[0];
+      const g: any = ((await queryDB("SELECT id, title FROM chat_rooms WHERE id = ? AND parent_room_id = ? AND type = 'group'", [groupId, c.id])) || [])[0];
       if (!g) return res.status(404).json({ error: "This group is not in the community." });
       if (await isMember(queryDB, groupId, req.user.id)) return res.json({ id: groupId });
-      if (Number(g.join_approval)) {
+      // Always a request, whatever the group's own "Approve new members" says (that is about its invite link): everyone
+      // in any of the groups is in the community, so a straight Join would open every group to all of them.
+      if (req.user.role !== "superadmin") {
         const mine = ((await queryDB("SELECT id, status, decided_at FROM chat_join_requests WHERE room_id = ? AND user_id = ?", [groupId, req.user.id])) || [])[0];
         if (mine?.status === "pending") return res.json({ id: groupId, pending: true });
         if (mine?.status === "denied" && Date.now() - new Date(mine.decided_at).getTime() < 24 * 3600_000) return res.status(403).json({ error: "A group admin declined your request. You can ask again tomorrow.", code: "JOIN_DECLINED" });
+        const admins: any[] =
+          (await queryDB(`SELECT m.user_id FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.role = 'admin' AND ${CHAT_ON_SQL("u")} AND ${CHAT_PERSON_SQL("u")}`, [groupId])) || [];
+        if (!admins.length) return res.status(409).json({ error: "This group has no admin to ask. Ask your Superadmin to add you." });
         await queryDB(
           "INSERT INTO chat_join_requests (room_id, user_id, status) VALUES (?, ?, 'pending') ON DUPLICATE KEY UPDATE status = 'pending', decided_by = NULL, decided_at = NULL, created_at = NOW()",
           [groupId, req.user.id]
         );
-        const admins: any[] = (await queryDB("SELECT user_id FROM chat_room_members WHERE room_id = ? AND role = 'admin'", [groupId])) || [];
         for (const a of admins) io.in(`user:${a.user_id}`).emit("join_requests_changed", { roomId: groupId });
         void sendPushToUserIds(queryDB, admins.map((a) => Number(a.user_id)), g.title || "Group", `${await nameOf(req.user.id)} asked to join`, { roomId: String(groupId) }, req.user.id);
         return res.json({ id: groupId, pending: true });
@@ -3736,8 +3746,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const on = !!req.body?.enabled;
       if (on && !(await hasJoinControls(req.user))) return res.status(403).json(JOIN_CONTROLS_DENIED);
       await queryDB("UPDATE chat_rooms SET join_approval = ? WHERE id = ?", [on ? 1 : 0, roomId]);
-      // Turning it off lets the people who are waiting in.
-      if (!on) {
+      // Turning it off lets the people who are waiting in — but not in a community's group, where asking is always needed.
+      if (!on && !Number(((await queryDB("SELECT parent_room_id FROM chat_rooms WHERE id = ?", [roomId])) || [])[0]?.parent_room_id)) {
         const waiting: any[] = (await queryDB("SELECT id, user_id FROM chat_join_requests WHERE room_id = ? AND status = 'pending'", [roomId])) || [];
         for (const w of waiting) await admitRequest(roomId, w, req.user.id, "approved");
       }
@@ -3824,11 +3834,11 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if (!rules?.admin || rules.room.type === "direct") return res.status(403).json({ error: "Only group admins can see join requests." });
       const rows: any[] =
         (await queryDB(
-          `SELECT q.id, q.user_id, q.created_at, u.name, ae.employee_code, ae.designation, d.name AS department
+          `SELECT q.id, q.user_id, q.created_at, u.name, ae.employee_id AS employee_code, ae.designation, d.name AS department
              FROM chat_join_requests q JOIN users u ON u.id = q.user_id
              LEFT JOIN all_employees ae ON ae.user_id = u.id LEFT JOIN departments d ON d.id = ae.department_id
-            WHERE q.room_id = ? AND q.status = 'pending' ORDER BY q.id`, [roomId]
-        ).catch(() => queryDB("SELECT q.id, q.user_id, q.created_at, u.name FROM chat_join_requests q JOIN users u ON u.id = q.user_id WHERE q.room_id = ? AND q.status = 'pending' ORDER BY q.id", [roomId])) ) || [];
+            WHERE q.room_id = ? AND ${WAITING_SQL} ORDER BY q.id`, [roomId]
+        ).catch(() => queryDB(`SELECT q.id, q.user_id, q.created_at, u.name FROM chat_join_requests q JOIN users u ON u.id = q.user_id WHERE q.room_id = ? AND ${WAITING_SQL} ORDER BY q.id`, [roomId])) ) || [];
       res.json({ rows });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -4113,7 +4123,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           link_type: room.link_type || null,
           link_name: room.link_type && room.link_id ? (((await queryDB(room.link_type === "department" ? "SELECT name FROM departments WHERE id = ?" : "SELECT project_name AS name FROM projects WHERE id = ?", [room.link_id])) || [])[0] || {}).name || null : null,
           link_id: iAmAdmin ? room.link_id || null : undefined,
-          pending_join_requests: iAmAdmin ? Number((((await queryDB("SELECT COUNT(*) AS n FROM chat_join_requests WHERE room_id = ? AND status = 'pending'", [roomId])) || [])[0] || {}).n || 0) : undefined,
+          pending_join_requests: iAmAdmin ? Number((((await queryDB(`SELECT COUNT(*) AS n FROM chat_join_requests q WHERE q.room_id = ? AND ${WAITING_SQL}`, [roomId])) || [])[0] || {}).n || 0) : undefined,
           id: room.id,
           type: room.type,
           title: room.title,
