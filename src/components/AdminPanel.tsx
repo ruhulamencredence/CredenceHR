@@ -477,6 +477,14 @@ const ReportRow = React.memo(function ReportRow({
 // what's actually rendered, and re-lookups are free — reverseGeocode's own
 // cache (keyed by rounded coordinate) already dedupes accounts sharing a
 // login spot, like an office Wi-Fi gate.
+// A login that is blocked, or whose employee has left (or is marked Inactive).
+// No employee record (Project logins, Superadmin) counts as active.
+const isInactiveUser = (u: User) => !!u.is_blocked || u.employee_active === false;
+// User Management: Active / Inactive, on top of whichever chip below is chosen.
+const USER_STATUS_FILTERS: { key: 'active' | 'inactive'; label: string; match: (u: User) => boolean; on: string }[] = [
+  { key: 'active', label: 'Active', match: (u) => !isInactiveUser(u), on: 'bg-emerald-600 text-white border-emerald-600' },
+  { key: 'inactive', label: 'Inactive', match: isInactiveUser, on: 'bg-rose-600 text-white border-rose-600' }
+];
 // User Management quick filter chips.
 const USER_ACCESS_FILTERS: { key: string; label: string; match: (u: User) => boolean; deptRole?: boolean }[] = [
   { key: 'admins', label: 'Admins', match: (u) => u.role === 'admin' },
@@ -789,6 +797,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'superadmin' | 'admin' | 'user'>('all');
   // Quick filter chips above the list (see USER_ACCESS_FILTERS).
   const [userAccessFilter, setUserAccessFilter] = useState<string>('all');
+  const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   // Department filter ('' = all, '__none__' = no department) — from each account's linked Employee record.
   const [userDeptFilter, setUserDeptFilter] = useState('');
   // Account open on the "Manage" page (UserAccessDrawer), by id so it
@@ -861,6 +870,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     return [...users].sort((a, b) => byDept(a, b) || pin(a) - pin(b)).filter((u) => {
       if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
       if (accessFilter && !accessFilter.match(u)) return false;
+      if (userStatusFilter !== 'all' && isInactiveUser(u) !== (userStatusFilter === 'inactive')) return false;
       if (userDeptFilter) {
         const d = (u.department || '').trim();
         if (userDeptFilter === '__none__' ? d !== '' : d.toLowerCase() !== userDeptFilter.toLowerCase()) return false;
@@ -872,7 +882,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
         (u.username || '').toLowerCase().includes(q)
       );
     });
-  }, [users, userSearchText, userRoleFilter, userAccessFilter, userDeptFilter, user.id, userGrouping.grouped]);
+  }, [users, userSearchText, userRoleFilter, userAccessFilter, userStatusFilter, userDeptFilter, user.id, userGrouping.grouped]);
   // Each Department's totals over every filtered account (not only this page).
   const userDeptGroups = useMemo(() => {
     const m = new Map<string, { department: string; ids: number[]; superadmin: number; admin: number; user: number; never: number }>();
@@ -928,7 +938,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   const [userPageSize, setUserPageSize] = useState(50);
   useEffect(() => {
     setUserPage(1);
-  }, [userSearchText, userRoleFilter, userAccessFilter, userDeptFilter, userGrouping.grouped]);
+  }, [userSearchText, userRoleFilter, userAccessFilter, userStatusFilter, userDeptFilter, userGrouping.grouped]);
   const pagedUsers = useMemo(
     () => filteredUsers.slice((userPage - 1) * userPageSize, userPage * userPageSize),
     [filteredUsers, userPage, userPageSize]
@@ -7751,6 +7761,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
           {/* Quick filters — one tap narrows the list to accounts with a given
               switch on (counts are for the whole list, not the current search). */}
           <div className="px-6 py-3 border-b border-slate-100 flex flex-wrap items-center gap-1.5">
+            {USER_STATUS_FILTERS.map((f) => {
+              const active = userStatusFilter === f.key;
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setUserStatusFilter(active ? 'all' : f.key)}
+                  className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border transition-colors ${active ? f.on : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                >
+                  {f.label} <span className={active ? 'text-white/80' : 'text-slate-400'}>{users.filter(f.match).length}</span>
+                </button>
+              );
+            })}
+            <span className="w-px h-4 bg-slate-200 mx-1" aria-hidden="true" />
             {USER_ACCESS_FILTERS.filter((f) => !f.deptRole || users.some((u) => u.dept_head_of !== undefined)).map((f) => {
               const count = users.filter(f.match).length;
               const active = userAccessFilter === f.key;
@@ -7767,7 +7792,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                 </button>
               );
             })}
-            {(userSearchText || userRoleFilter !== 'all' || userAccessFilter !== 'all' || userDeptFilter) && (
+            {(userSearchText || userRoleFilter !== 'all' || userAccessFilter !== 'all' || userStatusFilter !== 'all' || userDeptFilter) && (
               <span className="ml-auto text-[11px] text-slate-500">
                 Showing {filteredUsers.length} of {users.length} users
               </span>
@@ -7901,6 +7926,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                             Blocked
                           </span>
                         )}
+                        {!u.is_blocked && u.employee_active === false && (
+                          <span className="ml-1 inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full border border-slate-300 bg-slate-100 text-slate-600">Inactive</span>
+                        )}
                         {u.role !== 'superadmin' && u.app_on === false && (
                           <span className="ml-1 inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full border border-orange-200 bg-orange-50 text-orange-700" title="Can't sign in to the Mobile App">
                             No app
@@ -7998,6 +8026,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
                         <span className="flex items-center gap-1 shrink-0">
                           {!!u.is_blocked && (
                             <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-rose-200 bg-rose-50 text-rose-700">Blocked</span>
+                          )}
+                          {!u.is_blocked && u.employee_active === false && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-slate-300 bg-slate-100 text-slate-600">Inactive</span>
                           )}
                           {u.role !== 'superadmin' && u.app_on === false && (
                             <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-orange-200 bg-orange-50 text-orange-700">No app</span>
