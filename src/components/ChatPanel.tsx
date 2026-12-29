@@ -1172,6 +1172,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const members = head !== undefined ? albums.heads.get(head) : null;
     return members ? members.filter((m) => !m._pending && !m.unsent_at).map((m) => m.id) : [id];
   };
+  // Forward beside a message: photos sent together go together.
+  const forwardAll = (m: ChatMessage) => {
+    const set = selectableIdsOf(m.id).map((id) => messages.find((x) => x.id === id)).filter((x): x is ChatMessage => !!x);
+    if (set.length > 1) setForwardMany(set);
+    else setForwardMsg(m);
+  };
   // Save photos and files from the message menu or the select bar (lib/saveAs.ts asks where, on a computer).
   const savable = (m: ChatMessage) => !!m.has_attachment && !m.unsent_at && !m._pending && m.message_type !== 'sticker';
   const menuAlbum = menuMsg ? selectableIdsOf(menuMsg.id).map((id) => messages.find((m) => m.id === id)).filter((m): m is ChatMessage => !!m && savable(m)) : [];
@@ -3005,7 +3011,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         <button type="button" onClick={(e) => openReact(msg, e.currentTarget)} className={HOVER_CHIP} aria-label="React" title="React" data-testid="chat-hover-react">
                           <Smile className="w-[18px] h-[18px]" />
                         </button>
-                        <button type="button" onClick={() => setForwardMsg(msg)} className={HOVER_CHIP} aria-label="Forward" title="Forward" data-testid="chat-hover-forward">
+                        <button type="button" onClick={() => forwardAll(msg)} className={HOVER_CHIP} aria-label="Forward" title="Forward" data-testid="chat-hover-forward">
                           <ForwardIcon className="w-[18px] h-[18px]" />
                         </button>
                       </span>
@@ -3254,7 +3260,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                     {/* Computer: Forward and React beside someone else's message (WhatsApp-style); Reply, Reply privately… are in its menu. */}
                     {!isMe && !unsent && !selecting && !msg._pending && (
                       <span className="hidden md:flex items-center gap-1.5 opacity-0 group-hover/row:opacity-100 transition-opacity">
-                        <button type="button" onClick={() => setForwardMsg(msg)} className={HOVER_CHIP} aria-label="Forward" title="Forward" data-testid="chat-hover-forward">
+                        <button type="button" onClick={() => forwardAll(msg)} className={HOVER_CHIP} aria-label="Forward" title="Forward" data-testid="chat-hover-forward">
                           <ForwardIcon className="w-[18px] h-[18px]" />
                         </button>
                         <button type="button" onClick={(e) => openReact(msg, e.currentTarget)} className={HOVER_CHIP} aria-label="React" title="React" data-testid="chat-hover-react">
@@ -5309,7 +5315,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           onTranscribe={canTranscribe ? () => void transcribeMessage(menuMsg) : undefined}
           onSave={menuMsg.has_attachment && !menuMsg.unsent_at && menuMsg.message_type !== 'sticker' ? () => void saveFiles([menuMsg]) : undefined}
           onSaveAll={menuAlbum.length > 1 ? () => void saveFiles(menuAlbum) : undefined}
-          saveAllCount={menuAlbum.length}
+          setCount={menuAlbum.length}
           onSelect={canSelect ? () => setSelectIds(selectableIdsOf(menuMsg.id).slice(0, SELECT_MAX)) : undefined}
           onReport={canReport ? () => setReportMsg(menuMsg) : undefined}
           onReplyPrivately={
@@ -5329,6 +5335,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             messageInputRef.current?.focus();
           }}
           onForward={() => setForwardMsg(menuMsg)}
+          onForwardAll={menuAlbum.length > 1 ? () => forwardAll(menuMsg) : undefined}
           isPinned={pins.some((p) => p.message.id === menuMsg.id)}
           onPin={() => setPinMsg(menuMsg)}
           onUnpin={() => activeRoom && void fetchPins(activeRoom.id)}
