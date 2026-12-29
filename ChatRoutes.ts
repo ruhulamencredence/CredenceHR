@@ -1744,7 +1744,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       if ("status" in c) return res.status(c.status).json(c.body);
       const rows: any[] =
         (await queryDB(
-          `SELECT r.id, r.title,
+          `SELECT r.id, r.title, (r.avatar_data IS NOT NULL) AS has_avatar, r.avatar_version,
                   (SELECT COUNT(*) FROM chat_room_members m WHERE m.room_id = r.id) AS member_count,
                   EXISTS(SELECT 1 FROM chat_room_members m WHERE m.room_id = r.id AND m.user_id = ?) AS is_member,
                   (SELECT q.status FROM chat_join_requests q WHERE q.room_id = r.id AND q.user_id = ?) AS my_request,
@@ -1757,6 +1757,8 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         rows.map((r) => ({
           id: Number(r.id),
           title: r.title || "Group",
+          has_avatar: !!Number(r.has_avatar),
+          avatar_version: Number(r.avatar_version || 0),
           member_count: Number(r.member_count || 0),
           is_member: !!Number(r.is_member),
           needs_approval: req.user.role !== "superadmin",
@@ -2825,7 +2827,10 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
   app.get("/api/chat/rooms/:id/avatar", authenticateToken, requireChat, async (req: any, res) => {
     try {
       const roomId = Number(req.params.id);
-      if (!(await isMember(queryDB, roomId, req.user.id))) return res.status(403).json({ error: "Not a member of this room." });
+      // Its members; and, for a group in a community, that community's people too (their Communities list names the group).
+      const inItsCommunity = async () =>
+        !!((await queryDB("SELECT g.id FROM chat_rooms g JOIN chat_room_members m ON m.room_id = g.parent_room_id AND m.user_id = ? WHERE g.id = ? AND g.type = 'group'", [req.user.id, roomId])) || []).length && (await hasCommunities(req.user));
+      if (!(await isMember(queryDB, roomId, req.user.id)) && !(await inItsCommunity())) return res.status(403).json({ error: "Not a member of this room." });
       const row = ((await queryDB("SELECT avatar_mimetype, avatar_data FROM chat_rooms WHERE id = ?", [roomId])) || [])[0];
       if (!row?.avatar_data) return res.status(404).json({ error: "No group photo." });
       res.setHeader("Content-Type", row.avatar_mimetype || "image/jpeg");
