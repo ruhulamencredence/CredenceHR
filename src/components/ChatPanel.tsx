@@ -587,28 +587,66 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     }
     openAttachment(token, `/api/chat/messages/${id}/attachment`, m?.attachment_filename || null);
   };
-  // Brings a quoted message into view (tapping a reply's quote) and flashes it.
-  const jumpToMessage = async (id: number, pages = 10) => {
-    // Not loaded yet (older than what is on screen): load earlier pages until it is
-    // (a jump by date may go further back: it asks for more pages).
-    let have = messages;
-    for (let i = 0; i < pages && activeRoomId && !have.some((m) => m.id === id) && have.length; i++) {
-      const res = await fetch(apiUrl(`/api/chat/rooms/${activeRoomId}/messages?limit=100&beforeId=${have[0].id}`), { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
-      const older: ChatMessage[] = res && res.ok ? await res.json() : [];
-      if (!older.length) break;
-      have = [...older, ...have];
-      setMessages(have);
-      await new Promise((r) => setTimeout(r, 60));
+  // Brings a message into view (a search result, a reply's quote, a pin…) and flashes it. It stays there while the
+  // pictures around it load: those used to pull the list back to the newest message (30 Dec 2026).
+  const jumpHold = useRef<{ id: number; until: number } | null>(null);
+  const jumpRun = useRef(0);
+  const jumpRow = (id: number) =>
+    (messagesContainerRef.current?.querySelector(`[data-msg-id="${id}"]`) || messagesContainerRef.current?.querySelector(`[data-album-ids*=",${id},"]`)?.closest('[data-msg-id]')) as HTMLElement | null;
+  const putJump = (id: number) => {
+    const box = messagesContainerRef.current;
+    const el = jumpRow(id);
+    if (!box || !el) return false;
+    const off = el.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
+    if (Math.abs(off) > 2) box.scrollTop += off;
+    return true;
+  };
+  const jumpToMessage = async (id: number) => {
+    const roomId = activeRoomIdRef.current;
+    if (!roomId) return;
+    const run = ++jumpRun.current;
+    const say = (text: string) => {
+      setToast(text);
+      setTimeout(() => setToast((t) => (t === text ? '' : t)), 2500);
+    };
+    // Not loaded yet (older than what is on screen): the earlier pages down to it, put in together.
+    const known = messages.length && messages[0].room_id === roomId ? messages : [];
+    if (!known.some((m) => m.id === id) && (!known.length || id < known[0].id)) {
+      const wait = 'Opening the message…';
+      const slow = setTimeout(() => setToast(wait), 400);
+      let older: ChatMessage[] = [];
+      let failed = false;
+      for (let i = 0; i < 40; i++) {
+        const before = older[0]?.id ?? known[0]?.id;
+        const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=300${before ? `&beforeId=${before}` : ''}`), { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+        const page: ChatMessage[] | null = res && res.ok ? await res.json().catch(() => null) : null;
+        if (run !== jumpRun.current || activeRoomIdRef.current !== roomId) break;
+        if (!page) failed = true;
+        if (!page?.length) break;
+        older = [...page, ...older];
+        if (page[0].id <= id) break;
+      }
+      clearTimeout(slow);
+      setToast((t) => (t === wait ? '' : t));
+      if (run !== jumpRun.current || activeRoomIdRef.current !== roomId) return;
+      if (failed) return say('Could not reach the server — try again.');
+      if (older.some((m) => m.id === id)) {
+        setMessages((prev) => {
+          const have = new Set(prev.map((m) => m.id));
+          return [...older.filter((m) => !have.has(m.id)), ...prev];
+        });
+      }
     }
-    const el = (messagesContainerRef.current?.querySelector(`[data-msg-id="${id}"]`) || messagesContainerRef.current?.querySelector(`[data-album-member="${id}"]`)?.closest('[data-msg-id]')) as HTMLElement | null;
-    if (!el || !messagesContainerRef.current) {
-      setToast('That message is no longer in this chat.');
-      setTimeout(() => setToast(''), 2500);
-      return;
-    }
-    messagesContainerRef.current.scrollTop = el.offsetTop - messagesContainerRef.current.clientHeight / 3;
-    el.classList.add('chat-flash');
-    setTimeout(() => el.classList.remove('chat-flash'), 1200);
+    // On screen a moment after it is loaded (a long chat on a slow phone takes longer).
+    for (let i = 0; i < 40 && !jumpRow(id); i++) await new Promise((r) => setTimeout(r, 50));
+    if (run !== jumpRun.current || activeRoomIdRef.current !== roomId) return;
+    stickBottomUntil.current = 0;
+    handAt.current = Date.now(); // the chat's own start at the newest message stops here
+    if (!putJump(id)) return say('That message is no longer in this chat.');
+    jumpHold.current = { id, until: Date.now() + 6000 };
+    const el = jumpRow(id);
+    el?.classList.add('chat-flash');
+    setTimeout(() => el?.classList.remove('chat-flash'), 1800);
   };
   // Latest jumpToMessage (it reads `messages`), for a jump after a room opens.
   const jumpToMessageRef = useRef(jumpToMessage);
@@ -763,7 +801,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         return;
       }
       if (window.innerWidth < 768) setMsgSearchOpen(false);
-      await jumpToMessage(Number(j.id), 60);
+      await jumpToMessage(Number(j.id));
     } catch (e: any) {
       setToast(e?.message || 'Could not go to that date — try again.');
       setTimeout(() => setToast(''), 2500);
@@ -1805,6 +1843,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const el = messagesContainerRef.current;
     if (!el) return;
     stickBottomUntil.current = Date.now() + 2500;
+    jumpHold.current = null;
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   }, []);
 
@@ -1830,9 +1869,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     // A photo (or the small photo in a reply) that finishes loading after the list was scrolled down makes the
     // list taller, and the newest message ended up under the bottom edge until scrolled by hand (15 Dec 2026).
     // If the bottom was in view — or a new message has just scrolled it there — keep it there.
+    // A message someone has just jumped to keeps its place instead.
+    const holdJump = () => {
+      const j = jumpHold.current;
+      if (!j || Date.now() > j.until) return false;
+      atBottom = false;
+      return putJump(j.id);
+    };
     const onMediaLoad = (e: Event) => {
       const t = e.target as HTMLElement | null;
       if (!t || !/^(IMG|VIDEO)$/.test(t.tagName)) return;
+      if (holdJump()) return;
       if (atBottom || Date.now() < stickBottomUntil.current) {
         el.scrollTop = el.scrollHeight;
         atBottom = true;
@@ -1842,6 +1889,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const handScroll = () => {
       handAt.current = Date.now();
       stickBottomUntil.current = 0;
+      jumpHold.current = null;
     };
     el.addEventListener('wheel', handScroll, { passive: true });
     el.addEventListener('touchstart', handScroll, { passive: true });
@@ -1857,6 +1905,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const grown = new MutationObserver(() => {
       const more = el.scrollHeight - lastFull;
       lastFull = el.scrollHeight;
+      if (more && holdJump()) return;
       if (atBottom && more > 0 && more < 120) el.scrollTop = el.scrollHeight;
     });
     grown.observe(el, { childList: true, subtree: true });
@@ -2774,7 +2823,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     showInChat: (id) => {
       closeViewers();
       if (window.innerWidth < 768) setShowInfoPanel(false);
-      void jumpToMessage(id, 60);
+      void jumpToMessage(id);
     },
     reply: (id) => {
       const m = viewerMsg(id);
@@ -3196,6 +3245,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                             {album && (
                               <div
                                 data-testid="chat-album"
+                                data-album-ids={`,${album.map((m) => m.id).join(',')},`}
                                 className={`grid gap-0.5 w-[300px] max-w-full rounded-[13px] overflow-hidden ${album.length === 2 ? 'grid-cols-2' : 'grid-cols-2'}`}
                               >
                                 {album.slice(0, 4).map((m, i) => (
