@@ -1698,6 +1698,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
               body: JSON.stringify({ messageId: lastId })
             }).catch(() => {});
+          } else if (room?.marked_unread) {
+            // A chat with no message has nothing to read up to: only its "Mark as unread" goes.
+            fetch(apiUrl(`/api/chat/rooms/${roomId}/prefs`), {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ marked_unread: false })
+            }).catch(() => {});
           }
         }
       } catch {
@@ -1705,7 +1712,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       } finally {
         if (activeRoomIdRef.current === roomId) setLoadingMessages(false);
       }
-      setRooms((prev) => prev.map((r) => (r.id === roomId ? { ...r, unread_count: 0 } : r)));
+      setRooms((prev) => prev.map((r) => (r.id === roomId ? { ...r, unread_count: 0, marked_unread: false } : r)));
     },
     [token, rooms, user.id]
   );

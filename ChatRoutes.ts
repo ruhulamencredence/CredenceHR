@@ -2314,7 +2314,9 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       }
       await upsertRead(queryDB, roomId, req.user.id, messageId);
       // Opening a chat marked as unread reads it.
-      await queryDB("UPDATE chat_room_settings SET marked_unread = 0 WHERE user_id = ? AND room_id = ? AND marked_unread = 1", [req.user.id, roomId]).catch(() => {});
+      const unmarked: any = await queryDB("UPDATE chat_room_settings SET marked_unread = 0 WHERE user_id = ? AND room_id = ? AND marked_unread = 1", [req.user.id, roomId]).catch(() => null);
+      // This account's other windows and devices take the dot away too.
+      if (unmarked?.affectedRows) io.to(`user:${Number(req.user.id)}`).emit("my_rooms_changed");
       await emitRead(io, queryDB, roomId, Number(req.user.id), messageId);
       res.json({ success: true });
     } catch (err: any) {
