@@ -24,6 +24,9 @@ export function readRecent(): string[] {
     return [];
   }
 }
+export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+// The six in the reaction row: the ones this device used last first, then the usual ones.
+export const quickReactions = () => [...new Set([...readRecent(), ...QUICK_REACTIONS])].slice(0, QUICK_REACTIONS.length);
 export function rememberEmoji(e: string) {
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify([e, ...readRecent().filter((x) => x !== e)].slice(0, MAX_RECENT)));

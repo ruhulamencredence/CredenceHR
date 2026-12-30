@@ -27,6 +27,7 @@ import { UserAvatar } from '../UserAvatar';
 import { loadPdfjs, openPdf } from '../../lib/pdfjs';
 import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
+import { ViewerReactions } from './ViewerReactions';
 import { chatAttachmentUrl, type ChatViewerActions } from './ChatImageViewer';
 import { ForwardIcon } from './ForwardIcon';
 
@@ -38,7 +39,6 @@ export interface ChatDocItem {
   filename?: string | null;
 }
 
-const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const MAX_W = 1100;
 
@@ -462,27 +462,18 @@ export const ChatDocViewer: React.FC<{
         </button>
 
         {reactOpen && s && actions && (
-          <div className="absolute right-3 top-full mt-2 z-20">
-            <div className="liquid-glass liquid-glass-in rounded-full px-2 py-1.5 flex items-center gap-1">
-              {QUICK.map((e) => (
-                <button
-                  key={e}
-                  type="button"
-                  disabled={!!busy}
-                  onClick={() =>
-                    void run('react', async () => {
-                      await actions.react(id, e);
-                      setReactOpen(false);
-                    })
-                  }
-                  aria-label={`React ${e}`}
-                  className={`w-10 h-10 rounded-full text-2xl leading-none flex items-center justify-center hover:scale-110 transition-transform ${s.myReaction === e ? 'bg-emerald-100 ring-1 ring-emerald-400' : ''}`}
-                >
-                  {e}
-                </button>
-              ))}
-            </div>
-          </div>
+          <ViewerReactions
+            testId="chat-doc-reactions"
+            mine={s.myReaction}
+            busy={!!busy}
+            onClose={() => setReactOpen(false)}
+            onReact={(e) =>
+              void run('react', async () => {
+                await actions.react(id, e);
+                setReactOpen(false);
+              })
+            }
+          />
         )}
         {menu && (
           <>

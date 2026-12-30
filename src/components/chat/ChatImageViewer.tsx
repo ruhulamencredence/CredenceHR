@@ -48,6 +48,7 @@ import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from 
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { ChatPhotoMarkup } from './ChatPhotoMarkup';
 import { ForwardIcon } from './ForwardIcon';
+import { ViewerReactions } from './ViewerReactions';
 import { wordsOf } from '../../lib/chatFormat';
 import { batchAround, batchOf, type BatchPhoto } from '../../lib/chatPhotoBatch';
 
@@ -87,7 +88,6 @@ export interface ChatViewerActions {
   deleteForMe: (id: number) => Promise<boolean>;
   deleteForEveryone: (id: number) => Promise<boolean>;
 }
-const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
 // messageId -> object URL of the photo, for the whole session (the bubbles and
 // the viewer use the same one; nothing is downloaded twice).
@@ -397,6 +397,7 @@ export const ChatImageViewer: React.FC<{
     const onKey = (e: KeyboardEvent) => {
       if (marking) return; // the markup screen has its own keys
       if (document.querySelector('.liquid-glass-backdrop')) return; // a confirm on top
+      if (e.key !== 'Escape' && (e.target as HTMLElement | null)?.closest?.('input, textarea')) return; // the emoji search
       if (e.key === 'Escape') {
         if (menu || reactOpen) {
           setMenu(false);
@@ -904,29 +905,20 @@ export const ChatImageViewer: React.FC<{
           <X className="w-5 h-5" />
         </button>
 
-        {/* React: the six quick reactions under the bar. */}
+        {/* React: the row under the bar, and every emoji. */}
         {reactOpen && st && actions && (
-          <div className="absolute right-3 top-full mt-2 z-20">
-            <div className="liquid-glass liquid-glass-in rounded-full px-2 py-1.5 flex items-center gap-1" data-testid="chat-viewer-reactions">
-              {QUICK.map((e) => (
-                <button
-                  key={e}
-                  type="button"
-                  disabled={!!busy}
-                  onClick={() =>
-                    void run('react', async () => {
-                      await actions.react(id, e);
-                      setReactOpen(false);
-                    })
-                  }
-                  aria-label={`React ${e}`}
-                  className={`w-10 h-10 rounded-full text-2xl leading-none flex items-center justify-center hover:scale-110 transition-transform ${st.myReaction === e ? 'bg-emerald-100 ring-1 ring-emerald-400' : ''}`}
-                >
-                  {e}
-                </button>
-              ))}
-            </div>
-          </div>
+          <ViewerReactions
+            testId="chat-viewer-reactions"
+            mine={st.myReaction}
+            busy={!!busy}
+            onClose={() => setReactOpen(false)}
+            onReact={(e) =>
+              void run('react', async () => {
+                await actions.react(cur.id, e);
+                setReactOpen(false);
+              })
+            }
+          />
         )}
         {/* ⋮ */}
         {menu && (
