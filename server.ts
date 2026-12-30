@@ -4399,7 +4399,7 @@ async function startServer() {
 
   registerChatRoutes(app, io, { authenticateToken, queryDB });
   // Chat -> Project Photos: the shared inbox of the project sites' daily photos.
-  registerSitePhotoRoutes(app, io, { authenticateToken, queryDB });
+  registerSitePhotoRoutes(app, io, { authenticateToken, queryDB, withTransaction: withDbTransaction });
   // Assistant live support — a human answers inside the Assistant (AssistantSupportRoutes.ts).
   registerAssistantSupportRoutes(app, { authenticateToken, queryDB, io });
   setupChatSocket(io, { queryDB, jwtSecret: JWT_SECRET });

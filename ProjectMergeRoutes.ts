@@ -52,6 +52,7 @@ const REFS: Ref[] = [
   { table: "site_attendance_teams", column: "project_id", label: "Site Attendance teams", mode: "move" },
   { table: "site_photo_posts", column: "project_id", label: "Project Photos", mode: "move" },
   { table: "site_photo_reminders", column: "project_id", label: "Project Photos reminders", mode: "move" },
+  { table: "site_photo_deletions", column: "project_id", label: "Project Photos delete log", mode: "move" },
   { table: "site_photo_projects", column: "project_id", label: "Project Photos setting", mode: "unique-drop" },
   { table: "users", column: "attendance_project_id", label: "accounts pinned to it for check-in", mode: "move" },
   { table: "user_attendance_projects", column: "project_id", label: "accounts with it in the check-in list", mode: "unique-drop", key: ["user_id"] },

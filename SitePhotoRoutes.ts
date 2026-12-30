@@ -13,9 +13,14 @@
 //                                team's replies to them.
 // users.can_view_site_photos   = the photo team: everything in the inbox.
 // users.can_manage_site_photos = also choose the team and which projects need
-//                                photos every day (seeing comes with it).
+//                                photos every day, and read the delete log
+//                                (seeing comes with it).
 // All three are off until ticked in Module Access and need Chat itself; a
 // Superadmin has all of them.
+//
+// Whoever sees a post may delete it, one of its photos or a text in it. Nothing
+// is lost: what was deleted moves to site_photo_deletions (who, when, what; the
+// photo files too), which only `manage` can open.
 //
 // One inbox per workspace (all its companies together), like the Calendar.
 
@@ -116,6 +121,29 @@ export async function ensureSitePhotoSchema(dbPool: any) {
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
     FOREIGN KEY (sent_by) REFERENCES users(id) ON DELETE SET NULL
   )`);
+  // The delete log. Names are written out: the log stays readable when an account or project is gone.
+  await run(`CREATE TABLE IF NOT EXISTS site_photo_deletions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    group_id INT NOT NULL,
+    kind VARCHAR(12) NOT NULL,
+    project_id INT NULL,
+    project_name VARCHAR(255) NULL,
+    owner_id INT NULL,
+    owner_name VARCHAR(255) NULL,
+    sent_at TIMESTAMP NULL,
+    body TEXT NULL,
+    replies MEDIUMTEXT NULL,
+    deleted_by INT NULL,
+    deleted_by_name VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_site_photo_deleted (group_id, id),
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL,
+    FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY (deleted_by) REFERENCES users(id) ON DELETE SET NULL
+  )`);
+  // A deleted photo has deletion_id and no post_id / reply_id. picture_of = the workspace whose Project Photos picture it is.
+  await run("ALTER TABLE site_photo_files ADD COLUMN deletion_id INT NULL, ADD CONSTRAINT fk_site_photo_file_deletion FOREIGN KEY (deletion_id) REFERENCES site_photo_deletions(id) ON DELETE CASCADE");
+  await run("ALTER TABLE site_photo_files ADD COLUMN picture_of INT NULL, ADD UNIQUE KEY uniq_site_photo_picture (picture_of)");
   // How far each account has looked: the green count in the chat list.
   await run(`CREATE TABLE IF NOT EXISTS site_photo_seen (
     user_id INT NOT NULL PRIMARY KEY,
@@ -154,8 +182,8 @@ export function usualSender(rows: { sender_id: any; days: any; last: any }[]): n
   return best ? Number(best.sender_id) : null;
 }
 
-export function registerSitePhotoRoutes(app: Express, io: any, deps: { authenticateToken: any; queryDB: Query }) {
-  const { authenticateToken, queryDB: raw } = deps;
+export function registerSitePhotoRoutes(app: Express, io: any, deps: { authenticateToken: any; queryDB: Query; withTransaction: (fn: (q: Query) => Promise<void>) => Promise<void> }) {
+  const { authenticateToken, queryDB: raw, withTransaction } = deps;
   // The workspace is always written in the query (group_id), so the company scope is not added on top.
   const q: Query = (sql, params) => raw("/*unscoped*/ " + sql, params).then((r: any) => r || []);
   const one = async (sql: string, params: any[]) => (await q(sql, params))[0];
@@ -183,7 +211,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
       await fn(req, res);
     } catch (err: any) {
       if (res.headersSent) res.destroy();
-      else res.status(500).json({ error: err.message });
+      else res.status(err.statusCode || 500).json({ error: err.message });
     }
   };
 
@@ -289,7 +317,8 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     const last = useReply
       ? { text: `${by(reply.user_id)}: ${replyWords(reply.body, reply.n).slice(0, 120)}`, at: reply.created_at }
       : post ? { text: `${by(post.sender_id)}: ${post.project_name} · ${Number(post.n)} photo${Number(post.n) === 1 ? "" : "s"}`, at: post.created_at } : null;
-    res.json({ send: sp.send, team: sp.team, manage: sp.manage, unread: posts + replies, last });
+    const pic = await one("SELECT id FROM site_photo_files WHERE picture_of = ?", [sp.group]);
+    res.json({ send: sp.send, team: sp.team, manage: sp.manage, unread: posts + replies, last, picture: pic ? Number(pic.id) : null });
   }));
   app.post("/api/site-photos/seen", ...may("any"), wrap(async (req, res) => {
     await mark(req.sp);
@@ -358,8 +387,10 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     res.json({ success: true });
   }));
   app.get("/api/site-photos/files/:id", ...may("any"), wrap(async (req, res) => {
-    const f = await one("SELECT f.*, o.group_id, o.sender_id FROM site_photo_files f LEFT JOIN site_photo_replies r ON r.id = f.reply_id JOIN site_photo_posts o ON o.id = COALESCE(f.post_id, r.post_id) WHERE f.id = ?", [Number(req.params.id) || 0]);
-    if (!f || Number(f.group_id) !== req.sp.group || !(req.sp.team || Number(f.sender_id) === req.sp.me)) return res.status(404).json({ error: "Photo not found." });
+    const f = await one("SELECT f.*, COALESCE(o.group_id, d.group_id, f.picture_of) AS group_id, o.id AS in_post, o.sender_id FROM site_photo_files f LEFT JOIN site_photo_replies r ON r.id = f.reply_id LEFT JOIN site_photo_posts o ON o.id = COALESCE(f.post_id, r.post_id) LEFT JOIN site_photo_deletions d ON d.id = f.deletion_id WHERE f.id = ?", [Number(req.params.id) || 0]);
+    // A deleted photo: from the delete log only. The inbox's own picture: everybody here.
+    const mayOpen = f && (f.deletion_id ? req.sp.manage : f.in_post ? req.sp.team || Number(f.sender_id) === req.sp.me : !!f.picture_of);
+    if (!mayOpen || Number(f.group_id) !== req.sp.group) return res.status(404).json({ error: "Photo not found." });
     const small = req.query?.thumb === "1" ? resolveChatPath(f.thumb_path) : null;
     const file = small && fs.existsSync(small) ? small : resolveChatPath(f.file_path);
     if (!file || !fs.existsSync(file)) return res.status(404).json({ error: "The file is missing on the server." });
@@ -382,7 +413,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     const ids: number[] = [...new Set<number>((Array.isArray(req.body?.file_ids) ? req.body.file_ids : []).map(Number).filter((n: number) => n > 0))];
     if (!ids.length) return res.status(400).json({ error: "Add at least one photo." });
     if (ids.length > SITE_PHOTO_LIMITS.photos) return res.status(400).json({ error: `Up to ${SITE_PHOTO_LIMITS.photos} photos at a time.` });
-    const mine = await q(`SELECT id FROM site_photo_files WHERE uploaded_by = ? AND post_id IS NULL AND reply_id IS NULL AND id IN (${marks(ids.length)})`, [sp.me, ...ids]);
+    const mine = await q(`SELECT id FROM site_photo_files WHERE uploaded_by = ? AND post_id IS NULL AND reply_id IS NULL AND deletion_id IS NULL AND picture_of IS NULL AND id IN (${marks(ids.length)})`, [sp.me, ...ids]);
     if (mine.length !== ids.length) return res.status(400).json({ error: "Some photos did not go up. Send them again." });
     const day = todayDhaka();
     let r: any;
@@ -394,7 +425,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
       return res.json((await full([twin]))[0]);
     }
     const id = Number(r.insertId);
-    for (let i = 0; i < ids.length; i++) await q("UPDATE site_photo_files SET post_id = ?, position = ? WHERE id = ? AND post_id IS NULL AND reply_id IS NULL", [id, i, ids[i]]);
+    for (let i = 0; i < ids.length; i++) await q("UPDATE site_photo_files SET post_id = ?, position = ? WHERE id = ? AND post_id IS NULL AND reply_id IS NULL AND deletion_id IS NULL AND picture_of IS NULL", [id, i, ids[i]]);
     const told = (await teamIds(sp.group)).filter((x) => x !== sp.me);
     changed([...(await teamIds(sp.group, true)), sp.me], { project_id: Number(project.id), date: day });
     push(told, `Project Photos · ${project.name}`, `${sp.name}: ${ids.length} photo${ids.length === 1 ? "" : "s"}${note ? ` · ${note.slice(0, 120)}` : ""}`, Number(project.id));
@@ -408,19 +439,124 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     res.json({ posts: await full(rows.slice(0, 20)), more: rows.length > 20 });
   }));
 
-  // Sent by mistake: the sender may take it back until the team starts on it.
-  app.delete("/api/site-photos/posts/:id", ...may("send"), wrap(async (req, res) => {
-    const sp = req.sp;
-    const o = await postFor(sp, req.params.id);
-    if (!o || Number(o.sender_id) !== sp.me) return res.status(404).json({ error: "These photos were not found." });
-    const files = await q("SELECT file_path, thumb_path FROM site_photo_files WHERE post_id = ? OR reply_id IN (SELECT id FROM site_photo_replies WHERE post_id = ?)", [o.id, o.id]);
-    const r: any = await q("DELETE FROM site_photo_posts WHERE id = ? AND status = 'new'", [o.id]);
-    if (!r.affectedRows) return res.status(409).json({ error: "The team is already working on these photos. Write to them instead." });
-    for (const f of files) for (const p of [f.file_path, f.thumb_path]) {
-      const at = resolveChatPath(p);
-      if (at) await fs.promises.unlink(at).catch(() => {});
-    }
-    changed([...(await teamIds(sp.group, true)), sp.me], { project_id: Number(o.project_id) });
+  // ---- deleting: whoever sees it may, and the delete log keeps it ----
+  const nope = (statusCode: number, error: string) => Object.assign(new Error(error), { statusCode });
+  type Gone = { kind: "post" | "photo" | "text" | "reply" | "reply_text" | "picture"; owner?: any; sent_at?: any; body?: string | null; replies?: any[] };
+  const log = async (t: Query, sp: any, o: any, g: Gone): Promise<number> => {
+    const owner = g.owner ? (await t("SELECT name FROM users WHERE id = ?", [g.owner]))[0]?.name || null : null;
+    const r: any = await t("INSERT INTO site_photo_deletions (group_id, kind, project_id, project_name, owner_id, owner_name, sent_at, body, replies, deleted_by, deleted_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+      sp.group, g.kind, o?.project_id || null, o?.project_name || null, g.owner || null, owner, g.sent_at || null, g.body || null, g.replies?.length ? JSON.stringify(g.replies) : null, sp.me, sp.name
+    ]);
+    return Number(r.insertId);
+  };
+  // `work` runs with the post locked: two people deleting at once leave one line each for what each really removed.
+  const deleting = async (sp: any, postId: any, work: (t: Query, o: any) => Promise<void>) => {
+    let post: any = null;
+    await withTransaction(async (t) => {
+      const [locked] = await t("SELECT id FROM site_photo_posts WHERE id = ? AND group_id = ? FOR UPDATE", [Number(postId) || 0, sp.group]);
+      const [o] = locked ? await t(`${POST} WHERE o.id = ?`, [locked.id]) : [];
+      if (!o || !(sp.team || Number(o.sender_id) === sp.me)) throw nope(404, "This is no longer there.");
+      await work(t, o);
+      post = o;
+    });
+    changed([...(await teamIds(sp.group, true)), ...(post.sender_id ? [Number(post.sender_id)] : [])], { project_id: Number(post.project_id) });
+  };
+  const intoLog = (t: Query, deletion: number, where: string, id: any) => t(`UPDATE site_photo_files SET deletion_id = ?, post_id = NULL, reply_id = NULL WHERE ${where}`, [deletion, id]);
+  const dropReply = async (t: Query, sp: any, o: any, r: any) => {
+    await intoLog(t, await log(t, sp, o, { kind: "reply", owner: r.user_id, sent_at: r.created_at, body: r.body }), "reply_id = ?", r.id);
+    await t("DELETE FROM site_photo_replies WHERE id = ?", [r.id]);
+  };
+
+  // The whole post: its photos, caption and replies.
+  app.delete("/api/site-photos/posts/:id", ...may("any"), wrap(async (req, res) => {
+    await deleting(req.sp, req.params.id, async (t, o) => {
+      const replies = await t("SELECT r.id, r.body, r.created_at, u.name, (SELECT COUNT(*) FROM site_photo_files f WHERE f.reply_id = r.id) AS photos FROM site_photo_replies r LEFT JOIN users u ON u.id = r.user_id WHERE r.post_id = ? ORDER BY r.id", [o.id]);
+      const d = await log(t, req.sp, o, { kind: "post", owner: o.sender_id, sent_at: o.created_at, body: o.note, replies: replies.map((r: any) => ({ name: r.name || "Former account", body: r.body, at: r.created_at, photos: Number(r.photos) })) });
+      await intoLog(t, d, "post_id = ?", o.id);
+      await intoLog(t, d, "reply_id IN (SELECT id FROM site_photo_replies WHERE post_id = ?)", o.id);
+      await t("DELETE FROM site_photo_posts WHERE id = ?", [o.id]);
+    });
+    res.json({ success: true });
+  }));
+  // Only the caption.
+  app.delete("/api/site-photos/posts/:id/note", ...may("any"), wrap(async (req, res) => {
+    await deleting(req.sp, req.params.id, async (t, o) => {
+      if (!o.note) throw nope(404, "This is no longer there.");
+      await log(t, req.sp, o, { kind: "text", owner: o.sender_id, sent_at: o.created_at, body: o.note });
+      await t("UPDATE site_photo_posts SET note = NULL WHERE id = ?", [o.id]);
+    });
+    res.json({ success: true });
+  }));
+  // One photo, of the post or of a reply.
+  app.delete("/api/site-photos/files/:id", ...may("any"), wrap(async (req, res) => {
+    const id = Number(req.params.id) || 0;
+    const at = await one("SELECT COALESCE(f.post_id, r.post_id) AS post_id FROM site_photo_files f LEFT JOIN site_photo_replies r ON r.id = f.reply_id WHERE f.id = ?", [id]);
+    await deleting(req.sp, at?.post_id, async (t, o) => {
+      const [f] = await t("SELECT post_id, reply_id FROM site_photo_files WHERE id = ?", [id]);
+      if (f?.post_id) {
+        if (Number((await t("SELECT COUNT(*) AS n FROM site_photo_files WHERE post_id = ?", [o.id]))[0].n) < 2) throw nope(409, "This is the only photo left here. Delete the whole post instead.");
+        await intoLog(t, await log(t, req.sp, o, { kind: "photo", owner: o.sender_id, sent_at: o.created_at }), "id = ?", id);
+      } else if (f?.reply_id) {
+        const [r] = await t("SELECT * FROM site_photo_replies WHERE id = ?", [f.reply_id]);
+        const n = Number((await t("SELECT COUNT(*) AS n FROM site_photo_files WHERE reply_id = ?", [r.id]))[0].n);
+        if (n < 2 && !r.body) await dropReply(t, req.sp, o, r);
+        else await intoLog(t, await log(t, req.sp, o, { kind: "photo", owner: r.user_id, sent_at: r.created_at }), "id = ?", id);
+      } else throw nope(404, "This is no longer there.");
+    });
+    res.json({ success: true });
+  }));
+  // A reply; with ?text=1 only its words, when it has photos too.
+  app.delete("/api/site-photos/replies/:id", ...may("any"), wrap(async (req, res) => {
+    const at = await one("SELECT post_id FROM site_photo_replies WHERE id = ?", [Number(req.params.id) || 0]);
+    await deleting(req.sp, at?.post_id, async (t, o) => {
+      const [r] = await t("SELECT r.*, (SELECT COUNT(*) FROM site_photo_files f WHERE f.reply_id = r.id) AS photos FROM site_photo_replies r WHERE r.id = ?", [Number(req.params.id)]);
+      if (!r || (req.query.text === "1" && !r.body)) throw nope(404, "This is no longer there.");
+      if (req.query.text !== "1" || !Number(r.photos)) return dropReply(t, req.sp, o, r);
+      await log(t, req.sp, o, { kind: "reply_text", owner: r.user_id, sent_at: r.created_at, body: r.body });
+      await t("UPDATE site_photo_replies SET body = '' WHERE id = ?", [r.id]);
+    });
+    res.json({ success: true });
+  }));
+  app.get("/api/site-photos/deletions", ...may("manage"), wrap(async (req, res) => {
+    const before = Number(req.query.before) || 0;
+    const rows = await q(`SELECT * FROM site_photo_deletions WHERE group_id = ?${before ? " AND id < ?" : ""} ORDER BY id DESC LIMIT 31`, [req.sp.group, ...(before ? [before] : [])]);
+    const list = rows.slice(0, 30);
+    const files = list.length ? await q(`SELECT id, deletion_id FROM site_photo_files WHERE deletion_id IN (${marks(list.length)}) ORDER BY reply_id, position, id`, list.map((d: any) => d.id)) : [];
+    const replies = (s: any) => {
+      try {
+        return s ? JSON.parse(s) : [];
+      } catch {
+        return [];
+      }
+    };
+    res.json({
+      more: rows.length > 30,
+      rows: list.map((d: any) => ({ id: Number(d.id), kind: d.kind, project: d.project_name || "", owner: d.owner_name || "", sent_at: d.sent_at, body: d.body || "", replies: replies(d.replies), by: d.deleted_by_name, at: d.created_at, photos: files.filter((f: any) => Number(f.deletion_id) === Number(d.id)).map((f: any) => Number(f.id)) }))
+    });
+  }));
+
+  // ---- the round picture of the inbox: one per workspace, anybody here may change it ----
+  const everybody = async (group: number): Promise<number[]> => (await q(`SELECT u.id FROM users u WHERE ${LIVE} AND (${TEAM} OR u.can_send_site_photos = 1)`, [group])).map((r: any) => Number(r.id));
+  const setPicture = async (sp: any, fileId: number | null) => {
+    await withTransaction(async (t) => {
+      const [old] = await t("SELECT id, uploaded_by, created_at FROM site_photo_files WHERE picture_of = ? FOR UPDATE", [sp.group]);
+      if (!old && !fileId) throw nope(404, "This is no longer there.");
+      if (old) await t("UPDATE site_photo_files SET picture_of = NULL, deletion_id = ? WHERE id = ?", [await log(t, sp, null, { kind: "picture", owner: old.uploaded_by, sent_at: old.created_at }), old.id]);
+      if (fileId) {
+        const r: any = await t("UPDATE site_photo_files SET picture_of = ? WHERE id = ? AND uploaded_by = ? AND post_id IS NULL AND reply_id IS NULL AND deletion_id IS NULL AND picture_of IS NULL", [sp.group, fileId, sp.me]);
+        if (!r.affectedRows) throw nope(400, "The picture did not go up. Try again.");
+      }
+    });
+    changed(await everybody(sp.group), { picture: true });
+  };
+  app.put("/api/site-photos/picture", ...may("any"), wrap(async (req, res) => {
+    const id = Number(req.body?.file_id) || 0;
+    if (!id) return res.status(400).json({ error: "Choose a picture." });
+    await setPicture(req.sp, id);
+    res.json({ success: true });
+  }));
+  app.delete("/api/site-photos/picture", ...may("any"), wrap(async (req, res) => {
+    await setPicture(req.sp, null);
     res.json({ success: true });
   }));
 
@@ -439,7 +575,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     // Sent again after a lost answer: the reply is there already.
     const had = () => (clientId ? one("SELECT id FROM site_photo_replies WHERE user_id = ? AND client_id = ? AND post_id = ?", [sp.me, clientId, o.id]) : null);
     if (await had()) return res.json((await full([o]))[0]);
-    if (ids.length && (await q(`SELECT id FROM site_photo_files WHERE uploaded_by = ? AND post_id IS NULL AND reply_id IS NULL AND id IN (${marks(ids.length)})`, [sp.me, ...ids])).length !== ids.length)
+    if (ids.length && (await q(`SELECT id FROM site_photo_files WHERE uploaded_by = ? AND post_id IS NULL AND reply_id IS NULL AND deletion_id IS NULL AND picture_of IS NULL AND id IN (${marks(ids.length)})`, [sp.me, ...ids])).length !== ids.length)
       return res.status(400).json({ error: "Some photos did not go up. Send them again." });
     let r: any;
     try {
@@ -448,7 +584,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
       if (!(await had())) throw err;
       return res.json((await full([o]))[0]);
     }
-    for (let i = 0; i < ids.length; i++) await q("UPDATE site_photo_files SET reply_id = ?, position = ? WHERE id = ? AND post_id IS NULL AND reply_id IS NULL", [Number(r.insertId), i, ids[i]]);
+    for (let i = 0; i < ids.length; i++) await q("UPDATE site_photo_files SET reply_id = ?, position = ? WHERE id = ? AND post_id IS NULL AND reply_id IS NULL AND deletion_id IS NULL AND picture_of IS NULL", [Number(r.insertId), i, ids[i]]);
     const bySender = Number(o.sender_id) === sp.me;
     const all = await teamIds(sp.group, true);
     changed([...all, ...(o.sender_id ? [Number(o.sender_id)] : [])], { project_id: Number(o.project_id) });
@@ -724,9 +860,9 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
   if (runsBackgroundJobs()) {
     const sweep = async () => {
       try {
-        const old = await q("SELECT id, file_path, thumb_path FROM site_photo_files WHERE post_id IS NULL AND reply_id IS NULL AND created_at < NOW() - INTERVAL 1 DAY LIMIT 500");
+        const old = await q("SELECT id, file_path, thumb_path FROM site_photo_files WHERE post_id IS NULL AND reply_id IS NULL AND deletion_id IS NULL AND picture_of IS NULL AND created_at < NOW() - INTERVAL 1 DAY LIMIT 500");
         for (const f of old) {
-          const r: any = await q("DELETE FROM site_photo_files WHERE id = ? AND post_id IS NULL AND reply_id IS NULL", [f.id]);
+          const r: any = await q("DELETE FROM site_photo_files WHERE id = ? AND post_id IS NULL AND reply_id IS NULL AND deletion_id IS NULL AND picture_of IS NULL", [f.id]);
           if (r.affectedRows) for (const p of [f.file_path, f.thumb_path]) {
             const at = resolveChatPath(p);
             if (at) await fs.promises.unlink(at).catch(() => {});

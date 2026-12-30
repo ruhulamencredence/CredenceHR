@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩২৮টি টেবিল, ৩৫৪১টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩২৯টি টেবিল, ৩৫৫৮টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -962,6 +962,24 @@ Unique: `unique_notice_user`(notice_id,user_id)
 | `driver_note` | varchar(255) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 
+### `site_photo_deletions`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `group_id` | int(11) | না |  | |
+| `kind` | varchar(12) | না |  | |
+| `project_id` | int(11) | হ্যাঁ |  | FK → `projects.id` |
+| `project_name` | varchar(255) | হ্যাঁ |  | |
+| `owner_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `owner_name` | varchar(255) | হ্যাঁ |  | |
+| `sent_at` | timestamp | হ্যাঁ |  | |
+| `body` | text | হ্যাঁ |  | |
+| `replies` | mediumtext | হ্যাঁ |  | |
+| `deleted_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `deleted_by_name` | varchar(255) | না |  | |
+| `created_at` | timestamp | না | default current_timestamp() | |
+
 ### `site_photo_files`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -975,6 +993,11 @@ Unique: `unique_notice_user`(notice_id,user_id)
 | `mimetype` | varchar(60) | না |  | |
 | `bytes` | int(11) | না | default 0 | |
 | `created_at` | timestamp | না | default current_timestamp() | |
+| `reply_id` | int(11) | হ্যাঁ |  | FK → `site_photo_replies.id` |
+| `deletion_id` | int(11) | হ্যাঁ |  | FK → `site_photo_deletions.id` |
+| `picture_of` | int(11) | হ্যাঁ | UNI  | |
+
+Unique: `uniq_site_photo_picture`(picture_of)
 
 ### `site_photo_posts`
 
@@ -1025,6 +1048,9 @@ Unique: `uniq_site_photo_client`(sender_id,client_id)
 | `user_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
 | `body` | text | না |  | |
 | `created_at` | timestamp | না | default current_timestamp() | |
+| `client_id` | varchar(64) | হ্যাঁ |  | |
+
+Unique: `uniq_site_reply_client`(user_id,client_id)
 
 ### `site_photo_seen`
 

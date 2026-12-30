@@ -13,14 +13,14 @@ import { apiUrl } from '../../lib/api';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { formatDate } from '../../lib/formatDate';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
-import { cancelSending, sendAgain, sendingPosts, sendReplyPhotos, siteCall, siteChanged, SITE_PHOTOS_CHANGED, watchSending, type SiteMe, type SitePost, type SiteProject } from '../../lib/sitePhotos';
+import { cancelSending, sendAgain, sendingPosts, sendReplyPhotos, siteCall, siteChanged, SITE_PHOTOS_CHANGED, watchSending, type SiteDeletion, type SiteMe, type SitePost, type SiteProject } from '../../lib/sitePhotos';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { SearchSelect } from '../Combobox';
 import { MailPopup as Popup, inputCls, labelCls } from '../mail/MailPopup';
 import { ChatAttachPreview, type AttachDraft } from './ChatAttachPreview';
 import { ChatImageViewer } from './ChatImageViewer';
 import { dayLabel, listTimeLabel, timeOnly } from './ChatMessageParts';
-import { oneCaption, orangeBtn, PaneHeader, PHOTO_TYPES, photos, ProjectSheet, SiteThumb, StatusPill, viewerItems, whiteBtn } from './SitePhotos';
+import { DeleteBtn, deleteCaption, deletePhoto, deletePost, deleteReply, oneCaption, orangeBtn, PaneHeader, PHOTO_TYPES, photos, ProjectSheet, SiteThumb, StatusPill, viewerItems, whiteBtn } from './SitePhotos';
 
 interface DayRow extends SiteProject {
   count: number;
@@ -121,7 +121,7 @@ export const SitePhotosTeam: React.FC<{ token: string; user: User; me: SiteMe; o
     }
   };
 
-  if (open) return <ProjectView token={token} user={user} id={open} onBack={() => setOpen(null)} />;
+  if (open) return <ProjectView token={token} user={user} picture={me.picture} id={open} onBack={() => setOpen(null)} />;
   const tile = (k: Show, n: number, label: string, color: string) => (
     <button key={k} type="button" onClick={() => setShow(show === k ? 'all' : k)} aria-pressed={show === k} data-testid={`site-tile-${k}`} className={`min-w-0 flex flex-col justify-start text-left rounded-2xl border px-2.5 py-2 md:px-4 md:py-2.5 bg-white ${show === k && k !== 'all' ? 'border-blue-500 ring-1 ring-blue-500' : 'border-slate-200'}`}>
       <span className={`block text-[22px] md:text-2xl leading-7 font-bold ${color}`}>{n}</span>
@@ -130,7 +130,7 @@ export const SitePhotosTeam: React.FC<{ token: string; user: User; me: SiteMe; o
   );
   return (
     <>
-      <PaneHeader title="Project Photos" sub={`Team inbox${team ? ` · ${team}` : ''}`} onBack={onBack}>
+      <PaneHeader token={token} picture={me.picture} title="Project Photos" sub={`Team inbox${team ? ` · ${team}` : ''}`} onBack={onBack}>
         {onSend && <button type="button" onClick={onSend} aria-label="Send photos" title="Send photos" data-testid="site-go-send" className={`${whiteBtn} max-lg:px-2.5`}><Camera className="w-[18px] h-[18px]" /><span className="max-lg:hidden">Send photos</span></button>}
         <button type="button" onClick={() => setPopup('members')} aria-label="Members" title="Members" className={`${whiteBtn} max-lg:px-2.5`}><Users className="w-[18px] h-[18px]" /><span className="max-lg:hidden">Members</span></button>
         <button type="button" onClick={() => setPopup('report')} aria-label="Report" title="Report" className={`${whiteBtn} max-lg:px-2.5`}><FileSpreadsheet className="w-[18px] h-[18px]" /><span className="max-lg:hidden">Report</span></button>
@@ -202,7 +202,7 @@ export const SitePhotosTeam: React.FC<{ token: string; user: User; me: SiteMe; o
 };
 
 // ---- one project, day by day ----
-const ProjectView: React.FC<{ token: string; user: User; id: number; onBack: () => void }> = ({ token, user, id, onBack }) => {
+const ProjectView: React.FC<{ token: string; user: User; picture: number | null; id: number; onBack: () => void }> = ({ token, user, picture, id, onBack }) => {
   const [data, setData] = useState<any>(null);
   const [span, setSpan] = useState(1); // how many two-week pages
   const [error, setError] = useState('');
@@ -241,7 +241,7 @@ const ProjectView: React.FC<{ token: string; user: User; id: number; onBack: () 
   const p: SiteProject | undefined = data?.project;
   return (
     <>
-      <PaneHeader title={p?.name || 'Project Photos'} sub={['Project Photos', p?.place].filter(Boolean).join(' · ')} onBack={onBack} backOnPc>
+      <PaneHeader token={token} picture={picture} fixedPicture title={p?.name || 'Project Photos'} sub={['Project Photos', p?.place].filter(Boolean).join(' · ')} onBack={onBack} backOnPc>
         {posts.length > 0 && <button type="button" onClick={() => setZip(true)} aria-label="Download all" title="Download all" className={`${whiteBtn} max-lg:px-2.5`}><Download className="w-[18px] h-[18px]" /><span className="max-lg:hidden">Download all</span></button>}
       </PaneHeader>
       <div className="flex-1 min-h-0 overflow-y-auto px-3 md:px-5 py-3.5 space-y-3" data-testid="site-project-view">
@@ -263,11 +263,17 @@ const ProjectView: React.FC<{ token: string; user: User; id: number; onBack: () 
                   {o.status !== 'done' && <button type="button" onClick={() => void act(() => siteCall(token, `/posts/${o.id}/status`, 'PUT', { status: 'done' }))} className={orangeBtn}><Check className="w-[18px] h-[18px]" />Mark done</button>}
                   {o.status === 'done' && <button type="button" onClick={() => void act(() => siteCall(token, `/posts/${o.id}/status`, 'PUT', { status: 'new' }))} className={whiteBtn}>Open again</button>}
                   <button type="button" onClick={() => setMoving(o)} aria-label="Move to project" title="Move to another project" className={`${whiteBtn} max-xl:px-2.5`}><FolderInput className="w-[18px] h-[18px]" /><span className="max-xl:hidden">Move to project</span></button>
+                  <button type="button" onClick={() => void deletePost(token, o, setError)} aria-label="Delete this post" title="Delete this post" className={`${whiteBtn} !px-2.5 hover:text-rose-700`}><Trash2 className="w-[18px] h-[18px]" /></button>
                 </div>
                 <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(130px,1fr))]">
                   {o.photos.map((f) => <SiteThumb key={f} token={token} id={f} onClick={() => setView(-f)} className="w-full aspect-[4/3] rounded-xl" />)}
                 </div>
-                {o.note && <p className="mt-2.5 text-[15px] leading-snug text-slate-900 whitespace-pre-wrap break-words">{o.note}</p>}
+                {o.note && (
+                  <div className="mt-2.5 flex items-start gap-1">
+                    <p className="min-w-0 text-[15px] leading-snug text-slate-900 whitespace-pre-wrap break-words">{o.note}</p>
+                    <DeleteBtn label="Delete text" onClick={() => void deleteCaption(token, o, setError)} className="-my-1" />
+                  </div>
+                )}
                 <Replies token={token} user={user} post={o} onError={setError} onOpen={(f) => setView(-f)} />
               </div>
             ))
@@ -288,7 +294,7 @@ const ProjectView: React.FC<{ token: string; user: User; id: number; onBack: () 
           onPick={(to) => { const o = moving; setMoving(null); if (to.id !== o.project_id) void act(() => siteCall(token, `/posts/${o.id}/project`, 'PUT', { project_id: to.id })); }} />
       )}
       {zip && p && <ZipPopup token={token} project={p} from={data.from} to={data.today} onClose={() => setZip(false)} />}
-      {view != null && items.some((i) => i.id === view) && <ChatImageViewer token={token} images={items} startId={view} onClose={() => setView(null)} />}
+      {view != null && items.length > 0 && <ChatImageViewer token={token} images={items} startId={view} onClose={() => setView(null)} onDelete={(f) => deletePhoto(token, posts, f, (s) => { setError(s); if (s) setView(null); })} />}
     </>
   );
 };
@@ -336,9 +342,14 @@ const Replies: React.FC<{ token: string; user: User; post: SitePost; onError: (s
     <div className="mt-3 pt-3 border-t border-slate-100">
       {post.replies.map((r) => (
         <div key={r.id} className="mb-2.5 text-sm">
-          <p><b className="font-semibold text-slate-900">{r.name}</b> <span className="text-[13px] text-slate-600">{listTimeLabel(r.created_at)}{listTimeLabel(r.created_at) !== timeOnly(r.created_at) ? `, ${timeOnly(r.created_at)}` : ''}</span></p>
+          <p className="flex flex-wrap items-center gap-x-1.5"><b className="font-semibold text-slate-900">{r.name}</b> <span className="text-[13px] text-slate-600">{listTimeLabel(r.created_at)}{listTimeLabel(r.created_at) !== timeOnly(r.created_at) ? `, ${timeOnly(r.created_at)}` : ''}</span><DeleteBtn label={r.photos.length ? 'Delete this reply' : 'Delete message'} onClick={() => void deleteReply(token, r, onError)} className="-my-1" /></p>
           {r.photos?.length > 0 && <div className="flex flex-wrap gap-2 my-1.5">{r.photos.map((f) => <SiteThumb key={f} token={token} id={f} onClick={() => onOpen(f)} className="w-[138px] aspect-[4/3] rounded-xl" />)}</div>}
-          {r.body && <p className="text-slate-900 whitespace-pre-wrap break-words">{r.body}</p>}
+          {r.body && (
+            <div className="flex items-start gap-1">
+              <p className="min-w-0 text-slate-900 whitespace-pre-wrap break-words">{r.body}</p>
+              {r.photos.length > 0 && <DeleteBtn label="Delete text" onClick={() => void deleteReply(token, r, onError, true)} className="-my-1" />}
+            </div>
+          )}
         </div>
       ))}
       {sending.map((p) => (
@@ -451,10 +462,59 @@ const Report: React.FC<{ token: string; today: string; onClose: () => void }> = 
   );
 };
 
+// ---- the delete log (manage): who deleted what, with the text and the photos themselves ----
+const WHAT: Record<SiteDeletion['kind'], string> = { post: 'a whole post', photo: 'a photo', text: 'a caption', reply: 'a reply', reply_text: 'the text of a reply', picture: 'the picture of Project Photos' };
+const DeleteLog: React.FC<{ token: string }> = ({ token }) => {
+  const [rows, setRows] = useState<SiteDeletion[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [error, setError] = useState('');
+  const [view, setView] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async (before = 0) => {
+    setBusy(true);
+    try {
+      const d = await siteCall<{ rows: SiteDeletion[]; more: boolean }>(token, `/deletions${before ? `?before=${before}` : ''}`);
+      setRows((cur) => (before ? [...(cur || []), ...d.rows] : d.rows));
+      setMore(d.more);
+      setError('');
+    } catch (e: any) {
+      setError(e.message);
+    }
+    setBusy(false);
+  }, [token]);
+  useEffect(() => void load(), [load]);
+  const when = (d: string) => `${formatDate(d)}, ${timeOnly(d)}`;
+  const items = useMemo(() => (rows || []).flatMap((d) => d.photos.map((id, i) => ({ id: -id, sender_id: null, sender_name: d.owner || 'Photo', created_at: d.sent_at || d.at, filename: `${d.project || 'Project Photos'} deleted ${i + 1}.jpg`, caption: d.body, batch: null }))), [rows]);
+  return (
+    <>
+      <p className="text-sm text-slate-700 mb-3">What was deleted, by whom and when. Only people who manage Project Photos see this.</p>
+      {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
+      {!rows && !error && <p className="text-sm text-slate-600">Loading…</p>}
+      {rows && (
+        <ul className="liquid-glass-inset rounded-[20px] px-4 divide-y divide-slate-200/70" data-testid="site-delete-log">
+          {!rows.length && <li className="py-4 text-sm text-slate-700">Nothing has been deleted.</li>}
+          {rows.map((d) => (
+            <li key={d.id} className="py-3">
+              <p className="text-[15px] leading-5 text-slate-900 break-words"><b className="font-semibold">{d.by}</b> deleted {WHAT[d.kind] || 'something'}</p>
+              <p className="text-[13px] leading-[18px] text-slate-700">{when(d.at)}</p>
+              <p className="text-[13px] leading-[18px] text-slate-700 break-words">{[d.project, `${d.kind === 'picture' ? 'set' : 'sent'} by ${d.owner || 'a former account'}${d.sent_at ? `, ${when(d.sent_at)}` : ''}`].filter(Boolean).join(' · ')}</p>
+              {d.body && <p className="mt-1.5 text-sm text-slate-900 whitespace-pre-wrap break-words">“{d.body}”</p>}
+              {d.photos.length > 0 && <div className="flex flex-wrap gap-1.5 mt-2">{d.photos.map((f) => <SiteThumb key={f} token={token} id={f} label="Open deleted photo" onClick={() => setView(-f)} className="w-[72px] h-[54px] rounded-lg" />)}</div>}
+              {d.replies.map((r, i) => <p key={i} className="mt-1.5 text-[13px] text-slate-700 whitespace-pre-wrap break-words"><b className="font-semibold">{r.name}:</b> {[r.body, r.photos ? photos(r.photos) : ''].filter(Boolean).join(' · ')}</p>)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {more && rows && <button type="button" disabled={busy} onClick={() => void load(rows[rows.length - 1].id)} className={`${whiteBtn} mt-3`}>Older</button>}
+      {view != null && <ChatImageViewer token={token} images={items} startId={view} onClose={() => setView(null)} />}
+    </>
+  );
+};
+
 // ---- the team, and which projects need photos every day ----
 const Settings: React.FC<{ token: string; me: SiteMe; onClose: () => void }> = ({ token, me, onClose }) => {
   const [data, setData] = useState<any>(null);
-  const [tab, setTab] = useState<'team' | 'projects'>('team');
+  const [tab, setTab] = useState<'team' | 'projects' | 'log'>('team');
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const load = useCallback(() => siteCall(token, '/settings').then(setData).catch((e) => setError(e.message)), [token]);
@@ -476,11 +536,12 @@ const Settings: React.FC<{ token: string; me: SiteMe; onClose: () => void }> = (
     <Popup title="Project Photos" icon={<Users className="w-4 h-4" />} size="md" onClose={onClose}
       head={me.manage ? (
         <div className="px-5 pb-3"><div className="liquid-glass-inset rounded-full p-1 flex gap-1" role="tablist">
-          {([['team', 'Photo team'], ['projects', 'Daily projects']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex-1 h-9 rounded-full text-sm font-semibold ${tab === k ? 'liquid-glass-button' : 'text-slate-700'}`}>{l}</button>)}
+          {([['team', 'Photo team'], ['projects', 'Daily projects'], ['log', 'Delete log']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex-1 h-9 rounded-full text-sm font-semibold ${tab === k ? 'liquid-glass-button' : 'text-slate-700'}`}>{l}</button>)}
         </div></div>
       ) : undefined}>
       {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
-      {!data && !error && <p className="text-sm text-slate-600">Loading…</p>}
+      {!data && !error && tab !== 'log' && <p className="text-sm text-slate-600">Loading…</p>}
+      {tab === 'log' && me.manage && <DeleteLog token={token} />}
       {data && tab === 'team' && (
         <>
           <p className="text-sm text-slate-700 mb-3">These people see every project’s photos from their own accounts.</p>

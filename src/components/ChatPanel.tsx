@@ -19,7 +19,7 @@ import { useSitePhotos } from '../lib/useSitePhotos';
 import { siteChanged } from '../lib/sitePhotos';
 import { quoteOfMessage, quoteOfReply } from '../lib/chatQuote';
 import { QuoteThumb, QuoteWords } from './chat/ChatQuote';
-import { ChatImageViewer, photoItem, type ChatImageItem, type ChatViewerActions, chatAttachmentUrl } from './chat/ChatImageViewer';
+import { ChatImageViewer, photoItem, type ChatImageItem, type ChatViewerActions, chatAttachmentUrl, useChatThumbUrl } from './chat/ChatImageViewer';
 import { ChatDocViewer, type ChatDocItem } from './chat/ChatDocViewer';
 import { compressChatPhoto } from '../lib/imageCompress';
 import { UserAvatar } from './UserAvatar';
@@ -222,6 +222,11 @@ function chatPageHidden(): boolean {
 // Credence Mail inside the chat window (rail -> Mail) — its own chunk, loaded on first open.
 const CredenceMail = React.lazy(() => import('./mail/CredenceMail').then((m) => ({ default: m.CredenceMail })));
 // Calendar (rail -> Calendar; the top of the list on a phone) — the same.
+// Its own small copy: SitePhotos.tsx itself is loaded only when it is opened.
+const SiteRowPicture: React.FC<{ token: string; id: number | null }> = ({ token, id }) => {
+  const url = useChatThumbUrl(token, id ? -id : null);
+  return <span className="w-12 h-12 shrink-0 rounded-full overflow-hidden bg-blue-600 text-white flex items-center justify-center">{url ? <img src={url} alt="" draggable={false} className="w-full h-full object-cover" /> : <Camera className="w-5 h-5" />}</span>;
+};
 const SitePhotos = React.lazy(() => import('./chat/SitePhotos').then((m) => ({ default: m.SitePhotos })));
 const ChatCalendar = React.lazy(() => import('./chat/ChatCalendar').then((m) => ({ default: m.ChatCalendar })));
 
@@ -3811,7 +3816,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           {/* Project Photos: first in the list, while it is on for this account. */}
           {listTab === 'chats' && siteMe && !showArchived && !picking && (roomSearch.trim() ? 'project photos'.includes(roomSearch.trim().toLowerCase()) : chip === 'all' || (chip === 'unread' && siteMe.unread > 0)) && (
             <button type="button" onClick={openSitePhotos} data-testid="site-photos-row" className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 border-b border-slate-50 text-left select-none ${siteOpen ? 'bg-blue-50' : ''}`}>
-              <span className="w-12 h-12 shrink-0 rounded-full bg-blue-600 text-white flex items-center justify-center"><Camera className="w-5 h-5" /></span>
+              <SiteRowPicture token={token} id={siteMe.picture} />
               <span className="flex-1 min-w-0">
                 <span className="flex justify-between items-baseline gap-2">
                   <span className="text-base leading-[22px] text-slate-900 truncate">Project Photos</span>
