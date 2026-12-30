@@ -74,6 +74,7 @@ export const EmployeeViewPopup: React.FC<{
   const [payments, setPayments] = useState<EmployeePaymentAccount[] | null>(null);
   const [career, setCareer] = useState<{ experience: any[]; education: any[] } | null>(null);
   const [history, setHistory] = useState<{ transfers: EmployeeTransfer[]; changes: EmployeeChangeLogEntry[] } | null>(null);
+  const [emergency, setEmergency] = useState<{ name: string; relation: string; phone: string }[]>([]);
   const [errors, setErrors] = useState<Partial<Record<ViewTab, string>>>({});
   const e: any = emp;
   const headers = { Authorization: `Bearer ${token}` };
@@ -98,6 +99,7 @@ export const EmployeeViewPopup: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [emp.id]);
   useEffect(() => {
+    if (tab === 'contact') get(`/api/employees/${emp.id}/emergency-contacts`).then((d) => setEmergency(d.contacts || [])).catch(fail('contact'));
     if (tab === 'payment' && !payments) get(`/api/employees/${emp.id}/payment-accounts`).then(setPayments).catch(fail('payment'));
     if (tab === 'career' && !career) get(`/api/hr-ops/p360/${emp.id}/career`).then(setCareer).catch(fail('career'));
     if (tab === 'history' && !history)
@@ -163,7 +165,7 @@ export const EmployeeViewPopup: React.FC<{
                 <KV k="Designation" v={emp.designation} />
                 <KV k="Department" v={emp.department} />
                 <KV k="Email" v={emp.email} />
-                <KV k="Contact No." v={emp.phone} />
+                <KV k="Official Contact No." v={emp.phone} />
                 <KV k="Extension" v={e.extension_no} />
                 <KV k="Joining Date" v={fmtDate(e.joining_date)} />
                 <KV k="Device PIN" v={e.zk_device_pin} />
@@ -229,9 +231,13 @@ export const EmployeeViewPopup: React.FC<{
           {tab === 'contact' && (
             <div className="grid lg:grid-cols-2 gap-4">
               <Card title="Personal contact" className="lg:col-span-2">
-                <KV k="Mobile" v={e.mobile} />
+                <KV k="Personal Mobile" v={e.mobile} />
                 <KV k="Telephone" v={e.telephone} />
                 <KV k="Personal Email" v={e.personal_email} />
+                {[0, 1].map((i) => (
+                  <KV key={i} k={`Emergency number ${i + 1}`} v={emergency[i] ? [emergency[i].phone, emergency[i].name, emergency[i].relation].filter(Boolean).join(' · ') : null} />
+                ))}
+                {errorOf('contact')}
               </Card>
               <Card title="Present address">
                 <KV k="Address" v={e.present_address} wide />

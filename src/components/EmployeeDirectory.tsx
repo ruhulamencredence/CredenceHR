@@ -1070,7 +1070,7 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({ token, use
                       {multiCompany && <th className="px-3 py-2 font-semibold">Company</th>}
                       <th className="px-3 py-2 font-semibold">Department</th>
                       <th className="px-3 py-2 font-semibold">Email</th>
-                      <th className="px-3 py-2 font-semibold">Contact No.</th>
+                      <th className="px-3 py-2 font-semibold">Official Contact No.</th>
                       <th className="px-3 py-2 font-semibold">Extension</th>
                       <th className="px-3 py-2 font-semibold text-right">Action</th>
                     </tr>
