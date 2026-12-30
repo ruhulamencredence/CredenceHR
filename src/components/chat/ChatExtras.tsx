@@ -28,7 +28,7 @@ import { ForwardIcon } from './ForwardIcon';
 import { formatDate } from '../../lib/formatDate';
 import type { ChatMessage, ChatReaction, ChatRoom, ChatDirectoryUser } from '../../types';
 import { UserAvatar, avatarColorFor } from '../UserAvatar';
-import { EmojiPicker, readRecent, rememberEmoji } from './EmojiPicker';
+import { EmojiPicker, quickReactions, rememberEmoji } from './EmojiPicker';
 
 // ---- Wallpapers ---------------------------------------------------------------
 // A light doodle tile (chat bubbles, a pencil, a hard hat, stars) like
@@ -188,9 +188,6 @@ export const WallpaperPicker: React.FC<{ token: string; roomId: number; current?
 };
 
 // ---- Message menu ---------------------------------------------------------------
-export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
-// The six in the reaction row: the ones this device used last first, then the usual ones.
-const quickReactions = () => [...new Set([...readRecent(), ...QUICK_REACTIONS])].slice(0, QUICK_REACTIONS.length);
 const UNSEND_WINDOW_MS = 48 * 60 * 60 * 1000;
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
