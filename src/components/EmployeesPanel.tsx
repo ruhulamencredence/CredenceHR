@@ -29,7 +29,7 @@ import { EmployeePhotos } from './EmployeePhotos';
 import { DeptHeaderRow, GroupByBar, statsText, useDeptGrouping } from './DeptGroupRows';
 import { EmployeeFilterBar } from './EmployeeFilterBar';
 import { EmployeeViewPopup } from './EmployeeViewPopup';
-import { CheckInCell, EmployeeCheckInBulkBar, EmployeeCheckInTab } from './EmployeeCheckIn';
+import { CheckInCell, EmployeeCheckInBulkBar, EmployeeCheckInTab, NewEmployeeCheckIn, type NewCheckIn } from './EmployeeCheckIn';
 import { fetchAskingWaiting } from '../lib/waitingRequests';
 import { EmployeeWaitingRequests } from './EmployeeWaitingRequests';
 // Add/Edit Employee modal tabs — Basic + Employee Info fields live under
@@ -421,6 +421,12 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [formTab, setFormTab] = useState<EmployeeFormTab>('info');
+  // New Employee: Supervisor and check-in places are chosen before saving. `triedAdd` = show what is missing;
+  // `hasLoginFor` = the Employee ID the server says already has a login (the new employee is linked to it).
+  const [newCheckIn, setNewCheckIn] = useState<NewCheckIn>({ mode: '', projects: [] });
+  const [triedAdd, setTriedAdd] = useState(false);
+  const [hasLoginFor, setHasLoginFor] = useState('');
+  const [formError, setFormError] = useState('');
   // Experience & Education tab — rows typed here are added on Save; the
   // Employee's already-saved ones are listed (read-only) above them.
   const [careerDrafts, setCareerDrafts] = useState<{ kind: 'experience' | 'education'; data: Record<string, any> }[]>([]);
@@ -668,7 +674,11 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
   const openCreateForm = () => {
     setEditingId(null);
-    setForm(emptyForm);
+    setForm({ ...emptyForm, create_login: true }); // Active from the start, so with a login
+    setNewCheckIn({ mode: '', projects: [] });
+    setTriedAdd(false);
+    setHasLoginFor('');
+    setFormError('');
     setFormTab('info');
     setCareerDrafts([]);
     setSavedCareer(null);
@@ -697,6 +707,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
   const openEditForm = (e: Employee) => {
     setEditingId(e.id);
+    setFormError('');
     setLoadedPin(e.zk_device_pin || '');
     setForm({
       employee_id: e.employee_id || '',
@@ -990,17 +1001,36 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     }
   };
 
+  // What a new employee still needs before Add Employee saves (the API checks the same — EmployeeRoutes.ts).
+  const activeSupervisors = useMemo(() => pickerEmployees.filter((p) => p.is_active), [pickerEmployees]);
+  const linkedLogin = !!hasLoginFor && hasLoginFor === form.employee_id.trim();
+  const willBeActive = form.is_active && !['Inactive', 'Resigned', 'Terminated'].includes(form.job_status);
+  const needsCheckIn = form.create_login || linkedLogin;
+  const missing: { tab: EmployeeFormTab; text: string }[] = [];
+  if (!editingId) {
+    if (!form.name.trim()) missing.push({ tab: 'info', text: 'Name' });
+    if (willBeActive && !form.create_login && !linkedLogin) missing.push({ tab: 'info', text: 'Login account — an active employee needs one' });
+    if (form.create_login) {
+      if (!form.employee_id.trim() && !form.login_username.trim() && !form.email.trim()) missing.push({ tab: 'info', text: 'Employee ID — it is the Login ID' });
+      const pwBad = passwordProblem(form.login_password);
+      if (pwBad) missing.push({ tab: 'info', text: form.login_password ? pwBad : 'Login Password' });
+    }
+    if (activeSupervisors.length > 0 && !supervisorForm.supervisor_id) missing.push({ tab: 'supervisor', text: 'Supervisor' });
+    if (needsCheckIn) {
+      if (!newCheckIn.mode) missing.push({ tab: 'checkin', text: 'Check-in' });
+      else if (newCheckIn.mode === 'list' && !newCheckIn.projects.length) missing.push({ tab: 'checkin', text: 'Check-in — at least one project' });
+      else if (newCheckIn.mode === 'branch' && !form.branch_id) missing.push({ tab: 'status', text: 'Branch — check-in is “Their Branch”' });
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim()) return setMessage({ type: 'error', text: 'Please enter the employee name.' });
-    if (!editingId && form.create_login) {
-      if (!form.employee_id.trim() && !form.login_username.trim() && !form.email.trim()) {
-        return setMessage({ type: 'error', text: 'Enter the Employee ID above — it is the employee\u2019s Login ID.' });
-      }
-      const pwBad = passwordProblem(form.login_password);
-      if (pwBad) {
-        return setMessage({ type: 'error', text: pwBad });
-      }
+    setFormError('');
+    if (editingId && !form.name.trim()) return setFormError('Please enter the employee name.');
+    if (missing.length) {
+      setTriedAdd(true);
+      if (!missing.some((m) => m.tab === formTab)) setFormTab(missing[0].tab);
+      return;
     }
 
     setSaving(true);
@@ -1070,10 +1100,21 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
         // Admin, matching what the server would silently ignore anyway.
         if (isSuperAdmin) payload.login_module_keys = form.login_module_keys;
       }
+      if (!editingId) {
+        payload.supervisor_id = Number(supervisorForm.supervisor_id) || null;
+        payload.supervisor_effective_date = supervisorForm.effective_date || null;
+        if (needsCheckIn) payload.check_in = { mode: newCheckIn.mode, projects: newCheckIn.projects.map((p) => ({ project_id: p.project_id, valid_from: p.valid_from, valid_to: p.valid_to })) };
+      }
       const url = editingId ? apiUrl(`/api/employees/${editingId}`) : apiUrl('/api/employees');
       const r = await fetchAskingWaiting(url, { method: editingId ? 'PUT' : 'POST', headers: authHeaders }, payload);
       if (r.cancelled) return;
       const { res, data } = r;
+      if (!res.ok && data.code === 'has_login') {
+        setHasLoginFor(form.employee_id.trim());
+        setForm((f) => ({ ...f, create_login: false }));
+        setFormTab('info');
+        return setFormError(`${form.employee_id.trim()} already has a login. Press Add Employee again to link this employee to it.`);
+      }
       if (!res.ok) throw new Error(data.error || 'Failed to save employee');
 
       // Experience & Education rows typed on this form — added once the
@@ -1096,12 +1137,12 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
       setMessage({
         type: careerNote.includes('not saved') ? 'error' : 'success',
-        text: (editingId ? 'Employee updated.' : form.create_login ? 'Employee added with a login account.' : 'Employee added.') + (data.sim_given ? ` The SIM ${data.sim_given} is now theirs in SIM Management too.` : '') + (data.leave_note ? ` ${data.leave_note}` : '') + careerNote
+        text: (editingId ? 'Employee updated.' : form.create_login ? 'Employee added with a login account.' : 'Employee added.') + (data.sim_given ? ` The SIM ${data.sim_given} is now theirs in SIM Management too.` : '') + (data.leave_note ? ` ${data.leave_note}` : '') + (data.supervisor_has_login === false ? ' Their Supervisor has no login, so requests can’t reach them yet.' : '') + careerNote
       });
       closeForm();
       fetchAll();
     } catch (err: any) {
-      setMessage({ type: 'error', text: err.message || 'Something went wrong' });
+      setFormError(err.message || 'Something went wrong'); // the page message is behind the popup
     } finally {
       setSaving(false);
     }
@@ -1832,11 +1873,12 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
             {/* Tab nav — Employee Info / Status / Contact / Supervisor, restyled
                 to this app's own look (not the reference screenshots' purple
-                sidebar). Supervisor is disabled until the employee has been
-                saved once (it needs a real employee id to attach rows to). */}
+                sidebar). Payment and History need a saved employee; Supervisor
+                and Check-in are set on a new one too, before it can be added. */}
             <div className="grid grid-cols-4 sm:grid-cols-8 gap-1 px-3 sm:px-5 pt-2 border-b border-slate-900/5 sticky top-[77px] bg-white/75 backdrop-blur-md z-10">
               {FORM_TABS.map((t) => {
-                const disabled = (t.key === 'supervisor' || t.key === 'checkin' || t.key === 'payment' || t.key === 'history') && !editingId;
+                const disabled = (t.key === 'payment' || t.key === 'history') && !editingId;
+                const lacks = triedAdd && missing.some((m) => m.tab === t.key);
                 const active = formTab === t.key;
                 return (
                   <button
@@ -1854,14 +1896,14 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                     }`}
                   >
                     {t.icon}
-                    <span className="sm:hidden">{t.short}</span>
-                    <span className="hidden sm:inline">{t.label}</span>
+                    <span className={`sm:hidden ${lacks ? 'text-rose-600' : ''}`}>{t.short}{!editingId && (t.key === 'supervisor' || t.key === 'checkin') ? ' *' : ''}</span>
+                    <span className={`hidden sm:inline ${lacks ? 'text-rose-600' : ''}`}>{t.label}{!editingId && (t.key === 'supervisor' || t.key === 'checkin') ? ' *' : ''}</span>
                   </button>
                 );
               })}
             </div>
 
-            <form onSubmit={handleSubmit} className="p-5 space-y-4">
+            <form onSubmit={handleSubmit} noValidate={!editingId} className="p-5 space-y-4">
               {formTab === 'info' && (
               <>
               <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-3 lg:gap-4">
@@ -2025,7 +2067,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
               <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
                 <button
                   type="button"
-                  onClick={() => setForm((f) => ({ ...f, is_active: !f.is_active }))}
+                  onClick={() => setForm((f) => ({ ...f, is_active: !f.is_active, create_login: editingId || linkedLogin ? f.create_login : !f.is_active }))}
                   className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 ${
                     form.is_active ? 'bg-emerald-500' : 'bg-slate-300'
                   }`}
@@ -2066,6 +2108,11 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                       <KeyRound className="w-3.5 h-3.5 text-slate-400" /> Also create a login account for this employee
                     </span>
                   </label>
+                  {!form.create_login && (linkedLogin || willBeActive) && (
+                    <p className={`pl-11 text-[11px] ${linkedLogin ? 'text-slate-500' : 'text-amber-700'}`}>
+                      {linkedLogin ? `${form.employee_id.trim()} already has a login — this employee is linked to it.` : 'An active employee needs a login account.'}
+                    </p>
+                  )}
 
                   {form.create_login && (
                     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 pl-11">
@@ -2212,7 +2259,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                         label="Job Status"
                         value={form.job_status}
                         // Resigned / Terminated / Inactive: no longer an active employee (the server enforces it too).
-                        onChange={(v) => setForm((f) => ({ ...f, job_status: v, is_active: ['Resigned', 'Terminated', 'Inactive'].includes(v) ? false : f.is_active }))}
+                        onChange={(v) => setForm((f) => { const left = ['Resigned', 'Terminated', 'Inactive'].includes(v); return { ...f, job_status: v, is_active: left ? false : f.is_active, create_login: left && !editingId ? false : f.create_login }; })}
                         options={JOB_STATUS_OPTIONS}
                       />
                       <DateField label="Job Status Effective Date" value={form.job_status_effective_date} onChange={(v) => setForm((f) => ({ ...f, job_status_effective_date: v }))} />
@@ -2367,6 +2414,44 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   )}
                 </div>
               )}
+
+              {formTab === 'supervisor' && !editingId && (
+                <div className="rounded-xl border border-slate-200 p-3.5 space-y-3" data-testid="new-employee-supervisor">
+                  {activeSupervisors.length === 0 ? (
+                    <p className="text-xs text-slate-500">There is no active employee in this company yet, so the first one is added without a Supervisor.</p>
+                  ) : (
+                    <>
+                      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Direct Supervisor *</label>
+                          <EmployeeSearchSelect
+                            employees={activeSupervisors}
+                            value={supervisorForm.supervisor_id}
+                            onChange={(v) => setSupervisorForm((f) => ({ ...f, supervisor_id: v }))}
+                          />
+                        </div>
+                        <DateField label="Effective Date" value={supervisorForm.effective_date} onChange={(v) => setSupervisorForm((f) => ({ ...f, effective_date: v }))} />
+                      </div>
+                      <p className="text-[11px] text-slate-500">Leave and other requests go to this person.</p>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {formTab === 'checkin' && !editingId &&
+                (needsCheckIn ? (
+                  <NewEmployeeCheckIn
+                    value={newCheckIn}
+                    onChange={setNewCheckIn}
+                    projects={projects}
+                    branch={(() => {
+                      const b: any = branches.find((x) => x.id === form.branch_id);
+                      return b ? { branch_name: b.branch_name, project_name: projects.find((p) => p.id === Number(b.project_id))?.project_name || null } : null;
+                    })()}
+                  />
+                ) : (
+                  <p className="text-xs text-slate-500 rounded-xl border border-slate-200 p-3">Check-in places belong to a login — turn on “Also create a login account” in Employee Info first.</p>
+                ))}
 
               {formTab === 'supervisor' && editingId && (
                 <div className="space-y-4">
@@ -2721,15 +2806,27 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                 </div>
               )}
 
+              {triedAdd && missing.length > 0 && (
+                <div role="alert" data-testid="new-employee-missing" className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-800">
+                  <span className="font-semibold">Still needed before adding:</span>{' '}
+                  {missing.map((m, i) => (
+                    <React.Fragment key={m.text}>
+                      {i > 0 && ' · '}
+                      <button type="button" onClick={() => setFormTab(m.tab)} className="underline font-medium">{m.text}</button>
+                    </React.Fragment>
+                  ))}
+                </div>
+              )}
+              {formError && <p role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-800">{formError}</p>}
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={closeForm}
                   className="px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
                 >
-                  {formTab === 'supervisor' || formTab === 'checkin' || formTab === 'payment' || formTab === 'history' ? 'Close' : 'Cancel'}
+                  {!editingId ? 'Cancel' : formTab === 'supervisor' || formTab === 'checkin' || formTab === 'payment' || formTab === 'history' ? 'Close' : 'Cancel'}
                 </button>
-                {formTab !== 'supervisor' && formTab !== 'checkin' && formTab !== 'payment' && formTab !== 'history' && (
+                {(!editingId || (formTab !== 'supervisor' && formTab !== 'checkin' && formTab !== 'payment' && formTab !== 'history')) && (
                   <button
                     type="submit"
                     disabled={saving}

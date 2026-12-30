@@ -88,7 +88,7 @@ const DatesPopup: React.FC<{
 };
 
 // Chips + type-to-add for a list of picks (used by both the editor and the bulk popup).
-const PickList: React.FC<{
+export const PickList: React.FC<{
   picks: AttendanceProjectPick[];
   projects: ProjectOption[];
   disabled?: boolean;

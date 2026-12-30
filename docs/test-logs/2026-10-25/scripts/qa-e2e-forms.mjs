@@ -82,11 +82,19 @@ await T('E2E-02b', noMatch && depAfter === '', 'Search-and-pick field: unmatched
 await dep.fill('hr');
 await page.getByRole('option', { name: /^HR\b/ }).first().click();
 await page.getByPlaceholder('name@company.com').fill('ui.form.person@credence.test');
-await page.getByPlaceholder('e.g. 01877772209').fill('01711000222');
+await page.getByRole('combobox', { name: 'Contact No.' }).fill('01711000222');
 // Only the form's own date fields — the Employees page also has Joining date filter boxes.
 const dates = page.locator('form:has(button:has-text("Add Employee")) input[type=date]');
 await dates.nth(0).fill('2026-10-01');
 await dates.nth(1).fill(day(-365 * 10)); // ten years old
+// An active employee needs a login and a check-in place (the first person of a company needs no Supervisor).
+await page.getByRole('button', { name: 'Add Employee' }).click();
+const needed = await page.getByTestId('new-employee-missing').innerText();
+await T('E2E-02c', /Login Password/.test(needed) && /Check-in/.test(needed) && sql("SELECT COUNT(*) FROM all_employees WHERE name='Ui Form Person'") === '0', 'New Employee: without a login password and check-in nothing is saved, and the form says what is missing', needed);
+await page.getByPlaceholder('Any password').fill('easy');
+await page.getByRole('button', { name: /^Check-in \*/ }).click();
+await page.getByRole('radio', { name: 'Any project' }).click();
+await page.getByRole('button', { name: /^Employee Info/ }).click();
 await page.getByRole('button', { name: 'Add Employee' }).click();
 await page.waitForTimeout(1500);
 const tooYoung = await textOf();

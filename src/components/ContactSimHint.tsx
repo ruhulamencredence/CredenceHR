@@ -38,7 +38,7 @@ export const ContactSimHint: React.FC<{ token: string; phone: string; employeeId
     other: ['text-amber-700', `In SIM Management this SIM is with ${st.holder}. Saving here doesn’t move it.`],
     shared: ['text-amber-700', `${st.holder} has the same Contact No., so the SIM isn’t given to anyone by itself.`],
     off: ['text-amber-700', 'This SIM is turned off in SIM Management.'],
-    none: ['text-slate-400', 'Not in SIM Management.'],
+    none: ['text-amber-700', 'Not in the SIM Inventory — it counts as a personal number. You can still save.'],
     invalid: ['text-slate-400', ''],
     empty: ['text-slate-400', '']
   };

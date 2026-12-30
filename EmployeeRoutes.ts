@@ -28,7 +28,7 @@ import { requestApprovalReconcile } from "./approvalReconcile";
 import { jobBaseLeaveChanged, leaveChangeText } from "./LeaveJobBase";
 import { divisionOfBranchType } from "./BranchDivision";
 import { reportingDetailByEmployee } from "./DepartmentTeams";
-import { checkInSummaryByUser } from "./AttendanceProjects";
+import { checkInSummaryByUser, cleanAttendanceProjects, replaceAttendanceProjectList } from "./AttendanceProjects";
 
 export interface RegisterEmployeeRoutesDeps {
   ADMIN_MODULE_KEYS: any;
@@ -451,9 +451,38 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       const idClash = await employeeIdConflict(queryDB, employee_id, orphanLogin ? { userId: orphanLogin } : {});
       if (idClash) return res.status(409).json({ error: idClash });
       if (orphanLogin && create_login) {
-        return res.status(409).json({ error: `${String(employee_id).trim()} already has a login (with no employee record). Save without "Also create a login account" — the employee is linked to that login.` });
+        return res.status(409).json({ code: "has_login", error: `${String(employee_id).trim()} already has a login (with no employee record). Save without "Also create a login account" — the employee is linked to that login.` });
       }
       const branch = await resolveEmployeeBranch(req.body);
+
+      // A new employee is complete from the first day (30 Dec 2026): a Direct Supervisor (who their requests go to), a
+      // login when they are Active, and where that login may check in. The first person of a company has nobody to pick.
+      const willBeActive = !(is_active === false || isSeparatedJobStatus(req.body.job_status));
+      const supervisorId = Number(req.body.supervisor_id) || null;
+      if (supervisorId) {
+        const s: any[] = await queryDB("SELECT id, is_active FROM all_employees WHERE id = ?", [supervisorId]);
+        if (!s.length) return res.status(400).json({ error: "Selected supervisor was not found in the Employee list." });
+        if (!Number(s[0].is_active)) return res.status(400).json({ error: "The selected Supervisor is not an active employee." });
+      } else if ((await queryDB("SELECT id FROM all_employees WHERE is_active = 1 LIMIT 1")).length) {
+        return res.status(400).json({ error: "Set the Supervisor (Supervisor tab) before adding the employee." });
+      }
+      const supervisorFrom = req.body.supervisor_effective_date ? String(req.body.supervisor_effective_date).trim().slice(0, 10) : null;
+      if (supervisorFrom && !/^\d{4}-\d{2}-\d{2}$/.test(supervisorFrom)) return res.status(400).json({ error: "The Supervisor's Effective Date must be YYYY-MM-DD." });
+      if (willBeActive && !create_login && !orphanLogin) {
+        return res.status(400).json({ error: 'An active employee needs a login: turn on "Also create a login account for this employee".' });
+      }
+      const checkIn = req.body.check_in;
+      let checkInRows: { project_id: number; valid_from: string | null; valid_to: string | null }[] = [];
+      if (create_login || orphanLogin) {
+        if (!checkIn || !["any", "list", "branch"].includes(checkIn.mode)) return res.status(400).json({ error: "Set where they may check in (Check-in tab) before adding the employee." });
+        if (checkIn.mode === "branch" && !branch.branch_id) return res.status(400).json({ error: 'Check-in is "Their Branch": pick the Branch (Status tab).' });
+        if (checkIn.mode === "list") {
+          const clean = await cleanAttendanceProjects(queryDB, checkIn.projects);
+          if ("error" in clean) return res.status(400).json({ error: clean.error });
+          if (!clean.rows.length) return res.status(400).json({ error: "Add at least one check-in project (Check-in tab)." });
+          checkInRows = clean.rows;
+        }
+      }
 
       let newUserId: number | null = null;
       let grantedProjectIds: number[] = [];
@@ -549,8 +578,16 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
         if (await logExtensionChange(queryDB, Number(result.insertId), null, ext[0]?.extension_no, Number(req.user?.id) || null, "New Employee")) clearEmployeeDirectoryCache();
       }
       if (!newUserId && orphanLogin && (await autoLinkByEmployeeId(queryDB, Number(result.insertId)))) newUserId = orphanLogin;
+      if (supervisorId) {
+        await queryDB("INSERT INTO employee_supervisors (employee_id, supervisor_id, effective_date, is_direct) VALUES (?, ?, ?, 1)", [Number(result.insertId), supervisorId, supervisorFrom]);
+        requestApprovalReconcile();
+      }
+      if (newUserId && (create_login || orphanLogin)) {
+        if (checkIn.mode === "branch") await queryDB("UPDATE users SET attendance_projects_by_branch = 1 WHERE id = ?", [newUserId]);
+        else await replaceAttendanceProjectList(queryDB, newUserId, checkInRows, Number(req.user?.id));
+      }
       const simGiven = await linkContactToSim(queryDB, Number(result.insertId), Number(req.user?.id) || null);
-      res.status(201).json({ id: result.insertId, sim_given: simGiven, user_id: newUserId, project_ids: grantedProjectIds, module_keys: grantedModuleKeys });
+      res.status(201).json({ id: result.insertId, supervisor_has_login: supervisorId ? await supervisorHasLogin(supervisorId) : null, sim_given: simGiven, user_id: newUserId, project_ids: grantedProjectIds, module_keys: grantedModuleKeys });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
