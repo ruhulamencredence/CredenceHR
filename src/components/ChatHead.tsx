@@ -21,7 +21,7 @@
 // Shown only for accounts that may use Chat (the caller checks chatAllowed);
 // Chat's own API checks are unchanged.
 import { wordsOf } from '../lib/chatFormat';
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { User } from '../types';
 import { useScrolling } from '../lib/useScrolling';
@@ -32,11 +32,9 @@ import { getChatSocket } from '../lib/chatSocket';
 import { isMuted } from '../lib/chatMute';
 import { mentionsMe } from '../lib/chatMentions';
 import type { ChatMessage, ChatRoom } from '../types';
-import { retryImport } from '../lib/chunkReload';
+import { AfterPaint, ChatPanelShape, LazyChatPanel as ChatPanel } from '../lib/chatPanelLoader';
 import { ChatBubbleLogo } from './FloatingChatButton';
 import { X } from 'lucide-react';
-
-const ChatPanel = lazy(retryImport(() => import('./ChatPanel').then((m) => ({ default: m.ChatPanel }))));
 
 const SIZE = 44;
 const EDGE = 16; // gap to the side edge once it has snapped
@@ -279,9 +277,11 @@ export const ChatHead: React.FC<{ token: string; user: User; hidden?: boolean; o
                   html.kb-open) and <KeyboardAvoided> the popups' own. */}
               <div className="relative flex-1 min-h-0 flex" data-kb-window="">
                 <KeyboardAvoided value={true}>
-                  <Suspense fallback={<div className="m-auto text-xs text-slate-500">Loading…</div>}>
-                    <ChatPanel user={user} token={token} onBack={() => setOpen(false)} variant="modal" initialRoomId={roomToOpen} onInitialRoomHandled={() => setRoomToOpen(null)} />
-                  </Suspense>
+                  <AfterPaint fallback={<ChatPanelShape />}>
+                    <Suspense fallback={<ChatPanelShape />}>
+                      <ChatPanel user={user} token={token} onBack={() => setOpen(false)} variant="modal" initialRoomId={roomToOpen} onInitialRoomHandled={() => setRoomToOpen(null)} />
+                    </Suspense>
+                  </AfterPaint>
                 </KeyboardAvoided>
               </div>
             </div>

@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { apiUrl, dedupedFetchJson } from '../lib/api';
 import { getChatSocket } from '../lib/chatSocket';
 import { useVisibleInterval } from '../lib/useVisibleInterval';
+import { preloadChatPanel } from '../lib/chatPanelLoader';
 
 interface FloatingChatButtonProps {
   token: string;
@@ -102,6 +103,7 @@ export const FloatingChatButton: React.FC<FloatingChatButtonProps> = ({ token, o
       <button
         type="button"
         onClick={onOpenChat}
+        onPointerEnter={preloadChatPanel}
         title="Chatbox"
         aria-label="Open chat"
         className={`hidden md:flex fixed bottom-6 right-6 z-50 w-14 h-14 items-center justify-center rounded-full hover:scale-105 active:scale-95 transition-transform ${attention ? 'chr-chat-nudge' : ''}`}
