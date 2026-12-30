@@ -31,7 +31,7 @@ import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, Forwar
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { phone, saveItems } from '../lib/saveAs';
+import { saveItems } from '../lib/saveAs';
 import { MessageInfoPanel } from './chat/MessageInfo';
 import { Info, CalendarDays, Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, Check, CheckCheck, CheckSquare, Users, UserPlus, Shield, LogOut, Trash2, MessageSquare, MessageSquarePlus, Link as LinkIcon, Mic, Music, Phone, Video, ChevronDown, Ban, UserRound, Forward, Reply, Star, BellOff, Eraser, Timer, Archive, Pin, ExternalLink, Clock, RotateCw, Camera, Smile, ClipboardCheck, Copy, Sparkles, Loader2, Bell, MoreVertical, SlidersHorizontal, CalendarSearch, Bookmark, LayoutGrid, Download, BarChart3, MapPin, FileText, Sticker as StickerIcon, Image as ImageIcon, PhoneMissed, Settings, FileSpreadsheet, FileArchive, CornerUpLeft, Keyboard as KeyboardIcon } from 'lucide-react';
 import { QuickRepliesPopup, SlashReplyList, useQuickReplies, useSlashReplies } from './chat/ChatQuickReplies';
@@ -1206,8 +1206,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         }
       }))
     );
-    // For one, the browser shows the download itself, and the Android app its own "Saved to Gallery".
-    if (n === null || (n === 1 && list.length === 1 && (Capacitor.isNativePlatform() || !phone()))) return;
+    // The Android app shows its own "Saved to Gallery" for one.
+    if (n === null || (n === 1 && list.length === 1 && Capacitor.isNativePlatform())) return;
     setToast(n === list.length ? (n === 1 ? 'Saved.' : `Saved ${n} files.`) : n ? `Saved ${n} of ${list.length}. Try the rest again.` : 'Could not save. Try again.');
     setTimeout(() => setToast(''), 3000);
   };

@@ -650,6 +650,22 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   // Newest-first merge of both sources — see buildHistoryTimeline.
   const historyTimeline = useMemo(() => buildHistoryTimeline(formTransfers, formChangeLog), [formTransfers, formChangeLog]);
 
+  // Contact No.: the SIMs in stock to pick from, read again each time the form opens (another save may have used one).
+  const canPickSim = employeeLayer(user, 'employees', 'sim_pick');
+  const [simStock, setSimStock] = useState<{ value: string; label: string; note: string }[]>([]);
+  useEffect(() => {
+    if (!showForm || !canPickSim) return;
+    let gone = false;
+    setSimStock([]);
+    fetch(apiUrl(`/api/employees/sim-stock${editingId ? `?employee_id=${editingId}` : ''}`), { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: { phone: string; operator: string; type: string }[]) => !gone && setSimStock(d.map((x) => ({ value: x.phone, label: x.phone, note: [x.operator, x.type && x.type[0].toUpperCase() + x.type.slice(1)].filter(Boolean).join(' · ') }))))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [showForm, editingId, canPickSim, token]);
+
   const openCreateForm = () => {
     setEditingId(null);
     setForm(emptyForm);
@@ -1927,13 +1943,27 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Contact No.</label>
-                  <input
-                    type="text"
-                    value={form.phone}
-                    onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
-                    placeholder="e.g. 01877772209"
-                    className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
-                  />
+                  {canPickSim ? (
+                    <Combobox
+                      free
+                      value={form.phone}
+                      onChange={(v) => setForm((f) => ({ ...f, phone: v }))}
+                      options={[]}
+                      items={simStock}
+                      heading="SIMs in stock"
+                      ariaLabel="Contact No."
+                      placeholder="Type, or pick from SIM stock"
+                      className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      value={form.phone}
+                      onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
+                      placeholder="e.g. 01877772209"
+                      className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                    />
+                  )}
                   <ContactSimHint token={token} phone={form.phone} employeeId={editingId} onUse={(n) => setForm((f) => ({ ...f, phone: n }))} />
                 </div>
                 <div>

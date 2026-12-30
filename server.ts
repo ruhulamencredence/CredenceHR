@@ -632,7 +632,8 @@ const VEHICLE_LAYER_KEYS = ["read", "manage_drivers", "manage_vehicles", "pickup
 // EmployeeRecordsGuard.ts). Explicit-only.
 // "emp_photos" = Photos (who has no profile photo), "emp_photo_remind" = ask
 // them for one (EmployeePhotos.ts). Both explicit-only.
-const EMPLOYEE_LAYER_KEYS = ["read", "employee_delete", "emp_headcount", "emp_export", "emp_photos", "emp_photo_remind"] as const;
+// "emp_sim_pick" = Contact No. offers the SIMs in stock. Explicit-only.
+const EMPLOYEE_LAYER_KEYS = ["read", "employee_delete", "emp_headcount", "emp_export", "emp_photos", "emp_photo_remind", "emp_sim_pick"] as const;
 // Document Vault: "read" = everything it did before (upload, view, send a
 // document for its own employee's signature); "sign_request" = ask anyone
 // else / several people in order to sign (ESignRoutes.ts). Explicit-only.

@@ -20,7 +20,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, FolderDown, Info, Flag, PhoneCall, CheckSquare, Languages, Reply, Forward, Pin, PinOff, Search, Check, Copy, Trash2, Ban, Pencil as EditIcon, Smile, Loader2, Image as ImageIcon, FileText, Mic, Users, Shield, Mail, Phone, Briefcase, Building2, IdCard, Pencil, Star, Bookmark, MessageSquareText, UserRound } from 'lucide-react';
 import { GroupAvatar } from './GroupInfo';
-import { canAskWhere, phone } from '../../lib/saveAs';
+import { canAskWhere } from '../../lib/saveAs';
 import { choiceDialog } from '../../lib/confirmDialog';
 import { MailPopup as Popup, inputCls, labelCls, primaryBtn, ghostBtn } from '../mail/MailPopup';
 import { apiUrl } from '../../lib/api';
@@ -367,7 +367,7 @@ export const MessageMenu: React.FC<{
       }),
     !unsent &&
       !!onSave &&
-      item('save', <Download className="w-4 h-4" />, phone() ? `Save ${msg.message_type === 'image' ? 'photo' : msg.message_type === 'video' ? 'video' : 'file'}` : 'Download', () => {
+      item('save', <Download className="w-4 h-4" />, `Save ${msg.message_type === 'image' ? 'photo' : msg.message_type === 'video' ? 'video' : 'file'}${canAskWhere() ? ' as…' : ''}`, () => {
         onSave();
         onClose();
       }),
