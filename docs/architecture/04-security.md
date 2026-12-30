@@ -717,7 +717,7 @@ CredenceHR / Credence Chat icon যেটা চাপা হয় সেটা
 - `PUT` শুধু চলতি কোম্পানির team ও Template মানে; অন্য Request Type-এর বা inactive Template দিলে 400।
 - কারও নিজের pick সরাতে আগের মতোই Edit/Add layer লাগে।
 
-## Chat → Site Photos (৩০ ডিসেম্বর)
+## Chat → Project Photos (৩০ ডিসেম্বর)
 
 - তিনটা আলাদা switch, শুরুতে বন্ধ, প্রতি request-এ `users` থেকে তাজা পড়া; Chat বন্ধ হলে এটাও বন্ধ। যিনি শুধু পাঠান তিনি শুধু নিজের post আর ছবি পান, অন্যেরটা 404। Manage যাঁর আছে তিনি টিমে শুধু "team inbox" দিতে/নিতে পারেন (`user_access_audit`-এ লেখা হয়); "send" আর "manage" শুধু Module Access থেকে।
 - ছবি: শুধু JPEG/PNG/WebP, ফাইলের নিজের byte দেখে; সর্বোচ্চ ২০ MB, মিনিটে ৬০টা। Chat-এর ফাইলের মতোই server-এর folder-এ, sign-in আর অনুমতি ছাড়া link খোলে না। শুধু নিজের তোলা, এখনো না পাঠানো ছবিই post-এ দেওয়া যায়; না পাঠানো ছবি নিজে মুছে যায়।

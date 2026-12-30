@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Chat -> Site Photos (server: SitePhotoRoutes.ts): the types, the calls, and the photos on their way up. The queue
-// is kept here and not in the screen, so leaving Site Photos (or Chat) does not stop what is being sent.
+// Chat -> Project Photos (server: SitePhotoRoutes.ts): the types, the calls, and the photos on their way up. The queue
+// is kept here and not in the screen, so leaving Project Photos (or Chat) does not stop what is being sent.
 
 import { apiUrl } from './api';
 import { chatThumbOf, compressChatPhoto } from './imageCompress';

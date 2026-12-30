@@ -987,7 +987,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // New site photos, a reply or "photos needed" (SitePhotoRoutes.ts): Chat, on Site Photos.
+  // New project photos, a reply or "photos needed" (SitePhotoRoutes.ts): Chat, on Project Photos.
   const openSitePhotos = (projectId?: string | number | null) => {
     try {
       sessionStorage.setItem('chat_site_photos_open', String(Number(projectId) || 0));

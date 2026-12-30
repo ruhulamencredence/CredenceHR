@@ -369,7 +369,7 @@ export const AlertsBell: React.FC<AlertsBellProps> = ({ token, onOpenLeaveApplic
         ? // Admin Panel -> Notices, where the draft waits to be published.
           () => window.dispatchEvent(new CustomEvent('credence:open-admin-module', { detail: 'notices' }))
         : alert.type === 'site_photos'
-        ? // Chat -> Site Photos (App.tsx).
+        ? // Chat -> Project Photos (App.tsx).
           () => window.dispatchEvent(new CustomEvent('credence:open-site-photos', { detail: { projectId: alert.related_id } }))
         : alert.type === 'meeting_calendar'
         ? // Chat -> Calendar, at that meeting or month (App.tsx).

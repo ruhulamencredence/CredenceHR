@@ -311,7 +311,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     window.addEventListener('credence:chat-calendar', open);
     return () => window.removeEventListener('credence:chat-calendar', open);
   }, [canCalendar]);
-  // Site Photos (Module Access -> Chat: Site Photos; SitePhotoRoutes.ts checks the same three): a row in the list and,
+  // Project Photos (Module Access -> Chat: Project Photos; SitePhotoRoutes.ts checks the same three): a row in the list and,
   // like a chat, the pane beside it.
   const canSitePhotos = variant === 'fullscreen' && !inBubble && (user.role === 'superadmin' || !!user.can_send_site_photos || !!user.can_view_site_photos || !!user.can_manage_site_photos);
   const siteMe = useSitePhotos(token, canSitePhotos);
@@ -3808,13 +3808,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
               )}
             </button>
           )}
-          {/* Site Photos: first in the list, while it is on for this account. */}
-          {listTab === 'chats' && siteMe && !showArchived && !picking && (roomSearch.trim() ? 'site photos'.includes(roomSearch.trim().toLowerCase()) : chip === 'all' || (chip === 'unread' && siteMe.unread > 0)) && (
+          {/* Project Photos: first in the list, while it is on for this account. */}
+          {listTab === 'chats' && siteMe && !showArchived && !picking && (roomSearch.trim() ? 'project photos'.includes(roomSearch.trim().toLowerCase()) : chip === 'all' || (chip === 'unread' && siteMe.unread > 0)) && (
             <button type="button" onClick={openSitePhotos} data-testid="site-photos-row" className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 border-b border-slate-50 text-left select-none ${siteOpen ? 'bg-blue-50' : ''}`}>
               <span className="w-12 h-12 shrink-0 rounded-full bg-blue-600 text-white flex items-center justify-center"><Camera className="w-5 h-5" /></span>
               <span className="flex-1 min-w-0">
                 <span className="flex justify-between items-baseline gap-2">
-                  <span className="text-base leading-[22px] text-slate-900 truncate">Site Photos</span>
+                  <span className="text-base leading-[22px] text-slate-900 truncate">Project Photos</span>
                   {siteMe.last && <span className={`text-xs shrink-0 ${siteMe.unread ? 'text-slate-900 font-medium' : 'text-slate-500'}`}>{listTimeLabel(siteMe.last.at)}</span>}
                 </span>
                 <span className="flex justify-between items-center gap-2">

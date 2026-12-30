@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// The Site Photos row in the chat list: what this account may do there, how many are new, the last line.
+// The Project Photos row in the chat list: what this account may do there, how many are new, the last line.
 
 import { useEffect, useState } from 'react';
 import { siteCall, SITE_PHOTOS_CHANGED, type SiteMe } from './sitePhotos';

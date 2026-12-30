@@ -358,7 +358,7 @@ export function registerProjectRoutes(app: Express, deps: RegisterProjectRoutesD
         ["account pinned to it for check-in", "accounts pinned to it for check-in", await count("SELECT COUNT(*) AS n FROM users WHERE attendance_project_id = ?")],
         ["Duty Roster guard post", "Duty Roster guard posts", await count("SELECT COUNT(*) AS n FROM guard_posts WHERE project_id = ?")],
         ["Site Attendance team", "Site Attendance teams", await count("SELECT COUNT(*) AS n FROM site_attendance_teams WHERE project_id = ?")],
-        ["Site Photos post", "Site Photos posts", await count("SELECT COUNT(*) AS n FROM site_photo_posts WHERE project_id = ?")],
+        ["Project Photos post", "Project Photos posts", await count("SELECT COUNT(*) AS n FROM site_photo_posts WHERE project_id = ?")],
         ["Budget lock", "Budget locks", await count("SELECT COUNT(*) AS n FROM budget_project_locks WHERE project_id = ?")]
       ];
       const used = uses.filter(([, , n]) => n > 0);

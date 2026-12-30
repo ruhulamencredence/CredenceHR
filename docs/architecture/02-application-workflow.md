@@ -2397,11 +2397,13 @@ Computer-এ Chat-এর বাঁ দিকের bar-এ Mail-এর নিচ
   - **Print:** Notes, department-দের acknowledgement আর দুটো সই একই পাতায়; বেশি হলে নিজে ছোট হয়।
 - টেবিল: `meeting_calendar`, `meeting_calendar_departments`, `meeting_calendar_months`, `meeting_calendar_settings`, `meeting_calendar_acks`।
 
-## Chat → Site Photos: project-এর ছবির টিম inbox (৩০ ডিসেম্বর)
+## Chat → Project Photos: project-এর ছবির টিম inbox (৩০ ডিসেম্বর)
 
-আগে site থেকে ছবি ২-৩ জনের ব্যক্তিগত chat-এ আসত। এখন chat list-এর প্রথম সারি **Site Photos**-এ পাঠানো হয়, পুরো টিম একই জায়গায় দেখে (`src/components/chat/SitePhotos.tsx`, `SitePhotosTeam.tsx`, `src/lib/sitePhotos.ts`; API `SitePhotoRoutes.ts`)।
+(প্রথমে নাম ছিল Site Photos; code, API আর টেবিলে `site_photo` নামই আছে।)
 
-- **তিনটা switch, শুরুতে বন্ধ (Module Access, Chat চালু থাকতে হয়):** **Chat: Site Photos — send** (`users.can_send_site_photos`) পাঠানো আর শুধু নিজেরগুলো দেখা; **— team inbox** (`can_view_site_photos`) সব project-এর ছবি, কাজ নেওয়া, উত্তর, Remind, report; **— manage** (`can_manage_site_photos`) টিমে লোক যোগ/বাদ আর কোন project-এ রোজ ছবি লাগে। Superadmin সব পারেন।
+আগে site থেকে ছবি ২-৩ জনের ব্যক্তিগত chat-এ আসত। এখন chat list-এর প্রথম সারি **Project Photos**-এ পাঠানো হয়, পুরো টিম একই জায়গায় দেখে (`src/components/chat/SitePhotos.tsx`, `SitePhotosTeam.tsx`, `src/lib/sitePhotos.ts`; API `SitePhotoRoutes.ts`)।
+
+- **তিনটা switch, শুরুতে বন্ধ (Module Access, Chat চালু থাকতে হয়):** **Chat: Project Photos — send** (`users.can_send_site_photos`) পাঠানো আর শুধু নিজেরগুলো দেখা; **— team inbox** (`can_view_site_photos`) সব project-এর ছবি, কাজ নেওয়া, উত্তর, Remind, report; **— manage** (`can_manage_site_photos`) টিমে লোক যোগ/বাদ আর কোন project-এ রোজ ছবি লাগে। Superadmin সব পারেন।
 - **পাঠানো:** 📎 বা camera → ছবি, caption, আর Send-এর উপরে **Project** (শেষ যেটায় পাঠিয়েছেন সেটা আগে থেকেই বসা; Change চাপলে নাম লিখে খোঁজা)। একবারে সর্বোচ্চ ৩০টা। যে কেউ যেকোনো project-এর ছবি দিতে পারেন, তাই কেউ ছুটিতে থাকলে অন্যজন দেন; টিম "in place of …" দেখে (গত ৪৫ দিনে যিনি বেশি পাঠিয়েছেন তিনি "usual")।
 - **কাজের ধাপ:** New → **I'll handle it** ("… is on it"; দুজন একসাথে চাপলে একজন পান) → **Mark done**। পাঠানো ব্যক্তি এই অবস্থা আর টিমের উত্তর দেখেন। New থাকা পর্যন্ত নিজেরটা মুছতে পারেন। ভুল project হলে টিম **Move to project** করে।
 - **উত্তরে ছবি (শুধু টিম):** উত্তরের ঘরের পাশের 📎 বা Ctrl + V → chat-এর ছবি দেখার screen (দাগ, লেখা) → Send। একবারে সর্বোচ্চ ১০টা, লেখা না দিলেও চলে। পাঠানো ব্যক্তি উত্তরের সাথেই দেখেন। এই ছবি `site_photo_files.reply_id`-তে থাকে (`post_id` খালি), তাই দিনের ছবির সংখ্যা, Report আর Download all-এ ধরা হয় না। যিনি শুধু পাঠান তাঁর 📎 সব সময় নতুন post।
