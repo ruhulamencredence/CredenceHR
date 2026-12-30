@@ -278,7 +278,7 @@ async function guardTarget(queryDB: Query, req: any, res: any, userId: number): 
 }
 
 // [{ project_id, valid_from?, valid_to? }] -> checked rows, or an error text.
-async function cleanList(queryDB: Query, input: any): Promise<{ rows: { project_id: number; valid_from: string | null; valid_to: string | null }[] } | { error: string }> {
+export async function cleanAttendanceProjects(queryDB: Query, input: any): Promise<{ rows: { project_id: number; valid_from: string | null; valid_to: string | null }[] } | { error: string }> {
   if (!Array.isArray(input)) return { error: "projects must be a list." };
   const out = new Map<number, { project_id: number; valid_from: string | null; valid_to: string | null }>();
   for (const raw of input) {
@@ -299,7 +299,7 @@ async function cleanList(queryDB: Query, input: any): Promise<{ rows: { project_
   return { rows: [...out.values()] };
 }
 
-async function replaceList(queryDB: Query, userId: number, rows: { project_id: number; valid_from: string | null; valid_to: string | null }[], by: number) {
+export async function replaceAttendanceProjectList(queryDB: Query, userId: number, rows: { project_id: number; valid_from: string | null; valid_to: string | null }[], by: number) {
   // Picking projects (or Any project) turns "Their Branch" off.
   await queryDB("UPDATE users SET attendance_projects_by_branch = 0 WHERE id = ?", [userId]).catch(() => {});
   await queryDB("DELETE FROM user_attendance_projects WHERE user_id = ?", [userId]);
@@ -314,7 +314,7 @@ async function replaceList(queryDB: Query, userId: number, rows: { project_id: n
   await queryDB("UPDATE users SET attendance_project_id = ? WHERE id = ?", [rows.length === 1 ? rows[0].project_id : null, userId]).catch(() => {});
 }
 
-export function registerAttendanceProjectRoutes(app: Express, deps: Deps): { replaceAttendanceProjects: typeof replaceList } {
+export function registerAttendanceProjectRoutes(app: Express, deps: Deps): { replaceAttendanceProjects: typeof replaceAttendanceProjectList } {
   const { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB, todayInDhaka } = deps;
   const gate = [authenticateToken, requireAdmin, requireModule("users")];
   // One account's settings for Module Access: the stored list, whether
@@ -348,9 +348,9 @@ export function registerAttendanceProjectRoutes(app: Express, deps: Deps): { rep
         await queryDB("UPDATE users SET attendance_projects_by_branch = 1 WHERE id = ?", [userId]);
         return res.json(await describe(userId));
       }
-      const clean = await cleanList(queryDB, req.body?.projects);
+      const clean = await cleanAttendanceProjects(queryDB, req.body?.projects);
       if ("error" in clean) return res.status(400).json({ error: clean.error });
-      await replaceList(queryDB, userId, clean.rows, Number(req.user.id));
+      await replaceAttendanceProjectList(queryDB, userId, clean.rows, Number(req.user.id));
       res.json(await describe(userId));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -365,7 +365,7 @@ export function registerAttendanceProjectRoutes(app: Express, deps: Deps): { rep
       const ids = Array.isArray(req.body?.user_ids) ? [...new Set(req.body.user_ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0))] : [];
       if (!ids.length) return res.status(400).json({ error: "Pick at least one person." });
       if (ids.length > 1000) return res.status(400).json({ error: "Too many people at once." });
-      const clean = mode === "branch" ? { rows: [] as { project_id: number; valid_from: string | null; valid_to: string | null }[] } : await cleanList(queryDB, req.body?.projects);
+      const clean = mode === "branch" ? { rows: [] as { project_id: number; valid_from: string | null; valid_to: string | null }[] } : await cleanAttendanceProjects(queryDB, req.body?.projects);
       if ("error" in clean) return res.status(400).json({ error: clean.error });
       if (mode !== "replace" && mode !== "branch" && !clean.rows.length) return res.status(400).json({ error: "Pick at least one project." });
       const users: any[] = await queryDB(`SELECT id, name, role FROM users WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
@@ -388,7 +388,7 @@ export function registerAttendanceProjectRoutes(app: Express, deps: Deps): { rep
           if (mode === "remove") map.delete(r.project_id);
           else map.set(r.project_id, r);
         }
-        await replaceList(queryDB, Number(u.id), [...map.values()], Number(req.user.id));
+        await replaceAttendanceProjectList(queryDB, Number(u.id), [...map.values()], Number(req.user.id));
         changed++;
       }
       res.json({ changed, skipped });
@@ -397,5 +397,5 @@ export function registerAttendanceProjectRoutes(app: Express, deps: Deps): { rep
     }
   });
 
-  return { replaceAttendanceProjects: replaceList };
+  return { replaceAttendanceProjects: replaceAttendanceProjectList };
 }

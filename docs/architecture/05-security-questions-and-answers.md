@@ -596,7 +596,7 @@ Module Access-এ যার "Extension numbers" switch চালু, আর Supe
 উত্তর: শুধু Employees module দিয়ে পারেন না। Edit → Supervisor-এ team শুধু দেখা যায় (🔒)। বদলাতে Departments module আর তার "Edit / Add" layer লাগে, যা Departments page-এ team বানাতেও লাগে। API (`PUT /api/employees/:id/team`) একই অনুমতি দেখে, না থাকলে 403 দেয়। login নেই বা চালু নয় এমন কর্মীর team বদলায় না। বন্ধ team-ও বাছা যায় না (`DepartmentTeams.ts`)।
 
 **প্রশ্ন: Employees-এর HR কি কারও Check In করার project বদলাতে পারেন?**
-উত্তর: শুধু Employees module দিয়ে পারেন না, শুধু দেখতে পারেন (Edit → Check-in-এ 🔒)। বদলাতে Users module-এর "Edit / Add" অনুমতি লাগে, Module Access-এর মতোই। API-ও একই অনুমতি দেখে, না থাকলে 403 দেয়। একজন Admin অন্য Admin বা Superadmin-এর project বদলাতে পারেন না (`AttendanceProjects.ts`)।
+উত্তর: শুধু Employees module দিয়ে পারেন না, শুধু দেখতে পারেন (Edit → Check-in-এ 🔒)। বদলাতে Users module-এর "Edit / Add" অনুমতি লাগে, Module Access-এর মতোই। API-ও একই অনুমতি দেখে, না থাকলে 403 দেয়। একজন Admin অন্য Admin বা Superadmin-এর project বদলাতে পারেন না (`AttendanceProjects.ts`)। ব্যতিক্রম একটাই (৩০ ডিসেম্বর): নতুন কর্মী যোগ করার সময় তাঁর check-in জায়গা যোগকারীই বাছেন, কারণ ওটা ছাড়া যোগ হয় না।
 
 **প্রশ্ন: পুরোনো তারিখে ছুটির আবেদন করে কি কেউ নতুন বছরের ব্যালেন্স বাঁচাতে বা বাড়াতে পারেন?**
 উত্তর: না। দিন কোন Leave Year-এর, server নিজে ঠিক করে। পুরোনো বছরের দিন সেই বছরে যা বাকি ছিল তা থেকেই কাটে, শেষ হলে আবেদন আটকায়। সেই বাকি থেকে নতুন বছরে আসা (carry-forward) দিনও সঙ্গে কমে। আগে ভুল বছর থেকে কাটা দিন ঠিক করতে Leave Manage-এর আলাদা টিক লাগে, শুরুতে Superadmin ছাড়া কারও নেই।

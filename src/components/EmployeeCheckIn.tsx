@@ -11,7 +11,7 @@
 
 import React, { useState } from 'react';
 import { Lock, MapPin, X } from 'lucide-react';
-import { AttendanceProjectsEditor, BulkAttendanceProjectsPopup } from './AttendanceProjectsEditor';
+import { AttendanceProjectsEditor, BulkAttendanceProjectsPopup, PickList, type AttendanceProjectPick } from './AttendanceProjectsEditor';
 
 export interface CheckInSummary {
   mode: 'any' | 'list' | 'branch';
@@ -98,6 +98,61 @@ export const EmployeeCheckInTab: React.FC<{
         They can't check in anywhere today — add a project, set new dates, or pick Any project.
       </p>
     )}
+  </div>
+);
+
+// New Employee -> Check-in tab: chosen here, saved with the employee (POST /api/employees). Nothing is chosen
+// beforehand — it has to be set.
+export interface NewCheckIn {
+  mode: '' | 'any' | 'list' | 'branch';
+  projects: AttendanceProjectPick[];
+}
+export const NewEmployeeCheckIn: React.FC<{
+  value: NewCheckIn;
+  onChange: (v: NewCheckIn) => void;
+  projects: { id: number; project_name: string }[];
+  // The Branch picked in the Status tab.
+  branch: { branch_name: string; project_name?: string | null } | null;
+}> = ({ value, onChange, projects, branch }) => (
+  <div className="space-y-3" data-testid="new-employee-checkin">
+    <p className="text-sm font-semibold text-slate-800 flex items-center gap-1.5">
+      <MapPin className="w-4 h-4 text-slate-400" /> Where may this person check in? *
+    </p>
+    <div className="rounded-xl border border-slate-200 p-3.5 space-y-2">
+      <div className="flex rounded-full bg-slate-100 p-0.5 text-[11px] font-semibold" role="radiogroup" aria-label="Allowed projects for check-in">
+        {(
+          [
+            ['any', 'Any project'],
+            ['list', 'Only these projects'],
+            ['branch', 'Their Branch']
+          ] as const
+        ).map(([v, label]) => (
+          <button
+            key={v}
+            type="button"
+            role="radio"
+            aria-checked={value.mode === v}
+            onClick={() => onChange({ ...value, mode: v })}
+            className={`flex-1 py-1.5 rounded-full transition-colors ${value.mode === v ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {value.mode === 'list' ? (
+        <PickList picks={value.projects} projects={projects} onChange={(next) => onChange({ ...value, projects: next })} />
+      ) : value.mode === 'branch' ? (
+        <p className={`text-[11px] ${branch?.project_name ? 'text-slate-600' : 'text-amber-700'}`}>
+          {branch?.project_name
+            ? `Only ${branch.project_name} — the project of their Branch “${branch.branch_name}”. Changes by itself when their Branch changes.`
+            : branch
+              ? `Their Branch “${branch.branch_name}” has no project linked (Admin Panel → Branches) — they can’t check in anywhere until it has one.`
+              : 'Pick their Branch in the Status tab.'}
+        </p>
+      ) : (
+        <p className="text-[11px] text-slate-500">{value.mode === 'any' ? 'Any of the company’s projects — the person checks in at whichever one they are at.' : 'Pick one of the three.'}</p>
+      )}
+    </div>
   </div>
 );
 

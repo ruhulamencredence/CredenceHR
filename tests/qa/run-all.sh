@@ -84,7 +84,7 @@ for entry in "${SUITES[@]}"; do
   if [ -n "${QA_SUITES:-}" ] && [[ " $QA_SUITES " != *" $name "* ]]; then continue; fi
   echo "::group::$name"
   [ "$needs" = 1 ] && fresh "$srvenv"
-  out=$(bash -c "$cmd" 2>&1); code=$?
+  out=$(NODE_OPTIONS="${NODE_OPTIONS:-} --import=$PWD/tests/qa/new-employee.mjs" bash -c "$cmd" 2>&1); code=$?
   echo "$out" > "$QA_OUT/$name.log"
   echo "$out" | grep -aE '^(PASS|FAIL|INFO|SUMMARY|# (pass|fail|skipped))|not ok' | tail -80
   # A suite fails on a non-zero exit, on "FAIL" lines or on a SUMMARY with failures.
