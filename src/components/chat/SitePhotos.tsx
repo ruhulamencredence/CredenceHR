@@ -19,6 +19,7 @@ import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import { ChatAttachPreview, type AttachDraft } from './ChatAttachPreview';
 import { ChatCamera } from './ChatCamera';
+import { wantsPhoneCamera } from '../../lib/chatCameraShot';
 import { useDefaultWallpaper, wallpaperCss } from './ChatExtras';
 import { ChatImageViewer, useChatImageUrl, useChatThumbUrl, type ChatImageItem } from './ChatImageViewer';
 import { dayLabel, timeOnly } from './ChatMessageParts';
@@ -269,6 +270,8 @@ const SenderView: React.FC<{ token: string; user: User; picture: number | null; 
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const files = useRef<HTMLInputElement>(null);
+  // The phone's own camera, where the one inside the app can't take a real photo.
+  const phoneCamera = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const wallpaper = useDefaultWallpaper();
   const queue = useSyncExternalStore(watchSending, sendingPosts);
@@ -456,13 +459,14 @@ const SenderView: React.FC<{ token: string; user: User; picture: number | null; 
           {text.trim() ? (
             <button type="button" onClick={() => void write()} disabled={busy} aria-label="Send" title="Send" className="w-11 h-11 rounded-full bg-blue-600 text-white flex items-center justify-center disabled:opacity-60"><Send className="w-5 h-5" /></button>
           ) : (
-            <button type="button" onClick={() => (navigator.mediaDevices?.getUserMedia ? setCamera(true) : files.current?.click())} aria-label="Take a photo" title="Take a photo" data-testid="site-camera" className="w-11 h-11 rounded-full bg-blue-600 text-white flex items-center justify-center"><Camera className="w-5 h-5" /></button>
+            <button type="button" onClick={() => (wantsPhoneCamera() ? phoneCamera.current?.click() : navigator.mediaDevices?.getUserMedia ? setCamera(true) : files.current?.click())} aria-label="Take a photo" title="Take a photo" data-testid="site-camera" className="w-11 h-11 rounded-full bg-blue-600 text-white flex items-center justify-center"><Camera className="w-5 h-5" /></button>
           )}
         </div>
       </div>
       <input ref={files} type="file" accept={PHOTO_TYPES} multiple hidden data-testid="site-files" onChange={(e) => { add(Array.from(e.target.files || [])); e.target.value = ''; }} />
+      <input ref={phoneCamera} type="file" accept={PHOTO_TYPES} capture="environment" hidden data-testid="site-camera-input" onChange={(e) => { add(Array.from(e.target.files || [])); e.target.value = ''; }} />
       {camera && (
-        <ChatCamera canVideo={false} roomName="Project Photos" onClose={() => setCamera(false)} onGallery={() => { setCamera(false); files.current?.click(); }} onUnavailable={(why) => { setCamera(false); setError(why); }}
+        <ChatCamera canVideo={false} canRatio={user.role === 'superadmin' || !!user.can_set_chat_camera_ratio} roomName="Project Photos" onClose={() => setCamera(false)} onGallery={() => { setCamera(false); files.current?.click(); }} onUnavailable={(why) => { setCamera(false); setError(why); }}
           onSend={(file, caption) => { setCamera(false); const old = drafts || []; setDrafts([...old, { key: `c${Date.now()}`, file, caption: caption || old[0]?.caption || '' }]); }} />
       )}
       {drafts && (

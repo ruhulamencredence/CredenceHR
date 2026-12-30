@@ -4,6 +4,8 @@
  */
 
 // Chat -> camera button (phone): a camera inside Chat, like WhatsApp's.
+// The photo is a real one from the camera, not a frame of the preview, and the
+// screen shows exactly what will be on it (lib/chatCameraShot.ts, 30 Dec 2026).
 // Tap the shutter for a photo; hold it for a video (only for accounts that may
 // send videos), slide up while holding to keep recording hands-free. Then a
 // preview: rotate / crop / draw on a photo, a caption, Send. If the camera
@@ -15,6 +17,7 @@ import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X, Zap, ZapOff, RefreshCcw, Image as ImageIcon, Send, RotateCw, Crop, Pencil, Undo2, Check } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
+import { RATIOS, savedRatio, saveRatio, shootPhoto, streamSize, wantsPhoneCamera, type Ratio } from '../../lib/chatCameraShot';
 
 const MAX_VIDEO_SECONDS = 60;
 const HOLD_MS = 280;
@@ -38,6 +41,8 @@ function videoMime(): string {
 
 export const ChatCamera: React.FC<{
   canVideo: boolean;
+  /** users.can_set_chat_camera_ratio — the 4:3 / 16:9 / 1:1 choice; without it 4:3. */
+  canRatio: boolean;
   roomName: string;
   onClose: () => void;
   onSend: (file: File, caption: string) => void;
@@ -45,7 +50,7 @@ export const ChatCamera: React.FC<{
   onUnavailable: (reason: string) => void;
   /** Words already in the message box. */
   startCaption?: string;
-}> = ({ canVideo, roomName, onClose, onSend, onGallery, onUnavailable, startCaption = '' }) => {
+}> = ({ canVideo, canRatio, roomName, onClose, onSend, onGallery, onUnavailable, startCaption = '' }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const micRef = useRef<MediaStream | null>(null);
@@ -56,6 +61,15 @@ export const ChatCamera: React.FC<{
   const tickRef = useRef<number | null>(null);
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
   const [ready, setReady] = useState(false);
+  const [picked, setPicked] = useState<Ratio>(savedRatio);
+  const ratio: Ratio = canRatio ? picked : '4:3';
+  // The preview's own size, as the phone is held.
+  const [seen, setSeen] = useState({ w: 3, h: 4 });
+  // The photo is being taken (a real one needs a moment).
+  const [taking, setTaking] = useState(false);
+  const goneRef = useRef(false);
+  // The camera gave no real photo: said over the preview.
+  const [poor, setPoor] = useState(false);
   const [torchOk, setTorchOk] = useState(false);
   const [torch, setTorch] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -82,7 +96,7 @@ export const ChatCamera: React.FC<{
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera API');
         const s = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          video: { facingMode: { ideal: facing }, ...streamSize() },
           audio: false
         });
         if (cancelled) return s.getTracks().forEach((t) => t.stop());
@@ -110,15 +124,19 @@ export const ChatCamera: React.FC<{
   }, [facing, shot]);
 
   useEffect(
-    () => () => {
-      if (holdTimer.current) window.clearTimeout(holdTimer.current);
-      if (tickRef.current) window.clearInterval(tickRef.current);
-      try {
-        recRef.current?.state === 'recording' && recRef.current.stop();
-      } catch {
-        /* closing */
-      }
-      stopStream();
+    () => {
+      goneRef.current = false;
+      return () => {
+        goneRef.current = true;
+        if (holdTimer.current) window.clearTimeout(holdTimer.current);
+        if (tickRef.current) window.clearInterval(tickRef.current);
+        try {
+          recRef.current?.state === 'recording' && recRef.current.stop();
+        } catch {
+          /* closing */
+        }
+        stopStream();
+      };
     },
     [stopStream]
   );
@@ -134,31 +152,32 @@ export const ChatCamera: React.FC<{
     }
   };
 
-  const takePhoto = () => {
+  const takePhoto = async () => {
     const v = videoRef.current;
-    if (!v || !v.videoWidth) return;
-    const c = document.createElement('canvas');
-    c.width = v.videoWidth;
-    c.height = v.videoHeight;
-    const ctx = c.getContext('2d')!;
-    if (facing === 'user') {
-      ctx.translate(c.width, 0);
-      ctx.scale(-1, 1);
-    }
-    ctx.drawImage(v, 0, 0);
-    setShot({ kind: 'photo', canvas: c });
+    if (!v || !v.videoWidth || taking) return;
+    setTaking(true);
+    const got = await shootPhoto(v, streamRef.current?.getVideoTracks()[0], ratio, facing === 'user').catch(() => null);
+    if (goneRef.current) return;
+    setTaking(false);
+    if (got) {
+      setPoor(!got.real && wantsPhoneCamera());
+      setShot({ kind: 'photo', canvas: got.canvas });
+    } else void v.play().catch(() => {});
   };
 
   const startRecording = async () => {
     const s = streamRef.current;
     if (!s) return;
     let tracks = [...s.getVideoTracks()];
+    // A video stays 1080p, as before; the photo's preview is larger than that.
+    const size = tracks[0]?.applyConstraints?.({ width: { ideal: 1920 }, height: { ideal: 1080 } }).catch(() => {});
     try {
       micRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
       tracks = [...tracks, ...micRef.current.getAudioTracks()];
     } catch {
       // no microphone: a silent video is still a video
     }
+    await size;
     const mime = videoMime();
     let rec: MediaRecorder;
     try {
@@ -198,7 +217,7 @@ export const ChatCamera: React.FC<{
 
   // Shutter: tap = photo, hold = video, slide up = keep recording.
   const onDown = (e: React.PointerEvent) => {
-    if (!ready) return;
+    if (!ready || taking) return;
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     if (recording && locked) {
       stopRecording();
@@ -217,11 +236,11 @@ export const ChatCamera: React.FC<{
     if (holdTimer.current) {
       window.clearTimeout(holdTimer.current);
       holdTimer.current = null;
-      takePhoto();
+      void takePhoto();
       return;
     }
     if (!canVideo && !recording) {
-      takePhoto();
+      if (ready) void takePhoto();
       return;
     }
     if (recording && !locked) stopRecording();
@@ -243,7 +262,7 @@ export const ChatCamera: React.FC<{
     shot.canvas.toBlob(
       (b) => b && onSend(new File([b], `IMG-${stamp()}.jpg`, { type: 'image/jpeg' }), caption.trim()),
       'image/jpeg',
-      0.9
+      0.92
     );
   };
 
@@ -253,6 +272,7 @@ export const ChatCamera: React.FC<{
     return shot.kind === 'photo' ? (
       <PhotoEditor
         canvas={shot.canvas}
+        note={poor ? "This phone's camera gave no full photo here. For a clear one, close this and tap Camera again." : ''}
         onChange={(c) => setShot({ kind: 'photo', canvas: c })}
         roomName={roomName}
         caption={caption}
@@ -276,10 +296,28 @@ export const ChatCamera: React.FC<{
     );
   }
 
+  const shape = recording ? seen.w / seen.h : seen.w > seen.h ? RATIOS[ratio] : 1 / RATIOS[ratio];
+  // A shorter picture sits above the buttons; a 16:9 one needs the whole height.
+  const room = shape < 0.7 ? '0px' : '14vh';
+
   return (
     <div className="fixed inset-0 z-[220] bg-black select-none touch-none" data-testid="chat-camera">
       <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />
-      <video ref={videoRef} poster={NO_POSTER} playsInline muted data-testid="chat-camera-view" className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ${ready ? 'opacity-100' : 'opacity-0'} ${facing === 'user' ? '-scale-x-100' : ''}`} />
+      {/* The box has the photo's own shape: what is in it is what is sent. While recording it is the video's. */}
+      <div className="absolute inset-0 flex items-center justify-center" style={{ paddingBottom: room }}>
+        <div className="relative overflow-hidden" data-testid="chat-camera-frame" style={{ aspectRatio: String(shape), width: `min(100vw, calc((100vh - ${room}) * ${shape}))` }}>
+          <video
+            ref={videoRef}
+            poster={NO_POSTER}
+            playsInline
+            muted
+            onLoadedMetadata={(e) => setSeen({ w: e.currentTarget.videoWidth || 3, h: e.currentTarget.videoHeight || 4 })}
+            onResize={(e) => e.currentTarget.videoWidth && setSeen({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+            data-testid="chat-camera-view"
+            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ${ready ? 'opacity-100' : 'opacity-0'} ${facing === 'user' ? '-scale-x-100' : ''}`}
+          />
+        </div>
+      </div>
       <div className="absolute top-0 inset-x-0 p-4 pt-[max(1rem,var(--native-safe-area-inset-top,env(safe-area-inset-top,0px)))] flex justify-between items-center">
         <button type="button" aria-label="Close camera" onClick={onClose} className={chip}>
           <X className="w-5 h-5" />
@@ -302,6 +340,26 @@ export const ChatCamera: React.FC<{
       </div>
       <div className="absolute bottom-0 inset-x-0 pb-[max(2rem,var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] pt-6 bg-gradient-to-t from-black/60 to-transparent">
         {recording && !locked && <p className="text-center text-white/80 text-[11px] mb-2">↑ slide up to keep recording</p>}
+        {canRatio && !recording && (
+          <div className="flex justify-center gap-2 mb-3" role="group" aria-label="Photo ratio">
+            {(Object.keys(RATIOS) as Ratio[]).map((r) => (
+              <button
+                key={r}
+                type="button"
+                aria-pressed={r === ratio}
+                disabled={taking}
+                data-testid={`chat-camera-ratio-${r}`}
+                onClick={() => {
+                  setPicked(r);
+                  saveRatio(r);
+                }}
+                className={`min-w-[52px] px-3 py-1.5 rounded-full text-xs font-semibold ${r === ratio ? 'bg-white text-black' : 'bg-black/45 text-white'}`}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex items-center justify-around">
           <button type="button" aria-label="Gallery" onClick={onGallery} disabled={recording} className={`${chip} disabled:opacity-30`}>
             <ImageIcon className="w-5 h-5" />
@@ -318,12 +376,12 @@ export const ChatCamera: React.FC<{
             className={`rounded-full flex items-center justify-center transition-all ${recording ? 'w-[92px] h-[92px] border-[6px] border-white/70' : 'w-[76px] h-[76px] border-[5px] border-white'}`}
             style={recording ? { background: `conic-gradient(#e11d48 0 ${(secs / MAX_VIDEO_SECONDS) * 360}deg, transparent 0)` } : undefined}
           >
-            <span className={recording ? 'w-11 h-11 rounded-xl bg-rose-600' : 'w-[58px] h-[58px] rounded-full bg-white'} />
+            <span className={recording ? 'w-11 h-11 rounded-xl bg-rose-600' : `w-[58px] h-[58px] rounded-full bg-white ${taking ? 'animate-pulse opacity-50' : ''}`} />
           </button>
           <button
             type="button"
             aria-label="Switch camera"
-            disabled={recording}
+            disabled={recording || taking}
             onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
             className={`${chip} disabled:opacity-30`}
           >
@@ -331,7 +389,7 @@ export const ChatCamera: React.FC<{
           </button>
         </div>
         <p className="text-center text-white/90 text-[11px] mt-3">
-          {recording ? (locked ? 'Tap the button to stop' : 'Release to stop') : canVideo ? 'Tap for photo · hold for video' : 'Tap for photo'}
+          {recording ? (locked ? 'Tap the button to stop' : 'Release to stop') : taking ? 'Hold still…' : canVideo ? 'Tap for photo · hold for video' : 'Tap for photo'}
         </p>
       </div>
     </div>
@@ -378,6 +436,7 @@ const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: str
 
 // Photo preview: rotate, crop, draw — each works on a canvas copy.
 const PhotoEditor: React.FC<{
+  note: string;
   canvas: HTMLCanvasElement;
   onChange: (c: HTMLCanvasElement) => void;
   roomName: string;
@@ -385,7 +444,7 @@ const PhotoEditor: React.FC<{
   setCaption: (v: string) => void;
   onBack: () => void;
   onSend: () => void;
-}> = ({ canvas, onChange, roomName, caption, setCaption, onBack, onSend }) => {
+}> = ({ note, canvas, onChange, roomName, caption, setCaption, onBack, onSend }) => {
   const [mode, setMode] = useState<'view' | 'crop' | 'draw'>('view');
   // While the caption is typed the photo is centred in the room above the keyboard.
   const kb = useKeyboardGap();
@@ -581,6 +640,11 @@ const PhotoEditor: React.FC<{
           </>
         )}
       </div>
+      {mode === 'view' && note && (
+        <p role="status" data-testid="chat-camera-note" className="absolute inset-x-4 top-[max(4.5rem,calc(var(--native-safe-area-inset-top,env(safe-area-inset-top,0px))+3.75rem))] rounded-2xl bg-black/70 px-4 py-2 text-center text-[13px] text-white">
+          {note}
+        </p>
+      )}
       {mode === 'view' && <SendBar roomName={roomName} caption={caption} setCaption={setCaption} onSend={onSend} />}
     </div>
   );

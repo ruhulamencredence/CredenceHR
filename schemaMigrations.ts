@@ -852,6 +852,12 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_edit_chat_photos column: " + err.message);
   }
   try {
+    // Chat -> camera: photo ratio 4:3 / 16:9 / 1:1 (chat/ChatCamera.tsx): ON by default (chatDefaults below).
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_set_chat_camera_ratio TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_set_chat_camera_ratio column: " + err.message);
+  }
+  try {
     // Chat -> "Message <name>" on a group member's message (chat/ChatExtras.tsx MessageMenu): ON by default (chatDefaults below).
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_message_group_members TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {
@@ -2898,7 +2904,7 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
       "can_schedule_chat_message", "can_use_chat_bubbles", "can_select_chat_messages", "can_view_chat_albums",
       "can_use_chat_notify_options", "can_use_chat_threads", "can_view_chat_notices", "can_use_chat_groups_filter",
       "can_view_chat_communities", "can_use_chat_linked_groups", "can_use_chat_join_controls", "can_share_screen",
-      "can_message_group_members"
+      "can_message_group_members", "can_set_chat_camera_ratio"
     ];
     for (const col of chatDefaults) {
       try {
@@ -2924,6 +2930,15 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
       }
     } catch (err: any) {
       console.warn("⚠️ Could not turn Chat: message a group member on: " + err.message);
+    }
+    // The camera's photo ratio: the same, for everyone (30 Dec 2026).
+    try {
+      if (!(await getStartupMarker(dbPool, "chat_camera_ratio_on_by_default"))) {
+        const [r]: any = await dbPool.query(`UPDATE users SET can_set_chat_camera_ratio = 1`);
+        await setStartupMarker(dbPool, "chat_camera_ratio_on_by_default", String(r?.affectedRows ?? ""));
+      }
+    } catch (err: any) {
+      console.warn("⚠️ Could not turn Chat: camera photo ratio on: " + err.message);
     }
   }
 

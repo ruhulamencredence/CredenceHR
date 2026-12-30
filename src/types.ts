@@ -1097,6 +1097,8 @@ export interface User {
   can_manage_asset_empties?: boolean;
   // Chat -> edit photos before sending (draw, text, box, blur, crop).
   can_edit_chat_photos?: boolean;
+  // Chat -> camera: choose the photo ratio (4:3, 16:9, 1:1).
+  can_set_chat_camera_ratio?: boolean;
   can_message_group_members?: boolean;
   // Chat: scheduled messages (Module Access -> Chat; off until given).
   can_schedule_chat_message?: boolean;

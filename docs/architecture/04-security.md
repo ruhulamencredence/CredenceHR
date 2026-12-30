@@ -643,6 +643,7 @@ Android app-এ ফোন lock থাকা অবস্থায় call unlock
 
 ## Chat — ছবি পাঠানোর আগে এডিট (২০ ডিসেম্বর)
 
+- নতুন per-account switch `users.can_set_chat_camera_ratio` (৩০ ডিসেম্বর; সবার চালু, admin বন্ধ করতে পারেন, Superadmin সবসময়), `PUT /api/users/:id/chat-camera-ratio-access` — একই যাচাই (`requireModuleGrantAccess` + `requireUserTargetUnlessSuperadmin`)। শুধু camera-র পর্দায় ratio-র বোতাম দেখায়; server-এ নতুন কোনো তথ্য খোলে না।
 - নতুন per-account switch `users.can_edit_chat_photos` (শুরুতে বন্ধ, Superadmin সবসময়), `PUT /api/users/:id/chat-photo-edit-access` — `requireModuleGrantAccess` + `requireUserTargetUnlessSuperadmin`, শুধু Admin / User account-এ।
 - এডিট পুরোটাই ব্যবহারকারীর device-এ (canvas); server আগের মতোই একটা ছবি পায় আর আগের সব যাচাই (room-এর সদস্য, admin-only group, ৫০ MB) করে — তাই switch-টা UI-র; server-এ কোনো নতুন পথ বা ফাইল-ধরন খোলে না।
 - Blur হলো pixelate (ছবির সেই অংশ ছোট করে আবার বড় করা) — পাঠানো ছবিতে আসল লেখা থাকে না; তবে মূল (এডিটের আগের) ফাইল draft-এ device-এর IndexedDB-তে থাকে, যতক্ষণ না পাঠানো বা বাদ দেওয়া হয় (আগের draft-নিয়মের মতো)।
