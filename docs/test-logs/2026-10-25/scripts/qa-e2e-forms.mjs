@@ -66,6 +66,10 @@ await page.getByRole('button', { name: 'Sign in' }).click();
 await T('E2E-02', await signedIn(), 'Right password: signed in, the menu is shown');
 
 // 2. New Employee form
+{
+  const t = (await api(null, 'POST', '/api/auth/login', { identifier: 'admin@credence.test', password: 'AdminPass123' })).body.token;
+  await api(t, 'POST', '/api/branches', { branch_name: 'Head Office', branch_type: 'head_office' });
+}
 await page.goto(BASE + '/admin/employees', { waitUntil: 'domcontentloaded' });
 await page.getByRole('button', { name: 'New Employee' }).click();
 await page.getByPlaceholder('Full name').fill('Ui Form Person');
@@ -90,8 +94,15 @@ await dates.nth(1).fill(day(-365 * 10)); // ten years old
 // An active employee needs a login and a check-in place (the first person of a company needs no Supervisor).
 await page.getByRole('button', { name: 'Add Employee' }).click();
 const needed = await page.getByTestId('new-employee-missing').innerText();
-await T('E2E-02c', /Login Password/.test(needed) && /Check-in/.test(needed) && sql("SELECT COUNT(*) FROM all_employees WHERE name='Ui Form Person'") === '0', 'New Employee: without a login password and check-in nothing is saved, and the form says what is missing', needed);
+await T('E2E-02c', /Gender/.test(needed) && /Branch · Job Base · Employment Category/.test(needed) && /Login Password/.test(needed) && /Check-in/.test(needed) && sql("SELECT COUNT(*) FROM all_employees WHERE name='Ui Form Person'") === '0', 'New Employee: without the required fields, a login password and check-in nothing is saved, and the form says what is missing', needed);
 await page.getByPlaceholder('Any password').fill('easy');
+const field = (label) => page.locator(`label:has-text("${label}") + select`);
+await field('Gender').selectOption('Male');
+await page.getByRole('button', { name: 'Status', exact: true }).click();
+await page.getByPlaceholder('— None —').first().click();
+await page.locator('[role=listbox] [role=option]').filter({ hasText: 'Head Office' }).first().click();
+await field('Job Base *').selectOption('Permanent');
+await field('Employment Category *').selectOption('Management');
 await page.getByRole('button', { name: /^Check-in \*/ }).click();
 await page.getByRole('radio', { name: 'Any project' }).click();
 await page.getByRole('button', { name: /^Employee Info/ }).click();

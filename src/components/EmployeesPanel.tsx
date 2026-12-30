@@ -66,6 +66,14 @@ interface EmployeesPanelProps {
   canEditCheckIn?: boolean;
 }
 
+interface EmergencyRow {
+  id: number | null;
+  name: string;
+  relation: string;
+  phone: string;
+}
+const noEmergency = (): EmergencyRow[] => [0, 1].map(() => ({ id: null, name: '', relation: '', phone: '' }));
+
 interface EmployeeFormState {
   employee_id: string;
   name: string;
@@ -213,6 +221,8 @@ function matchByName<T extends { id: number }>(list: T[], nameOf: (x: T) => stri
 }
 const JOB_BASE_OPTIONS = ['Permanent', 'Probation', 'Contractual', 'Intern'];
 const EMPLOYMENT_CATEGORY_OPTIONS = ['Management', 'Non-Management'];
+// As in the Service Book (HrOps360Parts.tsx).
+const RELATION_OPTIONS = ['Father', 'Mother', 'Spouse', 'Wife', 'Husband', 'Son', 'Daughter', 'Brother', 'Sister', 'Other'];
 const REVIEW_MONTH_OPTIONS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'
@@ -427,6 +437,12 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const [triedAdd, setTriedAdd] = useState(false);
   const [hasLoginFor, setHasLoginFor] = useState('');
   const [formError, setFormError] = useState('');
+  // Personal Contact's two emergency numbers; null while an employee's own are loading (then Save leaves them alone).
+  const [emergency, setEmergency] = useState<EmergencyRow[] | null>(noEmergency);
+  const [moreEmergency, setMoreEmergency] = useState(0);
+  const emergencyFor = useRef<number | null>(null);
+  const setEmergencyAt = (i: number, patch: Partial<EmergencyRow>) => setEmergency((l) => l && l.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const star = editingId ? '' : ' *'; // needed on a new employee
   // Experience & Education tab — rows typed here are added on Save; the
   // Employee's already-saved ones are listed (read-only) above them.
   const [careerDrafts, setCareerDrafts] = useState<{ kind: 'experience' | 'education'; data: Record<string, any> }[]>([]);
@@ -676,6 +692,9 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     setEditingId(null);
     setForm({ ...emptyForm, create_login: true }); // Active from the start, so with a login
     setNewCheckIn({ mode: '', projects: [] });
+    emergencyFor.current = null;
+    setEmergency(noEmergency());
+    setMoreEmergency(0);
     setTriedAdd(false);
     setHasLoginFor('');
     setFormError('');
@@ -708,6 +727,17 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const openEditForm = (e: Employee) => {
     setEditingId(e.id);
     setFormError('');
+    emergencyFor.current = e.id;
+    setEmergency(null);
+    setMoreEmergency(0);
+    fetch(apiUrl(`/api/employees/${e.id}/emergency-contacts`), { headers: authHeaders })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
+      .then((d) => {
+        if (emergencyFor.current !== e.id) return;
+        setEmergency(noEmergency().map((x, i) => d.contacts?.[i] || x));
+        setMoreEmergency(Number(d.more) || 0);
+      })
+      .catch(() => {});
     setLoadedPin(e.zk_device_pin || '');
     setForm({
       employee_id: e.employee_id || '',
@@ -1008,18 +1038,26 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const needsCheckIn = form.create_login || linkedLogin;
   const missing: { tab: EmployeeFormTab; text: string }[] = [];
   if (!editingId) {
-    if (!form.name.trim()) missing.push({ tab: 'info', text: 'Name' });
+    const need = (tab: EmployeeFormTab, text: string, v: unknown) => !String(v ?? '').trim() && missing.push({ tab, text });
+    need('info', 'Employee ID', form.employee_id);
+    need('info', 'Name', form.name);
+    need('info', 'Designation', form.designation);
+    need('info', 'Department', form.department_id);
+    need('info', 'Joining Date', form.joining_date);
+    need('info', 'Gender', form.gender);
+    need('info', 'Date of Birth', form.date_of_birth);
     if (willBeActive && !form.create_login && !linkedLogin) missing.push({ tab: 'info', text: 'Login account — an active employee needs one' });
     if (form.create_login) {
-      if (!form.employee_id.trim() && !form.login_username.trim() && !form.email.trim()) missing.push({ tab: 'info', text: 'Employee ID — it is the Login ID' });
       const pwBad = passwordProblem(form.login_password);
       if (pwBad) missing.push({ tab: 'info', text: form.login_password ? pwBad : 'Login Password' });
     }
+    need('status', 'Branch', form.branch_id);
+    need('status', 'Job Base', form.job_base);
+    need('status', 'Employment Category', form.employment_category);
     if (activeSupervisors.length > 0 && !supervisorForm.supervisor_id) missing.push({ tab: 'supervisor', text: 'Supervisor' });
     if (needsCheckIn) {
       if (!newCheckIn.mode) missing.push({ tab: 'checkin', text: 'Check-in' });
       else if (newCheckIn.mode === 'list' && !newCheckIn.projects.length) missing.push({ tab: 'checkin', text: 'Check-in — at least one project' });
-      else if (newCheckIn.mode === 'branch' && !form.branch_id) missing.push({ tab: 'status', text: 'Branch — check-in is “Their Branch”' });
     }
   }
 
@@ -1078,6 +1116,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
         mobile: form.mobile.trim() || null,
         telephone: form.telephone.trim() || null,
         personal_email: form.personal_email.trim() || null,
+        ...(emergency ? { emergency_contacts: emergency } : {}),
         present_address: form.present_address.trim() || null,
         present_country: form.present_country.trim() || null,
         present_state: form.present_state.trim() || null,
@@ -1909,7 +1948,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
               <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-3 lg:gap-4">
               <div className="grid sm:grid-cols-2 gap-4 lg:contents">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Employee ID</label>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Employee ID{star}</label>
                   <input
                     type="text"
                     value={form.employee_id}
@@ -1933,7 +1972,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
 
               <div className="grid sm:grid-cols-2 gap-4 lg:contents">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Designation</label>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Designation{star}</label>
                   <Combobox
                     free
                     ariaLabel="Designation"
@@ -1948,7 +1987,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   )}
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Department</label>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Department{star}</label>
                   <SearchSelect
                     value={form.department_id ?? ''}
                     onChange={(e) => setForm((f) => ({ ...f, department_id: e.target.value ? Number(e.target.value) : null, department: '' }))}
@@ -1984,7 +2023,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Contact No.</label>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Official Contact No.</label>
                   {canPickSim ? (
                     <Combobox
                       free
@@ -1993,7 +2032,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                       options={[]}
                       items={simStock}
                       heading="SIMs in stock"
-                      ariaLabel="Contact No."
+                      ariaLabel="Official Contact No."
                       placeholder="Type, or pick from SIM stock"
                       className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none"
                     />
@@ -2023,7 +2062,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                   <p className="text-[11px] text-slate-400 mt-1">The office desk phone extension — shown in the Employee Directory.</p>
                 </div>
                 <div>
-                  <DateField label="Joining Date" value={form.joining_date} onChange={(v) => setForm((f) => ({ ...f, joining_date: v }))} />
+                  <DateField label={`Joining Date${star}`} value={form.joining_date} onChange={(v) => setForm((f) => ({ ...f, joining_date: v }))} />
                   <p className="text-[11px] text-slate-400 mt-1">Days before this aren't counted as Absent.</p>
                 </div>
                 <div>
@@ -2045,8 +2084,8 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Personal Details</p>
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   <TextField label="Middle Name" value={form.middle_name} onChange={(v) => setForm((f) => ({ ...f, middle_name: v }))} placeholder="Middle name" />
-                  <SelectField label="Gender" value={form.gender} onChange={(v) => setForm((f) => ({ ...f, gender: v }))} options={GENDER_OPTIONS} />
-                  <DateField label="Date of Birth" value={form.date_of_birth} onChange={(v) => setForm((f) => ({ ...f, date_of_birth: v }))} />
+                  <SelectField label={`Gender${star}`} value={form.gender} onChange={(v) => setForm((f) => ({ ...f, gender: v }))} options={GENDER_OPTIONS} />
+                  <DateField label={`Date of Birth${star}`} value={form.date_of_birth} onChange={(v) => setForm((f) => ({ ...f, date_of_birth: v }))} />
                   <TextField label="NID / SSN" value={form.nid_ssn} onChange={(v) => setForm((f) => ({ ...f, nid_ssn: v }))} placeholder="e.g. 5108703397" />
                   <TextField label="Nationality" value={form.nationality} onChange={(v) => setForm((f) => ({ ...f, nationality: v }))} placeholder="e.g. Bangladeshi" />
                   <SelectField label="Marital Status" value={form.marital_status} onChange={(v) => setForm((f) => ({ ...f, marital_status: v }))} options={MARITAL_STATUS_OPTIONS} />
@@ -2224,7 +2263,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                         );
                       })()}
                       <div>
-                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Branch</label>
+                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Branch{star}</label>
                         <SearchSelect
                           value={form.branch_id ?? ''}
                           onChange={(e) => setForm((f) => ({ ...f, branch_id: e.target.value ? Number(e.target.value) : null, branch: '' }))}
@@ -2263,14 +2302,14 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                         options={JOB_STATUS_OPTIONS}
                       />
                       <DateField label="Job Status Effective Date" value={form.job_status_effective_date} onChange={(v) => setForm((f) => ({ ...f, job_status_effective_date: v }))} />
-                      <SelectField label="Job Base" value={form.job_base} onChange={(v) => setForm((f) => ({ ...f, job_base: v }))} options={JOB_BASE_OPTIONS} />
+                      <SelectField label={`Job Base${star}`} value={form.job_base} onChange={(v) => setForm((f) => ({ ...f, job_base: v }))} options={JOB_BASE_OPTIONS} />
                       <DateField label="Job Base Effective Date" value={form.job_base_effective_date} onChange={(v) => setForm((f) => ({ ...f, job_base_effective_date: v }))} />
                     </div>
                   </div>
                   <div>
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Category, Review &amp; Designation</p>
                     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                      <SelectField label="Employment Category" value={form.employment_category} onChange={(v) => setForm((f) => ({ ...f, employment_category: v }))} options={EMPLOYMENT_CATEGORY_OPTIONS} />
+                      <SelectField label={`Employment Category${star}`} value={form.employment_category} onChange={(v) => setForm((f) => ({ ...f, employment_category: v }))} options={EMPLOYMENT_CATEGORY_OPTIONS} />
                       <DateField label="Employment Category Effective Date" value={form.employment_category_effective_date} onChange={(v) => setForm((f) => ({ ...f, employment_category_effective_date: v }))} />
                       <SelectField label="Review Month" value={form.review_month} onChange={(v) => setForm((f) => ({ ...f, review_month: v }))} options={REVIEW_MONTH_OPTIONS} />
                       <DateField label="Designation Effective Date" value={form.designation_effective_date} onChange={(v) => setForm((f) => ({ ...f, designation_effective_date: v }))} />
@@ -2290,6 +2329,23 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                       <TextField label="Telephone" value={form.telephone} onChange={(v) => setForm((f) => ({ ...f, telephone: v }))} placeholder="Landline" />
                       <TextField label="Personal Email" value={form.personal_email} onChange={(v) => setForm((f) => ({ ...f, personal_email: v }))} placeholder="name@gmail.com" type="email" />
                     </div>
+                  </div>
+                  <div data-testid="emergency-contacts">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Emergency Numbers</p>
+                    {emergency ? (
+                      <div className="space-y-3">
+                        {emergency.map((c, i) => (
+                          <div key={i} className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                            <TextField label={`Emergency Number ${i + 1}`} value={c.phone} onChange={(v) => setEmergencyAt(i, { phone: v })} placeholder="e.g. 01700000000" />
+                            <TextField label="Whose number" value={c.name} onChange={(v) => setEmergencyAt(i, { name: v })} placeholder="Name" />
+                            <SelectField label="Relation" value={c.relation} onChange={(v) => setEmergencyAt(i, { relation: v })} options={RELATION_OPTIONS} />
+                          </div>
+                        ))}
+                        {moreEmergency > 0 && <p className="text-[11px] text-slate-400">{moreEmergency} more in HR Operations → Service Book.</p>}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-400">Loading…</p>
+                    )}
                   </div>
                   <div>
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Present Address</p>

@@ -16,6 +16,7 @@ import { createAlert } from "./Alerts";
 import { isSeparatedJobStatus } from "./AccountBlock";
 import { EMPLOYEE_BOOL_FIELDS } from "./memoryDbFallback";
 import bcrypt from "bcryptjs";
+import { emergencyContactsOf, readEmergencyContacts, saveEmergencyContacts } from "./EmergencyContacts";
 import { contactSimStatus, linkContactToSim, simsInStock } from "./SimContactLink";
 import { logExtensionChange } from "./ExtensionRoutes";
 import { clearEmployeeDirectoryCache } from "./EmployeeDirectoryRoutes";
@@ -428,6 +429,22 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       if (!name || !String(name).trim()) return res.status(400).json({ error: "Name is required" });
       const fieldBad = employeeFieldProblem(req.body || {}, todayInDhaka());
       if (fieldBad) return res.status(400).json({ error: fieldBad });
+      // What a new employee's record can't be without (30 Dec 2026). Edit doesn't ask: older records may lack some.
+      const has = (k: string) => String(req.body[k] ?? "").trim() !== "";
+      const lacking = [
+        ["Employee ID", has("employee_id")],
+        ["Designation", has("designation")],
+        ["Department", has("department_id") || has("department")],
+        ["Joining Date", has("joining_date")],
+        ["Gender", has("gender")],
+        ["Date of Birth", has("date_of_birth")],
+        ["Branch", has("branch_id") || has("branch")],
+        ["Job Base", has("job_base")],
+        ["Employment Category", has("employment_category")]
+      ].filter(([, ok]) => !ok).map(([label]) => label);
+      if (lacking.length) return res.status(400).json({ error: `Still needed: ${lacking.join(", ")}.` });
+      const emergency = readEmergencyContacts(req.body.emergency_contacts || []);
+      if ("error" in emergency) return res.status(400).json({ error: emergency.error });
       const zkPin = await checkZkDevicePin(req.body, null);
       if (zkPin.error) return res.status(400).json({ error: zkPin.error });
       // Device PIN left blank: the Employee ID is the PIN (it's what HR
@@ -582,12 +599,23 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
         await queryDB("INSERT INTO employee_supervisors (employee_id, supervisor_id, effective_date, is_direct) VALUES (?, ?, ?, 1)", [Number(result.insertId), supervisorId, supervisorFrom]);
         requestApprovalReconcile();
       }
+      await saveEmergencyContacts(queryDB, Number(result.insertId), emergency.contacts, Number(req.user?.id) || null, todayInDhaka(), false);
       if (newUserId && (create_login || orphanLogin)) {
         if (checkIn.mode === "branch") await queryDB("UPDATE users SET attendance_projects_by_branch = 1 WHERE id = ?", [newUserId]);
         else await replaceAttendanceProjectList(queryDB, newUserId, checkInRows, Number(req.user?.id));
       }
       const simGiven = await linkContactToSim(queryDB, Number(result.insertId), Number(req.user?.id) || null);
       res.status(201).json({ id: result.insertId, supervisor_has_login: supervisorId ? await supervisorHasLogin(supervisorId) : null, sim_given: simGiven, user_id: newUserId, project_ids: grantedProjectIds, module_keys: grantedModuleKeys });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Personal Contact: the two emergency numbers of the form (EmergencyContacts.ts).
+  app.get("/api/employees/:id(\\d+)/emergency-contacts", authenticateToken, requireAdmin, requireModule("employees"), async (req: any, res) => {
+    try {
+      if (!(await queryDB("SELECT id FROM all_employees WHERE id = ?", [Number(req.params.id)])).length) return res.status(404).json({ error: "Employee not found" });
+      res.json(await emergencyContactsOf(queryDB, Number(req.params.id)));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -634,6 +662,8 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       if (!name || !String(name).trim()) return res.status(400).json({ error: "Name is required" });
       const fieldBad = employeeFieldProblem(req.body || {}, todayInDhaka(), existing[0]);
       if (fieldBad) return res.status(400).json({ error: fieldBad });
+      const emergency = req.body.emergency_contacts === undefined ? null : readEmergencyContacts(req.body.emergency_contacts);
+      if (emergency && "error" in emergency) return res.status(400).json({ error: emergency.error });
       const zkPin = await checkZkDevicePin(req.body, id);
       if (zkPin.error) return res.status(400).json({ error: zkPin.error });
       if (String(employee_id ?? "").trim().toLowerCase() !== String(existing[0].employee_id ?? "").trim().toLowerCase()) {
@@ -712,6 +742,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
           id
         ]
       );
+      if (emergency && "contacts" in emergency) await saveEmergencyContacts(queryDB, id, emergency.contacts, Number(req.user?.id) || null, todayInDhaka(), true);
       if (deptWaiting.length) await settleWaiting(deptWaiting, parseWaitingChoice(req.body.waiting)!, req.user?.id ?? null);
       // Set inactive here: requests waiting on them move on (approvalReconcile.ts).
       requestApprovalReconcile();
