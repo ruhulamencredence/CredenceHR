@@ -32,7 +32,7 @@ import { ZipWriter, zipLength } from "./zipStore";
 
 type Query = (sql: string, params?: any[]) => Promise<any>;
 
-export const SITE_PHOTO_LIMITS = { photos: 30, bytes: 20 * 1024 * 1024, perMinute: 60, note: 2000, zipFiles: 1000, zipBytes: 1024 * 1024 * 1024, reportDays: 93 };
+export const SITE_PHOTO_LIMITS = { photos: 30, replyPhotos: 10, bytes: 20 * 1024 * 1024, perMinute: 60, note: 2000, zipFiles: 1000, zipBytes: 1024 * 1024 * 1024, reportDays: 93 };
 const REMIND_AGAIN_MIN = 30;
 
 export async function ensureSitePhotoSchema(dbPool: any) {
@@ -101,6 +101,9 @@ export async function ensureSitePhotoSchema(dbPool: any) {
     FOREIGN KEY (post_id) REFERENCES site_photo_posts(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
   )`);
+  // A photo in the team's reply has reply_id and no post_id, so the day's photos (counts, report, zip) are without it.
+  await run("ALTER TABLE site_photo_files ADD COLUMN reply_id INT NULL, ADD CONSTRAINT fk_site_photo_file_reply FOREIGN KEY (reply_id) REFERENCES site_photo_replies(id) ON DELETE CASCADE");
+  await run("ALTER TABLE site_photo_replies ADD COLUMN client_id VARCHAR(64) NULL, ADD UNIQUE KEY uniq_site_reply_client (user_id, client_id)");
   await run(`CREATE TABLE IF NOT EXISTS site_photo_reminders (
     id INT AUTO_INCREMENT PRIMARY KEY,
     project_id INT NOT NULL,
@@ -224,6 +227,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     const ids = rows.map((r) => Number(r.id));
     const files = await q(`SELECT id, post_id FROM site_photo_files WHERE post_id IN (${marks(ids.length)}) ORDER BY post_id, position, id`, ids);
     const replies = await q(`SELECT id, post_id, user_id, body, created_at FROM site_photo_replies WHERE post_id IN (${marks(ids.length)}) ORDER BY id`, ids);
+    const inReplies = replies.length ? await q(`SELECT id, reply_id FROM site_photo_files WHERE reply_id IN (${marks(replies.length)}) ORDER BY reply_id, position, id`, replies.map((r: any) => r.id)) : [];
     const who = await people([...rows.flatMap((r) => [r.sender_id, r.handled_by]), ...replies.map((r: any) => r.user_id)]);
     const nameOf = (id: any) => (id ? who.get(Number(id)) || "" : "") || "Former account";
     return rows.map((r) => ({
@@ -239,7 +243,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
       handler: r.handled_by ? first(nameOf(r.handled_by)) : "",
       created_at: r.created_at,
       photos: files.filter((f: any) => Number(f.post_id) === Number(r.id)).map((f: any) => Number(f.id)),
-      replies: replies.filter((x: any) => Number(x.post_id) === Number(r.id)).map((x: any) => ({ id: Number(x.id), user_id: x.user_id ? Number(x.user_id) : null, name: nameOf(x.user_id), body: x.body, created_at: x.created_at }))
+      replies: replies.filter((x: any) => Number(x.post_id) === Number(r.id)).map((x: any) => ({ id: Number(x.id), user_id: x.user_id ? Number(x.user_id) : null, name: nameOf(x.user_id), body: x.body, created_at: x.created_at, photos: inReplies.filter((f: any) => Number(f.reply_id) === Number(x.id)).map((f: any) => Number(f.id)) }))
     }));
   };
   // The post, if this account may see it.
@@ -254,6 +258,8 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
   const push = (ids: number[], title: string, body: string, projectId: number) => {
     if (ids.length) void sendPushToUserIds(raw, ids, title, body, { type: "site_photos", relatedType: "site_photos", relatedId: String(projectId) }).catch(() => {});
   };
+
+  const replyWords = (body: any, n: any) => String(body || "").replace(/\s+/g, " ").trim() || `${Number(n)} photo${Number(n) === 1 ? "" : "s"}`;
 
   // ---- the row in the chat list ----
   const mark = async (sp: any) => {
@@ -276,12 +282,12 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
       `SELECT o.sender_id, o.created_at, p.project_name, (SELECT COUNT(*) FROM site_photo_files f WHERE f.post_id = o.id) AS n FROM site_photo_posts o JOIN projects p ON p.id = o.project_id WHERE o.group_id = ?${own} ORDER BY o.id DESC LIMIT 1`,
       [sp.group, ...mine]
     );
-    const reply = await one(`SELECT r.user_id, r.created_at, r.body FROM site_photo_replies r JOIN site_photo_posts o ON o.id = r.post_id WHERE o.group_id = ?${own} ORDER BY r.id DESC LIMIT 1`, [sp.group, ...mine]);
+    const reply = await one(`SELECT r.user_id, r.created_at, r.body, (SELECT COUNT(*) FROM site_photo_files f WHERE f.reply_id = r.id) AS n FROM site_photo_replies r JOIN site_photo_posts o ON o.id = r.post_id WHERE o.group_id = ?${own} ORDER BY r.id DESC LIMIT 1`, [sp.group, ...mine]);
     const who = await people([post?.sender_id, reply?.user_id]);
     const by = (id: any) => (Number(id) === sp.me ? "You" : first(who.get(Number(id))));
     const useReply = reply && (!post || String(reply.created_at) >= String(post.created_at));
     const last = useReply
-      ? { text: `${by(reply.user_id)}: ${String(reply.body).replace(/\s+/g, " ").slice(0, 120)}`, at: reply.created_at }
+      ? { text: `${by(reply.user_id)}: ${replyWords(reply.body, reply.n).slice(0, 120)}`, at: reply.created_at }
       : post ? { text: `${by(post.sender_id)}: ${post.project_name} · ${Number(post.n)} photo${Number(post.n) === 1 ? "" : "s"}`, at: post.created_at } : null;
     res.json({ send: sp.send, team: sp.team, manage: sp.manage, unread: posts + replies, last });
   }));
@@ -312,7 +318,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     recent.set(id, l);
     return l.length > SITE_PHOTO_LIMITS.perMinute;
   };
-  app.post("/api/site-photos/files", ...may("send"), wrap(async (req, res) => {
+  app.post("/api/site-photos/files", ...may("any"), wrap(async (req, res) => {
     const refuse = (status: number, error: string) => {
       res.setHeader("Connection", "close");
       res.status(status).json({ error });
@@ -343,7 +349,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
       if (up) fs.promises.unlink(up.path).catch(() => {});
     }
   }));
-  app.post("/api/site-photos/files/:id/thumb", ...may("send"), express.raw({ type: ["image/jpeg"], limit: "300kb" }), wrap(async (req, res) => {
+  app.post("/api/site-photos/files/:id/thumb", ...may("any"), express.raw({ type: ["image/jpeg"], limit: "300kb" }), wrap(async (req, res) => {
     const buf: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
     if (!buf || photoType(buf) !== "image/jpeg") return res.status(400).json({ error: "Send a JPEG." });
     const f = await one("SELECT thumb_path FROM site_photo_files WHERE id = ? AND uploaded_by = ?", [Number(req.params.id), req.sp.me]);
@@ -352,7 +358,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     res.json({ success: true });
   }));
   app.get("/api/site-photos/files/:id", ...may("any"), wrap(async (req, res) => {
-    const f = await one("SELECT f.*, o.group_id, o.sender_id FROM site_photo_files f JOIN site_photo_posts o ON o.id = f.post_id WHERE f.id = ?", [Number(req.params.id) || 0]);
+    const f = await one("SELECT f.*, o.group_id, o.sender_id FROM site_photo_files f LEFT JOIN site_photo_replies r ON r.id = f.reply_id JOIN site_photo_posts o ON o.id = COALESCE(f.post_id, r.post_id) WHERE f.id = ?", [Number(req.params.id) || 0]);
     if (!f || Number(f.group_id) !== req.sp.group || !(req.sp.team || Number(f.sender_id) === req.sp.me)) return res.status(404).json({ error: "Photo not found." });
     const small = req.query?.thumb === "1" ? resolveChatPath(f.thumb_path) : null;
     const file = small && fs.existsSync(small) ? small : resolveChatPath(f.file_path);
@@ -376,7 +382,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     const ids: number[] = [...new Set<number>((Array.isArray(req.body?.file_ids) ? req.body.file_ids : []).map(Number).filter((n: number) => n > 0))];
     if (!ids.length) return res.status(400).json({ error: "Add at least one photo." });
     if (ids.length > SITE_PHOTO_LIMITS.photos) return res.status(400).json({ error: `Up to ${SITE_PHOTO_LIMITS.photos} photos at a time.` });
-    const mine = await q(`SELECT id FROM site_photo_files WHERE uploaded_by = ? AND post_id IS NULL AND id IN (${marks(ids.length)})`, [sp.me, ...ids]);
+    const mine = await q(`SELECT id FROM site_photo_files WHERE uploaded_by = ? AND post_id IS NULL AND reply_id IS NULL AND id IN (${marks(ids.length)})`, [sp.me, ...ids]);
     if (mine.length !== ids.length) return res.status(400).json({ error: "Some photos did not go up. Send them again." });
     const day = todayDhaka();
     let r: any;
@@ -388,7 +394,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
       return res.json((await full([twin]))[0]);
     }
     const id = Number(r.insertId);
-    for (let i = 0; i < ids.length; i++) await q("UPDATE site_photo_files SET post_id = ?, position = ? WHERE id = ? AND post_id IS NULL", [id, i, ids[i]]);
+    for (let i = 0; i < ids.length; i++) await q("UPDATE site_photo_files SET post_id = ?, position = ? WHERE id = ? AND post_id IS NULL AND reply_id IS NULL", [id, i, ids[i]]);
     const told = (await teamIds(sp.group)).filter((x) => x !== sp.me);
     changed([...(await teamIds(sp.group, true)), sp.me], { project_id: Number(project.id), date: day });
     push(told, `Site Photos · ${project.name}`, `${sp.name}: ${ids.length} photo${ids.length === 1 ? "" : "s"}${note ? ` · ${note.slice(0, 120)}` : ""}`, Number(project.id));
@@ -407,7 +413,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     const sp = req.sp;
     const o = await postFor(sp, req.params.id);
     if (!o || Number(o.sender_id) !== sp.me) return res.status(404).json({ error: "These photos were not found." });
-    const files = await q("SELECT file_path, thumb_path FROM site_photo_files WHERE post_id = ?", [o.id]);
+    const files = await q("SELECT file_path, thumb_path FROM site_photo_files WHERE post_id = ? OR reply_id IN (SELECT id FROM site_photo_replies WHERE post_id = ?)", [o.id, o.id]);
     const r: any = await q("DELETE FROM site_photo_posts WHERE id = ? AND status = 'new'", [o.id]);
     if (!r.affectedRows) return res.status(409).json({ error: "The team is already working on these photos. Write to them instead." });
     for (const f of files) for (const p of [f.file_path, f.thumb_path]) {
@@ -421,17 +427,34 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
   app.post("/api/site-photos/posts/:id/replies", ...may("any"), wrap(async (req, res) => {
     const sp = req.sp;
     const text = String(req.body?.text || "").trim();
-    if (!text) return res.status(400).json({ error: "Write something first." });
+    const ids: number[] = [...new Set<number>((Array.isArray(req.body?.file_ids) ? req.body.file_ids : []).map(Number).filter((n: number) => n > 0))];
+    if (!text && !ids.length) return res.status(400).json({ error: "Write something first." });
     if (text.length > SITE_PHOTO_LIMITS.note) return res.status(400).json({ error: "The message is too long." });
     const o = await postFor(sp, req.params.id);
     if (!o) return res.status(404).json({ error: "These photos were not found." });
-    await q("INSERT INTO site_photo_replies (post_id, user_id, body) VALUES (?, ?, ?)", [o.id, sp.me, text]);
+    // Photos in a reply are the team's; a sender's own photos are a post (the day's photos).
+    if (ids.length && !sp.team) return res.status(403).json({ error: "Send photos as a new post." });
+    if (ids.length > SITE_PHOTO_LIMITS.replyPhotos) return res.status(400).json({ error: `Up to ${SITE_PHOTO_LIMITS.replyPhotos} photos in a reply.` });
+    const clientId = String(req.body?.client_id || "").slice(0, 64) || null;
+    // Sent again after a lost answer: the reply is there already.
+    const had = () => (clientId ? one("SELECT id FROM site_photo_replies WHERE user_id = ? AND client_id = ? AND post_id = ?", [sp.me, clientId, o.id]) : null);
+    if (await had()) return res.json((await full([o]))[0]);
+    if (ids.length && (await q(`SELECT id FROM site_photo_files WHERE uploaded_by = ? AND post_id IS NULL AND reply_id IS NULL AND id IN (${marks(ids.length)})`, [sp.me, ...ids])).length !== ids.length)
+      return res.status(400).json({ error: "Some photos did not go up. Send them again." });
+    let r: any;
+    try {
+      r = await q("INSERT INTO site_photo_replies (post_id, user_id, body, client_id) VALUES (?, ?, ?, ?)", [o.id, sp.me, text, clientId]);
+    } catch (err: any) {
+      if (!(await had())) throw err;
+      return res.json((await full([o]))[0]);
+    }
+    for (let i = 0; i < ids.length; i++) await q("UPDATE site_photo_files SET reply_id = ?, position = ? WHERE id = ? AND post_id IS NULL AND reply_id IS NULL", [Number(r.insertId), i, ids[i]]);
     const bySender = Number(o.sender_id) === sp.me;
     const all = await teamIds(sp.group, true);
     changed([...all, ...(o.sender_id ? [Number(o.sender_id)] : [])], { project_id: Number(o.project_id) });
     // The sender's words go to whoever is on it (nobody yet: the whole team); the team's words go to the sender.
     const to = bySender ? (all.includes(Number(o.handled_by)) ? [Number(o.handled_by)] : await teamIds(sp.group)) : [Number(o.sender_id)];
-    push(to.filter((x) => x && x !== sp.me), `Site Photos · ${o.project_name}`, `${sp.name}: ${text.slice(0, 160)}`, Number(o.project_id));
+    push(to.filter((x) => x && x !== sp.me), `Site Photos · ${o.project_name}`, `${sp.name}: ${replyWords(text, ids.length).slice(0, 160)}`, Number(o.project_id));
     res.json((await full([o]))[0]);
   }));
 
@@ -701,9 +724,9 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
   if (runsBackgroundJobs()) {
     const sweep = async () => {
       try {
-        const old = await q("SELECT id, file_path, thumb_path FROM site_photo_files WHERE post_id IS NULL AND created_at < NOW() - INTERVAL 1 DAY LIMIT 500");
+        const old = await q("SELECT id, file_path, thumb_path FROM site_photo_files WHERE post_id IS NULL AND reply_id IS NULL AND created_at < NOW() - INTERVAL 1 DAY LIMIT 500");
         for (const f of old) {
-          const r: any = await q("DELETE FROM site_photo_files WHERE id = ? AND post_id IS NULL", [f.id]);
+          const r: any = await q("DELETE FROM site_photo_files WHERE id = ? AND post_id IS NULL AND reply_id IS NULL", [f.id]);
           if (r.affectedRows) for (const p of [f.file_path, f.thumb_path]) {
             const at = resolveChatPath(p);
             if (at) await fs.promises.unlink(at).catch(() => {});

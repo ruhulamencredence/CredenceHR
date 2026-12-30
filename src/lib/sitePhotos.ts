@@ -10,7 +10,7 @@ import { apiUrl } from './api';
 import { chatThumbOf, compressChatPhoto } from './imageCompress';
 
 export interface SiteProject { id: number; name: string; place: string; daily: boolean }
-export interface SiteReply { id: number; user_id: number | null; name: string; body: string; created_at: string }
+export interface SiteReply { id: number; user_id: number | null; name: string; body: string; created_at: string; photos: number[] }
 export interface SitePost {
   id: number;
   project_id: number;
@@ -52,7 +52,8 @@ export async function siteCall<T = any>(token: string, path: string, method = 'G
 export interface SendingPost {
   key: string;
   userId: number;
-  project: SiteProject;
+  project: SiteProject | null; // null: photos in the team's reply to the post `replyTo`
+  replyTo?: number;
   note: string;
   files: { file: File; url: string; id?: number }[];
   done: number;
@@ -108,7 +109,9 @@ async function run(token: string, p: SendingPost) {
       })
     );
     if (bad) throw bad;
-    await siteCall(token, '/posts', 'POST', { project_id: p.project.id, note: p.note, file_ids: p.files.map((f) => f.id), client_id: p.key });
+    const sent = { file_ids: p.files.map((f) => f.id), client_id: p.key };
+    if (p.replyTo) await siteCall(token, `/posts/${p.replyTo}/replies`, 'POST', { ...sent, text: p.note });
+    else await siteCall(token, '/posts', 'POST', { ...sent, project_id: p.project?.id, note: p.note });
     drop(p.key);
     siteChanged();
   } catch (e: any) {
@@ -122,8 +125,10 @@ const drop = (key: string) => {
   tell();
 };
 export const cancelSending = drop;
-export function sendSitePhotos(token: string, userId: number, project: SiteProject, note: string, files: File[]) {
-  const p: SendingPost = { key: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, userId, project, note, files: files.map((file) => ({ file, url: URL.createObjectURL(file) })), done: 0, error: '' };
+export const sendSitePhotos = (token: string, userId: number, project: SiteProject, note: string, files: File[]) => enqueue(token, { userId, project, note }, files);
+export const sendReplyPhotos = (token: string, userId: number, replyTo: number, note: string, files: File[]) => enqueue(token, { userId, project: null, replyTo, note }, files);
+function enqueue(token: string, what: Pick<SendingPost, 'userId' | 'project' | 'replyTo' | 'note'>, files: File[]) {
+  const p: SendingPost = { ...what, key: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, files: files.map((file) => ({ file, url: URL.createObjectURL(file) })), done: 0, error: '' };
   queue = [...queue, p];
   void run(token, p);
 }
