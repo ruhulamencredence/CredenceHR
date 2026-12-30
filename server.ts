@@ -4398,7 +4398,7 @@ async function startServer() {
   }
 
   registerChatRoutes(app, io, { authenticateToken, queryDB });
-  // Chat -> Site Photos: the shared inbox of the project sites' daily photos.
+  // Chat -> Project Photos: the shared inbox of the project sites' daily photos.
   registerSitePhotoRoutes(app, io, { authenticateToken, queryDB });
   // Assistant live support — a human answers inside the Assistant (AssistantSupportRoutes.ts).
   registerAssistantSupportRoutes(app, { authenticateToken, queryDB, io });

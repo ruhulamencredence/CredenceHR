@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Chat -> Site Photos: one shared inbox for the photos every project site sends
+// Chat -> Project Photos: one shared inbox for the photos every project site sends
 // each day. A sender picks the project; the photo team (2-3 people) sees all of
 // them from their own accounts, who sent and which project sent nothing, and
 // says who is working on what. Counted per PROJECT, not per person, so a
@@ -41,7 +41,7 @@ export async function ensureSitePhotoSchema(dbPool: any) {
     try {
       await dbPool.query(sql);
     } catch (err: any) {
-      if (err.code !== "ER_DUP_FIELDNAME") console.warn("⚠️ Site photos: " + err.message);
+      if (err.code !== "ER_DUP_FIELDNAME") console.warn("⚠️ Project photos: " + err.message);
     }
   };
   for (const c of ["can_send_site_photos", "can_view_site_photos", "can_manage_site_photos"]) await run(`ALTER TABLE users ADD COLUMN ${c} TINYINT(1) NOT NULL DEFAULT 0`);
@@ -170,7 +170,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
       const manage = chat && (sup || !!Number(u.can_manage_site_photos));
       const team = manage || (chat && !!Number(u.can_view_site_photos));
       const send = chat && (sup || !!Number(u.can_send_site_photos));
-      if (!{ any: team || send, send, team, manage }[need]) return res.status(403).json({ error: "Site Photos is not turned on for your account.", code: "SITE_PHOTOS_NOT_ALLOWED" });
+      if (!{ any: team || send, send, team, manage }[need]) return res.status(403).json({ error: "Project Photos is not turned on for your account.", code: "SITE_PHOTOS_NOT_ALLOWED" });
       req.sp = { me: Number(u.id), name: u.name, group: Number(u.group_id) || 1, send, team, manage };
       next();
     } catch (err: any) {
@@ -397,7 +397,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     for (let i = 0; i < ids.length; i++) await q("UPDATE site_photo_files SET post_id = ?, position = ? WHERE id = ? AND post_id IS NULL AND reply_id IS NULL", [id, i, ids[i]]);
     const told = (await teamIds(sp.group)).filter((x) => x !== sp.me);
     changed([...(await teamIds(sp.group, true)), sp.me], { project_id: Number(project.id), date: day });
-    push(told, `Site Photos · ${project.name}`, `${sp.name}: ${ids.length} photo${ids.length === 1 ? "" : "s"}${note ? ` · ${note.slice(0, 120)}` : ""}`, Number(project.id));
+    push(told, `Project Photos · ${project.name}`, `${sp.name}: ${ids.length} photo${ids.length === 1 ? "" : "s"}${note ? ` · ${note.slice(0, 120)}` : ""}`, Number(project.id));
     res.json((await full([await one(`${POST} WHERE o.id = ?`, [id])]))[0]);
   }));
 
@@ -454,7 +454,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     changed([...all, ...(o.sender_id ? [Number(o.sender_id)] : [])], { project_id: Number(o.project_id) });
     // The sender's words go to whoever is on it (nobody yet: the whole team); the team's words go to the sender.
     const to = bySender ? (all.includes(Number(o.handled_by)) ? [Number(o.handled_by)] : await teamIds(sp.group)) : [Number(o.sender_id)];
-    push(to.filter((x) => x && x !== sp.me), `Site Photos · ${o.project_name}`, `${sp.name}: ${replyWords(text, ids.length).slice(0, 160)}`, Number(o.project_id));
+    push(to.filter((x) => x && x !== sp.me), `Project Photos · ${o.project_name}`, `${sp.name}: ${replyWords(text, ids.length).slice(0, 160)}`, Number(o.project_id));
     res.json((await full([o]))[0]);
   }));
 
@@ -589,7 +589,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     const u = await remindWho(sp, Number(p.id));
     if (!u) return res.status(404).json({ error: "Nobody who can send photos is known for this project yet." });
     await q("INSERT INTO site_photo_reminders (project_id, remind_on, user_id, sent_by) VALUES (?, ?, ?, ?)", [p.id, today, u.id, sp.me]);
-    await createAlert(raw, { userId: Number(u.id), type: "site_photos", title: `Site photos needed: ${p.name}`, message: `Today's photos of ${p.name} have not come yet. Please send them in Chat → Site Photos.`, relatedType: "site_photos_remind", relatedId: Number(p.id) });
+    await createAlert(raw, { userId: Number(u.id), type: "site_photos", title: `Project photos needed: ${p.name}`, message: `Today's photos of ${p.name} have not come yet. Please send them in Chat → Project Photos.`, relatedType: "site_photos_remind", relatedId: Number(p.id) });
     changed(await teamIds(sp.group, true), { project_id: Number(p.id) });
     res.json({ success: true, person: { id: Number(u.id), name: u.name } });
   }));
@@ -700,7 +700,7 @@ export function registerSitePhotoRoutes(app: Express, io: any, deps: { authentic
     const on = !!req.body?.on;
     const u = await one(`SELECT u.id, u.role, u.can_manage_site_photos AS m, u.app_access_custom AS c FROM users u WHERE ${LIVE} AND u.id = ?`, [sp.group, Number(req.params.id) || 0]);
     if (!u || (u.role !== "user" && u.role !== "admin")) return res.status(404).json({ error: "User not found" });
-    if (!on && Number(u.m)) return res.status(400).json({ error: "This person also manages Site Photos. That is taken away in Admin Panel → Users → Module Access." });
+    if (!on && Number(u.m)) return res.status(400).json({ error: "This person also manages Project Photos. That is taken away in Admin Panel → Users → Module Access." });
     await q("UPDATE users SET can_view_site_photos = ? WHERE id = ?", [on ? 1 : 0, u.id]);
     // An account whose app has its own ticks gets this one too, or the inbox would be missing on the phone.
     if (Number(u.c)) await q(on ? "INSERT IGNORE INTO user_app_access (user_id, company_id, item_key) VALUES (?, 0, 'can_view_site_photos')" : "DELETE FROM user_app_access WHERE user_id = ? AND company_id = 0 AND item_key = 'can_view_site_photos'", [u.id]);

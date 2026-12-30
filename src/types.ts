@@ -1088,7 +1088,7 @@ export interface User {
   can_view_message_info?: boolean;
   can_view_chat_calendar?: boolean;
   can_manage_chat_calendar?: boolean;
-  // Chat -> Site Photos: send, the photo team, manage.
+  // Chat -> Project Photos: send, the photo team, manage.
   can_send_site_photos?: boolean;
   can_view_site_photos?: boolean;
   can_manage_site_photos?: boolean;

@@ -91,7 +91,7 @@ export interface ChatViewerActions {
 
 // messageId -> object URL of the photo, for the whole session (the bubbles and
 // the viewer use the same one; nothing is downloaded twice).
-// A negative number is a photo of Site Photos (SitePhotos.tsx), from its own route.
+// A negative number is a photo of Project Photos (SitePhotos.tsx), from its own route.
 const fileUrl = (id: number, thumb = false) => apiUrl((id < 0 ? `/api/site-photos/files/${-id}` : `/api/chat/messages/${id}/attachment`) + (thumb ? '?thumb=1' : ''));
 const urlCache = new Map<number, Promise<string | null>>();
 export function chatAttachmentUrl(token: string, messageId: number): Promise<string | null> {

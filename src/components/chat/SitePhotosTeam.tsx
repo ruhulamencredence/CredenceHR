@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Site Photos for the photo team (see SitePhotos.tsx, SitePhotoRoutes.ts): the day with every project, one project day
+// Project Photos for the photo team (see SitePhotos.tsx, SitePhotoRoutes.ts): the day with every project, one project day
 // by day, the report, and who is in the team / which projects need photos every day.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -108,7 +108,7 @@ export const SitePhotosTeam: React.FC<{ token: string; user: User; me: SiteMe; o
     setReminding(r.id);
     try {
       const { person } = await siteCall(token, `/remind/${r.id}`);
-      if (!person) return setNote(`Nobody who can send photos is known for ${r.name} yet. Turn on “Chat: Site Photos — send” for them in Module Access.`);
+      if (!person) return setNote(`Nobody who can send photos is known for ${r.name} yet. Turn on “Chat: Project Photos — send” for them in Module Access.`);
       if (!(await confirmDialog(`Remind ${person.name} to send today’s photos of ${r.name}?`, { confirmLabel: 'Remind' }))) return;
       await siteCall(token, `/remind/${r.id}`, 'POST', {});
       setNote(`${person.name} has been reminded.`);
@@ -130,7 +130,7 @@ export const SitePhotosTeam: React.FC<{ token: string; user: User; me: SiteMe; o
   );
   return (
     <>
-      <PaneHeader title="Site Photos" sub={`Team inbox${team ? ` · ${team}` : ''}`} onBack={onBack}>
+      <PaneHeader title="Project Photos" sub={`Team inbox${team ? ` · ${team}` : ''}`} onBack={onBack}>
         {onSend && <button type="button" onClick={onSend} aria-label="Send photos" title="Send photos" data-testid="site-go-send" className={`${whiteBtn} max-lg:px-2.5`}><Camera className="w-[18px] h-[18px]" /><span className="max-lg:hidden">Send photos</span></button>}
         <button type="button" onClick={() => setPopup('members')} aria-label="Members" title="Members" className={`${whiteBtn} max-lg:px-2.5`}><Users className="w-[18px] h-[18px]" /><span className="max-lg:hidden">Members</span></button>
         <button type="button" onClick={() => setPopup('report')} aria-label="Report" title="Report" className={`${whiteBtn} max-lg:px-2.5`}><FileSpreadsheet className="w-[18px] h-[18px]" /><span className="max-lg:hidden">Report</span></button>
@@ -241,7 +241,7 @@ const ProjectView: React.FC<{ token: string; user: User; id: number; onBack: () 
   const p: SiteProject | undefined = data?.project;
   return (
     <>
-      <PaneHeader title={p?.name || 'Site Photos'} sub={['Site Photos', p?.place].filter(Boolean).join(' · ')} onBack={onBack} backOnPc>
+      <PaneHeader title={p?.name || 'Project Photos'} sub={['Project Photos', p?.place].filter(Boolean).join(' · ')} onBack={onBack} backOnPc>
         {posts.length > 0 && <button type="button" onClick={() => setZip(true)} aria-label="Download all" title="Download all" className={`${whiteBtn} max-lg:px-2.5`}><Download className="w-[18px] h-[18px]" /><span className="max-lg:hidden">Download all</span></button>}
       </PaneHeader>
       <div className="flex-1 min-h-0 overflow-y-auto px-3 md:px-5 py-3.5 space-y-3" data-testid="site-project-view">
@@ -419,11 +419,11 @@ const Report: React.FC<{ token: string; today: string; onClose: () => void }> = 
     const ws = XLSX.utils.json_to_sheet(data.rows.map((r: any) => ({ Project: r.name, Place: r.place, 'Days needed': r.needed, 'Days received': r.received, 'Days missed': r.missed.length, Photos: r.photos, 'Sent by (days)': senders(r), 'Missed dates': r.missed.map((d: string) => formatDate(d)).join(', ') })));
     ws['!cols'] = [28, 28, 12, 13, 12, 9, 44, 60].map((wch) => ({ wch }));
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Site Photos');
-    await saveBlobCrossPlatform(new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Site-Photos_${from}_to_${to}.xlsx`);
+    XLSX.utils.book_append_sheet(wb, ws, 'Project Photos');
+    await saveBlobCrossPlatform(new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Project-Photos_${from}_to_${to}.xlsx`);
   };
   return (
-    <Popup title="Site Photos report" icon={<FileSpreadsheet className="w-4 h-4" />} size="xl" onClose={onClose}
+    <Popup title="Project Photos report" icon={<FileSpreadsheet className="w-4 h-4" />} size="xl" onClose={onClose}
       footer={<button type="button" onClick={() => void excel().catch((e) => setError(e.message))} disabled={!data?.rows.length} className="liquid-glass-button rounded-full h-10 px-5 text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"><Download className="w-4 h-4" />Export to Excel</button>}>
       <Dates from={from} to={to} max={today} onChange={(a, b) => { setFrom(a); setTo(b); }} />
       {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
@@ -473,7 +473,7 @@ const Settings: React.FC<{ token: string; me: SiteMe; onClose: () => void }> = (
   const projects: SiteProject[] = (data?.projects || []).filter((p: SiteProject) => hasWords(text, `${p.name} ${p.place}`));
   const all = projects.length > 0 && projects.every((p) => p.daily);
   return (
-    <Popup title="Site Photos" icon={<Users className="w-4 h-4" />} size="md" onClose={onClose}
+    <Popup title="Project Photos" icon={<Users className="w-4 h-4" />} size="md" onClose={onClose}
       head={me.manage ? (
         <div className="px-5 pb-3"><div className="liquid-glass-inset rounded-full p-1 flex gap-1" role="tablist">
           {([['team', 'Photo team'], ['projects', 'Daily projects']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex-1 h-9 rounded-full text-sm font-semibold ${tab === k ? 'liquid-glass-button' : 'text-slate-700'}`}>{l}</button>)}
@@ -498,11 +498,11 @@ const Settings: React.FC<{ token: string; me: SiteMe; onClose: () => void }> = (
                   <span className="block text-[15px] leading-5 font-semibold text-slate-900">{p.name}{p.manager && <span className="font-normal text-slate-600"> · Manages</span>}</span>
                   {line(p) && <span className="block text-[13px] text-slate-700">{line(p)}</span>}
                 </span>
-                {me.manage && !p.manager && <button type="button" aria-label={`Remove ${p.name}`} title="Remove from the team" onClick={async () => { if (await confirmDialog(`Remove ${p.name} from the photo team? They will no longer see the site photos.`)) void act(`/team/${p.id}`, { on: false }); }} className="liquid-glass-chip p-2 rounded-full text-rose-700"><Trash2 className="w-4 h-4" /></button>}
+                {me.manage && !p.manager && <button type="button" aria-label={`Remove ${p.name}`} title="Remove from the team" onClick={async () => { if (await confirmDialog(`Remove ${p.name} from the photo team? They will no longer see the project photos.`)) void act(`/team/${p.id}`, { on: false }); }} className="liquid-glass-chip p-2 rounded-full text-rose-700"><Trash2 className="w-4 h-4" /></button>}
               </li>
             ))}
           </ul>
-          {me.manage && <p className="mt-3 flex gap-2 text-[13px] text-slate-700"><CornerDownRight className="w-4 h-4 shrink-0" /><span>{data.senders ? `${data.senders} ${data.senders === 1 ? 'person' : 'people'} can send photos.` : 'Nobody can send photos yet.'} Turn it on for others in Admin Panel → Users → Module Access: “Chat: Site Photos — send”.</span></p>}
+          {me.manage && <p className="mt-3 flex gap-2 text-[13px] text-slate-700"><CornerDownRight className="w-4 h-4 shrink-0" /><span>{data.senders ? `${data.senders} ${data.senders === 1 ? 'person' : 'people'} can send photos.` : 'Nobody can send photos yet.'} Turn it on for others in Admin Panel → Users → Module Access: “Chat: Project Photos — send”.</span></p>}
         </>
       )}
       {data && tab === 'projects' && (

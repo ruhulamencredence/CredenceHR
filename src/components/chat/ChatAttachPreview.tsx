@@ -468,7 +468,7 @@ export const ChatAttachPreview: React.FC<{
   canMentionAll?: boolean;
   /** The file to show first (the one just added); otherwise the first. */
   startKey?: string;
-  /** A line of its own under the caption (Site Photos: the project the photos are for). */
+  /** A line of its own under the caption (Project Photos: the project the photos are for). */
   aboveSend?: (dark: boolean) => React.ReactNode;
 }> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, token = '', mentionMembers = [], canMentionAll = false, sayTo = false, startKey, aboveSend }) => {
   const [activeKey, setActiveKey] = useState(startKey || drafts[0]?.key);

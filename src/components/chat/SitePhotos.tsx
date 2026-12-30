@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Chat -> Site Photos: the shared inbox of the project sites' daily photos (server and permissions: SitePhotoRoutes.ts).
+// Chat -> Project Photos: the shared inbox of the project sites' daily photos (server and permissions: SitePhotoRoutes.ts).
 // - somebody who sends (users.can_send_site_photos) sees a chat of their own posts: photos, the project they are for,
 //   how far the team is with them, and the team's replies;
 // - the photo team (users.can_view_site_photos / can_manage_site_photos) sees the day: every project, what came and
@@ -283,7 +283,7 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
 
   return (
     <>
-      <PaneHeader title="Site Photos" sub="Only the photo team sees these" onBack={onBack} backOnPc={backOnPc} />
+      <PaneHeader title="Project Photos" sub="Only the photo team sees these" onBack={onBack} backOnPc={backOnPc} />
       <div ref={scroller} className="chat-thread flex-1 min-h-0 overflow-y-auto" data-wallpaper={wallpaper} style={{ background: wallpaperCss(wallpaper) }} data-testid="site-sender">
         <div className="min-h-full flex flex-col justify-end py-3">
           {more && <button type="button" onClick={older} disabled={busy} className={`${whiteBtn} mx-auto mb-2`}>Older photos</button>}
@@ -291,7 +291,7 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
           {posts && !posts.length && !sending.length && (
             <div className="m-auto max-w-xs text-center rounded-2xl bg-white px-6 py-5">
               <Camera className="w-8 h-8 mx-auto text-blue-600" />
-              <p className="mt-2 text-[15px] font-semibold text-slate-900">Send today’s site photos here</p>
+              <p className="mt-2 text-[15px] font-semibold text-slate-900">Send today’s project photos here</p>
               <p className="mt-1 text-sm text-slate-600">Take or choose the photos, check the project, and send. The photo team gets them.</p>
               <button type="button" onClick={() => files.current?.click()} className={`${orangeBtn} mt-3`}>Choose photos</button>
             </div>
@@ -368,13 +368,13 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
       </div>
       <input ref={files} type="file" accept={PHOTO_TYPES} multiple hidden data-testid="site-files" onChange={(e) => { add(Array.from(e.target.files || [])); e.target.value = ''; }} />
       {camera && (
-        <ChatCamera canVideo={false} roomName="Site Photos" onClose={() => setCamera(false)} onGallery={() => { setCamera(false); files.current?.click(); }} onUnavailable={(why) => { setCamera(false); setError(why); }}
+        <ChatCamera canVideo={false} roomName="Project Photos" onClose={() => setCamera(false)} onGallery={() => { setCamera(false); files.current?.click(); }} onUnavailable={(why) => { setCamera(false); setError(why); }}
           onSend={(file, caption) => { setCamera(false); const old = drafts || []; setDrafts([...old, { key: `c${Date.now()}`, file, caption: caption || old[0]?.caption || '' }]); }} />
       )}
       {drafts && (
         <ChatAttachPreview
           drafts={drafts}
-          roomName="Site Photos"
+          roomName="Project Photos"
           accept={PHOTO_TYPES}
           onChange={change}
           onCancel={async () => { if (await confirmDialog(`Discard ${drafts.length === 1 ? 'this photo' : `these ${drafts.length} photos`}?`)) setDrafts(null); }}

@@ -2186,7 +2186,7 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
     }
   });
 
-  // Chat -> Site Photos (SitePhotoRoutes.ts): send, the photo team, manage.
+  // Chat -> Project Photos (SitePhotoRoutes.ts): send, the photo team, manage.
   app.put("/api/users/:id/site-photos-send-access", authenticateToken, requireModuleGrantAccess, requireUserTargetUnlessSuperadmin, async (req, res) => {
     try {
       const { id } = req.params;
