@@ -229,6 +229,8 @@ const SiteRowPicture: React.FC<{ token: string; id: number | null }> = ({ token,
   const url = useChatThumbUrl(token, id ? -id : null);
   return <span className="w-12 h-12 shrink-0 rounded-full overflow-hidden bg-blue-600 text-white flex items-center justify-center">{url ? <img src={url} alt="" draggable={false} className="w-full h-full object-cover" /> : <Camera className="w-5 h-5" />}</span>;
 };
+// Chats drawn in the first moment (more than any screen shows).
+const FIRST_ROWS = 24;
 const SitePhotos = React.lazy(() => import('./chat/SitePhotos').then((m) => ({ default: m.SitePhotos })));
 const ChatCalendar = React.lazy(() => import('./chat/ChatCalendar').then((m) => ({ default: m.ChatCalendar })));
 
@@ -429,6 +431,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   useEffect(() => setPickedIds(null), [listTab, showArchived]);
   // Into Archived and back: each list from its top.
   const listScrollRef = useRef<HTMLDivElement>(null);
+  // Opening Chat draws what fits on the screen first and the rest of a long list right after: a few hundred chats at
+  // once kept the window from appearing (30 Dec 2026).
+  const [allRows, setAllRows] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => React.startTransition(() => setAllRows(true)), 150);
+    return () => clearTimeout(t);
+  }, []);
   useLayoutEffect(() => {
     if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
   }, [showArchived]);
@@ -3909,7 +3918,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   : listTab === 'groups' ? 'No groups yet.' : 'No chats yet — tap + to start one.'}
             </div>
           )}
-          {filteredRooms.map((room) => {
+          {(allRows ? filteredRooms : filteredRooms.slice(0, FIRST_ROWS)).map((room) => {
             const name = roomDisplayName(room, user.id);
             const dotUserId = room.type === 'direct' ? room.other_participant?.id : null;
             const roomDraft = room.id === activeRoomId ? '' : getDraft(user.id, room.id);

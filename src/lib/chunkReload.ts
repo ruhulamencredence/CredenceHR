@@ -78,9 +78,19 @@ export function waitUntilReachable(): Promise<void> {
   });
 }
 
+// Fetching something ahead of time: a failure must not reload the page under someone's hands.
+let quiet = 0;
+export function quietly<T>(load: () => Promise<T>): Promise<T> {
+  quiet++;
+  return load().finally(() => {
+    quiet--;
+  });
+}
+
 // Vite fires this when a chunk's preload fails.
 export function installChunkReload() {
   window.addEventListener('vite:preloadError', (e) => {
+    if (quiet > 0) return;
     // Offline: let the import fail; retryImport waits for the network.
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     if (reloadForNewVersion()) e.preventDefault();

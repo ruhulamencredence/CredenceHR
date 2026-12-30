@@ -70,7 +70,6 @@ const GuidedTour = lazy(retryImport(() => import('./components/GuidedTour')));
 // Chat pulls in its own Socket.IO client — lazy-loaded for the same reason
 // as UserPanel/AdminPanel above, so an account that never opens Chat never
 // pays for it.
-const ChatPanel = lazy(retryImport(() => import('./components/ChatPanel').then(m => ({ default: m.ChatPanel }))));
 const AlertsPage = lazy(retryImport(() => import('./components/AlertsPage').then(m => ({ default: m.AlertsPage }))));
 // Credence Mail (Self Service, users.can_use_mail) — its own chunk.
 const CredenceMail = lazy(retryImport(() => import('./components/mail/CredenceMail').then(m => ({ default: m.CredenceMail }))));
@@ -121,6 +120,7 @@ import { Spinner } from './components/Spinner';
 import { ThemedInfinity } from './components/ThemedInfinity';
 import { ApkModal } from './components/ApkModal';
 import { FloatingChatButton } from './components/FloatingChatButton';
+import { AfterPaint, ChatPanelShape, LazyChatPanel as ChatPanel, usePreloadChatPanel } from './lib/chatPanelLoader';
 import { FeedbackHost, canGiveFeedback } from './components/feedback/FeedbackPopup';
 import { CallLayer } from './components/CallLayer';
 import { GroupCallLayer } from './components/GroupCallLayer';
@@ -358,6 +358,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
   }, []);
   // Module Access -> Chat (on unless turned off for this account).
   const chatOn = chatAllowed(user);
+  usePreloadChatPanel(chatOn && !!token);
   // "Credence Chat" (lib/chatApp.ts): opened from the Chat icon (Android) or
   // the app icon's "Chat" shortcut (iPhone) — Chat only: its list has no ←
   // (Back puts the app away) and ⋮ -> "Open CredenceHR" (or the CredenceHR
@@ -2355,14 +2356,16 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
             >
               <X className="w-4 h-4" />
             </button>
-            <Suspense fallback={null}>
-              <ChatPanel
-                user={user}
-                token={token || ''}
-                onBack={() => setShowChatPopup(false)}
-                variant="modal"
-              />
-            </Suspense>
+            <AfterPaint fallback={<ChatPanelShape />}>
+              <Suspense fallback={<ChatPanelShape />}>
+                <ChatPanel
+                  user={user}
+                  token={token || ''}
+                  onBack={() => setShowChatPopup(false)}
+                  variant="modal"
+                />
+              </Suspense>
+            </AfterPaint>
           </div>
         </div>
       )}
