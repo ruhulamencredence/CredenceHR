@@ -6,20 +6,21 @@
 // Site Photos for the photo team (see SitePhotos.tsx, SitePhotoRoutes.ts): the day with every project, one project day
 // by day, the report, and who is in the team / which projects need photos every day.
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bell, Camera, Check, ChevronLeft, ChevronRight, CornerDownRight, Download, FileSpreadsheet, FolderInput, Loader2, Search, Trash2, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Bell, Camera, Check, ChevronLeft, ChevronRight, CornerDownRight, Download, FileSpreadsheet, FolderInput, Loader2, Paperclip, RotateCw, Search, Trash2, Users, X } from 'lucide-react';
 import type { User } from '../../types';
 import { apiUrl } from '../../lib/api';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { formatDate } from '../../lib/formatDate';
 import { saveBlobCrossPlatform } from '../../lib/saveFile';
-import { siteCall, siteChanged, SITE_PHOTOS_CHANGED, type SiteMe, type SitePost, type SiteProject } from '../../lib/sitePhotos';
+import { cancelSending, sendAgain, sendingPosts, sendReplyPhotos, siteCall, siteChanged, SITE_PHOTOS_CHANGED, watchSending, type SiteMe, type SitePost, type SiteProject } from '../../lib/sitePhotos';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { SearchSelect } from '../Combobox';
 import { MailPopup as Popup, inputCls, labelCls } from '../mail/MailPopup';
+import { ChatAttachPreview, type AttachDraft } from './ChatAttachPreview';
 import { ChatImageViewer } from './ChatImageViewer';
 import { dayLabel, listTimeLabel, timeOnly } from './ChatMessageParts';
-import { orangeBtn, PaneHeader, photos, ProjectSheet, SiteThumb, StatusPill, viewerItems, whiteBtn } from './SitePhotos';
+import { oneCaption, orangeBtn, PaneHeader, PHOTO_TYPES, photos, ProjectSheet, SiteThumb, StatusPill, viewerItems, whiteBtn } from './SitePhotos';
 
 interface DayRow extends SiteProject {
   count: number;
@@ -267,7 +268,7 @@ const ProjectView: React.FC<{ token: string; user: User; id: number; onBack: () 
                   {o.photos.map((f) => <SiteThumb key={f} token={token} id={f} onClick={() => setView(-f)} className="w-full aspect-[4/3] rounded-xl" />)}
                 </div>
                 {o.note && <p className="mt-2.5 text-[15px] leading-snug text-slate-900 whitespace-pre-wrap break-words">{o.note}</p>}
-                <Replies token={token} post={o} onError={setError} />
+                <Replies token={token} user={user} post={o} onError={setError} onOpen={(f) => setView(-f)} />
               </div>
             ))
           ) : (
@@ -292,9 +293,32 @@ const ProjectView: React.FC<{ token: string; user: User; id: number; onBack: () 
   );
 };
 
-const Replies: React.FC<{ token: string; post: SitePost; onError: (s: string) => void }> = ({ token, post, onError }) => {
+const MAX_REPLY_PHOTOS = 10; // SITE_PHOTO_LIMITS.replyPhotos
+const Replies: React.FC<{ token: string; user: User; post: SitePost; onError: (s: string) => void; onOpen: (file: number) => void }> = ({ token, user, post, onError, onOpen }) => {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [drafts, setDrafts] = useState<AttachDraft[] | null>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const sending = useSyncExternalStore(watchSending, sendingPosts).filter((p) => p.userId === user.id && p.replyTo === post.id);
+  const isPhoto = (f: File) => PHOTO_TYPES.split(',').includes(f.type);
+  const add = (list: File[]) => {
+    const ok = list.filter(isPhoto);
+    if (ok.length < list.length) onError('Only photos (JPEG, PNG, WebP) can be sent here.');
+    if (!ok.length) return;
+    const caption = drafts?.[0]?.caption ?? text;
+    change([...(drafts || []), ...ok.map((file, i) => ({ key: `r${Date.now()}-${i}`, file, caption }))]);
+  };
+  const change = (next: AttachDraft[]) => {
+    if (next.length > MAX_REPLY_PHOTOS) onError(`Up to ${MAX_REPLY_PHOTOS} photos in a reply.`);
+    setDrafts(next.length ? oneCaption(drafts || next, next).slice(0, MAX_REPLY_PHOTOS) : null);
+  };
+  const sendPhotos = (list: AttachDraft[]) => {
+    if (!list.every((d) => isPhoto(d.file))) return onError('Only photos (JPEG, PNG, WebP) can be sent here.');
+    onError('');
+    sendReplyPhotos(token, user.id, post.id, (list[0]?.caption || '').trim(), list.map((d) => d.file));
+    setDrafts(null);
+    setText('');
+  };
   const send = async () => {
     if (!text.trim() || busy) return;
     setBusy(true);
@@ -313,13 +337,32 @@ const Replies: React.FC<{ token: string; post: SitePost; onError: (s: string) =>
       {post.replies.map((r) => (
         <div key={r.id} className="mb-2.5 text-sm">
           <p><b className="font-semibold text-slate-900">{r.name}</b> <span className="text-[13px] text-slate-600">{listTimeLabel(r.created_at)}{listTimeLabel(r.created_at) !== timeOnly(r.created_at) ? `, ${timeOnly(r.created_at)}` : ''}</span></p>
-          <p className="text-slate-900 whitespace-pre-wrap break-words">{r.body}</p>
+          {r.photos?.length > 0 && <div className="flex flex-wrap gap-2 my-1.5">{r.photos.map((f) => <SiteThumb key={f} token={token} id={f} onClick={() => onOpen(f)} className="w-[138px] aspect-[4/3] rounded-xl" />)}</div>}
+          {r.body && <p className="text-slate-900 whitespace-pre-wrap break-words">{r.body}</p>}
         </div>
       ))}
-      <div className="flex gap-2">
+      {sending.map((p) => (
+        <div key={p.key} className="mb-2.5 text-sm" data-testid="site-reply-sending">
+          <div className="flex flex-wrap gap-2 my-1.5">{p.files.map((f) => <img key={f.url} src={f.url} alt="" className="w-[138px] aspect-[4/3] rounded-xl object-cover opacity-70" />)}</div>
+          {p.note && <p className="text-slate-900 whitespace-pre-wrap break-words">{p.note}</p>}
+          {p.error ? (
+            <div className="mt-1 flex items-center gap-2">
+              <span className="text-rose-700">Not sent. {p.error}</span>
+              <button type="button" onClick={() => sendAgain(token, p.key)} className={whiteBtn}><RotateCw className="w-4 h-4" />Try again</button>
+              <button type="button" onClick={() => cancelSending(p.key)} aria-label="Remove" title="Remove" className="p-2 rounded-full text-slate-600 hover:bg-black/5"><X className="w-4 h-4" /></button>
+            </div>
+          ) : (
+            <p className="mt-1 flex items-center gap-2 text-slate-700"><Loader2 className="w-4 h-4 animate-spin" />Sending {Math.min(p.done + 1, p.files.length)} of {p.files.length}…</p>
+          )}
+        </div>
+      ))}
+      <div className="flex gap-2" onPaste={(e) => { const l = (Array.from(e.clipboardData.files) as File[]).filter((f) => f.type.startsWith('image/')); if (l.length && post.sender_id) { e.preventDefault(); add(l); } }}>
+        <button type="button" onClick={() => files.current?.click()} disabled={!post.sender_id} aria-label="Add photos" title="Add photos (or Ctrl + V)" data-testid="site-reply-attach" className={`${whiteBtn} !px-0 w-[38px] shrink-0`}><Paperclip className="w-[18px] h-[18px]" /></button>
+        <input ref={files} type="file" accept={PHOTO_TYPES} multiple hidden data-testid="site-reply-files" onChange={(e) => { add(Array.from(e.target.files || [])); e.target.value = ''; }} />
         <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void send()} maxLength={2000} disabled={!post.sender_id} placeholder={`Reply to ${post.sender_name}…`} aria-label={`Reply to ${post.sender_name}`} data-testid="site-reply-box" className="flex-1 min-w-0 h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 text-base md:text-sm text-slate-900 placeholder:text-slate-500 outline-none focus:border-blue-500" />
         <button type="button" onClick={() => void send()} disabled={!text.trim() || busy} className={orangeBtn}>Send</button>
       </div>
+      {drafts && <ChatAttachPreview drafts={drafts} roomName={post.sender_name} accept={PHOTO_TYPES} onChange={change} onCancel={async () => { if (await confirmDialog(`Discard ${drafts.length === 1 ? 'this photo' : `these ${drafts.length} photos`}?`)) setDrafts(null); }} onSend={sendPhotos} canEdit={user.role === 'superadmin' || !!user.can_edit_chat_photos} />}
     </div>
   );
 };

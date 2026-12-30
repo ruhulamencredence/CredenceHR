@@ -27,7 +27,7 @@ const SitePhotosTeam = React.lazy(() => import('./SitePhotosTeam').then((m) => (
 
 export const whiteBtn = 'h-[38px] px-3.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap hover:bg-slate-50 disabled:opacity-50';
 export const orangeBtn = 'h-[38px] px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50';
-const PHOTO_TYPES = 'image/jpeg,image/png,image/webp';
+export const PHOTO_TYPES = 'image/jpeg,image/png,image/webp';
 const MAX_PHOTOS = 30;
 const safeBottom = 'var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px))';
 
@@ -63,8 +63,19 @@ export const SiteThumb: React.FC<{ token: string; id: number; onClick?: () => vo
   );
 };
 
+// One caption for all the photos of a post or reply: written under any of them, it is under each.
+export const oneCaption = (before: AttachDraft[], next: AttachDraft[]): AttachDraft[] => {
+  const was = new Map<string, string>(before.map((d) => [d.key, d.caption] as [string, string]));
+  const typed = next.find((d) => was.has(d.key) && was.get(d.key) !== d.caption);
+  const caption = typed ? typed.caption : before[0]?.caption || '';
+  return next.map((d) => (d.caption === caption ? d : { ...d, caption }));
+};
+
 export const viewerItems = (posts: SitePost[]): ChatImageItem[] =>
-  posts.flatMap((p) => p.photos.map((id, i) => ({ id: -id, sender_id: p.sender_id, sender_name: p.sender_name, created_at: p.created_at, filename: `${p.project_name} ${p.date} ${i + 1}.jpg`, caption: p.note, batch: null }) as ChatImageItem));
+  posts.flatMap((p) => [
+    ...p.photos.map((id, i) => ({ id: -id, sender_id: p.sender_id, sender_name: p.sender_name, created_at: p.created_at, filename: `${p.project_name} ${p.date} ${i + 1}.jpg`, caption: p.note, batch: null }) as ChatImageItem),
+    ...p.replies.flatMap((r) => (r.photos || []).map((id, i) => ({ id: -id, sender_id: r.user_id, sender_name: r.name, created_at: r.created_at, filename: `${p.project_name} ${p.date} reply ${i + 1}.jpg`, caption: r.body, batch: null }) as ChatImageItem))
+  ]);
 
 export const PaneHeader: React.FC<{ title: string; sub: string; onBack: () => void; backOnPc?: boolean; children?: React.ReactNode }> = ({ title, sub, onBack, backOnPc, children }) => (
   <div className="shrink-0 bg-white border-b border-slate-200 px-3 md:px-5 py-2.5 flex items-center gap-2.5">
@@ -168,7 +179,7 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
   const scroller = useRef<HTMLDivElement>(null);
   const wallpaper = useDefaultWallpaper();
   const queue = useSyncExternalStore(watchSending, sendingPosts);
-  const sending = queue.filter((p) => p.userId === user.id);
+  const sending = queue.filter((p) => p.userId === user.id && p.project);
 
   const load = useCallback(async () => {
     try {
@@ -224,14 +235,9 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
     if (next.length > MAX_PHOTOS) setError(`Up to ${MAX_PHOTOS} photos at a time.`);
     setDrafts(next.slice(0, MAX_PHOTOS));
   };
-  // One caption for all the photos of a post: written under any of them, it is under each.
   const change = (next: AttachDraft[]) => {
     if (!next.length) return setDrafts(null);
-    const was = new Map<string, string>((drafts || []).map((d) => [d.key, d.caption] as [string, string]));
-    const all = drafts?.[0]?.caption || '';
-    const typed = next.find((d) => was.has(d.key) && was.get(d.key) !== d.caption);
-    const caption = typed ? typed.caption : all;
-    setDrafts(next.map((d) => (d.caption === caption ? d : { ...d, caption })));
+    setDrafts(oneCaption(drafts || [], next));
   };
   const post = (list: AttachDraft[]) => {
     if (!project) return setPicking(true);
@@ -312,13 +318,14 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
               {p.replies.map((r) => (
                 <div key={r.id} className={`mb-1.5 max-w-[78%] w-fit rounded-2xl px-3 py-2 ${r.user_id === user.id ? 'ml-auto mr-3 bg-[#ffeadb]' : 'ml-3 bg-white'}`} data-testid="site-reply">
                   {r.user_id !== user.id && <p className="text-[13px] font-semibold text-teal-700">{r.name}</p>}
-                  <p className="text-[15px] leading-snug text-slate-900 whitespace-pre-wrap break-words">{r.body}</p>
+                  {r.photos?.length > 0 && <div className="w-[230px] max-w-full my-1"><Grid n={r.photos.length} cell={(k) => <SiteThumb token={token} id={r.photos[k]} className="w-full h-full" onClick={() => setView(-r.photos[k])} />} /></div>}
+                  {r.body && <p className="text-[15px] leading-snug text-slate-900 whitespace-pre-wrap break-words">{r.body}</p>}
                   <p className="text-xs text-slate-600 text-right">{timeOnly(r.created_at)}</p>
                 </div>
               ))}
             </React.Fragment>
           ))}
-          {sending.map((p) => bubble(p.project.name, (
+          {sending.map((p) => bubble(p.project!.name, (
             <>
               <Grid n={p.files.length} cell={(k) => <img src={p.files[k].url} alt="" className="w-full h-full object-cover opacity-70" />} />
               {p.note && <p className="px-1.5 pt-2 text-[15px] leading-snug text-slate-900 whitespace-pre-wrap break-words">{p.note}</p>}
