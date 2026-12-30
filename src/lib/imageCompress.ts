@@ -3,47 +3,86 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Chat photos are made smaller on the device before they go up (a phone photo is 3-8 MB; at 2048 px it is
-// a few hundred KB). Only ordinary JPEG / PNG / WebP above CHAT_PHOTO_MIN_BYTES; GIFs (animation), SVG, HEIC
-// and anything the browser cannot decode are sent as they are, and so is a result that is not clearly smaller.
+// Photos are made smaller on the device before they go up (a phone photo is 3-8 MB). Only ordinary JPEG / PNG /
+// WebP above CHAT_PHOTO_MIN_BYTES; GIFs (animation), SVG, HEIC and anything the browser cannot decode are sent as
+// they are, and so is a photo without hidden metadata whose result is not clearly smaller.
 // Re-encoding also drops the photo's hidden metadata (camera, GPS position).
+//
+// The size is a limit on all the pixels together, not on the longest side (30 Dec 2026): 2048 px on the longest
+// side left a long phone screenshot (1080 x 8000) only 276 px wide, so nothing on it could be read.
 
-export const CHAT_PHOTO_MAX_SIDE = 2048;
-export const CHAT_PHOTO_QUALITY = 0.85;
+export interface PhotoSize {
+  // Width x height of the result, at most.
+  pixels: number;
+  // JPEG quality.
+  quality: number;
+  // A picture up to this many bytes (and about twice `pixels`) goes as it is, unless it carries hidden metadata.
+  keepBytes: number;
+}
+// A photo sent in a chat (30 Dec 2026; was 2048 px and 85%, and people sent photos as documents to keep them
+// readable): 8 megapixels is about 3264 x 2448.
+export const CHAT_PHOTO: PhotoSize = { pixels: 8_000_000, quality: 0.9, keepBytes: 3 * 1024 * 1024 };
+// Project Photos and a leave's medical papers: as before for an ordinary photo (2048 x 1536).
+export const SMALL_PHOTO: PhotoSize = { pixels: 2048 * 1536, quality: 0.85, keepBytes: 0 };
 export const CHAT_PHOTO_MIN_BYTES = 300 * 1024;
+// Browsers draw nothing on a canvas with a longer side.
+const CANVAS_MAX_SIDE = 16384;
 
-export async function compressChatPhoto(blob: Blob, filename: string): Promise<{ blob: Blob; filename: string; mimetype: string } | null> {
+/** The picture on a canvas of at most `pixels`, on white (JPEG has no transparency: clear parts would be black). */
+async function drawWithin(blob: Blob, pixels: number): Promise<{ canvas: HTMLCanvasElement; scale: number } | null> {
+  const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  const scale = Math.min(1, Math.sqrt(pixels / (bmp.width * bmp.height)), CANVAS_MAX_SIDE / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bmp.width * scale));
+  canvas.height = Math.max(1, Math.round(bmp.height * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // The browser's default ('low') leaves small letters jagged when a photo is made much smaller.
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close?.();
+  return { canvas, scale };
+}
+
+const toJpeg = (canvas: HTMLCanvasElement, quality: number) => new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', quality));
+
+/** Does the file carry hidden metadata (EXIF / XMP — where a phone writes the GPS position)? */
+async function hasMetadata(blob: Blob): Promise<boolean> {
+  // latin1: one letter per byte.
+  const text = new TextDecoder('latin1').decode(await blob.arrayBuffer());
+  return /Exif\0\0|eXIf|EXIF|ns\.adobe\.com\/xap|<x:xmpmeta/.test(text);
+}
+
+export async function compressChatPhoto(blob: Blob, filename: string, size: PhotoSize = CHAT_PHOTO): Promise<{ blob: Blob; filename: string; mimetype: string } | null> {
   try {
     const type = (blob.type || '').toLowerCase();
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(type) || blob.size < CHAT_PHOTO_MIN_BYTES) return null;
     if (typeof createImageBitmap !== 'function') return null;
-    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-    const scale = Math.min(1, CHAT_PHOTO_MAX_SIDE / Math.max(bmp.width, bmp.height));
-    const w = Math.max(1, Math.round(bmp.width * scale));
-    const h = Math.max(1, Math.round(bmp.height * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    // JPEG has no transparency: a PNG's clear parts become white, not black.
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(bmp, 0, 0, w, h);
-    bmp.close?.();
-    const out: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', CHAT_PHOTO_QUALITY));
-    if (!out || out.size >= blob.size * 0.9) return null;
+    const drawn = await drawWithin(blob, size.pixels);
+    if (!drawn) return null;
+    const hidden = await hasMetadata(blob);
+    // Small enough already (a screenshot, a photo saved from another app): sent untouched, nothing is lost.
+    if (!hidden && drawn.scale >= 0.7 && blob.size <= size.keepBytes) return null;
+    const out = await toJpeg(drawn.canvas, size.quality);
+    // Not clearly smaller: the original goes — but never one that would take its GPS position along.
+    if (!out || (!hidden && out.size >= blob.size * 0.9)) return null;
     return { blob: out, filename: (filename.replace(/\.[^./\\]+$/, '') || 'photo') + '.jpg', mimetype: 'image/jpeg' };
   } catch {
     return null;
   }
 }
 
-// The small copy shown in a chat bubble (7 Dec 2026): at most 480 px, JPEG 70% — about 20–60 KB. Sent by the
+// The small copy shown in a chat bubble (7 Dec 2026), about 60-200 KB. Sent by the
 // sender's browser right after the photo (POST /api/chat/messages/:id/thumb); the full photo is only downloaded
 // when it is opened. null when the browser can't draw it (the bubble then shows the full photo, as before).
-// 720 px from 15 Dec 2026 (was 480), so the bigger bubble stays sharp; older photos keep their 480 px copy.
-export const CHAT_THUMB_MAX_SIDE = 720;
+// 1080 x 810 px from 30 Dec 2026 (was 720 px on the longest side, 480 before 15 Dec): a phone draws the 340 px
+// bubble with 3 dots per px, so the smaller copy looked blurred. Older photos keep the copy they have.
+export const CHAT_THUMB_PIXELS = 1080 * 810;
+// The server takes up to 300 KB.
+const CHAT_THUMB_MAX_BYTES = 200 * 1024;
 // The small copy of a photo that is going up: shown in its waiting bubble, then sent with it. Made one at a time
 // (30 photos at once would fill a phone's memory) and only once per photo.
 const smallCopies = new WeakMap<Blob, Promise<Blob | null>>();
@@ -61,21 +100,14 @@ export async function makeChatThumb(blob: Blob): Promise<Blob | null> {
     const type = (blob.type || '').toLowerCase();
     if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(type)) return null;
     if (typeof createImageBitmap !== 'function') return null;
-    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-    const scale = Math.min(1, CHAT_THUMB_MAX_SIDE / Math.max(bmp.width, bmp.height));
-    const w = Math.max(1, Math.round(bmp.width * scale));
-    const h = Math.max(1, Math.round(bmp.height * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(bmp, 0, 0, w, h);
-    bmp.close?.();
-    const out: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.7));
-    return out && out.size <= 200 * 1024 ? out : null;
+    const drawn = await drawWithin(blob, CHAT_THUMB_PIXELS);
+    if (!drawn) return null;
+    // A very detailed photo: a little less quality rather than no small copy.
+    for (const quality of [0.8, 0.7, 0.55, 0.4]) {
+      const out = await toJpeg(drawn.canvas, quality);
+      if (out && out.size <= CHAT_THUMB_MAX_BYTES) return out;
+    }
+    return null;
   } catch {
     return null;
   }

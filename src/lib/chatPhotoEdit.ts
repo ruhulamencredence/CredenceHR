@@ -22,8 +22,9 @@ export const TEXT_FONT = 'Inter, "Noto Sans Bengali", "Hind Siliguri", system-ui
 /** The outline that keeps a colour readable on any photo. */
 export const textEdge = (c: string) => (c === '#ffffff' || c === '#facc15' ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.9)');
 export const EDIT_WIDTHS = [0.004, 0.008, 0.014];
-// The longest side the edited photo is drawn at (keeps big phone photos quick).
-const MAX_SIDE = 2560;
+// The edited photo is drawn at up to this many pixels in all (keeps big phone photos quick). Not a limit on the longest
+// side: that made a long screenshot too narrow to read (30 Dec 2026).
+const MAX_PIXELS = 2560 * 1920;
 
 const norm = (r: [number, number, number, number]): [number, number, number, number] => {
   const [x, y, w, h] = r;
@@ -36,11 +37,13 @@ export async function loadBitmap(file: File): Promise<ImageBitmap> {
 }
 
 function baseCanvas(bmp: ImageBitmap): HTMLCanvasElement {
-  const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+  const k = Math.min(1, Math.sqrt(MAX_PIXELS / (bmp.width * bmp.height)), 16384 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(bmp.width * k));
   c.height = Math.max(1, Math.round(bmp.height * k));
-  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+  const g = c.getContext('2d')!;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bmp, 0, 0, c.width, c.height);
   return c;
 }
 
