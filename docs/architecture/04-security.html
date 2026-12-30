@@ -1165,6 +1165,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 <ul>
 <li>তিনটা আলাদা switch, শুরুতে বন্ধ, প্রতি request-এ <code>users</code> থেকে তাজা পড়া; Chat বন্ধ হলে এটাও বন্ধ। যিনি শুধু পাঠান তিনি শুধু নিজের post আর ছবি পান, অন্যেরটা 404। Manage যাঁর আছে তিনি টিমে শুধু "team inbox" দিতে/নিতে পারেন (<code>user_access_audit</code>-এ লেখা হয়); "send" আর "manage" শুধু Module Access থেকে।</li>
 <li>ছবি: শুধু JPEG/PNG/WebP, ফাইলের নিজের byte দেখে; সর্বোচ্চ ২০ MB, মিনিটে ৬০টা। Chat-এর ফাইলের মতোই server-এর folder-এ, sign-in আর অনুমতি ছাড়া link খোলে না। শুধু নিজের তোলা, এখনো না পাঠানো ছবিই post-এ দেওয়া যায়; না পাঠানো ছবি নিজে মুছে যায়।</li>
-<li>উত্তরে ছবি দিতে পারে শুধু টিম (server-ও দেখে)। সেই ছবি খুলতে পারে টিম আর যাঁর post-এর উত্তর, শুধু তিনি। Post মুছলে উত্তরের ছবির ফাইলও মোছে।</li>
+<li>উত্তরে ছবি দিতে পারে শুধু টিম (server-ও দেখে)। সেই ছবি খুলতে পারে টিম আর যাঁর post-এর উত্তর, শুধু তিনি।</li>
+<li>মোছা: যিনি post-টা দেখতে পান তিনিই পারেন, অন্যেরটা 404। প্রতিটা মোছা একই transaction-এ <code>site_photo_deletions</code>-এ লেখা হয় (কে, কখন, কী)। মোছা ছবির ফাইল server-এ থাকে, খুলতে পারেন শুধু manage যাঁর আছে; অন্য সবার 404। Log মোছার কোনো API নেই।</li>
 <li>সব query <code>group_id</code> দিয়ে বাঁধা, এক workspace অন্যটার ছবি দেখে না।</li>
 </ul></main><script src="assets/mermaid.min.js"></script><script>mermaid.initialize({startOnLoad:true,securityLevel:"loose",theme:"default",flowchart:{useMaxWidth:true},maxTextSize:900000});</script></body></html>

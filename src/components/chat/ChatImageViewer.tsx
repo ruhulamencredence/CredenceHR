@@ -277,7 +277,9 @@ export const ChatImageViewer: React.FC<{
   mentions?: { people: CaptionPerson[]; all: boolean };
   // Reply / React / Star / Pin / Forward / Show in chat / Delete… (left out: only our own tools).
   actions?: ChatViewerActions;
-}> = ({ token, images: given, startId, onClose, onSendMarked, mentions, actions }) => {
+  // Delete for everyone where there is no message behind the photo (Project Photos). Asks first; false = kept.
+  onDelete?: (id: number) => Promise<boolean>;
+}> = ({ token, images: given, startId, onClose, onSendMarked, mentions, actions, onDelete }) => {
   // A photo deleted from here leaves the viewer at once.
   const [gone, setGone] = useState<number[]>([]);
   const images = useMemo(() => given.filter((i) => !gone.includes(i.id)), [given, gone]);
@@ -775,7 +777,19 @@ export const ChatImageViewer: React.FC<{
       onClick: () => void download(),
       phone: 'menu',
       disabled: saving
-    }
+    },
+    ...(onDelete
+      ? [
+          {
+            key: 'delete',
+            label: 'Delete photo',
+            icon: <Trash2 className="w-5 h-5" />,
+            onClick: () => void run('delete', async () => (await onDelete(id)) && remove(id)),
+            phone: 'bar' as const,
+            disabled: busy === 'delete'
+          }
+        ]
+      : [])
   ];
   // ⋮ on every screen: Copy caption, Report to HR, Delete…
   const extra: Tool[] = [

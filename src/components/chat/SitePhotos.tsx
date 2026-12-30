@@ -11,17 +11,19 @@
 // The photos are looked at and prepared with Chat's own viewer, camera and attach preview.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, Building2, Camera, Check, Loader2, Paperclip, RotateCw, Search, Send, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Building2, Camera, Check, Eye, Loader2, Paperclip, RotateCw, Search, Send, Trash2, X } from 'lucide-react';
 import type { User } from '../../types';
 import { confirmDialog } from '../../lib/confirmDialog';
-import { cancelSending, sendAgain, sendingPosts, sendSitePhotos, siteCall, siteChanged, SITE_PHOTOS_CHANGED, watchSending, type SiteMe, type SitePost, type SiteProject } from '../../lib/sitePhotos';
+import { cancelSending, sendAgain, sendingPosts, sendSitePhotos, setSitePicture, siteCall, siteChanged, SITE_PHOTOS_CHANGED, watchSending, type SiteMe, type SitePost, type SiteProject, type SiteReply } from '../../lib/sitePhotos';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import { ChatAttachPreview, type AttachDraft } from './ChatAttachPreview';
 import { ChatCamera } from './ChatCamera';
 import { useDefaultWallpaper, wallpaperCss } from './ChatExtras';
-import { ChatImageViewer, useChatThumbUrl, type ChatImageItem } from './ChatImageViewer';
+import { ChatImageViewer, useChatImageUrl, useChatThumbUrl, type ChatImageItem } from './ChatImageViewer';
 import { dayLabel, timeOnly } from './ChatMessageParts';
+import { PHOTO_SIZE, PhotoPopup } from './PersonPhoto';
+import { PhotoCropSheet } from '../PhotoCropSheet';
 
 const SitePhotosTeam = React.lazy(() => import('./SitePhotosTeam').then((m) => ({ default: m.SitePhotosTeam })));
 
@@ -77,14 +79,105 @@ export const viewerItems = (posts: SitePost[]): ChatImageItem[] =>
     ...p.replies.flatMap((r) => (r.photos || []).map((id, i) => ({ id: -id, sender_id: r.user_id, sender_name: r.name, created_at: r.created_at, filename: `${p.project_name} ${p.date} reply ${i + 1}.jpg`, caption: r.body, batch: null }) as ChatImageItem))
   ]);
 
-export const PaneHeader: React.FC<{ title: string; sub: string; onBack: () => void; backOnPc?: boolean; children?: React.ReactNode }> = ({ title, sub, onBack, backOnPc, children }) => (
+// ---- deleting: everybody who sees it may; it goes to the delete log ----
+const KEPT = 'This is for everyone. The delete log keeps who deleted it and what it was.';
+export async function siteDelete(token: string, path: string, question: string, onError: (s: string) => void): Promise<boolean> {
+  if (!(await confirmDialog(`${question} ${KEPT}`))) return false;
+  onError('');
+  try {
+    await siteCall(token, path, 'DELETE');
+    return true;
+  } catch (e: any) {
+    onError(e.message);
+    return false;
+  } finally {
+    siteChanged();
+  }
+}
+export const deletePost = (token: string, p: SitePost, onError: (s: string) => void) =>
+  siteDelete(token, `/posts/${p.id}`, `Delete these ${photos(p.photos.length)} of ${p.project_name}${p.note ? ', the caption' : ''}${p.replies.length ? ' and all the replies' : ''}?`, onError);
+export const deleteCaption = (token: string, p: SitePost, onError: (s: string) => void) => siteDelete(token, `/posts/${p.id}/note`, 'Delete this text? The photos stay.', onError);
+export const deleteReply = (token: string, r: SiteReply, onError: (s: string) => void, textOnly = false) =>
+  siteDelete(token, `/replies/${r.id}${textOnly ? '?text=1' : ''}`, textOnly ? 'Delete this text? The photos stay.' : r.photos.length ? `Delete this reply with its ${photos(r.photos.length)}?` : 'Delete this message?', onError);
+// `id` is the viewer's negative number. The only photo of a post: the post itself.
+export const deletePhoto = (token: string, posts: SitePost[], id: number, onError: (s: string) => void) => {
+  const only = posts.find((p) => p.photos.length === 1 && p.photos[0] === -id);
+  return only
+    ? siteDelete(token, `/posts/${only.id}`, `This is the only photo of this post, so the whole post${only.replies.length ? ' and its replies' : ''} will be deleted. Delete it?`, onError)
+    : siteDelete(token, `/files/${-id}`, 'Delete this photo?', onError);
+};
+export const DeleteBtn: React.FC<{ label: string; onClick: () => void; className?: string }> = ({ label, onClick, className = '' }) => (
+  <button type="button" onClick={onClick} aria-label={label} title={label} className={`shrink-0 p-1.5 rounded-full text-slate-600 hover:bg-black/5 hover:text-rose-700 ${className}`}><Trash2 className="w-4 h-4" /></button>
+);
+
+// ---- the round picture ----
+export const SitePicture: React.FC<{ token: string; id?: number | null; className: string; iconClass?: string }> = ({ token, id, className, iconClass = 'w-5 h-5' }) => {
+  const url = useChatThumbUrl(token, id ? -id : null);
+  return (
+    <span className={`shrink-0 rounded-full overflow-hidden bg-blue-600 text-white flex items-center justify-center ${className}`}>
+      {url ? <img src={url} alt="" draggable={false} data-testid="site-picture-img" className="w-full h-full object-cover" /> : <Camera className={iconClass} />}
+    </span>
+  );
+};
+const LargePicture: React.FC<{ token: string; id: number }> = ({ token, id }) => {
+  const small = useChatThumbUrl(token, -id);
+  const full = useChatImageUrl(token, -id);
+  return full || small ? <img src={full || small || ''} alt="Project Photos" className={`${PHOTO_SIZE} rounded-full object-cover`} /> : <span className={`${PHOTO_SIZE} rounded-full bg-slate-200 block`} />;
+};
+// Pressed in the header: View, Change, Remove (as a group's photo in Group info).
+const PictureButton: React.FC<{ token: string; id?: number | null }> = ({ token, id }) => {
+  const [menu, setMenu] = useState(false);
+  const [viewing, setViewing] = useState(false);
+  const [crop, setCrop] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const file = useRef<HTMLInputElement>(null);
+  useBackButtonClose(menu, () => setMenu(false));
+  const save = async (photo: Blob) => {
+    setCrop(null);
+    setBusy(true);
+    setError('');
+    try {
+      await setSitePicture(token, photo);
+    } catch (e: any) {
+      setError(e.message);
+      setMenu(true);
+    }
+    setBusy(false);
+  };
+  const item = 'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm hover:bg-white/60';
+  return (
+    <span className="relative shrink-0">
+      <button type="button" onClick={() => { setError(''); setMenu(!menu); }} disabled={busy} aria-haspopup="menu" aria-expanded={menu} aria-label="Project Photos picture" title="Picture" data-testid="site-picture" className="block rounded-full relative hover:opacity-90">
+        <SitePicture token={token} id={id} className="w-10 h-10" />
+        {busy && <span className="absolute inset-0 rounded-full bg-black/40 flex items-center justify-center"><Loader2 className="w-5 h-5 text-white animate-spin" /></span>}
+      </button>
+      {menu && (
+        <>
+          <span className="fixed inset-0 z-40" onClick={() => setMenu(false)} />
+          <span className="absolute left-0 top-full mt-2 z-50">
+            <span role="menu" aria-label="Project Photos picture" className="liquid-glass liquid-glass-in rounded-[22px] p-1.5 w-[210px] block">
+              {error && <span role="alert" className="block px-3 py-2 text-sm text-rose-700">{error}</span>}
+              {id && <button type="button" role="menuitem" onClick={() => { setMenu(false); setViewing(true); }} className={`${item} text-slate-800`}><Eye className="w-4 h-4" />View picture</button>}
+              <button type="button" role="menuitem" onClick={() => { setMenu(false); file.current?.click(); }} className={`${item} text-slate-800`}><Camera className="w-4 h-4" />{id ? 'Change picture' : 'Add picture'}</button>
+              {id && <button type="button" role="menuitem" onClick={async () => { setMenu(false); let bad = ''; await siteDelete(token, '/picture', 'Remove the picture of Project Photos?', (s) => (bad = s)); if (bad) { setError(bad); setMenu(true); } }} className={`${item} text-rose-700`}><Trash2 className="w-4 h-4" />Remove picture</button>}
+            </span>
+          </span>
+        </>
+      )}
+      <input ref={file} type="file" accept={PHOTO_TYPES} hidden data-testid="site-picture-file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) setCrop(f); }} />
+      {crop && <PhotoCropSheet file={crop} title="Project Photos picture" maxSide={640} onCancel={() => setCrop(null)} onDone={(p) => void save(p)} />}
+      {viewing && id && <PhotoPopup title="Project Photos" label="Project Photos picture" onClose={() => setViewing(false)}><LargePicture token={token} id={id} /></PhotoPopup>}
+    </span>
+  );
+};
+
+export const PaneHeader: React.FC<{ token: string; picture?: number | null; fixedPicture?: boolean; title: string; sub: string; onBack: () => void; backOnPc?: boolean; children?: React.ReactNode }> = ({ token, picture, fixedPicture, title, sub, onBack, backOnPc, children }) => (
   <div className="shrink-0 bg-white border-b border-slate-200 px-3 md:px-5 py-2.5 flex items-center gap-2.5">
     <button type="button" onClick={onBack} aria-label="Back" title="Back" className={`p-1.5 -ml-1 text-slate-500 hover:bg-slate-100 rounded-lg ${backOnPc ? '' : 'md:hidden'}`}>
       <ArrowLeft className="w-5 h-5" />
     </button>
-    <span className="w-10 h-10 shrink-0 rounded-full bg-blue-600 text-white flex items-center justify-center">
-      <Camera className="w-5 h-5" />
-    </span>
+    {fixedPicture ? <SitePicture token={token} id={picture} className="w-10 h-10" /> : <PictureButton token={token} id={picture} />}
     <div className="min-w-0 flex-1">
       <h3 className="font-medium text-base leading-[21px] text-slate-900 truncate">{title}</h3>
       <p className="text-[13px] leading-[18px] text-slate-600 truncate" data-testid="site-sub">{sub}</p>
@@ -164,7 +257,7 @@ const Grid: React.FC<{ n: number; cell: (i: number) => React.ReactNode }> = ({ n
   );
 };
 
-const SenderView: React.FC<{ token: string; user: User; onBack: () => void; backOnPc: boolean }> = ({ token, user, onBack, backOnPc }) => {
+const SenderView: React.FC<{ token: string; user: User; picture: number | null; onBack: () => void; backOnPc: boolean }> = ({ token, user, picture, onBack, backOnPc }) => {
   const [posts, setPosts] = useState<SitePost[] | null>(null);
   const [more, setMore] = useState(false);
   const [error, setError] = useState('');
@@ -259,16 +352,6 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
       setBusy(false);
     }
   };
-  const takeBack = async (p: SitePost) => {
-    if (!(await confirmDialog(`Delete these ${photos(p.photos.length)} of ${p.project_name}? The team will not see them any more.`))) return;
-    try {
-      await siteCall(token, `/posts/${p.id}`, 'DELETE');
-    } catch (e: any) {
-      setError(e.message);
-    }
-    siteChanged();
-  };
-
   const shown = useMemo(() => [...(posts || [])].reverse(), [posts]);
   const items = useMemo(() => viewerItems(shown), [shown]);
   const bubble = (name: string, body: React.ReactNode, key: React.Key) => (
@@ -283,7 +366,7 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
 
   return (
     <>
-      <PaneHeader title="Project Photos" sub="Only the photo team sees these" onBack={onBack} backOnPc={backOnPc} />
+      <PaneHeader token={token} picture={picture} title="Project Photos" sub="Only the photo team sees these" onBack={onBack} backOnPc={backOnPc} />
       <div ref={scroller} className="chat-thread flex-1 min-h-0 overflow-y-auto" data-wallpaper={wallpaper} style={{ background: wallpaperCss(wallpaper) }} data-testid="site-sender">
         <div className="min-h-full flex flex-col justify-end py-3">
           {more && <button type="button" onClick={older} disabled={busy} className={`${whiteBtn} mx-auto mb-2`}>Older photos</button>}
@@ -304,13 +387,16 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
               {bubble(p.project_name, (
                 <>
                   <Grid n={p.photos.length} cell={(k) => <SiteThumb token={token} id={p.photos[k]} className="w-full h-full" onClick={() => setView(-p.photos[k])} />} />
-                  {p.note && <p className="px-1.5 pt-2 text-[15px] leading-snug text-slate-900 whitespace-pre-wrap break-words">{p.note}</p>}
+                  {p.note && (
+                    <div className="flex items-start gap-1 pl-1.5 pt-2 pr-1">
+                      <p className="flex-1 min-w-0 text-[15px] leading-snug text-slate-900 whitespace-pre-wrap break-words">{p.note}</p>
+                      <DeleteBtn label="Delete text" onClick={() => void deleteCaption(token, p, setError)} className="-my-1" />
+                    </div>
+                  )}
                   <div className="flex items-center gap-2 px-1 pt-1.5 pb-0.5">
                     <StatusPill status={p.status} handler={p.handler} />
                     <span className="flex-1" />
-                    {p.status === 'new' && (
-                      <button type="button" onClick={() => void takeBack(p)} aria-label="Delete these photos" title="Delete" className="p-1.5 rounded-full text-slate-600 hover:bg-black/5"><Trash2 className="w-4 h-4" /></button>
-                    )}
+                    <DeleteBtn label="Delete this post" onClick={() => void deletePost(token, p, setError)} />
                     <span className="text-xs text-slate-600">{timeOnly(p.created_at)}</span>
                   </div>
                 </>
@@ -319,8 +405,16 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
                 <div key={r.id} className={`mb-1.5 max-w-[78%] w-fit rounded-2xl px-3 py-2 ${r.user_id === user.id ? 'ml-auto mr-3 bg-[#ffeadb]' : 'ml-3 bg-white'}`} data-testid="site-reply">
                   {r.user_id !== user.id && <p className="text-[13px] font-semibold text-teal-700">{r.name}</p>}
                   {r.photos?.length > 0 && <div className="w-[230px] max-w-full my-1"><Grid n={r.photos.length} cell={(k) => <SiteThumb token={token} id={r.photos[k]} className="w-full h-full" onClick={() => setView(-r.photos[k])} />} /></div>}
-                  {r.body && <p className="text-[15px] leading-snug text-slate-900 whitespace-pre-wrap break-words">{r.body}</p>}
-                  <p className="text-xs text-slate-600 text-right">{timeOnly(r.created_at)}</p>
+                  {r.body && (
+                    <div className="flex items-start gap-1">
+                      <p className="flex-1 min-w-0 text-[15px] leading-snug text-slate-900 whitespace-pre-wrap break-words">{r.body}</p>
+                      {r.photos.length > 0 && <DeleteBtn label="Delete text" onClick={() => void deleteReply(token, r, setError, true)} className="-my-1" />}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-end gap-1 -mb-1">
+                    <DeleteBtn label={r.photos.length ? 'Delete this reply' : 'Delete message'} onClick={() => void deleteReply(token, r, setError)} />
+                    <span className="text-xs text-slate-600">{timeOnly(r.created_at)}</span>
+                  </div>
                 </div>
               ))}
             </React.Fragment>
@@ -393,7 +487,7 @@ const SenderView: React.FC<{ token: string; user: User; onBack: () => void; back
         />
       )}
       {picking && <ProjectSheet token={token} selected={project?.id} onPick={(p) => { setProject(p); setPicking(false); }} onClose={() => setPicking(false)} />}
-      {view != null && <ChatImageViewer token={token} images={items} startId={view} onClose={() => setView(null)} />}
+      {view != null && <ChatImageViewer token={token} images={items} startId={view} onClose={() => setView(null)} onDelete={(id) => deletePhoto(token, shown, id, (s) => { setError(s); if (s) setView(null); })} />}
     </>
   );
 };
@@ -412,7 +506,7 @@ export const SitePhotos: React.FC<{ token: string; user: User; me: SiteMe | null
     return () => document.removeEventListener('visibilitychange', seen);
   }, [unread, token]);
   if (!me) return <div className="flex-1 p-6 text-sm text-slate-500">Loading…</div>;
-  if (!me.team || sending) return <SenderView token={token} user={user} onBack={me.team ? () => setSending(false) : onBack} backOnPc={me.team} />;
+  if (!me.team || sending) return <SenderView token={token} user={user} picture={me.picture} onBack={me.team ? () => setSending(false) : onBack} backOnPc={me.team} />;
   return (
     <React.Suspense fallback={<div className="flex-1 p-6 text-sm text-slate-500">Loading…</div>}>
       <SitePhotosTeam token={token} user={user} me={me} onBack={onBack} onSend={me.send ? () => setSending(true) : undefined} target={target} onTargetDone={onTargetDone} />

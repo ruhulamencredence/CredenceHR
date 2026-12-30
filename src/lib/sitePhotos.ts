@@ -27,7 +27,9 @@ export interface SitePost {
   replies: SiteReply[];
   instead_of?: string;
 }
-export interface SiteMe { send: boolean; team: boolean; manage: boolean; unread: number; last: { text: string; at: string } | null }
+export interface SiteMe { send: boolean; team: boolean; manage: boolean; unread: number; last: { text: string; at: string } | null; picture: number | null }
+/** A line of the delete log. */
+export interface SiteDeletion { id: number; kind: 'post' | 'photo' | 'text' | 'reply' | 'reply_text' | 'picture'; project: string; owner: string; sent_at: string | null; body: string; replies: { name: string; body: string; at: string; photos: number }[]; by: string; at: string; photos: number[] }
 
 /** Something changed (SitePhotoRoutes.ts `changed`, passed on by ChatPanel's socket) or was sent from here. */
 export const SITE_PHOTOS_CHANGED = 'credence:site-photos-changed';
@@ -86,6 +88,13 @@ async function putFile(token: string, file: File): Promise<number> {
   const thumb = await chatThumbOf(blob);
   if (thumb) await fetch(apiUrl(`/api/site-photos/files/${d.id}/thumb`), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'image/jpeg' }, body: thumb }).catch(() => null);
   return Number(d.id);
+}
+
+/** The round picture of Project Photos, for everybody who has it. */
+export async function setSitePicture(token: string, photo: Blob) {
+  const id = await putFile(token, new File([photo], 'picture.jpg', { type: 'image/jpeg' }));
+  await siteCall(token, '/picture', 'PUT', { file_id: id });
+  siteChanged();
 }
 
 async function run(token: string, p: SendingPost) {
