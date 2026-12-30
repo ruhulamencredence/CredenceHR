@@ -46,6 +46,8 @@ import { dropEmptyItem, isFormatted, wordsOf, type FormatKind } from '../lib/cha
 import { useFileDrop, useNoStrayDrop, DropHere } from './chat/ChatDrop';
 import { ChatListResizer, savedListWidth } from './chat/ChatListResizer';
 import { ChatCamera } from './chat/ChatCamera';
+import { wantsPhoneCamera } from '../lib/chatCameraShot';
+import { isAppleMobile } from '../lib/deviceKind';
 import { ChatAttachPreview, toDrafts, MAX_ATTACH_FILES, type AttachDraft } from './chat/ChatAttachPreview';
 import { ChatFileCard } from './chat/ChatFileCard';
 import { clearChatNotification } from '../lib/chatNotify';
@@ -3388,7 +3390,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const attachPanel = window.innerWidth < 768;
   const openCamera = () => {
     closeEmojiDock();
-    if (navigator.mediaDevices?.getUserMedia) setCameraOpen(true);
+    if (navigator.mediaDevices?.getUserMedia && !wantsPhoneCamera()) setCameraOpen(true);
     else cameraInputRef.current?.click();
   };
   const attachMenu = (
@@ -4767,11 +4769,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   </button>
                   {/* Phone: Chat's own camera (tap = photo, hold = video). This input is only the
                       fallback when it can't open — the phone's photo camera. (Asking for photo OR
-                      video here made the Android app open the video recorder only.) */}
+                      video here made the Android app open the video recorder only; an iPhone's
+                      camera has both.) An iPhone always gets its own camera: a page there can't
+                      take a real photo (lib/chatCameraShot.ts). */}
                   <input
                     ref={cameraInputRef}
                     type="file"
-                    accept="image/*"
+                    accept={canSendVideo && isAppleMobile() ? 'image/*,video/*' : 'image/*'}
                     capture="environment"
                     className="hidden"
                     data-testid="chat-camera-input"

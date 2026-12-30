@@ -17,7 +17,7 @@ import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X, Zap, ZapOff, RefreshCcw, Image as ImageIcon, Send, RotateCw, Crop, Pencil, Undo2, Check } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
-import { RATIOS, savedRatio, saveRatio, shootPhoto, streamSize, type Ratio } from '../../lib/chatCameraShot';
+import { RATIOS, savedRatio, saveRatio, shootPhoto, streamSize, wantsPhoneCamera, type Ratio } from '../../lib/chatCameraShot';
 
 const MAX_VIDEO_SECONDS = 60;
 const HOLD_MS = 280;
@@ -68,6 +68,8 @@ export const ChatCamera: React.FC<{
   // The photo is being taken (a real one needs a moment).
   const [taking, setTaking] = useState(false);
   const goneRef = useRef(false);
+  // The camera gave no real photo: said over the preview.
+  const [poor, setPoor] = useState(false);
   const [torchOk, setTorchOk] = useState(false);
   const [torch, setTorch] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -154,11 +156,13 @@ export const ChatCamera: React.FC<{
     const v = videoRef.current;
     if (!v || !v.videoWidth || taking) return;
     setTaking(true);
-    const canvas = await shootPhoto(v, streamRef.current?.getVideoTracks()[0], ratio, facing === 'user').catch(() => null);
+    const got = await shootPhoto(v, streamRef.current?.getVideoTracks()[0], ratio, facing === 'user').catch(() => null);
     if (goneRef.current) return;
     setTaking(false);
-    if (canvas) setShot({ kind: 'photo', canvas });
-    else void v.play().catch(() => {});
+    if (got) {
+      setPoor(!got.real && wantsPhoneCamera());
+      setShot({ kind: 'photo', canvas: got.canvas });
+    } else void v.play().catch(() => {});
   };
 
   const startRecording = async () => {
@@ -268,6 +272,7 @@ export const ChatCamera: React.FC<{
     return shot.kind === 'photo' ? (
       <PhotoEditor
         canvas={shot.canvas}
+        note={poor ? "This phone's camera gave no full photo here. For a clear one, close this and tap Camera again." : ''}
         onChange={(c) => setShot({ kind: 'photo', canvas: c })}
         roomName={roomName}
         caption={caption}
@@ -431,6 +436,7 @@ const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: str
 
 // Photo preview: rotate, crop, draw — each works on a canvas copy.
 const PhotoEditor: React.FC<{
+  note: string;
   canvas: HTMLCanvasElement;
   onChange: (c: HTMLCanvasElement) => void;
   roomName: string;
@@ -438,7 +444,7 @@ const PhotoEditor: React.FC<{
   setCaption: (v: string) => void;
   onBack: () => void;
   onSend: () => void;
-}> = ({ canvas, onChange, roomName, caption, setCaption, onBack, onSend }) => {
+}> = ({ note, canvas, onChange, roomName, caption, setCaption, onBack, onSend }) => {
   const [mode, setMode] = useState<'view' | 'crop' | 'draw'>('view');
   // While the caption is typed the photo is centred in the room above the keyboard.
   const kb = useKeyboardGap();
@@ -634,6 +640,11 @@ const PhotoEditor: React.FC<{
           </>
         )}
       </div>
+      {mode === 'view' && note && (
+        <p role="status" data-testid="chat-camera-note" className="absolute inset-x-4 top-[max(4.5rem,calc(var(--native-safe-area-inset-top,env(safe-area-inset-top,0px))+3.75rem))] rounded-2xl bg-black/70 px-4 py-2 text-center text-[13px] text-white">
+          {note}
+        </p>
+      )}
       {mode === 'view' && <SendBar roomName={roomName} caption={caption} setCaption={setCaption} onSend={onSend} />}
     </div>
   );

@@ -6,7 +6,8 @@
 // Chat's camera (chat/ChatCamera.tsx): taking the photo. Until 30 Dec 2026 it was one frame of the 1920 x 1080 preview
 // (2 megapixels, without the phone's own work on a still photo), and the preview filled the screen by cutting the sides
 // off, so the photo was not what had been seen. Now the camera takes a real photo where the browser can (Android:
-// ImageCapture); an iPhone gives a frame, of a larger preview. Either way it is cut to the shape shown on the screen.
+// ImageCapture), cut to the shape shown on the screen. A phone that can't (iPhone), or whose camera gave no photo here, gets
+// the phone's own camera instead (wantsPhoneCamera). Only a computer without it is left with a frame.
 
 import { CHAT_PHOTO } from './imageCompress';
 
@@ -32,6 +33,11 @@ export function saveRatio(r: Ratio) {
 }
 
 const canShoot = () => typeof (window as any).ImageCapture === 'function';
+
+// The camera gave no real photo here: until the app is opened again the phone's own camera is used.
+let gaveNone = false;
+/** Open the phone's own camera, not the one inside Chat: only that one takes a real photo on this phone. */
+export const wantsPhoneCamera = () => (!canShoot() || gaveNone) && !!window.matchMedia?.('(pointer: coarse)').matches;
 
 /** The preview's size. 4:3 is the whole sensor; other shapes are cut from it. Larger where the photo is a frame of it. */
 export const streamSize = () => (canShoot() ? { width: { ideal: 1920 }, height: { ideal: 1440 } } : { width: { ideal: 2560 }, height: { ideal: 1920 } });
@@ -65,12 +71,12 @@ function cut(from: CanvasImageSource, w: number, h: number, ratio: Ratio, mirror
   return c;
 }
 
-/** Takes the photo. The preview stands still from the press on. */
-export async function shootPhoto(video: HTMLVideoElement, track: MediaStreamTrack | undefined, ratio: Ratio, mirror: boolean): Promise<HTMLCanvasElement> {
+/** Takes the photo; the preview stands still from the press on. `real` is false when it is only a frame of the preview. */
+export async function shootPhoto(video: HTMLVideoElement, track: MediaStreamTrack | undefined, ratio: Ratio, mirror: boolean): Promise<{ canvas: HTMLCanvasElement; real: boolean }> {
   const [w, h] = [video.videoWidth, video.videoHeight];
   // Kept in case the camera gives no photo.
   const frame = cut(video, w, h, ratio, mirror);
-  if (!track || !canShoot()) return frame;
+  if (!track || !canShoot()) return { canvas: frame, real: false };
   video.pause();
   try {
     const cam = new (window as any).ImageCapture(track);
@@ -89,8 +95,10 @@ export async function shootPhoto(video: HTMLVideoElement, track: MediaStreamTrac
     const good = bmp.width > bmp.height === w > h && bmp.width * bmp.height >= w * h;
     const out = good ? cut(bmp, bmp.width, bmp.height, ratio, mirror) : frame;
     bmp.close?.();
-    return out;
+    if (!good) gaveNone = true;
+    return { canvas: out, real: good };
   } catch {
-    return frame;
+    gaveNone = true;
+    return { canvas: frame, real: false };
   }
 }
