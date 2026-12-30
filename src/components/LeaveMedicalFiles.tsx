@@ -12,7 +12,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Camera, FileText, Paperclip, Upload, X } from 'lucide-react';
 import { LeaveApplication } from '../types';
 import { apiUrl } from '../lib/api';
-import { compressChatPhoto } from '../lib/imageCompress';
+import { compressChatPhoto, SMALL_PHOTO } from '../lib/imageCompress';
 import { openAttachment } from '../lib/openAttachment';
 import { useIsPhone } from '../lib/useScrolling';
 import { Spinner } from './Spinner';
@@ -47,7 +47,7 @@ async function readPicked(list: File[]): Promise<PickedLeaveFile[]> {
   const out: PickedLeaveFile[] = [];
   for (const file of list) {
     if (!ACCEPT.split(',').includes(file.type)) throw new Error(`"${file.name}" is not a photo (JPG, PNG) or a PDF.`);
-    const small = await compressChatPhoto(file, file.name);
+    const small = await compressChatPhoto(file, file.name, SMALL_PHOTO);
     const blob = small?.blob || file;
     if (blob.size > MAX_BYTES) throw new Error(`"${file.name}" is bigger than 5 MB.`);
     out.push({

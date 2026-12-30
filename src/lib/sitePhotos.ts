@@ -7,7 +7,7 @@
 // is kept here and not in the screen, so leaving Project Photos (or Chat) does not stop what is being sent.
 
 import { apiUrl } from './api';
-import { chatThumbOf, compressChatPhoto } from './imageCompress';
+import { chatThumbOf, compressChatPhoto, SMALL_PHOTO } from './imageCompress';
 
 export interface SiteProject { id: number; name: string; place: string; daily: boolean }
 export interface SiteReply { id: number; user_id: number | null; name: string; body: string; created_at: string; photos: number[] }
@@ -74,7 +74,7 @@ export const watchSending = (f: () => void) => {
 };
 
 async function putFile(token: string, file: File): Promise<number> {
-  const small = await compressChatPhoto(file, file.name);
+  const small = await compressChatPhoto(file, file.name, SMALL_PHOTO);
   const blob: Blob = small?.blob || file;
   let r: Response;
   try {
