@@ -1105,6 +1105,7 @@ details{margin:8px 0}a{color:#6d28d9}</style></head><body><nav><a class="" href=
 </ul>
 <h2 id="chat">Chat — ছবি পাঠানোর আগে এডিট (২০ ডিসেম্বর)</h2>
 <ul>
+<li>নতুন per-account switch <code>users.can_set_chat_camera_ratio</code> (৩০ ডিসেম্বর; সবার চালু, admin বন্ধ করতে পারেন, Superadmin সবসময়), <code>PUT /api/users/:id/chat-camera-ratio-access</code> — একই যাচাই (<code>requireModuleGrantAccess</code> + <code>requireUserTargetUnlessSuperadmin</code>)। শুধু camera-র পর্দায় ratio-র বোতাম দেখায়; server-এ নতুন কোনো তথ্য খোলে না।</li>
 <li>নতুন per-account switch <code>users.can_edit_chat_photos</code> (শুরুতে বন্ধ, Superadmin সবসময়), <code>PUT /api/users/:id/chat-photo-edit-access</code> — <code>requireModuleGrantAccess</code> + <code>requireUserTargetUnlessSuperadmin</code>, শুধু Admin / User account-এ।</li>
 <li>এডিট পুরোটাই ব্যবহারকারীর device-এ (canvas); server আগের মতোই একটা ছবি পায় আর আগের সব যাচাই (room-এর সদস্য, admin-only group, ৫০ MB) করে — তাই switch-টা UI-র; server-এ কোনো নতুন পথ বা ফাইল-ধরন খোলে না।</li>
 <li>Blur হলো pixelate (ছবির সেই অংশ ছোট করে আবার বড় করা) — পাঠানো ছবিতে আসল লেখা থাকে না; তবে মূল (এডিটের আগের) ফাইল draft-এ device-এর IndexedDB-তে থাকে, যতক্ষণ না পাঠানো বা বাদ দেওয়া হয় (আগের draft-নিয়মের মতো)।</li>

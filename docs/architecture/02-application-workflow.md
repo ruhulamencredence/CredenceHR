@@ -1981,6 +1981,15 @@ Module Access → Notices-এ এখন আলাদা টিক: View notices 
 - **কত নিখুঁত ছিল তা সংরক্ষণ:** প্রতিটা punch-এর সাথে `attendance.check_in_accuracy_m` / `check_out_accuracy_m`, off-site অনুরোধে `attendance_corrections.in_accuracy_m` / `out_accuracy_m`, Check In/Out-এ `claims.check_in_accuracy_m` / `check_out_accuracy_m` (মিটারে, ফোনের নিজের হিসাব)। Approve Application / Pending Approvals-এর বিস্তারিতে "Check in GPS accuracy ±N m" দেখায়, যাতে ভুল-দেখানো জায়গা আর ভালো GPS আলাদা করা যায়। সংরক্ষণ আলাদা ছোট UPDATE-এ হয়, ব্যর্থ হলেও punch আটকায় না।
 - **অন্যান্য:** Check In/Out-এর "শেষ জানা জায়গা" (map খোলার সময়ের কেন্দ্র) এখন শুধু ১০০ m-এর মধ্যের fix মনে রাখে; "আগের ৩০ সেকেন্ডের মধ্যের fix চলবে" কমে ৫ সেকেন্ড; Check In/Out-এ fake GPS ধরা পড়লে Remote Attendance-এর মতোই আটকায় (app-এর দিকে)।
 
+## In / Out Time: এলাকার ভেতরে থাকলে Submit সাথে সাথে (৩১ ডিসেম্বর)
+
+**সমস্যা:** ভবনের ভেতরে অনেক ফোন ±৮০–১০০ m-এর ভালো GPS পায় না। এলাকার ভেতরে দাঁড়িয়েও ৪০–৬০ সেকেন্ড "Locating…" ঘুরত, popup আবার খুললে অপেক্ষা শুরু থেকে গুনত — অথচ শেষে সেই একই fix-ই নেওয়া হতো।
+
+- **ভেতরে, GPS ±১০০ m-এর মধ্যে:** Submit সাথে সাথে চালু (`AttendanceMapConfirm.tsx` `locatingFirst`); আরও ভালো fix খোঁজা পেছনে চলে, Submit চাপলে থামে। কী নেওয়া হয় তার সীমা বদলায়নি।
+- **বাইরে দেখালে, বা ±১০০ m-এর চেয়ে দুর্বল:** আগের মতো আগে ভালো fix খোঁজে; Android app-এ দুর্বল fix শেষেও আটকায় ("Weak GPS")।
+- **উত্তর না এলে:** Submit সর্বোচ্চ ২০ সেকেন্ড অপেক্ষা করে, তারপর `GET /api/attendance/day-status` (সর্বোচ্চ ৮ সেকেন্ড) দেখে সময়টা জমা হয়েছে কি না (`AttendanceCard.tsx` `recordedAfterAll`)। জমা হলে "recorded" বলে বন্ধ হয়, না হলে আবার চাপতে বলে। দ্বিতীয়বার চেপে "already checked in" এলেও একইভাবে মিলিয়ে নেয়।
+- **ভুলের বার্তা** popup-এর ভেতরে, বোতামের উপরে (আগে পেছনের কার্ডে ঢাকা পড়ত)।
+
 ## P.O Import: ERP export-এর সব কলাম, আর খালি টেমপ্লেট (২৯ নভেম্বর)
 
 **সব কলাম ইমপোর্ট:** ERP-র order export (২৩ কলাম: Sl #, Project Name, Order No, Suppliers Name, Order Ref, Order Date, Req. No, MRF No, Appoved No, Description of Materials, Brand Name, Unit, Order Qty, Approve Qty, Rate, Total Amt, Re. Qty, Re. Amount, Bill. Qty, Bill. Amount, Order Process, Order Approved, Order Print) এখন যেমন আছে তেমনই upload করা যায়। আগে ১৫টা কলাম পড়া হত আর শিটের নামের সাথে না মেলায় Suppliers Name, Appoved No, Approve Qty, Total Amt খালি আসত; Order Ref, Re. Amount, Bill. Qty, Bill. Amount, Order Process / Approved / Print কখনোই নেওয়া হত না। এখন সবই পড়া হয়, চেক-টেবিলে দেখায়, আর মিলে যাওয়া MPR সারিতে `mpr_po_lines`-এ সংরক্ষণ হয় (নতুন কলাম: `order_ref`, `received_amount`, `bill_qty`, `bill_amount`, `order_process`, `order_approved`, `order_print`; আগের কলাম `supplier`, `app_no`, `app_qty`, `amount` এখন ভরা আসে)। Project Name, MRF No আর Description of Materials মেলানোর কাজে লাগে (আগের নিয়মেই)। একমাত্র **Sl #** রাখা হয় না — ওটা শুধু ওই export-এর সারি-নম্বর, প্রতিবার বদলায়। **Order Date** "29-Nov-26" (দুই অঙ্কের বছর) এখন পড়া যায় (আগে তারিখ খালি থেকে যেত; ২৬ = ২০২৬)। একই MPR সারি আর P.O-র দুই লাইন হলে Order/Approve/Re./Bill. পরিমাণ আর টাকা যোগ হয়। Dispatch Material-এর P.O চিপের উপর মাউস রাখলে সংরক্ষিত সব তথ্য দেখায়।
