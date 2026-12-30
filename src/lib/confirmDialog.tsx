@@ -14,6 +14,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { AlertTriangle, HelpCircle } from 'lucide-react';
+import { popBackHandler, pushBackHandler } from './backButtonStack';
 
 export interface ConfirmOptions {
   title?: string;
@@ -49,7 +50,13 @@ function ConfirmCard({
       if (e.key === 'Escape') onDone(false);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // The phone's Back answers "no", instead of closing the screen behind. (Not useBackButtonClose: this card is in a
+    // React root of its own, where useId can repeat an id of the app's.)
+    pushBackHandler('confirm-dialog', () => onDone(false));
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      popBackHandler('confirm-dialog');
+    };
   }, [onDone]);
   const Icon = danger ? AlertTriangle : HelpCircle;
   return (

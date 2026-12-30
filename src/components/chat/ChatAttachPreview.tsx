@@ -468,7 +468,9 @@ export const ChatAttachPreview: React.FC<{
   canMentionAll?: boolean;
   /** The file to show first (the one just added); otherwise the first. */
   startKey?: string;
-}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, token = '', mentionMembers = [], canMentionAll = false, sayTo = false, startKey }) => {
+  /** A line of its own under the caption (Site Photos: the project the photos are for). */
+  aboveSend?: (dark: boolean) => React.ReactNode;
+}> = ({ drafts, roomName, accept, onChange, onCancel, onSend, canEdit = false, replyTo = null, token = '', mentionMembers = [], canMentionAll = false, sayTo = false, startKey, aboveSend }) => {
   const [activeKey, setActiveKey] = useState(startKey || drafts[0]?.key);
   const active = drafts.find((d) => d.key === activeKey) || drafts[0];
   const urls = useImageUrls(drafts);
@@ -1443,6 +1445,7 @@ export const ChatAttachPreview: React.FC<{
             </div>
           )}
           {captionPart}
+          {aboveSend?.(dark)}
           <div className="flex items-center justify-between gap-3">
             <span data-testid="attach-to" className="min-w-0 truncate rounded-full bg-[#1f2024] text-[#ffffff] text-[13px] px-3.5 py-1.5">{roomName}</span>
             {sendButton}
@@ -1455,7 +1458,7 @@ export const ChatAttachPreview: React.FC<{
         data-testid="attach-bottom"
       >
         {/* The message being replied to, then the caption. Full screen: caption and Send side by side over the photo (not while a tool is used). */}
-        <div className={full ? 'flex-1 min-w-0 space-y-1.5' : 'shrink-0 w-full max-w-2xl mx-auto px-3 pt-2 space-y-1.5'}>{captionPart}</div>
+        <div className={full ? 'flex-1 min-w-0 space-y-1.5' : 'shrink-0 w-full max-w-2xl mx-auto px-3 pt-2 space-y-1.5'}>{captionPart}{aboveSend?.(dark)}</div>
         {/* Every file in this batch, + to add more, Send */}
         <div className={full ? 'shrink-0' : 'shrink-0 flex items-center gap-3 px-3 sm:px-6 pt-2 pb-4'}>
           <div className={full ? 'hidden' : 'flex-1 min-w-0 flex gap-2 overflow-x-auto px-1.5 py-2 -my-1 sm:justify-center'}>

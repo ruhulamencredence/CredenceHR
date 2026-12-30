@@ -31,6 +31,7 @@ import { ensureLoanPlanSchema } from "./LoanPlan";
 import { ensureProfilePhotoRequestSchema } from "./profileRoutes";
 import { ensureEmployeePhotoSchema } from "./EmployeePhotos";
 import { ensureMeetingCalendarSchema } from "./MeetingCalendar";
+import { ensureSitePhotoSchema } from "./SitePhotoRoutes";
 import { ensureAssetEmptiesSchema } from "./AssetEmpties";
 import { ensureMobileBillSchema } from "./MobileBillRoutes";
 import { ensureSimInventorySchema } from "./SimInventory";
@@ -1709,6 +1710,7 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
   }
   // Chat -> Calendar (MeetingCalendar.ts): its two switches and tables, which point at departments.
   await ensureMeetingCalendarSchema(dbPool);
+  await ensureSitePhotoSchema(dbPool);
   // My Asset -> Empties due (AssetEmpties.ts): its two switches and tables, which point at requisitions.
   await ensureAssetEmptiesSchema(dbPool);
   // Branches (Admin Panel -> Branches, its own AdminModuleKey/module

@@ -50,6 +50,9 @@ const REFS: Ref[] = [
   { table: "budget_project_locks", column: "project_id", label: "Budget locks", mode: "unique-drop", key: ["budget_id", "share_key"] },
   { table: "guard_posts", column: "project_id", label: "Duty Roster guard posts", mode: "move" },
   { table: "site_attendance_teams", column: "project_id", label: "Site Attendance teams", mode: "move" },
+  { table: "site_photo_posts", column: "project_id", label: "Site Photos", mode: "move" },
+  { table: "site_photo_reminders", column: "project_id", label: "Site Photos reminders", mode: "move" },
+  { table: "site_photo_projects", column: "project_id", label: "Site Photos setting", mode: "unique-drop" },
   { table: "users", column: "attendance_project_id", label: "accounts pinned to it for check-in", mode: "move" },
   { table: "user_attendance_projects", column: "project_id", label: "accounts with it in the check-in list", mode: "unique-drop", key: ["user_id"] },
   { table: "user_project_permissions", column: "project_id", label: "accounts with access to it", mode: "unique-drop", key: ["user_id"] }

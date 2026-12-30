@@ -2392,3 +2392,15 @@ Computer-এ Chat-এর বাঁ দিকের bar-এ Mail-এর নিচ
   - **Acknowledge:** যে department-এর ঐ মাসে (বাতিল নয় এমন) নিজের meeting আছে তার Head of Department (না থাকলে Department Supervisor) এক চাপে করেন; HR তালিকা দেখে, দিনে একবার **Remind**, বা **Signed on paper** দেয় (Undo করা যায়)।
   - **Print:** Notes, department-দের acknowledgement আর দুটো সই একই পাতায়; বেশি হলে নিজে ছোট হয়।
 - টেবিল: `meeting_calendar`, `meeting_calendar_departments`, `meeting_calendar_months`, `meeting_calendar_settings`, `meeting_calendar_acks`।
+
+## Chat → Site Photos: project-এর ছবির টিম inbox (৩০ ডিসেম্বর)
+
+আগে site থেকে ছবি ২-৩ জনের ব্যক্তিগত chat-এ আসত। এখন chat list-এর প্রথম সারি **Site Photos**-এ পাঠানো হয়, পুরো টিম একই জায়গায় দেখে (`src/components/chat/SitePhotos.tsx`, `SitePhotosTeam.tsx`, `src/lib/sitePhotos.ts`; API `SitePhotoRoutes.ts`)।
+
+- **তিনটা switch, শুরুতে বন্ধ (Module Access, Chat চালু থাকতে হয়):** **Chat: Site Photos — send** (`users.can_send_site_photos`) পাঠানো আর শুধু নিজেরগুলো দেখা; **— team inbox** (`can_view_site_photos`) সব project-এর ছবি, কাজ নেওয়া, উত্তর, Remind, report; **— manage** (`can_manage_site_photos`) টিমে লোক যোগ/বাদ আর কোন project-এ রোজ ছবি লাগে। Superadmin সব পারেন।
+- **পাঠানো:** 📎 বা camera → ছবি, caption, আর Send-এর উপরে **Project** (শেষ যেটায় পাঠিয়েছেন সেটা আগে থেকেই বসা; Change চাপলে নাম লিখে খোঁজা)। একবারে সর্বোচ্চ ৩০টা। যে কেউ যেকোনো project-এর ছবি দিতে পারেন, তাই কেউ ছুটিতে থাকলে অন্যজন দেন; টিম "in place of …" দেখে (গত ৪৫ দিনে যিনি বেশি পাঠিয়েছেন তিনি "usual")।
+- **কাজের ধাপ:** New → **I'll handle it** ("… is on it"; দুজন একসাথে চাপলে একজন পান) → **Mark done**। পাঠানো ব্যক্তি এই অবস্থা আর টিমের উত্তর দেখেন। New থাকা পর্যন্ত নিজেরটা মুছতে পারেন। ভুল project হলে টিম **Move to project** করে।
+- **Not received:** যে project-এ রোজ ছবি লাগে, সেখানে আজ না এলে। শুক্রবার/ছুটির দিনে আর প্রথম ব্যবহারের আগের দিনে ধরা হয় না। **Remind** শুধু কেউ চাপলে যায়, শেষ যিনি পাঠিয়েছেন তাঁর কাছে, ৩০ মিনিটে একবার।
+- **Download all** দিন অনুযায়ী folder-সহ ZIP; **Report** কোন project-এ কত দিন এল, কত দিন বাদ, কে কত দিন দিলেন (Excel)।
+- ব্যক্তিগত chat-এর পুরোনো ছবি এখানে আসে না। Project merge হলে ছবি নতুন project-এ যায়; ছবি থাকা project মোছা যায় না।
+- টেবিল: `site_photo_posts`, `site_photo_files`, `site_photo_replies`, `site_photo_projects`, `site_photo_reminders`, `site_photo_seen`।

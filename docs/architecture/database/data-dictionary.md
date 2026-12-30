@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩২২টি টেবিল, ৩৪৯৮টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩২৮টি টেবিল, ৩৫৪১টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -961,6 +961,78 @@ Unique: `unique_notice_user`(notice_id,user_id)
 | `lng` | decimal(10,7) | না |  | |
 | `driver_note` | varchar(255) | হ্যাঁ |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
+### `site_photo_files`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `post_id` | int(11) | হ্যাঁ |  | FK → `site_photo_posts.id` |
+| `uploaded_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `position` | int(11) | না | default 0 | |
+| `file_path` | varchar(255) | না |  | |
+| `thumb_path` | varchar(255) | হ্যাঁ |  | |
+| `mimetype` | varchar(60) | না |  | |
+| `bytes` | int(11) | না | default 0 | |
+| `created_at` | timestamp | না | default current_timestamp() | |
+
+### `site_photo_posts`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `group_id` | int(11) | না |  | |
+| `project_id` | int(11) | না |  | FK → `projects.id` |
+| `sender_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `sent_on` | date | না |  | |
+| `note` | text | হ্যাঁ |  | |
+| `status` | varchar(10) | না | default 'new' | |
+| `handled_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `handled_at` | datetime | হ্যাঁ |  | |
+| `moved_from` | int(11) | হ্যাঁ |  | |
+| `moved_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `client_id` | varchar(64) | হ্যাঁ |  | |
+| `created_at` | timestamp | না | default current_timestamp() | |
+
+Unique: `uniq_site_photo_client`(sender_id,client_id)
+
+### `site_photo_projects`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `project_id` | int(11) | না | PK  | FK → `projects.id` |
+| `daily` | tinyint(1) | না | default 1 | |
+| `updated_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `updated_at` | datetime | না | default current_timestamp() on update current_timestamp() | |
+
+### `site_photo_reminders`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `project_id` | int(11) | না |  | FK → `projects.id` |
+| `remind_on` | date | না |  | |
+| `user_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `sent_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `created_at` | timestamp | না | default current_timestamp() | |
+
+### `site_photo_replies`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `post_id` | int(11) | না |  | FK → `site_photo_posts.id` |
+| `user_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `body` | text | না |  | |
+| `created_at` | timestamp | না | default current_timestamp() | |
+
+### `site_photo_seen`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `user_id` | int(11) | না | PK  | FK → `users.id` |
+| `post_id` | int(11) | না | default 0 | |
+| `reply_id` | int(11) | না | default 0 | |
 
 ## H. HR Operations, Onboarding & Recruitment
 
@@ -2608,6 +2680,9 @@ Unique: `uniq_session_key`(session_key)
 | `app_update_reminded_on` | date | হ্যাঁ |  | |
 | `can_view_chat_calendar` | tinyint(1) | না | default 0 | |
 | `can_manage_chat_calendar` | tinyint(1) | না | default 0 | |
+| `can_send_site_photos` | tinyint(1) | না | default 0 | |
+| `can_view_site_photos` | tinyint(1) | না | default 0 | |
+| `can_manage_site_photos` | tinyint(1) | না | default 0 | |
 | `can_view_asset_empties` | tinyint(1) | না | default 0 | |
 | `can_manage_asset_empties` | tinyint(1) | না | default 0 | |
 | `can_add_adhoc_approver` | tinyint(1) | না | default 0 | |

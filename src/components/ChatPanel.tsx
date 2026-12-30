@@ -15,6 +15,8 @@
 // 'receive_message' socket event to every member's open ChatPanel.
 
 import type { CalendarTarget } from './chat/ChatCalendar';
+import { useSitePhotos } from '../lib/useSitePhotos';
+import { siteChanged } from '../lib/sitePhotos';
 import { quoteOfMessage, quoteOfReply } from '../lib/chatQuote';
 import { QuoteThumb, QuoteWords } from './chat/ChatQuote';
 import { ChatImageViewer, photoItem, type ChatImageItem, type ChatViewerActions, chatAttachmentUrl } from './chat/ChatImageViewer';
@@ -220,6 +222,7 @@ function chatPageHidden(): boolean {
 // Credence Mail inside the chat window (rail -> Mail) — its own chunk, loaded on first open.
 const CredenceMail = React.lazy(() => import('./mail/CredenceMail').then((m) => ({ default: m.CredenceMail })));
 // Calendar (rail -> Calendar; the top of the list on a phone) — the same.
+const SitePhotos = React.lazy(() => import('./chat/SitePhotos').then((m) => ({ default: m.SitePhotos })));
 const ChatCalendar = React.lazy(() => import('./chat/ChatCalendar').then((m) => ({ default: m.ChatCalendar })));
 
 // Every piece of state of the chat screen except the message box's text goes
@@ -308,6 +311,41 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     window.addEventListener('credence:chat-calendar', open);
     return () => window.removeEventListener('credence:chat-calendar', open);
   }, [canCalendar]);
+  // Site Photos (Module Access -> Chat: Site Photos; SitePhotoRoutes.ts checks the same three): a row in the list and,
+  // like a chat, the pane beside it.
+  const canSitePhotos = variant === 'fullscreen' && !inBubble && (user.role === 'superadmin' || !!user.can_send_site_photos || !!user.can_view_site_photos || !!user.can_manage_site_photos);
+  const siteMe = useSitePhotos(token, canSitePhotos);
+  const [siteOn, setSiteOn] = useChatState(false);
+  const siteOpen = siteOn && canSitePhotos && !calendarOpen;
+  const [siteTarget, setSiteTarget] = useChatState<number | null>(null);
+  const siteTargetDone = useCallback(() => setSiteTarget(null), []);
+  const openSitePhotos = useCallback(() => {
+    setMailOpen(false);
+    setActiveRoomId(null);
+    setSiteOn(true);
+  }, [setMailOpen]);
+  // Another chat opened: that one takes its place.
+  useEffect(() => {
+    if (activeRoomId) setSiteOn(false);
+  }, [activeRoomId]);
+  // A tapped notification of it (App.tsx).
+  useEffect(() => {
+    if (!canSitePhotos) return;
+    const open = () => {
+      try {
+        const t = sessionStorage.getItem('chat_site_photos_open');
+        if (t === null) return;
+        sessionStorage.removeItem('chat_site_photos_open');
+        setSiteTarget(Number(t) || 0);
+        openSitePhotos();
+      } catch {
+        // no storage: it is opened by hand
+      }
+    };
+    open();
+    window.addEventListener('credence:chat-site-photos', open);
+    return () => window.removeEventListener('credence:chat-site-photos', open);
+  }, [canSitePhotos, openSitePhotos]);
   const [mailUnread, setMailUnread] = useChatState(0);
   useEffect(() => {
     if (!canMail || variant !== 'fullscreen') return;
@@ -1354,6 +1392,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       void reloadListsRef.current(); // a list made there has a name to show here
     };
     socket.on('my_rooms_changed', onMyRooms);
+    socket.on('site_photos_changed', siteChanged);
     const onGroupCall = (d: { roomId: number; callId: string | null; kind?: 'audio' | 'video'; count?: number }) => {
       if (d.roomId !== activeRoomIdRef.current) return;
       setGroupCall(d.callId ? { callId: d.callId, kind: d.kind || 'audio', count: d.count || 0 } : null);
@@ -1460,6 +1499,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       socket.off('join_requests_changed', onJoinRequests);
       socket.off('room_updated', onRoomUpdated);
       socket.off('my_rooms_changed', onMyRooms);
+      socket.off('site_photos_changed', siteChanged);
       socket.off('gcall:room', onGroupCall);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3462,7 +3502,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         // Full screen: its right edge can be dragged (ChatListResizer); the open chat always keeps room for itself.
         // A tablet has no room for three columns: the list steps aside while the info / search panel is open.
         style={variant === 'fullscreen' ? listWidth : undefined}
-        className={`chat-list relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen || infoShown ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''} ${calendarOpen ? '!hidden' : ''} ${activeRoomId && (showInfoPanel || msgSearchOpen || infoShown) ? 'max-lg:!hidden' : ''}`}
+        className={`chat-list relative w-full ${variant === 'fullscreen' ? `md:w-[var(--chat-list-w,340px)] lg:w-[var(--chat-list-w,clamp(340px,30%,560px))] md:min-w-[280px] ${showInfoPanel || msgSearchOpen || infoShown ? 'md:max-w-[max(280px,calc(100%-900px))]' : 'md:max-w-[max(280px,calc(100%-484px))]'}` : 'md:w-[340px] lg:w-[30%] lg:min-w-[340px] lg:max-w-[560px]'} shrink-0 border-r border-slate-200 flex flex-col ${activeRoomId || siteOpen ? 'hidden md:flex' : 'flex'} ${mailOpen ? 'md:!hidden' : ''} ${calendarOpen ? '!hidden' : ''} ${activeRoomId && (showInfoPanel || msgSearchOpen || infoShown) ? 'max-lg:!hidden' : ''}`}
       >
         {variant === 'fullscreen' && <ChatListResizer />}
         <div className="pl-5 pr-3 pt-4 pb-1 flex items-center justify-between gap-1">
@@ -3766,6 +3806,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                   {archivedUnreadMsgs > 99 ? '99+' : archivedUnreadMsgs}
                 </span>
               )}
+            </button>
+          )}
+          {/* Site Photos: first in the list, while it is on for this account. */}
+          {listTab === 'chats' && siteMe && !showArchived && !picking && (roomSearch.trim() ? 'site photos'.includes(roomSearch.trim().toLowerCase()) : chip === 'all' || (chip === 'unread' && siteMe.unread > 0)) && (
+            <button type="button" onClick={openSitePhotos} data-testid="site-photos-row" className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 border-b border-slate-50 text-left select-none ${siteOpen ? 'bg-blue-50' : ''}`}>
+              <span className="w-12 h-12 shrink-0 rounded-full bg-blue-600 text-white flex items-center justify-center"><Camera className="w-5 h-5" /></span>
+              <span className="flex-1 min-w-0">
+                <span className="flex justify-between items-baseline gap-2">
+                  <span className="text-base leading-[22px] text-slate-900 truncate">Site Photos</span>
+                  {siteMe.last && <span className={`text-xs shrink-0 ${siteMe.unread ? 'text-slate-900 font-medium' : 'text-slate-500'}`}>{listTimeLabel(siteMe.last.at)}</span>}
+                </span>
+                <span className="flex justify-between items-center gap-2">
+                  <span className="text-sm text-slate-500 truncate">{siteMe.last?.text || (siteMe.team ? 'Photos from every project' : 'Send today’s photos here')}</span>
+                  {siteMe.unread > 0 && <span data-testid="site-photos-unread" className="shrink-0 bg-emerald-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1">{siteMe.unread > 99 ? '99+' : siteMe.unread}</span>}
+                </span>
+              </span>
             </button>
           )}
           {listTab === 'calls' && canCall && (
@@ -4183,8 +4239,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         )}
       </div>
 
+      {siteOpen && (
+        <div data-chat-pane className={`relative flex-1 min-w-0 flex flex-col bg-[#F7F8FA] ${mailOpen ? 'md:!hidden' : ''}`} data-testid="site-photos">
+          <React.Suspense fallback={<div className="flex-1 p-6 text-sm text-slate-400">Loading…</div>}>
+            <SitePhotos token={token} user={user} me={siteMe} onBack={() => setSiteOn(false)} target={siteTarget} onTargetDone={siteTargetDone} />
+          </React.Suspense>
+        </div>
+      )}
       {/* Main chat window */}
-      <div data-chat-pane {...drop.bind} className={`relative flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''} ${calendarOpen ? '!hidden' : ''}`}>
+      <div data-chat-pane {...drop.bind} className={`relative flex-1 min-w-0 flex-col bg-[#F7F8FA] ${activeRoomId ? 'flex' : 'hidden md:flex'} ${mailOpen ? 'md:!hidden' : ''} ${calendarOpen || siteOpen ? '!hidden' : ''}`}>
         {!activeRoom && drop.over && <DropHere note="Then choose who gets them" />}
         {!activeRoom ? (
           <ChatWelcome
