@@ -16,7 +16,7 @@ import { createAlert } from "./Alerts";
 import { isSeparatedJobStatus } from "./AccountBlock";
 import { EMPLOYEE_BOOL_FIELDS } from "./memoryDbFallback";
 import bcrypt from "bcryptjs";
-import { contactSimStatus, linkContactToSim } from "./SimContactLink";
+import { contactSimStatus, linkContactToSim, simsInStock } from "./SimContactLink";
 import { logExtensionChange } from "./ExtensionRoutes";
 import { clearEmployeeDirectoryCache } from "./EmployeeDirectoryRoutes";
 import type { Express } from "express";
@@ -560,6 +560,15 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
   app.get("/api/employees/contact-sim", authenticateToken, requireAdmin, requireModule("employees"), async (req: any, res) => {
     try {
       res.json(await contactSimStatus(queryDB, String(req.query.phone || "").slice(0, 60), Number(req.query.employee_id) || null));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The numbers Contact No. can be picked from: number, operator and type only — no limit or bill.
+  app.get("/api/employees/sim-stock", authenticateToken, requireAdmin, requireModule("employees"), requireModuleLayer("employees", "emp_sim_pick"), async (req: any, res) => {
+    try {
+      res.json(await simsInStock(queryDB, Number(req.query.employee_id) || null));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

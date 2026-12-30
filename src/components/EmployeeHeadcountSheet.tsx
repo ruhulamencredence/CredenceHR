@@ -56,7 +56,7 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' })
 // Can this account use the headcount / export here? Same rule as the
 // server's requireModuleLayer: saved layers decide; none saved = the
 // module's default (headcount on, export off). A Superadmin always can.
-export function employeeLayer(user: { role?: string; module_permission_layers?: Record<string, string[] | undefined> } | null, source: 'employees' | 'hr', what: 'headcount' | 'export' | 'photos' | 'photo_remind'): boolean {
+export function employeeLayer(user: { role?: string; module_permission_layers?: Record<string, string[] | undefined> } | null, source: 'employees' | 'hr', what: 'headcount' | 'export' | 'photos' | 'photo_remind' | 'sim_pick'): boolean {
   if (!user) return false;
   if (user.role === 'superadmin') return true;
   const mod = source === 'hr' ? 'hr_operations' : 'employees';
@@ -64,6 +64,8 @@ export function employeeLayer(user: { role?: string; module_permission_layers?: 
   const saved = user.module_permission_layers?.[mod];
   // Photos (EmployeePhotos.tsx): only when ticked.
   if (what === 'photos' || what === 'photo_remind') return source === 'employees' && !!saved?.includes(what === 'photos' ? 'emp_photos' : 'emp_photo_remind');
+  // Contact No. from the SIMs in stock: only when ticked.
+  if (what === 'sim_pick') return source === 'employees' && !!saved?.includes('emp_sim_pick');
   return saved && saved.length ? saved.includes(key) : what === 'headcount';
 }
 

@@ -145,6 +145,16 @@ export async function contactSimStatus(q: Q, raw: any, employeeId: number | null
   return { ...out, state: "stock" };
 }
 
+// The SIMs that saving would give (contactSimStatus "stock"): turned on, with nobody, and not another active
+// employee's Contact No. Offered under Contact No. to those with the layer "emp_sim_pick".
+export async function simsInStock(q: Q, employeeId: number | null): Promise<{ phone: string; operator: string; type: string }[]> {
+  const sims: any[] = (await q("SELECT phone_number, operator, sim_type FROM mobile_sims WHERE employee_id IS NULL AND status = 'active' ORDER BY phone_number")) || [];
+  if (!sims.length) return [];
+  const people: any[] = (await q("SELECT id, phone, is_active FROM all_employees WHERE phone IS NOT NULL AND phone <> ''")) || [];
+  const taken = new Set(people.filter((e) => isActive(e) && Number(e.id) !== employeeId).map((e) => normalizeMobile(e.phone)));
+  return sims.filter((s) => !taken.has(String(s.phone_number))).map((s) => ({ phone: String(s.phone_number), operator: String(s.operator || ""), type: String(s.sim_type || "") }));
+}
+
 // After an employee is saved: their Contact No. is a SIM in stock -> theirs.
 // Returns the number given, or null. Never fails the save itself.
 export async function linkContactToSim(q: Q, employeeId: number, actorId: number | null): Promise<string | null> {

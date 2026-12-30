@@ -37,6 +37,8 @@ const keyboardPx = (): number => {
 export interface ComboOption {
   value: string;
   label: string;
+  // Small grey words at the end of the row.
+  note?: string;
   disabled?: boolean;
 }
 
@@ -62,11 +64,12 @@ interface ListProps {
   selected: string | null;
   onPick: (o: ComboOption) => void;
   empty: React.ReactNode;
+  heading?: string;
   label: string;
   listRef: React.RefObject<HTMLDivElement | null>;
 }
 
-function ComboList({ anchor, options, active, setActive, selected, onPick, empty, label, listRef }: ListProps) {
+function ComboList({ anchor, options, active, setActive, selected, onPick, empty, heading, label, listRef }: ListProps) {
   const [pos, setPos] = useState<{ left: number; top: number; width: number; up: boolean; max: number } | null>(null);
   useLayoutEffect(() => {
     const place = () => {
@@ -116,6 +119,7 @@ function ComboList({ anchor, options, active, setActive, selected, onPick, empty
       className="fixed z-[2000] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl py-1 text-left"
       style={{ left: pos.left, width: pos.width, maxHeight: pos.max, ...(pos.up ? { bottom: window.innerHeight - pos.top + 4 } : { top: pos.top + 4 }) }}
     >
+      {heading && <div className="px-3 pt-1 pb-1.5 text-[11px] font-semibold text-slate-500">{heading}</div>}
       {options.length === 0 ? (
         <div className="px-3 py-2 text-xs text-slate-500">{empty}</div>
       ) : (
@@ -137,7 +141,14 @@ function ComboList({ anchor, options, active, setActive, selected, onPick, empty
               o.disabled ? 'text-slate-300 cursor-not-allowed' : i === active ? 'bg-blue-50 text-blue-800' : 'text-slate-700'
             } ${o.value === selected ? 'font-semibold' : ''}`}
           >
-            {o.label || ' '}
+            {o.note ? (
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="tabular-nums">{o.label}</span>
+                <span className="text-xs font-normal text-slate-500 truncate">{o.note}</span>
+              </span>
+            ) : (
+              o.label || ' '
+            )}
           </button>
         ))
       )}
@@ -185,6 +196,10 @@ export const Combobox: React.FC<{
   value: string;
   onChange: (value: string) => void;
   options: string[];
+  // Suggestions with a note each, under a heading (in place of `options`). The heading
+  // gets how many; when nothing fits what is typed there is no list, so any other text is simply kept.
+  items?: ComboOption[];
+  heading?: string;
   className?: string;
   placeholder?: string;
   disabled?: boolean;
@@ -192,14 +207,14 @@ export const Combobox: React.FC<{
   id?: string;
   ariaLabel?: string;
   onFocus?: () => void;
-}> = ({ value, onChange, options, className = '', placeholder, disabled, required, id, ariaLabel = 'Value', onFocus }) => {
+}> = ({ value, onChange, options, items, heading, className = '', placeholder, disabled, required, id, ariaLabel = 'Value', onFocus }) => {
   const [open, setOpen] = useState(false);
   const [typing, setTyping] = useState(false);
   const [active, setActive] = useState(0);
   const wrap = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const all = useMemo(() => [...new Set(options.filter(Boolean))].map((o) => ({ value: o, label: o })), [options]);
+  const all = useMemo<ComboOption[]>(() => items || [...new Set(options.filter(Boolean))].map((o) => ({ value: o, label: o })), [options, items]);
   const shown = typing ? narrow(all, value) : all;
   useOutside(open, () => setOpen(false), wrap, list);
   const show = () => {
@@ -263,8 +278,9 @@ export const Combobox: React.FC<{
           }
         }}
       />
-      {open && (
+      {open && (!items || shown.length > 0 || !value.trim()) && (
         <ComboList
+          heading={heading && shown.length ? `${heading} · ${shown.length}` : undefined}
           anchor={wrap}
           listRef={list}
           options={shown}
@@ -273,11 +289,11 @@ export const Combobox: React.FC<{
           selected={value}
           onPick={pick}
           label={ariaLabel}
-          empty={
+          empty={items ? 'Nothing in the list.' : (
             <>
               Use “<span className="font-semibold text-slate-700">{value.trim()}</span>”
             </>
-          }
+          )}
         />
       )}
     </div>

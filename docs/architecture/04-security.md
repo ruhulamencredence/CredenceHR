@@ -698,7 +698,7 @@ CredenceHR / Credence Chat icon যেটা চাপা হয় সেটা
 - Server file-এর ভেতর দেখে ধরন ঠিক করে (শুধু PNG / WebP, ১ MB), তারপর ছবিটা নতুন করে আঁকে; SVG বা অন্য কিছু ঢোকে না, আসল file-এর বাড়তি তথ্যও থাকে না। যোগ ও চালু-বন্ধ `chat_audit`-এ লেখা হয়।
 - পাঠানোর সময় client শুধু id দেয়; নাম server নিজে বসায়, বন্ধ sticker 404। ছবি দেখতে sign-in ও Chat লাগে।
 
-**Contact No. ↔ SIM (২৬ ডিসেম্বর):** Employees module-এর account Contact No. save করলে stock-এর SIM সেই কর্মীর হতে পারে, আর Mobile Bill-এর account SIM দিলে / ফেরত নিলে Contact No. বদলাতে পারে — দুটোই শুধু ওই একটা নম্বরের জন্য, আর লগে কে করেছেন থাকে। কারো হাতে থাকা SIM এভাবে সরানো যায় না। `GET /api/employees/contact-sim` limit বা bill দেখায় না, শুধু নম্বরটা কার কাছে।
+**Contact No. ↔ SIM (২৬ ডিসেম্বর):** Employees module-এর account Contact No. save করলে stock-এর SIM সেই কর্মীর হতে পারে, আর Mobile Bill-এর account SIM দিলে / ফেরত নিলে Contact No. বদলাতে পারে — দুটোই শুধু ওই একটা নম্বরের জন্য, আর লগে কে করেছেন থাকে। কারো হাতে থাকা SIM এভাবে সরানো যায় না। `GET /api/employees/contact-sim` limit বা bill দেখায় না, শুধু নম্বরটা কার কাছে। Stock-এর নম্বরের তালিকা (`GET /api/employees/sim-stock`, ৩০ ডিসেম্বর) শুধু Employees module-এর `emp_sim_pick` layer-এ (explicit-only) আর Superadmin-এর; তাতে নম্বর, operator, type ছাড়া কিছু নেই।
 
 **Exit পাতা থেকে SIM ফেরত (২৭ ডিসেম্বর):** `POST /api/exit-requests/:id/sims/:simId/not-given` — Exit module + `exit_dues` + explicit layer `exit_sim_return` (শুরুতে শুধু Superadmin)। Server নিজে দেখে SIM-টা ওই Exit-এর কর্মীর নামেই আছে কি না; অন্য কারো SIM বা এর মধ্যে বদলে যাওয়া SIM হলে 409। কে করেছেন SIM-এর log-এ থাকে।
 
