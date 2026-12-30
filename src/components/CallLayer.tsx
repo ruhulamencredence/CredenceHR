@@ -44,6 +44,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2, ScreenShare, ScreenShareOff, Ellipsis, MessageSquareText, AudioLines, UserPlus } from 'lucide-react';
 import { canCaptureScreen, captureScreen } from '../lib/phoneScreen';
+import { useMicWatch } from '../lib/useMicWatch';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { callAudioAvailable, callOverLockScreen, setCallSpeaker, startCallAudio, stopCallAudio, takePendingCall, onCallAction, onCallHangup, onPictureInPicture, cancelIncomingCallScreen, phoneRingFirst, onRingHandover } from '../lib/callAudio';
 import { Capacitor } from '@capacitor/core';
@@ -938,6 +939,23 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     fly(emoji, 'You');
     setPanel('');
   };
+  // Another microphone in the place of the one in use, for everyone in the call.
+  const putMic = async (old: MediaStreamTrack, fresh: MediaStreamTrack) => {
+    const stream = localRef.current;
+    fresh.enabled = !mutedRef.current;
+    try {
+      await pcRef.current?.getSenders().find((x) => x.track === old)?.replaceTrack(fresh);
+    } catch (e) {
+      fresh.stop();
+      throw e;
+    }
+    await mesh.current.replace(old, fresh);
+    fresh.enabled = !mutedRef.current;
+    stream?.removeTrack(old);
+    stream?.addTrack(fresh);
+    old.stop();
+  };
+  const micProblem = useMicWatch(phase === 'outgoing' || phase === 'connecting' || phase === 'active', localRef, putMic);
   // Noise cancellation on / off: browsers can't change it on an open
   // microphone, so a second one is opened and takes the first one's place in
   // the call (replaceTrack). "exact": without it the new one just shares the
@@ -951,18 +969,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     try {
       const fresh = (await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: { exact: next } }, video: false })).getAudioTracks()[0];
       if (localRef.current !== stream) return fresh.stop(); // the call ended meanwhile
-      fresh.enabled = !mutedRef.current;
-      try {
-        await pcRef.current?.getSenders().find((x) => x.track === old)?.replaceTrack(fresh);
-      } catch (e) {
-        fresh.stop();
-        throw e;
-      }
-      await mesh.current.replace(old, fresh);
-      fresh.enabled = !mutedRef.current;
-      stream.removeTrack(old);
-      stream.addTrack(fresh);
-      old.stop();
+      await putMic(old, fresh);
       setNoise(next);
     } catch {
       setNotice("Couldn't change noise cancellation.");
@@ -1457,6 +1464,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
               </div>
             )}
             {phase === 'active' && net === 1 && !trouble && <div className="text-[13px] text-amber-300 bg-[#17120f]/85 rounded-full px-3.5 py-1">Weak network</div>}
+            {micProblem && !muted && phase !== 'incoming' && <div role="alert" data-testid="call-mic-problem" className="max-w-md text-[13px] text-amber-300 bg-[#17120f]/85 rounded-2xl px-3.5 py-1.5 text-center">{micProblem}</div>}
             {notice && <div role="status" className="text-[13px] text-white bg-[#17120f]/85 rounded-full px-3.5 py-1 text-center">{notice}</div>}
           </div>
 

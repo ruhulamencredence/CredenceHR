@@ -19,6 +19,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Users, ScreenShare, ScreenShareOff } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../lib/statusBarIcons';
+import { useMicWatch } from '../lib/useMicWatch';
 import { Capacitor } from '@capacitor/core';
 import { keepSharp, takeTrack } from '../lib/callMesh';
 import { canCaptureScreen, captureScreen } from '../lib/phoneScreen';
@@ -373,15 +374,21 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
   };
 
   const attempt = useRef(0);
+  // The starter's microphone, opened before anybody is rung.
+  const ready = useRef<{ kind: Kind; media: MediaStream } | null>(null);
+  const starting = useRef(false);
   const join = useCallback(
     async (d: { callId: string; roomId: number; title: string; kind: Kind }) => {
-      if (callRef.current || joining) return;
+      const got = ready.current;
+      ready.current = null;
+      if (callRef.current || joining) return got?.media.getTracks().forEach((t) => t.stop());
       stopRinging();
       setNotice('');
       setJoining(true);
       const mine = ++attempt.current;
       try {
-        const media = await getMedia(d.kind);
+        if (got && got.kind !== d.kind) got.media.getTracks().forEach((t) => t.stop());
+        const media = got?.kind === d.kind ? got.media : await getMedia(d.kind);
         if (mine !== attempt.current) {
           // Left while the phone was still opening the camera / microphone.
           media.getTracks().forEach((t) => t.stop());
@@ -513,11 +520,26 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
 
   // Start / join from Chat.
   useEffect(() => {
-    const onStart = (e: Event) => {
+    const onStart = async (e: Event) => {
       const d = (e as CustomEvent<GroupCallDetail>).detail;
-      if (!d || callRef.current) return;
+      if (!d || callRef.current || starting.current) return;
+      // The microphone first: without one, nobody's phone may ring.
+      starting.current = true;
+      let media: MediaStream;
+      try {
+        media = await getMedia(d.kind);
+      } catch (err: any) {
+        return flash(err.message);
+      } finally {
+        starting.current = false;
+      }
+      if (callRef.current) return media.getTracks().forEach((t) => t.stop());
       (getChatSocket() || connectChatSocket(token)).emit('gcall:start', { roomId: d.roomId, kind: d.kind }, (r: any) => {
-        if (!r?.ok) return flash(r?.error || "Couldn't start the call.");
+        if (!r?.ok) {
+          media.getTracks().forEach((t) => t.stop());
+          return flash(r?.error || "Couldn't start the call.");
+        }
+        ready.current = { kind: d.kind, media };
         void joinRef.current({ callId: r.callId, roomId: d.roomId, title: d.title, kind: r.kind || d.kind });
       });
     };
@@ -670,6 +692,17 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
     for (const [id, pc] of pcs.current) await applyShare(id, pc);
   };
 
+  const putMic = async (old: MediaStreamTrack, fresh: MediaStreamTrack) => {
+    fresh.enabled = old.enabled;
+    if (roomRef.current) await [...roomRef.current.localParticipant.audioTrackPublications.values()].find((x: any) => x.source === 'microphone')?.track?.replaceTrack(fresh, true);
+    for (const pc of pcs.current.values()) await pc.getSenders().find((x) => x.track === old)?.replaceTrack(fresh);
+    fresh.enabled = old.enabled;
+    localRef.current?.removeTrack(old);
+    localRef.current?.addTrack(fresh);
+    old.stop();
+  };
+  const micProblem = useMicWatch(!!call, localRef, putMic);
+
   // ---- controls -------------------------------------------------------------------
   const toggleMute = () => {
     const next = !muted;
@@ -802,6 +835,7 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
           <button type="button" onClick={() => void stopShare()} className="underline font-semibold">Stop</button>
         </div>
       )}
+      {!pip && micProblem && !muted && <div role="alert" data-testid="call-mic-problem" className="mx-auto mt-2 max-w-[90vw] text-xs text-amber-300 bg-black/60 rounded-2xl px-3 py-1.5 text-center">{micProblem}</div>}
       {!pip && notice && <div className="mx-auto mt-2 text-xs text-white/85 bg-black/40 rounded-full px-3 py-1">{notice}</div>}
 
       {!pip && <div className="pt-4 px-2 flex flex-wrap items-start justify-center gap-x-1 gap-y-3 sm:gap-6" style={{ paddingBottom: 'max(2.5rem, calc(var(--native-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 1.5rem))' }}>
