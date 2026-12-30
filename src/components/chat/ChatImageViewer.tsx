@@ -44,6 +44,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Copy, Download, Share2, Flag, Ban, Forward, MessageSquareShare, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { UserAvatar } from '../UserAvatar';
 import { apiUrl } from '../../lib/api';
+import { asJpeg, jpgName } from '../../lib/imageCompress';
 import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { ChatPhotoMarkup } from './ChatPhotoMarkup';
@@ -638,9 +639,15 @@ export const ChatImageViewer: React.FC<{
     try {
       const url = await chatAttachmentUrl(token, cur.id);
       if (!url) return;
-      const blob = await (await fetch(url)).blob();
+      let blob = await (await fetch(url)).blob();
       const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
-      const name = cur.filename || `chat-photo-${cur.id}.${ext}`;
+      let name = cur.filename || `chat-photo-${cur.id}.${ext}`;
+      // Saved as a JPEG, whatever it was sent as (lib/saveAs.ts does the same).
+      const jpeg = share || blob.type === 'image/jpeg' ? null : await asJpeg(blob);
+      if (jpeg) {
+        blob = jpeg;
+        name = jpgName(name);
+      }
       await (share ? shareBlobCrossPlatform : saveBlobCrossPlatform)(blob, name);
     } finally {
       setSaving(false);

@@ -49,6 +49,22 @@ async function drawWithin(blob: Blob, pixels: number): Promise<{ canvas: HTMLCan
 
 const toJpeg = (canvas: HTMLCanvasElement, quality: number) => new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', quality));
 
+/** A PNG / WebP picture as a JPEG of the same size, for saving (30 Dec 2026); a JPEG comes back untouched, null when it
+ *  is not such a picture (a GIF would stop moving) or can't be drawn. */
+export async function asJpeg(blob: Blob): Promise<Blob | null> {
+  const type = (blob.type || '').toLowerCase();
+  if (type === 'image/jpeg' || type === 'image/jpg') return blob;
+  if (!['image/png', 'image/webp'].includes(type) || typeof createImageBitmap !== 'function') return null;
+  try {
+    // A phone's browser gives an empty canvas above some 16 megapixels.
+    const drawn = await drawWithin(blob, 16_000_000);
+    return drawn && (await toJpeg(drawn.canvas, 0.95));
+  } catch {
+    return null;
+  }
+}
+export const jpgName = (name: string) => (name.replace(/\.(png|webp|jpe?g|jfif|gif|bmp|avif|heic)$/i, '') || 'photo') + '.jpg';
+
 /** Does the file carry hidden metadata (EXIF / XMP — where a phone writes the GPS position)? */
 async function hasMetadata(blob: Blob): Promise<boolean> {
   // latin1: one letter per byte.
