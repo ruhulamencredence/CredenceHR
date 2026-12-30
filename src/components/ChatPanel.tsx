@@ -3123,7 +3123,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                         }}
                         onTouchEnd={cancelPress}
                         onTouchMove={cancelPress}
-                        className={`group relative text-[15px] leading-[1.38] md:text-[14.2px] md:leading-5 text-slate-900 select-none md:select-text ${
+                        // Not selectable on a phone, where a long press opens the menu. With a mouse the words can always be
+                        // marked and copied, also in a narrow window (Credence Chat made small on a PC, 30 Dec 2026).
+                        className={`group relative text-[15px] leading-[1.38] md:text-[14.2px] md:leading-5 text-slate-900 select-none md:select-text pointer-fine:select-text ${
                           bare
                             ? 'px-1 py-0.5 border border-transparent'
                             : `${media ? `p-1.5 ${mediaText ? 'min-w-[220px]' : ''}` : 'px-3 py-1.5'} rounded-[18px] border ${bubbleCorners} ${
