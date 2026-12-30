@@ -852,6 +852,12 @@ export async function ensureSchemaMigrations(dbPool: mysql.Pool | null, deps: { 
     if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_edit_chat_photos column: " + err.message);
   }
   try {
+    // Chat -> camera: photo ratio 4:3 / 16:9 / 1:1 (chat/ChatCamera.tsx): OFF until given in Module Access.
+    await dbPool.query(`ALTER TABLE users ADD COLUMN can_set_chat_camera_ratio TINYINT(1) NOT NULL DEFAULT 0`);
+  } catch (err: any) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.warn("⚠️ Could not add users.can_set_chat_camera_ratio column: " + err.message);
+  }
+  try {
     // Chat -> "Message <name>" on a group member's message (chat/ChatExtras.tsx MessageMenu): ON by default (chatDefaults below).
     await dbPool.query(`ALTER TABLE users ADD COLUMN can_message_group_members TINYINT(1) NOT NULL DEFAULT 0`);
   } catch (err: any) {

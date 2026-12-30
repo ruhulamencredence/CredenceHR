@@ -462,7 +462,7 @@ const SenderView: React.FC<{ token: string; user: User; picture: number | null; 
       </div>
       <input ref={files} type="file" accept={PHOTO_TYPES} multiple hidden data-testid="site-files" onChange={(e) => { add(Array.from(e.target.files || [])); e.target.value = ''; }} />
       {camera && (
-        <ChatCamera canVideo={false} roomName="Project Photos" onClose={() => setCamera(false)} onGallery={() => { setCamera(false); files.current?.click(); }} onUnavailable={(why) => { setCamera(false); setError(why); }}
+        <ChatCamera canVideo={false} canRatio={user.role === 'superadmin' || !!user.can_set_chat_camera_ratio} roomName="Project Photos" onClose={() => setCamera(false)} onGallery={() => { setCamera(false); files.current?.click(); }} onUnavailable={(why) => { setCamera(false); setError(why); }}
           onSend={(file, caption) => { setCamera(false); const old = drafts || []; setDrafts([...old, { key: `c${Date.now()}`, file, caption: caption || old[0]?.caption || '' }]); }} />
       )}
       {drafts && (

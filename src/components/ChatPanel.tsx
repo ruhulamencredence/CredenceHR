@@ -5606,6 +5606,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {cameraOpen && activeRoom && (
         <ChatCamera
           canVideo={canSendVideo}
+          canRatio={user.role === 'superadmin' || !!user.can_set_chat_camera_ratio}
           roomName={roomDisplayName(activeRoom, user.id)}
           onClose={() => setCameraOpen(false)}
           onGallery={() => {

@@ -97,6 +97,7 @@ type FlagKey =
   | 'can_view_asset_empties'
   | 'can_manage_asset_empties'
   | 'can_edit_chat_photos'
+  | 'can_set_chat_camera_ratio'
   | 'can_share_to_chat'
   | 'can_message_group_members'
   | 'can_schedule_chat_message'
@@ -175,6 +176,7 @@ const FLAGS: FlagDef[] = [
   { key: 'can_view_message_info', label: 'Chat: message info', desc: 'An (i) beside their own messages, and Info in the message menu: how many have seen it, who and when, who has only received it and who has not. Only for messages they sent. People who turned read receipts off are not shown as having seen it.', section: 'general', endpoint: 'chat-message-info-access', parent: 'can_use_chat' },
   { key: 'can_use_chat_notes', label: 'Chat: message yourself', desc: 'A "My notes" chat (আমার নোট) at the top of Chats, like WhatsApp\'s own chat: keep text, photos, files, voice notes and links for yourself, and forward messages into it. Only you can see it; no calls or notifications.', section: 'general', endpoint: 'chat-notes-access', parent: 'can_use_chat' },
   { key: 'can_edit_chat_photos', label: 'Chat: edit photos before sending', desc: 'In the photo preview before sending: draw, write text, put a box or arrow, blur a part (a phone number, an amount), crop and rotate, with undo / redo. All done on their own device; the edited photo is what is sent. Without it only Rotate is there, as before.', section: 'general', endpoint: 'chat-photo-edit-access', parent: 'can_use_chat' },
+  { key: 'can_set_chat_camera_ratio', label: 'Chat: camera photo ratio', desc: 'In the camera inside Chat (phone): choose 4:3, 16:9 or 1:1 before taking a photo; their phone remembers the choice. Without it photos are 4:3, the whole picture the camera sees.', section: 'general', endpoint: 'chat-camera-ratio-access', parent: 'can_use_chat' },
   { key: 'can_share_to_chat', label: 'Chat: share from phone', desc: 'Android app: "Credence Chat" shows in the phone\'s own Share list (Gallery, File Manager, a browser…). Photos, videos and files go to up to 5 chats with a caption; a text or link goes into the message box. Needs the newest APK. While off, Credence Chat is not in that list.', section: 'general', endpoint: 'chat-share-in-access', parent: 'can_use_chat' },
   { key: 'can_message_group_members', label: 'Chat: message a group member', desc: 'In a group or community: "Message <name>" and "Reply privately" on someone else\'s message, and tapping a member in Group info, the sender\'s name or photo beside a message, or an @name in it shows their card (Employee ID, designation, office phone / email, groups in common) with Message. Only people who have Chat can be messaged, as with New chat. On with Chat; untick to take it away.', section: 'general', endpoint: 'chat-member-message-access', parent: 'can_use_chat' , defaultOn: true },
   { key: 'can_share_screen', label: 'Chat: screen sharing', desc: 'May share their screen during an audio / video call (one-to-one or group), from a computer or the Android app. On a phone, Android asks every time before anything is shown.', section: 'general', endpoint: 'chat-screen-share-access', parent: 'can_use_calls' , defaultOn: true },
