@@ -91,11 +91,13 @@ export interface ChatViewerActions {
 
 // messageId -> object URL of the photo, for the whole session (the bubbles and
 // the viewer use the same one; nothing is downloaded twice).
+// A negative number is a photo of Site Photos (SitePhotos.tsx), from its own route.
+const fileUrl = (id: number, thumb = false) => apiUrl((id < 0 ? `/api/site-photos/files/${-id}` : `/api/chat/messages/${id}/attachment`) + (thumb ? '?thumb=1' : ''));
 const urlCache = new Map<number, Promise<string | null>>();
 export function chatAttachmentUrl(token: string, messageId: number): Promise<string | null> {
   let p = urlCache.get(messageId);
   if (!p) {
-    p = fetch(apiUrl(`/api/chat/messages/${messageId}/attachment`), {
+    p = fetch(fileUrl(messageId), {
       headers: { Authorization: `Bearer ${token}` }
     })
       .then(async (res) => (res.ok ? URL.createObjectURL(await res.blob()) : null))
@@ -134,7 +136,7 @@ export function chatThumbUrl(token: string, messageId: number): Promise<string |
   let p = thumbCache.get(messageId);
   if (!p) {
     p = thumbSlot().then(() =>
-      fetch(apiUrl(`/api/chat/messages/${messageId}/attachment?thumb=1`), {
+      fetch(fileUrl(messageId, true), {
         headers: { Authorization: `Bearer ${token}` }
       })
         .then(async (res) => (res.ok ? URL.createObjectURL(await res.blob()) : null))

@@ -987,6 +987,26 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // New site photos, a reply or "photos needed" (SitePhotoRoutes.ts): Chat, on Site Photos.
+  const openSitePhotos = (projectId?: string | number | null) => {
+    try {
+      sessionStorage.setItem('chat_site_photos_open', String(Number(projectId) || 0));
+    } catch {
+      // storage unavailable — Chat still opens
+    }
+    setSelfServiceView(null);
+    setShowProfilePage(false);
+    setShowAlertsPage(false);
+    setShowChat(true);
+    setTimeout(() => window.dispatchEvent(new CustomEvent('credence:chat-site-photos')), 0);
+  };
+  useEffect(() => {
+    const on = (e: Event) => openSitePhotos((e as CustomEvent).detail?.projectId);
+    window.addEventListener('credence:open-site-photos', on);
+    return () => window.removeEventListener('credence:open-site-photos', on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Push notifications — registers this device's FCM token (no-op on web /
   // without Firebase configured, see pushNotifications.ts). Tapping a Chat
   // push while the app was backgrounded/closed jumps straight into that
@@ -1015,6 +1035,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
         openProfilePhoto();
         return;
       }
+      if (d.type === 'site_photos') return openSitePhotos(d.relatedId);
       if (d.type === 'meeting_calendar') return openMeetingCalendar(d.relatedType, d.relatedId);
       if (d.roomId && Number(d.roomId)) {
         setShowAlertsPage(false);
@@ -1064,6 +1085,7 @@ export default function App({ freshLogin = false }: { freshLogin?: boolean } = {
             setTimeout(() => window.dispatchEvent(new CustomEvent(OPEN_APP_UPDATE_EVENT)), 800);
             return;
           }
+          if (a.type === 'site_photos') return openSitePhotos(a.relatedId);
           if (a.type === 'meeting_calendar') return openMeetingCalendar(a.relatedType, a.relatedId);
           setShowAlertsPage(true);
         }

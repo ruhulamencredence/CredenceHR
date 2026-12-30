@@ -89,6 +89,7 @@ import { registerEmployeeHeadcountRoutes } from "./EmployeeHeadcount";
 import { registerEmployeePhotoRoutes } from "./EmployeePhotos";
 import { registerAppUpdatesRoutes } from "./AppUpdates";
 import { registerMeetingCalendarRoutes } from "./MeetingCalendar";
+import { registerSitePhotoRoutes } from "./SitePhotoRoutes";
 import { registerSimInventoryRoutes } from "./SimInventory";
 import { registerAttendanceAdminEditRoutes } from "./AttendanceAdminEdit";
 import { ensureOvertimeSchema, registerOvertimeRoutes } from "./OvertimeRoutes";
@@ -4397,6 +4398,8 @@ async function startServer() {
   }
 
   registerChatRoutes(app, io, { authenticateToken, queryDB });
+  // Chat -> Site Photos: the shared inbox of the project sites' daily photos.
+  registerSitePhotoRoutes(app, io, { authenticateToken, queryDB });
   // Assistant live support — a human answers inside the Assistant (AssistantSupportRoutes.ts).
   registerAssistantSupportRoutes(app, { authenticateToken, queryDB, io });
   setupChatSocket(io, { queryDB, jwtSecret: JWT_SECRET });

@@ -1088,6 +1088,10 @@ export interface User {
   can_view_message_info?: boolean;
   can_view_chat_calendar?: boolean;
   can_manage_chat_calendar?: boolean;
+  // Chat -> Site Photos: send, the photo team, manage.
+  can_send_site_photos?: boolean;
+  can_view_site_photos?: boolean;
+  can_manage_site_photos?: boolean;
   // My Asset -> Empties due (AssetEmpties.ts); both off until given.
   can_view_asset_empties?: boolean;
   can_manage_asset_empties?: boolean;
@@ -2345,7 +2349,8 @@ export type AlertType =
   // An interview this account takes was set, moved or cancelled (RecruitmentRoutes.ts).
   | 'interview'
   // A meeting set, moved or cancelled, a month shared, or tomorrow's meeting (MeetingCalendar.ts) — opens Chat -> Calendar.
-  | 'meeting_calendar';
+  | 'meeting_calendar'
+  | 'site_photos';
 
 export interface Alert {
   id: number;

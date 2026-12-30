@@ -68,7 +68,13 @@
   "notice_targets",
   "notices",
   "report_email_log",
-  "ride_saved_places"
+  "ride_saved_places",
+  "site_photo_files",
+  "site_photo_posts",
+  "site_photo_projects",
+  "site_photo_reminders",
+  "site_photo_replies",
+  "site_photo_seen"
  ],
  "H. HR Operations, Onboarding & Recruitment": [
   "candidate_emails",
