@@ -141,3 +141,109 @@ export const EmployeeTeamCard: React.FC<{ token: string; employeeId: number; has
     </div>
   );
 };
+
+// Employees -> Add Employee -> Supervisor: the same choice before the record
+// exists. The team is saved with the employee (POST /api/employees team_id).
+interface NewTeamInfo {
+  can_edit: boolean;
+  teams: { id: number; name: string; department_id: number; department: string | null; supervisor_name: string | null; everyone_else: boolean }[];
+  heads: { department_id: number; name: string }[];
+  rules: { team_id: number; branch: string; department_id: number | null }[];
+}
+
+export const NewEmployeeTeam: React.FC<{
+  token: string;
+  departmentId: number | null;
+  branchName: string | null;
+  // Active, with a login: the only people a team can hold.
+  canJoin: boolean;
+  value: string;
+  onChange: (teamId: string) => void;
+}> = ({ token, departmentId, branchName, canJoin, value, onChange }) => {
+  const [info, setInfo] = useState<NewTeamInfo | null>(null);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const res = await fetch(apiUrl('/api/employees/new/team'), { headers: { Authorization: `Bearer ${token}` } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Couldn't load the teams.");
+      setInfo(data);
+    } catch (e: any) {
+      setError(e.message || "Couldn't load the teams.");
+    }
+  }, [token]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (!info) {
+    return error ? (
+      <p className="text-xs text-red-600">
+        {error} <button type="button" onClick={() => void load()} className="font-semibold underline">Retry</button>
+      </p>
+    ) : (
+      <p className="text-xs text-slate-400">Loading…</p>
+    );
+  }
+  const same = (a: string | null, b: string | null) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+  const picked = info.teams.find((t) => String(t.id) === value) || null;
+  // Left blank: the first new-joiner rule that fits, else the Department's "everyone else" team.
+  const rule = canJoin && branchName ? info.rules.find((r) => same(r.branch, branchName) && (r.department_id == null || r.department_id === departmentId)) : undefined;
+  const byRule = rule ? info.teams.find((t) => t.id === rule.team_id) || null : null;
+  const catchAll = departmentId ? info.teams.find((t) => t.everyone_else && t.department_id === departmentId) || null : null;
+  const team = picked || byRule || catchAll;
+  const head = departmentId ? info.heads.find((h) => h.department_id === departmentId) || null : null;
+  const from = team?.supervisor_name ? { name: team.supervisor_name, source: 'team' as const, why: team.name } : head ? { name: head.name, source: 'head' as const, why: null } : null;
+  const label = (t: NewTeamInfo['teams'][number]) => [t.name, t.department, t.supervisor_name ? `Supervisor: ${t.supervisor_name}` : 'No Supervisor'].filter(Boolean).join(' · ');
+  // The chosen Department's teams first.
+  const teams = [...info.teams].sort((a, b) => Number(b.department_id === departmentId) - Number(a.department_id === departmentId));
+
+  return (
+    <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50/40 p-3.5 space-y-3" data-testid="new-employee-team">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">From the Department</p>
+        {from ? (
+          <p className="text-sm text-slate-800 mt-1 flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold">{from.name}</span>
+            <SupervisorSourceTag source={from.source} />
+            {from.why && <span className="text-[11px] text-slate-500">{from.why}</span>}
+          </p>
+        ) : (
+          <p className="text-sm mt-1 text-slate-500">{departmentId ? 'Not set — no team Supervisor or Head' : 'Pick the Department (Employee Info) first.'}</p>
+        )}
+        <p className="text-[11px] text-slate-500 mt-1">Requests go to the Direct Supervisor above first, not this one.</p>
+      </div>
+      <div>
+        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1 flex items-center gap-1">
+          <Users2 className="w-3.5 h-3.5 text-slate-400" /> Team
+          {!info.can_edit && <Lock className="w-3 h-3 text-slate-400" />}
+        </label>
+        {!canJoin ? (
+          <p className="text-xs text-slate-500">A team only holds an active employee with a login account.</p>
+        ) : !info.can_edit ? (
+          <p className="text-xs text-slate-700">
+            {team ? label(team) : 'No team'}
+            <span className="block text-[11px] text-slate-400 mt-0.5">Only someone with the Departments "Edit / Add" permission can choose it.</span>
+          </p>
+        ) : (
+          <div className="sm:max-w-xl" data-testid="new-employee-team-picker">
+            <SearchSelect value={value} onChange={(e) => onChange(e.target.value)} aria-label="Team" className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none">
+              <option value="">— Select team (optional) —</option>
+              {teams.map((t) => (
+                <option key={t.id} value={String(t.id)}>
+                  {label(t)}
+                </option>
+              ))}
+            </SearchSelect>
+            {!picked && (
+              <p className="text-[11px] text-slate-500 mt-1">
+                {byRule ? `Left blank, they join "${byRule.name}" (its new-joiner rule).` : catchAll ? `Left blank, "${catchAll.name}" (everyone else in the Department) holds them.` : 'Left blank, they are in no team. You can set it later in Edit.'}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
