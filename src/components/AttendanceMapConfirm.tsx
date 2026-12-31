@@ -25,6 +25,9 @@ interface AttendanceMapConfirmProps {
   project: Project;
   coords: AttendanceFix;
   submitting: boolean;
+  // Why the last Submit did not go through — shown here, above the buttons (the
+  // card's own message line is behind this popup).
+  error?: string | null;
   onCancel: () => void;
   onConfirm: (remarks: string) => void;
   // Fires whenever the "Use current location" button gets a fresh GPS fix —
@@ -162,6 +165,7 @@ export default function AttendanceMapConfirm({
   project,
   coords,
   submitting,
+  error = null,
   onCancel,
   onConfirm,
   onCoordsChange,
@@ -195,8 +199,10 @@ export default function AttendanceMapConfirm({
   const [locating, setLocating] = useState(false);
   const [locateError, setLocateError] = useState<string | null>(null);
   // How sure the phone is of the spot (metres). Until it is within
-  // GOOD_ACCURACY_M the map keeps reading GPS (up to REFINE_MS) and Submit
-  // waits, so a coarse first fix can't mark someone "outside".
+  // GOOD_ACCURACY_M the map keeps reading GPS (up to refineWindowMs). Submit
+  // waits for it only while the fix reads outside the area or is weak, so a
+  // coarse first fix can't mark someone "outside"; inside the area it is ready
+  // at once and a better fix goes on being looked for behind it.
   const accuracyCircleRef = useRef<L.Circle | null>(null);
   const goodFix = (c: AttendanceFix) => c.accuracy != null && c.accuracy <= GOOD_ACCURACY_M;
   const [refining, setRefining] = useState(() => !goodFix(coords));
@@ -457,6 +463,17 @@ export default function AttendanceMapConfirm({
   const weakFix = fixQuality(liveCoords.accuracy) === 'weak';
   const weakTail = weakFix ? `. ${weakFixText(Number(liveCoords.accuracy))}` : '';
   const blocked = weakFixBlocks(liveCoords.accuracy);
+  // Inside the area with a usable fix (within ROUGH_ACCURACY_M): nothing to wait
+  // for — the same fix was taken after the full wait anyway. Many phones never
+  // get better than ±80-100 m indoors, and the wait began again each time the
+  // popup was reopened.
+  const locatingFirst = refining && !(inside === true && !offsite && !weakFix);
+  // Submit sends the fix on screen: no newer one may move it meanwhile.
+  const submit = () => {
+    runRef.current++;
+    setRefining(false);
+    onConfirm(remarks.trim());
+  };
   const status: { tone: 'ok' | 'warn' | 'bad' | 'plain'; text: string } = refining && !inside
     ? { tone: 'plain', text: `Finding your exact location…${accText}` }
     : !hasSite
@@ -575,6 +592,13 @@ export default function AttendanceMapConfirm({
               {offsite && <p className="mt-1 px-1 text-[11px] text-slate-500">It goes to your approvers and counts as attendance once approved.</p>}
             </div>
 
+            {error && !submitting && (
+              <div role="alert" data-testid="attendance-submit-error" className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-rose-700">
+                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                <span className="min-w-0">{error}</span>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
@@ -586,12 +610,12 @@ export default function AttendanceMapConfirm({
               </button>
               <button
                 type="button"
-                onClick={() => onConfirm(remarks.trim())}
-                disabled={submitting || refining || blocked || (offsite && !remarks.trim())}
+                onClick={submit}
+                disabled={submitting || locatingFirst || blocked || (offsite && !remarks.trim())}
                 className="liquid-glass-button h-12 rounded-full text-[15px] font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 disabled:active:scale-100"
               >
-                {(submitting || refining) && <Spinner size={16} />}
-                {refining ? 'Locating…' : blocked ? 'Weak GPS' : 'Submit'}
+                {(submitting || locatingFirst) && <Spinner size={16} />}
+                {locatingFirst ? 'Locating…' : blocked ? 'Weak GPS' : submitting ? 'Sending…' : 'Submit'}
               </button>
             </div>
           </div>

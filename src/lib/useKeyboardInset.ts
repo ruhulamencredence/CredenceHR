@@ -16,7 +16,9 @@ import { onKeyboardResize } from './keyboardResize';
 // Inside a box that already ends above the keyboard (the dashboard's chat
 // window, ChatHead.tsx) a popup must not lift itself again: that squeezed
 // New Chat into a strip at the top of the window. Such a box wraps its
-// content in <KeyboardAvoided>; inside it this returns 0.
+// content in <KeyboardAvoided>; inside it this returns 0. A popup opened from
+// there but drawn on document.body (createPortal) is not in that box: it is
+// wrapped in <KeyboardAvoided value={false}> (MailPopup; ChatPhotoMarkup in ChatImageViewer).
 const KeyboardAvoidedContext = createContext(false);
 export const KeyboardAvoided = KeyboardAvoidedContext.Provider;
 // The keyboard as it is right now, for a screen that opens while it is already up

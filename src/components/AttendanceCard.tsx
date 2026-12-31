@@ -120,6 +120,32 @@ async function getCurrentCoords(): Promise<AttendanceFix> {
   }
 }
 
+// Submit waits this long for the server's answer (a weak mobile connection can
+// lose it, and the browser itself would wait for many minutes), then this long
+// to ask whether the punch was recorded.
+const PUNCH_TIMEOUT_MS = 20000;
+const PUNCH_CHECK_MS = 8000;
+async function fetchJsonWithin(url: string, init: RequestInit, ms: number): Promise<{ ok: boolean; status: number; data: any }> {
+  const ctl = new AbortController();
+  const timer = window.setTimeout(() => ctl.abort(), ms);
+  try {
+    const res = await fetch(url, { ...init, signal: ctl.signal });
+    const text = await res.text();
+    let data: any = null;
+    let fromApp = true;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      fromApp = false;
+      // not from the app (a proxy's error page)
+    }
+    // (day-status answers null when there is nothing for the day yet)
+    return { ok: res.ok && fromApp, status: res.status, data: data || {} };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 // Straight-line distance in metres (same formula as the server's check).
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
@@ -323,6 +349,11 @@ export const AttendanceCard: React.FC<AttendanceCardProps> = ({ token, projects:
   // approval and counts once approved (AttendanceRoutes.ts offsitePunch).
   const [pending, setPending] = useState<{ kind: 'in' | 'out'; coords: AttendanceFix; offsite?: boolean } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Why the last Submit failed, shown inside the popup.
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  // Set when a Submit got no answer: the day as it was before that tap, to tell
+  // a punch that was recorded after all from one that never arrived.
+  const unansweredRef = useRef<{ kind: 'in' | 'out'; before: DayStatus | null } | null>(null);
 
   // Today's In / Out from every Project and the office device, each with the
   // place it was given (GET /api/attendance/day-status).
@@ -437,6 +468,8 @@ export const AttendanceCard: React.FC<AttendanceCardProps> = ({ token, projects:
       if (coords.mock) throw new Error(MOCK_LOCATION_MESSAGE);
       const at = placeOf(coords);
       setProjectId(at.projectId);
+      setSubmitError(null);
+      unansweredRef.current = null;
       setPending({ kind, coords, offsite: at.offsite });
     } catch (err: any) {
       void stopWarmGps();
@@ -452,52 +485,94 @@ export const AttendanceCard: React.FC<AttendanceCardProps> = ({ token, projects:
   const handleConfirmPending = async (remarks: string) => {
     if (!pending) return;
     const { kind, coords } = pending;
+    const word = kind === 'in' ? 'In Time' : 'Out Time';
     setSubmitting(true);
+    setSubmitError(null);
     setMessage(null);
+    const done = (text: string) => {
+      unansweredRef.current = null;
+      setMessage({ type: 'success', text });
+      setPending(null);
+      // The times on the card; the punch is recorded whether or not this answers.
+      void loadDay().catch(() => undefined);
+    };
+    // After a Submit without an answer: is the punch on record all the same?
+    // true / false, or null when the server can't be asked either.
+    const recordedAfterAll = async (): Promise<boolean | null> => {
+      const lost = unansweredRef.current;
+      if (!lost || lost.kind !== kind) return false;
+      try {
+        const r = await fetchJsonWithin(apiUrl('/api/attendance/day-status'), { headers: { Authorization: `Bearer ${token}` } }, PUNCH_CHECK_MS);
+        if (!r.ok) return null;
+        const now = r.data as DayStatus;
+        const at = (d: DayStatus | null) => (kind === 'in' ? [d?.check_in_at, d?.pending_offsite?.in_at] : [d?.check_out_at, d?.pending_offsite?.out_at]);
+        const was = at(lost.before);
+        const found = at(now).some((v, i) => !!v && v !== was[i]);
+        if (found) setStatus(now);
+        return found;
+      } catch {
+        return null;
+      }
+    };
     try {
-      const res = await fetch(apiUrl(`/api/attendance/check-${kind}`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          project_id: Number(projectId),
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          remarks: remarks || undefined,
-          // From the APK's own fix (lib/attendanceFix.ts); the server refuses a mock one.
-          ...(coords.mock !== undefined ? { mock: coords.mock } : {}),
-          // How sure the phone was of this spot (metres) — kept with the punch.
-          ...(coords.accuracy != null && Number.isFinite(coords.accuracy) ? { accuracy_m: Math.round(coords.accuracy) } : {}),
-          ...(pending.offsite ? { offsite: true } : {})
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `Failed to check ${kind}`);
-      if (data.pending !== undefined) {
-        setMessage({
-          type: 'success',
-          text: data.pending
-            ? `Sent for approval — your ${kind === 'in' ? 'In' : 'Out'} Time counts once it's approved. ${data.place || ''}`
-            : `Recorded — ${data.place || 'off-site'}.`
-        });
-        setPending(null);
-        await loadDay();
+      let answer: { ok: boolean; status: number; data: any } | null = null;
+      try {
+        answer = await fetchJsonWithin(
+          apiUrl(`/api/attendance/check-${kind}`),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({
+              project_id: Number(projectId),
+              latitude: coords.latitude,
+              longitude: coords.longitude,
+              remarks: remarks || undefined,
+              // From the APK's own fix (lib/attendanceFix.ts); the server refuses a mock one.
+              ...(coords.mock !== undefined ? { mock: coords.mock } : {}),
+              // How sure the phone was of this spot (metres) — kept with the punch.
+              ...(coords.accuracy != null && Number.isFinite(coords.accuracy) ? { accuracy_m: Math.round(coords.accuracy) } : {}),
+              ...(pending.offsite ? { offsite: true } : {})
+            })
+          },
+          PUNCH_TIMEOUT_MS
+        );
+      } catch {
+        // no connection, or no answer in time
+      }
+      if (!answer || answer.status >= 502) {
+        if (!unansweredRef.current) unansweredRef.current = { kind, before: status };
+        const recorded = await recordedAfterAll();
+        if (recorded) return done(`Your ${word} is recorded.`);
+        setSubmitError(
+          recorded === false
+            ? `No answer from the server — your ${word} is not recorded yet. Check your internet and tap Submit again.`
+            : `No internet connection, so we can't tell if your ${word} was recorded. When you are back online, tap Submit again.`
+        );
         return;
       }
-      setMessage({
-        type: 'success',
-        text: kind === 'in'
+      const data = answer.data;
+      if (!answer.ok) {
+        // "Already checked in" on the second tap: the first one had arrived.
+        if (unansweredRef.current && (await recordedAfterAll())) return done(`Your ${word} is recorded.`);
+        // Leave the map open so the user can see why (e.g. outside the radius)
+        // and back out instead of losing their place.
+        setSubmitError(data.error || `Your ${word} could not be recorded. Please try again.`);
+        return;
+      }
+      if (data.pending !== undefined) {
+        return done(
+          data.pending
+            ? `Sent for approval — your ${word} counts once it's approved. ${data.place || ''}`
+            : `Recorded — ${data.place || 'off-site'}.`
+        );
+      }
+      done(
+        kind === 'in'
           ? `Checked in — ${data.distance_m}m from ${data.project_name}.`
           : data.updated
             ? `Out Time updated — ${data.distance_m}m from ${data.project_name}. It goes for approval again.`
             : `Checked out — ${data.distance_m}m from ${data.project_name}.`
-      });
-      setPending(null);
-      // Refresh today's status.
-      await loadDay();
-    } catch (err: any) {
-      // Leave the map open so the user can see why (e.g. outside the radius)
-      // and back out instead of losing their place.
-      setMessage({ type: 'error', text: err.message || `Failed to check ${kind}` });
+      );
     } finally {
       setSubmitting(false);
     }
@@ -826,6 +901,7 @@ export const AttendanceCard: React.FC<AttendanceCardProps> = ({ token, projects:
           project={selectedProject}
           coords={pending.coords}
           submitting={submitting}
+          error={submitError}
           token={token}
           onCancel={() => {
             if (submitting) return;
