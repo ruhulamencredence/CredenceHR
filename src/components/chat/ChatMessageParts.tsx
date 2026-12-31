@@ -16,7 +16,8 @@ import { mentionPattern } from '../../lib/chatMentions';
 import { parseChat, type Inline } from '../../lib/chatFormat';
 import { batchOf, sentTogether } from '../../lib/chatPhotoBatch';
 import { useVideoThumb } from '../../lib/videoThumb';
-import { sendVideoThumb, sentVideoThumb } from '../../lib/chatOutbox';
+import { sendVideoThumb, sentPhoto, sentVideoThumb } from '../../lib/chatOutbox';
+import { bubbleSize } from '../../lib/imageCompress';
 
 export function timeOnly(iso: string): string {
   const d = new Date(iso);
@@ -379,11 +380,13 @@ export const AttachmentImage: React.FC<{ token: string; messageId: number; onOpe
   const url = useChatThumbUrl(token, messageId, near);
   // tile: one square of a photo album (the grid sets the size).
   if (!url) return <div ref={holder} className={tile ? 'w-full h-full bg-slate-200 animate-pulse' : 'w-64 h-44 max-w-full bg-slate-200 rounded-[13px] animate-pulse'} />;
+  const mine = tile ? undefined : sentPhoto(messageId)?.now;
   return (
     <img
       src={url}
       alt="attachment"
       data-testid="chat-photo"
+      style={mine && bubbleSize(mine)}
       className={tile ? 'w-full h-full object-cover cursor-pointer' : 'max-w-[min(340px,70vw)] max-h-[380px] rounded-[13px] object-cover cursor-pointer'}
       onClick={onOpen}
     />
