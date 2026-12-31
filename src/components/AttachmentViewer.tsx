@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Download, FileText, Loader2, Paperclip, Share2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import { openPdf } from '../lib/pdfjs';
+import { usePhotoRightClick } from './PhotoRightClick';
 import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../lib/saveFile';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 
@@ -54,6 +55,7 @@ export const AttachmentViewer: React.FC<{
   const pagesRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   useBackButtonClose(true, onClose);
+  const rightClick = usePhotoRightClick(kind === 'image' && blob ? { name: fileName, mime: blob.type, load: async () => blob } : null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -197,6 +199,7 @@ export const AttachmentViewer: React.FC<{
                   src={imgUrl}
                   alt={fileName}
                   onClick={() => setZoom((z) => !z)}
+                  onContextMenu={rightClick.open}
                   className={zoom ? 'max-w-none w-[200%] sm:w-auto cursor-zoom-out' : 'max-w-full max-h-[78dvh] object-contain mx-auto cursor-zoom-in rounded-xl'}
                 />
               </div>
@@ -221,6 +224,7 @@ export const AttachmentViewer: React.FC<{
           </div>
         </div>
       </div>
+      {rightClick.node}
     </div>,
     document.body
   );
