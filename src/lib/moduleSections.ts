@@ -7,10 +7,11 @@
 // (ModuleAccessPage.tsx) and the Access Template editor use the same ones.
 import type { AdminModuleKey } from '../types';
 
-export type SectionKey = 'general' | 'pepm' | 'hr' | 'attendance' | 'claims' | 'employees' | 'hrops' | 'payroll' | 'mail' | 'mis' | 'other';
+export type SectionKey = 'general' | 'chat' | 'pepm' | 'hr' | 'attendance' | 'claims' | 'employees' | 'hrops' | 'payroll' | 'mail' | 'mis' | 'other';
 
 export const SECTIONS: { key: SectionKey; label: string; hint: string }[] = [
-  { key: 'general', label: 'General', hint: 'Panels, calls, emailing reports and the AI Assistant.' },
+  { key: 'general', label: 'General', hint: 'Panels, emailing reports and the AI Assistant.' },
+  { key: 'chat', label: 'Chat', hint: 'Chatbox, audio / video calls, and everything inside a chat.' },
   { key: 'pepm', label: 'PEPM', hint: 'Budgets, MPR entries, reports and material dispatch.' },
   { key: 'hr', label: 'HR', hint: 'Dashboard, approvals, notices, departments, tasks and targets.' },
   { key: 'attendance', label: 'Attendance & Leave', hint: 'Attendance, roster, leave applications and leave balances.' },
@@ -33,7 +34,7 @@ export const MODULE_SECTION: Partial<Record<AdminModuleKey, SectionKey>> = {
   hr_operations: 'hrops', exit_offboarding: 'hrops', performance_management: 'hrops', recruitment: 'hrops', grievance_disciplinary: 'hrops', hr_analytics: 'hrops', management_dashboard: 'hr', data_import: 'hr', document_vault: 'hrops',
   payroll: 'payroll',
   mail_admin: 'mail',
-  users: 'mis', projects: 'mis', branches: 'mis', user_feedback: 'mis', chat_reports: 'mis', assistant_insights: 'mis', developer_options: 'mis', manage_extension: 'mis'
+  users: 'mis', projects: 'mis', branches: 'mis', user_feedback: 'mis', chat_reports: 'chat', assistant_insights: 'mis', developer_options: 'mis', manage_extension: 'mis'
 };
 export const sectionOfModule = (k: AdminModuleKey): SectionKey => MODULE_SECTION[k] || 'other';
 
