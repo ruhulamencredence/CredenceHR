@@ -4221,7 +4221,7 @@ async function startServer() {
   // Chat -> Calendar (MeetingCalendar.ts).
   registerMeetingCalendarRoutes(app, { authenticateToken, queryDB });
   registerEmployeePhotoRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB });
-  registerEmployeeRoutes(app, { ADMIN_MODULE_KEYS, EMPLOYEE_EXT_FIELDS, authenticateToken, getModulePermissionLayersForModule, normalizeEmployeeExtValue, queryDB, requireAdmin, requireModule, requireModuleLayer, todayInDhaka });
+  registerEmployeeRoutes(app, { ADMIN_MODULE_KEYS, EMPLOYEE_EXT_FIELDS, authenticateToken, getModulePermissionLayersForModule, hasModuleLayer, normalizeEmployeeExtValue, queryDB, requireAdmin, requireModule, requireModuleLayer, todayInDhaka });
 
   // Notices routes live in NoticeRoutes.ts.
   registerNoticeRoutes(app, { announceNotice, authenticateToken, queryDB, requireAdmin, requireModule, requireModuleLayer, hasModuleLayer, getAdminModules, runJobs: runsBackgroundJobs() });

@@ -28,7 +28,7 @@ import { askedForChoice, saveWithWaitingChoice, settleWaiting, parseWaitingChoic
 import { requestApprovalReconcile } from "./approvalReconcile";
 import { jobBaseLeaveChanged, leaveChangeText } from "./LeaveJobBase";
 import { divisionOfBranchType } from "./BranchDivision";
-import { reportingDetailByEmployee } from "./DepartmentTeams";
+import { newEmployeeTeamProblem, putInTeam, reportingDetailByEmployee } from "./DepartmentTeams";
 import { checkInSummaryByUser, cleanAttendanceProjects, replaceAttendanceProjectList } from "./AttendanceProjects";
 
 export interface RegisterEmployeeRoutesDeps {
@@ -36,6 +36,7 @@ export interface RegisterEmployeeRoutesDeps {
   EMPLOYEE_EXT_FIELDS: any;
   authenticateToken: any;
   getModulePermissionLayersForModule: (userId: number, moduleKey: string) => Promise<string[]>;
+  hasModuleLayer: (user: any, moduleKey: any, layer: string) => Promise<boolean>;
   normalizeEmployeeExtValue: any;
   queryDB: any;
   requireAdmin: any;
@@ -45,7 +46,7 @@ export interface RegisterEmployeeRoutesDeps {
 }
 
 export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoutesDeps) {
-  const { ADMIN_MODULE_KEYS, EMPLOYEE_EXT_FIELDS, authenticateToken, getModulePermissionLayersForModule, normalizeEmployeeExtValue, queryDB, requireAdmin, requireModule, requireModuleLayer, todayInDhaka } = deps;
+  const { ADMIN_MODULE_KEYS, EMPLOYEE_EXT_FIELDS, authenticateToken, getModulePermissionLayersForModule, hasModuleLayer, normalizeEmployeeExtValue, queryDB, requireAdmin, requireModule, requireModuleLayer, todayInDhaka } = deps;
 
   // Employee Directory (Admin Panel -> Employees) — plain hand-entered company
   // roster, gated behind the "employees" AdminModuleKey like every other tab
@@ -488,6 +489,13 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
       if (willBeActive && !create_login && !orphanLogin) {
         return res.status(400).json({ error: 'An active employee needs a login: turn on "Also create a login account for this employee".' });
       }
+      // Their team (optional): left blank, the new-joiner rules or the "everyone else" team decide, as before.
+      const rawTeam = req.body.team_id;
+      const teamId = rawTeam === null || rawTeam === undefined || rawTeam === "" ? null : Number(rawTeam);
+      if (teamId !== null) {
+        const problem = !willBeActive ? { status: 400, error: "Only an active employee can be in a team." } : await newEmployeeTeamProblem(queryDB, hasModuleLayer, req.user, teamId, !!(create_login || orphanLogin));
+        if (problem) return res.status(problem.status).json({ error: problem.error });
+      }
       const checkIn = req.body.check_in;
       let checkInRows: { project_id: number; valid_from: string | null; valid_to: string | null }[] = [];
       if (create_login || orphanLogin) {
@@ -595,6 +603,7 @@ export function registerEmployeeRoutes(app: Express, deps: RegisterEmployeeRoute
         if (await logExtensionChange(queryDB, Number(result.insertId), null, ext[0]?.extension_no, Number(req.user?.id) || null, "New Employee")) clearEmployeeDirectoryCache();
       }
       if (!newUserId && orphanLogin && (await autoLinkByEmployeeId(queryDB, Number(result.insertId)))) newUserId = orphanLogin;
+      if (teamId !== null) await putInTeam(queryDB, Number(result.insertId), teamId);
       if (supervisorId) {
         await queryDB("INSERT INTO employee_supervisors (employee_id, supervisor_id, effective_date, is_direct) VALUES (?, ?, ?, 1)", [Number(result.insertId), supervisorId, supervisorFrom]);
         requestApprovalReconcile();

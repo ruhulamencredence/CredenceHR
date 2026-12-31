@@ -22,7 +22,7 @@ import { DateInput } from './DateInput';
 import { ContactSimHint } from './ContactSimHint';
 import { TransferForm } from './TransferForm';
 import { SearchSelect, Combobox } from './Combobox';
-import { EmployeeTeamCard, SupervisorSourceTag } from './EmployeeTeamCard';
+import { EmployeeTeamCard, NewEmployeeTeam, SupervisorSourceTag } from './EmployeeTeamCard';
 import { UnlinkedLoginsPopup } from './UnlinkedLoginsPopup';
 import { EmployeeHeadcountSheet, employeeLayer, exportEmployees } from './EmployeeHeadcountSheet';
 import { EmployeePhotos } from './EmployeePhotos';
@@ -473,6 +473,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
   const [supervisors, setSupervisors] = useState<EmployeeSupervisor[]>([]);
   const [loadingSupervisors, setLoadingSupervisors] = useState(false);
   const [supervisorForm, setSupervisorForm] = useState<SupervisorFormState>(emptySupervisorForm);
+  const [newTeamId, setNewTeamId] = useState(''); // Add Employee: the team they join
   const [editingSupervisorRowId, setEditingSupervisorRowId] = useState<number | null>(null);
   const [savingSupervisor, setSavingSupervisor] = useState(false);
   // Where the requests go after the last save, said under the form.
@@ -692,6 +693,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
     setEditingId(null);
     setForm({ ...emptyForm, create_login: true }); // Active from the start, so with a login
     setNewCheckIn({ mode: '', projects: [] });
+    setNewTeamId('');
     emergencyFor.current = null;
     setEmergency(noEmergency());
     setMoreEmergency(0);
@@ -1142,6 +1144,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
       if (!editingId) {
         payload.supervisor_id = Number(supervisorForm.supervisor_id) || null;
         payload.supervisor_effective_date = supervisorForm.effective_date || null;
+        if (newTeamId && willBeActive && needsCheckIn) payload.team_id = Number(newTeamId); // needsCheckIn: they have a login
         if (needsCheckIn) payload.check_in = { mode: newCheckIn.mode, projects: newCheckIn.projects.map((p) => ({ project_id: p.project_id, valid_from: p.valid_from, valid_to: p.valid_to })) };
       }
       const url = editingId ? apiUrl(`/api/employees/${editingId}`) : apiUrl('/api/employees');
@@ -2472,6 +2475,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
               )}
 
               {formTab === 'supervisor' && !editingId && (
+                <div className="space-y-4">
                 <div className="rounded-xl border border-slate-200 p-3.5 space-y-3" data-testid="new-employee-supervisor">
                   {activeSupervisors.length === 0 ? (
                     <p className="text-xs text-slate-500">There is no active employee in this company yet, so the first one is added without a Supervisor.</p>
@@ -2491,6 +2495,15 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({ token, user, onO
                       <p className="text-[11px] text-slate-500">Leave and other requests go to this person.</p>
                     </>
                   )}
+                </div>
+                <NewEmployeeTeam
+                  token={token}
+                  departmentId={form.department_id}
+                  branchName={branches.find((b) => b.id === form.branch_id)?.branch_name || null}
+                  canJoin={willBeActive && needsCheckIn}
+                  value={newTeamId}
+                  onChange={setNewTeamId}
+                />
                 </div>
               )}
 
