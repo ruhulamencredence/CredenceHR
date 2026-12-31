@@ -44,6 +44,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Copy, Download, Share2, Flag, Ban, Forward, MessageSquareShare, MoreVertical, Pencil, Pin, PinOff, Reply, RotateCw, Smile, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { UserAvatar } from '../UserAvatar';
 import { apiUrl } from '../../lib/api';
+import { usePhotoRightClick } from '../PhotoRightClick';
 import { asJpeg, jpgName } from '../../lib/imageCompress';
 import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
@@ -654,6 +655,20 @@ export const ChatImageViewer: React.FC<{
     }
   };
 
+  // Right-click on the photo: our own Save as… / Copy (PhotoRightClick.tsx).
+  const rightClick = usePhotoRightClick(
+    cur
+      ? {
+          name: cur.filename || `chat-photo-${cur.id}.jpg`,
+          load: async () => {
+            const url = await chatAttachmentUrl(token, cur.id);
+            if (!url) throw new Error('not loaded');
+            return (await fetch(url)).blob();
+          }
+        }
+      : null
+  );
+
   const openMarkup = async () => {
     if (!cur) return;
     const url = await chatAttachmentUrl(token, cur.id);
@@ -970,7 +985,9 @@ export const ChatImageViewer: React.FC<{
           if (pointerKind.current === 'touch') return; // onTouchEnd has already done this double tap
           if ((e.target as HTMLElement).closest('[data-viewer-photo]')) toggleZoom(e.clientX, e.clientY);
         }}
+        onContextMenu={(e) => (e.target as HTMLElement).closest('[data-viewer-photo]') && rightClick.open(e)}
         onMouseDown={(e) => {
+          if (e.button) return; // the right button opens the menu, it does not drag
           dragged.current = false;
           mouse.current = {
             x: e.clientX,
@@ -1099,6 +1116,7 @@ export const ChatImageViewer: React.FC<{
           </div>
         )}
       </div>
+      {rightClick.node}
       {marking && (
         <ChatPhotoMarkup
           src={marking}
