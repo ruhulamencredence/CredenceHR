@@ -430,7 +430,8 @@ export const MODULE_LAYER_OPTIONS: Partial<Record<AdminModuleKey, { key: Permiss
   // lists, access and budgets onto the real one (only for accounts it is ticked for).
   projects: [...PERMISSION_LAYERS, { key: 'merge_projects', label: 'Merge projects' }],
   // Users -> Block / Unblock a login (only for accounts it is ticked for).
-  users: [...PERMISSION_LAYERS, { key: 'block_account', label: 'Block Account' }, { key: 'password_requests', label: 'Password requests (Forgot password)' }, { key: 'app_updates', label: 'App updates (who has the newest app, and reminders)' }, { key: 'merge_accounts', label: 'Merge accounts' }]
+  // No Entry/Upload: nothing in Users is imported any more.
+  users: [...PERMISSION_LAYERS.filter((l) => l.key !== 'entry_upload'), { key: 'block_account', label: 'Block Account' }, { key: 'password_requests', label: 'Password requests (Forgot password)' }, { key: 'app_updates', label: 'App updates (who has the newest app, and reminders)' }, { key: 'merge_accounts', label: 'Merge accounts' }]
 };
 // Layers an account has only when explicitly ticked — never part of the
 // "module granted, no layers saved yet" default (requireModuleLayer).
@@ -1406,22 +1407,6 @@ export interface LeaveApplication {
   reliever_status?: 'pending' | 'approved' | 'rejected' | null;
   reliever_remarks?: string | null;
   reliever_decided_at?: string | null;
-}
-
-// One row of a Bulk Add Users import (Admin Panel -> Users -> Bulk Add Users).
-export interface BulkUserRow {
-  sl: number;
-  project_name: string;
-  password: string;
-}
-
-// Per-row result from POST /api/users/bulk.
-export interface BulkUserResultItem {
-  sl: number;
-  project_name: string;
-  reason?: string; // present on skipped rows
-  id?: number;      // present on created rows
-  username?: string; // present on created rows
 }
 
 export interface Project {
