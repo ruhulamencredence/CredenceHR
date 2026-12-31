@@ -11,7 +11,7 @@
 | Branches | `branches` | শুধু মডিউলের অনুমতি (layer নেই) |
 | MPR Numbers | `mprs` | শুধু মডিউলের অনুমতি (layer নেই) |
 | Data Import | `imports` | শুধু মডিউলের অনুমতি (layer নেই) |
-| Users | `users` | `read` Read Only<br>`edit_add` Edit/Add<br>`entry_upload` Entry/Upload<br>`delete_trash` Delete/Trash<br>🔒`permanent_delete` Permanent Delete<br>🔒`block_account` Block Account<br>🔒`password_requests` Password requests (Forgot password)<br>🔒`app_updates` App updates (who has the newest app, and reminders)<br>🔒`merge_accounts` Merge accounts |
+| Users | `users` | `read` Read Only<br>`edit_add` Edit/Add<br>`delete_trash` Delete/Trash<br>🔒`permanent_delete` Permanent Delete<br>🔒`block_account` Block Account<br>🔒`password_requests` Password requests (Forgot password)<br>🔒`app_updates` App updates (who has the newest app, and reminders)<br>🔒`merge_accounts` Merge accounts |
 | Employees | `employees` | `read` Employees (view, add, edit)<br>🔒`employee_delete` Delete employee records<br>`emp_headcount` Office / Project & Branch headcount<br>🔒`emp_export` Export employees (Excel)<br>🔒`emp_photos` Photos — who has no profile photo (with Excel)<br>🔒`emp_photo_remind` Photos — send reminders; needs the list<br>🔒`emp_sim_pick` Pick Contact No. from SIM stock |
 | Departments | `departments` | `read` Read Only<br>`edit_add` Edit/Add<br>`entry_upload` Entry/Upload<br>`delete_trash` Delete/Trash<br>🔒`permanent_delete` Permanent Delete |
 | Designations | `designations` | `read` Read Only<br>`edit_add` Edit/Add<br>`entry_upload` Entry/Upload<br>`delete_trash` Delete/Trash<br>🔒`permanent_delete` Permanent Delete |

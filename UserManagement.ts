@@ -24,6 +24,7 @@ import { activeCompanyId } from "./companyContext";
 import { appOn } from "./AppAccess";
 import { TEMPLATE_FEATURES, ensureAccessTemplateSchema, ensureDefaultAccessTemplate, ensureRoleAccessTemplates } from "./AccessTemplateDefaults";
 import { passwordProblem } from "./src/lib/passwordPolicy";
+import { packRows } from "./src/lib/compactRows";
 import { getTrackingScopeLists, TRACKING_RULES, trackingRulePeople } from "./TrackingScope";
 import { employeeIdConflict } from "./EmployeeLoginId";
 import { keptUserRecordsOf } from "./UserRecordsGuard";
@@ -52,7 +53,7 @@ interface UserManagementRouteDeps {
   // Per-module action gate (Read Only/Edit-Add/Entry-Upload/Delete-Trash/
   // Permanent Delete) — "users" is wired up to it below: create/reset-
   // password/change-email/feature-permissions/project-assignment need
-  // "edit_add", Bulk Add Users needs "entry_upload", delete needs
+  // "edit_add", delete needs
   // "delete_trash". The Module Access / Module Access Layers / role-promote
   // / per-feature-toggle endpoints further down are deliberately left on
   // their existing gates (requireModuleGrantAccess / requireSuperAdmin) —
@@ -618,7 +619,7 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
       const appRows: any[] = (await queryDB("SELECT id, can_use_app, group_id, role, is_platform_admin FROM users").catch(() => [])) || [];
       const appOnById = new Map<number, boolean>();
       for (const r of appRows) appOnById.set(Number(r.id), r.role === "superadmin" || Number(r.is_platform_admin || 0) === 1 ? true : await appOn(queryDB, r));
-      res.json(visibleUsers.map((u: any) => ({
+      const rows = visibleUsers.map((u: any) => ({
         ...u,
         app_on: appOnById.get(Number(u.id)) ?? true,
         dept_head_of: seesDeptRoles ? headOf.get(Number(u.id)) || [] : undefined,
@@ -731,105 +732,12 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
         can_grant_module_access: u.role === "admin" ? !!Number(u.can_grant_module_access) : false,
         module_permissions: (u.role === "admin" || u.role === "user") ? (modulesByUser.get(u.id) || []) : [],
         module_permission_layers: (u.role === "admin" || u.role === "user") ? (layersByUser.get(u.id) || {}) : {}
-      })));
+      }));
+      // ?compact=1 : the same rows with nothing left out, only sent small
+      // (src/lib/compactRows.ts) — the Users page.
+      res.json(String(req.query.compact || "") === "1" ? packRows(rows) : rows);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
-    }
-  });
-
-  // Bulk User Import (Admin Panel -> Users -> Bulk Add Users): each row is just
-  // { sl, project_name, password }. The Project Name becomes both the account's
-  // display Name and its login ID (Project Name with spaces stripped + lowercased,
-  // stored in users.username) — these users log in with Project Name + Password,
-  // no email. Rules enforced per row, same order as given:
-  //  - Project Name and Password are required.
-  //  - Password must be exactly 6 characters.
-  //  - A row is skipped (not imported) if its Project Name (login ID) is already
-  //    taken by an existing user OR an earlier row in this same import.
-  //  - A row is skipped if its Password matches any OTHER account's password —
-  //    either an existing user's (checked via bcrypt against the stored hash,
-  //    since passwords are never stored in plain text) or an earlier row in this
-  //    same import. This is a deliberate business rule: no two accounts may share
-  //    a password, even though the login ID would still disambiguate them.
-  // Every row is reported back as either created or skipped (with a reason) so the
-  // Admin can see exactly what happened without guessing from a single count.
-  app.post("/api/users/bulk", authenticateToken, requireAdmin, requireModule("users"), requireModuleLayer("users", "entry_upload"), async (req, res) => {
-    try {
-      const rows = req.body?.rows;
-      if (!Array.isArray(rows) || rows.length === 0) {
-        return res.status(400).json({ error: "No rows to import" });
-      }
-
-      const existingUsers = await queryDB("SELECT username, password_hash FROM users");
-      const existingUsernames = new Set(
-        existingUsers.map((u: any) => (u.username || "").toLowerCase()).filter(Boolean)
-      );
-      // Grows as rows are created, so later rows in the same batch are also checked
-      // against passwords created earlier in this same batch (not just pre-existing ones).
-      const hashesToCheck: string[] = existingUsers.map((u: any) => u.password_hash).filter(Boolean);
-      const usedPasswordsInBatch = new Set<string>();
-
-      const created: any[] = [];
-      const skipped: any[] = [];
-
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i] || {};
-        const sl = row.sl ?? i + 1;
-        const projectName = String(row.project_name ?? "").trim();
-        const password = String(row.password ?? "");
-
-        if (!projectName || !password) {
-          skipped.push({ sl, project_name: projectName, reason: "Project Name and Password are required" });
-          continue;
-        }
-        if (password.length !== 6) {
-          skipped.push({ sl, project_name: projectName, reason: "Password must be exactly 6 characters" });
-          continue;
-        }
-
-        const username = projectName.replace(/\s+/g, "").toLowerCase();
-        if (existingUsernames.has(username)) {
-          skipped.push({ sl, project_name: projectName, reason: "A user for this Project Name already exists" });
-          continue;
-        }
-
-        if (usedPasswordsInBatch.has(password)) {
-          skipped.push({ sl, project_name: projectName, reason: "Duplicate password (already used earlier in this import)" });
-          continue;
-        }
-        let passwordReused = false;
-        for (const hash of hashesToCheck) {
-          if (await bcrypt.compare(password, hash)) {
-            passwordReused = true;
-            break;
-          }
-        }
-        if (passwordReused) {
-          skipped.push({ sl, project_name: projectName, reason: "This password is already used by another account" });
-          continue;
-        }
-
-        const password_hash = await bcrypt.hash(password, 10);
-        const result = await queryDB(
-          "INSERT INTO users (name, email, username, password_hash, role) VALUES (?, NULL, ?, ?, 'user')",
-          [projectName, username, password_hash]
-        );
-
-        existingUsernames.add(username);
-        usedPasswordsInBatch.add(password);
-        hashesToCheck.push(password_hash);
-        created.push({ sl, id: result.insertId, project_name: projectName, username });
-      }
-
-      res.json({
-        success: true,
-        created,
-        skipped,
-        created_count: created.length,
-        skipped_count: skipped.length
-      });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message || "Bulk import failed" });
     }
   });
 

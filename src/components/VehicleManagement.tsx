@@ -210,8 +210,8 @@ export function VehicleManagement({ user, onBack }: VehicleManagementProps) {
   // Driver picker — every login account (see GET /api/vehicles/driver-
   // candidates), NOT the Employee Directory: a driver only ever needs to be
   // a real users.id (validateVehicleAssignment in VehicleManagementRoutes.ts),
-  // and an account created straight as a login (e.g. bulk-created via POST
-  // /api/users/bulk) is never linked to an all_employees row, so it would be
+  // and an account created straight as a login (e.g. a
+  // project login) is never linked to an all_employees row, so it would be
   // invisible in the Directory despite being a perfectly real driver account.
   // Inventory -> Drivers once it is in use (driverPicker.ts).
   const [driverCandidates, setDriverCandidates] = useState<DriverOption[]>([]);

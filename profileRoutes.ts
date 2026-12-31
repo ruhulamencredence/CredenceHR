@@ -453,8 +453,8 @@ export function registerProfileRoutes(app: Express, deps: ProfileRouteDeps) {
   // Name + Password rather than an email — see users.username in types.ts).
   // Requires the current password, same as Change Password above, since this
   // changes the credential used to log in. Login ID format matches how
-  // usernames are generated on Bulk Add Users (POST /api/users/bulk,
-  // UserManagement.ts): spaces stripped, lowercased.
+  // usernames were generated on the old Bulk Add Users (removed): spaces
+  // stripped, lowercased.
   // Whether this account sees Profile -> Change Username (switch in Admin
   // Panel -> Users -> Password requests; a Superadmin always may).
   app.get("/api/profile/username-change", authenticateToken, async (req: any, res) => {

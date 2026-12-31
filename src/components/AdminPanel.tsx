@@ -10,7 +10,7 @@ import { AttendanceDateWise } from './AttendanceDateWise';
 import { drawPdfLetterhead, finalizePdfPageNumbers, loadImageElement } from '../lib/pdfLetterhead';
 import { savePdfCrossPlatform, saveWorkbookCrossPlatform } from '../lib/saveFile';
 import { EmailReportButton, emailReport, useCanEmailReports } from '../lib/reportEmail';
-import { Project, Branch, MprNumber, Entry, User, Budget, BudgetItem, BudgetSubmission, UserProjectPermission, EntryEditHistory, EntryPermanentDeleteLog, BulkUserRow, BulkUserResultItem, AdminModuleKey, ADMIN_MODULES, REPORTS_INSIGHTS_MODULES, PermissionLayerKey, PERMISSION_LAYERS, PERMISSION_LAYER_MODULES, EXPLICIT_ONLY_LAYERS, layersFor, LeaveManageLayerKey, LEAVE_MANAGE_LAYERS, AttendanceRecord, ClaimsNavRequest, AdminNavRequest, Department, LeaveApplication, PendingJobEdit } from '../types';
+import { Project, Branch, MprNumber, Entry, User, Budget, BudgetItem, BudgetSubmission, UserProjectPermission, EntryEditHistory, EntryPermanentDeleteLog, AdminModuleKey, ADMIN_MODULES, REPORTS_INSIGHTS_MODULES, PermissionLayerKey, PERMISSION_LAYERS, PERMISSION_LAYER_MODULES, EXPLICIT_ONLY_LAYERS, layersFor, LeaveManageLayerKey, LEAVE_MANAGE_LAYERS, AttendanceRecord, ClaimsNavRequest, AdminNavRequest, Department, LeaveApplication, PendingJobEdit } from '../types';
 import { Building2, GitMerge, FileText, Users, Users2, BarChart3, Plus, Trash2, Edit2, Search, Filter, UserCheck, Calendar, CalendarClock, Download, Upload, FolderPlus, X, Eye, FileSpreadsheet, KeyRound, History, RotateCcw, Recycle, ListChecks, FileDown, MapPin, LayoutGrid, Navigation, LogIn, LogOut, Bell, Route, ShieldCheck, Wallet, Contact, Lock, Unlock, Mail, CheckCircle2, XCircle, Clock3, ShieldAlert, Copy, Eraser, LayoutTemplate, Loader2, Truck, ArrowLeft, Archive, ArchiveRestore, Link2, Smartphone } from 'lucide-react';
 import { ApprovalBadge } from './ApprovalBadge';
 import { AdminDashboard } from './AdminDashboard';
@@ -23,6 +23,7 @@ import { MdStatusChip, MdTimelinePopup, mdStatusLabel } from './MprDispatchShare
 import { ProgressOverlay, useLongTask, xhrJson } from './ProgressOverlay';
 import { AccessTemplate, applyTemplateToUser, canEditUserFeatures } from '../lib/accessTemplates';
 import { apiUrl } from '../lib/api';
+import { expandRows } from '../lib/compactRows';
 import { Capacitor } from '@capacitor/core';
 import { ModulePath } from './ModulePath';
 import { ADMIN_TAB_PATH } from '../lib/modulePaths';
@@ -1943,7 +1944,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   const [importingBudgetId, setImportingBudgetId] = useState<number | null>(null);
   const pendingImportBudgetId = useRef<number | null>(null);
   const budgetFileInputRef = useRef<HTMLInputElement | null>(null);
-  const bulkUsersFileInputRef = useRef<HTMLInputElement | null>(null);
   // "Submit" (publish) a Budget so it becomes visible to Users — until this is clicked,
   // a Budget only exists here on the Admin's Data Import page.
   const [publishingBudgetId, setPublishingBudgetId] = useState<number | null>(null);
@@ -2014,19 +2014,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   const [newUserRole, setNewUserRole] = useState<'user' | 'admin'>('user');
   const [creatingUser, setCreatingUser] = useState(false);
 
-  // Bulk Add Users state — a small editable table of { Project Name, Password }
-  // rows (SL is just the row's position, shown for reference, not stored). Users
-  // created this way log in with Project Name + Password instead of email.
-  const [showBulkUsers, setShowBulkUsers] = useState(false);
-  const [bulkRows, setBulkRows] = useState<{ project_name: string; password: string }[]>([
-    { project_name: '', password: '' },
-    { project_name: '', password: '' },
-    { project_name: '', password: '' },
-  ]);
-  const [bulkPasteText, setBulkPasteText] = useState('');
-  const [bulkImporting, setBulkImporting] = useState(false);
-  const [bulkResult, setBulkResult] = useState<{ created: BulkUserResultItem[]; skipped: BulkUserResultItem[] } | null>(null);
-
   // Filters for reports
   const [filterJobNo, setFilterJobNo] = useState('');
   const [filterProjectId, setFilterProjectId] = useState('');
@@ -2050,7 +2037,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
   useBackButtonClose(viewingBudget !== null, () => setViewingBudget(null));
   useBackButtonClose(rangeBudget !== null, () => setRangeBudget(null));
   useBackButtonClose(submissionsBudget !== null, () => setSubmissionsBudget(null));
-  useBackButtonClose(showBulkUsers, () => setShowBulkUsers(false));
   useBackButtonClose(approveResult !== null, () => setApproveResult(null));
 
   // The Admin Panel's shared lists (projects, branches, MPR numbers, PEPM
@@ -2066,7 +2052,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     branches: '/api/branches?include_archived=1',
     mprNumbers: '/api/mpr-numbers',
     entries: '/api/entries?scope=all',
-    users: '/api/users',
+    users: '/api/users?compact=1',
     people: '/api/users?slim=1',
     budgets: '/api/budgets',
     permissions: '/api/permissions',
@@ -2077,7 +2063,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     branches: setBranches,
     mprNumbers: setMprNumbers,
     entries: setEntries,
-    users: setUsers,
+    users: (v) => setUsers(expandRows<User>(v)),
     people: setPeople,
     budgets: setBudgets,
     permissions: setPermissions,
@@ -3488,128 +3474,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
       setMessage({ type: 'error', text: err.message });
     } finally {
       setCreatingUser(false);
-    }
-  };
-
-  // --- Bulk Add Users Handlers ---
-  const addBulkRow = () => setBulkRows((rows) => [...rows, { project_name: '', password: '' }]);
-
-  const removeBulkRow = (idx: number) =>
-    setBulkRows((rows) => (rows.length > 1 ? rows.filter((_, i) => i !== idx) : rows));
-
-  const updateBulkRow = (idx: number, field: 'project_name' | 'password', value: string) =>
-    setBulkRows((rows) => rows.map((r, i) => (i === idx ? { ...r, [field]: value } : r)));
-
-  // Parses pasted rows (e.g. copied straight from Excel: Project Name, Password
-  // columns) — accepts tab, comma, or multi-space separated values, one row per line.
-  const handleParseBulkPaste = () => {
-    const lines = bulkPasteText.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (lines.length === 0) return;
-    const parsed = lines.map((line) => {
-      const parts = line.split(/\t|,|\s{2,}/).map((p) => p.trim()).filter(Boolean);
-      return { project_name: parts[0] || '', password: parts[1] || '' };
-    });
-    setBulkRows(parsed);
-    setBulkPasteText('');
-  };
-
-  const triggerBulkUsersFileImport = () => bulkUsersFileInputRef.current?.click();
-
-  // Reads an uploaded Excel/CSV (columns: SL, Project Name, Password — SL is
-  // optional/ignored, header names are matched loosely so "Project" / "Password" /
-  // "Pass" etc. still work) and fills the rows table below for review before Import.
-  const handleBulkUsersFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { readWorkbook } = await import('../lib/readWorkbook');
-    const XLSX = await import('xlsx');
-    const file = e.target.files?.[0];
-    e.target.value = ''; // allow re-selecting the same file later
-    if (!file) return;
-
-    setMessage(null);
-    longTask.start('Reading the users file', `Reading ${file.name}…`);
-    try {
-      const buf = await file.arrayBuffer();
-      longTask.step(30, 'Opening the workbook…');
-      await new Promise((r) => setTimeout(r, 30)); // let the bar paint before the parse
-      const workbook = readWorkbook(buf, { cellDates: true });
-      const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rawRows: any[] = XLSX.utils.sheet_to_json(sheet, { defval: '' });
-      longTask.step(80, `Reading ${rawRows.length.toLocaleString()} rows…`);
-
-      if (rawRows.length === 0) {
-        longTask.close();
-        setMessage({ type: 'error', text: 'The Excel file has no data rows.' });
-        return;
-      }
-
-      const parsed = rawRows.map((row) => {
-        let project_name = '';
-        let password = '';
-        for (const key of Object.keys(row)) {
-          const normalized = normalizeHeader(key);
-          const value = String(row[key] ?? '').trim();
-          if (normalized.includes('project')) project_name = value;
-          else if (normalized.includes('pass')) password = value;
-        }
-        return { project_name, password };
-      }).filter((r) => r.project_name || r.password);
-
-      if (parsed.length === 0) {
-        longTask.close();
-        setMessage({ type: 'error', text: 'Could not find "Project Name" / "Password" columns in that file.' });
-        return;
-      }
-
-      setBulkRows(parsed);
-      setBulkResult(null);
-      await longTask.finish();
-      setMessage({ type: 'success', text: `Loaded ${parsed.length} row(s) from the Excel file — review below, then click Import Users.` });
-    } catch (err: any) {
-      longTask.close();
-      setMessage({ type: 'error', text: err.message || 'Failed to read the Excel file.' });
-    }
-  };
-
-  const handleBulkImport = async () => {
-    const rows = bulkRows
-      .map((r, i) => ({ sl: i + 1, project_name: r.project_name.trim(), password: r.password }))
-      .filter((r) => r.project_name || r.password);
-
-    if (rows.length === 0) {
-      setMessage({ type: 'error', text: 'Add at least one row (Project Name + Password) before importing.' });
-      return;
-    }
-
-    setBulkImporting(true);
-    setMessage(null);
-    setBulkResult(null);
-    longTask.start('Importing users', `Adding ${rows.length.toLocaleString()} user${rows.length === 1 ? '' : 's'}…`);
-    longTask.creep(95, undefined, rows.length * 150);
-    try {
-      const res = await fetch(apiUrl('/api/users/bulk'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ rows })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Bulk import failed');
-      await longTask.finish();
-
-      setBulkResult({ created: data.created, skipped: data.skipped });
-      setMessage({
-        type: data.skipped_count > 0 ? 'error' : 'success',
-        text: `Imported ${data.created_count} user${data.created_count === 1 ? '' : 's'}.` +
-          (data.skipped_count > 0 ? ` ${data.skipped_count} row${data.skipped_count === 1 ? '' : 's'} skipped — see details below.` : '')
-      });
-      if (data.created_count > 0) {
-        setBulkRows([{ project_name: '', password: '' }]);
-        fetchAllData();
-      }
-    } catch (err: any) {
-      longTask.close();
-      setMessage({ type: 'error', text: err.message });
-    } finally {
-      setBulkImporting(false);
     }
   };
 
@@ -7491,176 +7355,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
             </form>
           </div>
           </PhoneSheet>
-
-          {/* Bulk Add Users — SL, Project Name, Password only. These accounts log in
-              with Project Name (spaces ignored) + Password instead of email. */}
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6">
-            <button
-              type="button"
-              onClick={() => setShowBulkUsers((v) => !v)}
-              className="w-full flex items-center justify-between text-left"
-            >
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">Bulk Add Users</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Add many Project logins at once — SL, Project Name, Password. These users sign in with
-                  their Project Name (no spaces) + Password.
-                </p>
-              </div>
-              <Upload className="w-5 h-5 text-slate-400 flex-shrink-0" />
-            </button>
-
-            {showBulkUsers && (
-              <div className="mt-5 space-y-4">
-                <input
-                  ref={bulkUsersFileInputRef}
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  onChange={handleBulkUsersFileSelected}
-                  className="hidden"
-                />
-                <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
-                  <p className="text-xs text-slate-500">
-                    Upload an Excel/CSV with <span className="font-semibold text-slate-700">SL, Project Name, Password</span> columns
-                    (SL is optional — column names are matched loosely).
-                  </p>
-                  <button
-                    type="button"
-                    onClick={triggerBulkUsersFileImport}
-                    className="flex items-center gap-1.5 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs transition-all shadow-sm whitespace-nowrap"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5" /> Import from Excel
-                  </button>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-1">
-                    Or paste rows — Project Name, Password per line
-                  </label>
-                  <div className="flex gap-2">
-                    <textarea
-                      value={bulkPasteText}
-                      onChange={(e) => setBulkPasteText(e.target.value)}
-                      placeholder={"Riverside Tower, ab12cd\nGreenfield Plaza, xy98zt"}
-                      rows={3}
-                      className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 text-xs font-mono focus:ring-2 focus:ring-blue-600 focus:outline-none placeholder-slate-400"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleParseBulkPaste}
-                      disabled={!bulkPasteText.trim()}
-                      className="self-start px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors disabled:opacity-40"
-                    >
-                      Fill rows below
-                    </button>
-                  </div>
-                </div>
-
-                <div className="border border-slate-200 rounded-xl overflow-hidden">
-                  <table className="min-w-full divide-y divide-slate-200">
-                    <thead className="bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wider">
-                      <tr>
-                        <th className="px-3 py-2 text-left w-14">SL</th>
-                        <th className="px-3 py-2 text-left">Project Name</th>
-                        <th className="px-3 py-2 text-left w-40">Password (6 chars)</th>
-                        <th className="px-3 py-2 w-10"></th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {bulkRows.map((row, idx) => (
-                        <tr key={idx}>
-                          <td className="px-3 py-2 text-xs text-slate-500">{idx + 1}</td>
-                          <td className="px-3 py-2">
-                            <input
-                              type="text"
-                              value={row.project_name}
-                              onChange={(e) => updateBulkRow(idx, 'project_name', e.target.value)}
-                              placeholder="Project Name"
-                              className="block w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 text-xs focus:ring-2 focus:ring-blue-600 focus:outline-none placeholder-slate-400"
-                            />
-                          </td>
-                          <td className="px-3 py-2">
-                            <input
-                              type="text"
-                              value={row.password}
-                              onChange={(e) => updateBulkRow(idx, 'password', e.target.value.slice(0, 6))}
-                              maxLength={6}
-                              placeholder="6 characters"
-                              className="block w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 text-xs font-mono focus:ring-2 focus:ring-blue-600 focus:outline-none placeholder-slate-400"
-                            />
-                          </td>
-                          <td className="px-3 py-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() => removeBulkRow(idx)}
-                              className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                              title="Remove row"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="flex items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={addBulkRow}
-                    className="flex items-center gap-1.5 py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Row
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleBulkImport}
-                    disabled={bulkImporting}
-                    className="flex items-center gap-1.5 py-2 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow-sm transition-all text-xs disabled:opacity-50"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    {bulkImporting ? 'Importing...' : 'Import Users'}
-                  </button>
-                </div>
-
-                {bulkResult && (bulkResult.created.length > 0 || bulkResult.skipped.length > 0) && (
-                  <div className="border border-slate-200 rounded-xl divide-y divide-slate-200 text-xs">
-                    {bulkResult.created.length > 0 && (
-                      <div className="p-3">
-                        <p className="font-semibold text-emerald-700 mb-1.5">
-                          Created ({bulkResult.created.length})
-                        </p>
-                        <ul className="space-y-0.5 text-slate-600">
-                          {bulkResult.created.map((r) => (
-                            <li key={`c-${r.sl}`}>
-                              SL {r.sl}: <span className="font-medium text-slate-900">{r.project_name}</span>
-                              {r.username && <span className="text-slate-400"> — login: {r.username}</span>}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {bulkResult.skipped.length > 0 && (
-                      <div className="p-3">
-                        <p className="font-semibold text-rose-700 mb-1.5">
-                          Skipped ({bulkResult.skipped.length})
-                        </p>
-                        <ul className="space-y-0.5 text-slate-600">
-                          {bulkResult.skipped.map((r) => (
-                            <li key={`s-${r.sl}`}>
-                              SL {r.sl}: <span className="font-medium text-slate-900">{r.project_name || '(blank)'}</span>
-                              <span className="text-rose-500"> — {r.reason}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-clip">
           <div className="p-6 pb-3 flex flex-col gap-4">
