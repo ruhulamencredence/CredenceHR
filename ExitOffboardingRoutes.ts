@@ -29,6 +29,7 @@
 import type { Express } from "express";
 import type { AlertType } from "./Alerts";
 import { setAccountBlocked } from "./AccountBlock";
+import { activeByUser, dhakaToday, ensureExitLastDaySchema, markLeft, registerExitLastDayRoutes, undoLeft } from "./ExitLastDay";
 import { takeBackSim } from "./SimContactLink";
 import { recordAssetReturn } from "./AssetManagementRoutes";
 
@@ -47,7 +48,7 @@ interface ExitOffboardingRouteDeps {
   authenticateToken: any;
   requireAdmin: any;
   requireModule: (moduleKey: "exit_offboarding") => any;
-  requireModuleLayer: (moduleKey: "exit_offboarding", layer: "exit_dues" | "exit_sim_return" | "exit_asset_return" | "exit_job_base" | "exit_pdf" | "exit_clearance_setup" | "exit_report") => any;
+  requireModuleLayer: (moduleKey: "exit_offboarding", layer: "exit_dues" | "exit_sim_return" | "exit_asset_return" | "exit_job_base" | "exit_pdf" | "exit_clearance_setup" | "exit_report" | "exit_last_day") => any;
   hasModuleLayer: (user: any, moduleKey: "exit_offboarding", layer: string) => Promise<boolean>;
   queryDB: (sql: string, params?: any[]) => Promise<any>;
   getAdminModules: (userId: number) => Promise<string[]>;
@@ -55,6 +56,8 @@ interface ExitOffboardingRouteDeps {
     queryDB: (sql: string, params?: any[]) => Promise<any>,
     params: { userId: number; type: AlertType; title: string; message: string; relatedType?: string; relatedId?: number }
   ) => Promise<void>;
+  // Runs the last-working-day timer (off when there is no MySQL).
+  schedule: boolean;
 }
 
 export async function ensureExitOffboardingSchema(dbPool: any): Promise<void> {
@@ -197,6 +200,7 @@ export async function ensureExitOffboardingSchema(dbPool: any): Promise<void> {
   } catch (err: any) {
     if (err.code !== "ER_DUP_FIELDNAME") console.warn("⚠️ Could not add final_settlements.dues_json column: " + err.message);
   }
+  await ensureExitLastDaySchema(dbPool);
 }
 
 // One thing an exiting Employee still has or owes in another module.
@@ -434,6 +438,9 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
     }
   }
 
+  // Change last day, Review, and the timer that makes people Inactive after it.
+  const { accountOf } = registerExitLastDayRoutes(app, { authenticateToken, requireAdmin, requireModule, requireModuleLayer, queryDB, notify, hrUserIds, schedule: deps.schedule });
+
   async function serializeExit(exitRow: any): Promise<any> {
     const [users, items, settlements]: [any, any, any] = await Promise.all([
       queryDB("SELECT id, name, email, role FROM users"),
@@ -500,11 +507,17 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       const withBase = await hasModuleLayer(req.user, "exit_offboarding", "exit_job_base");
       const emps: any[] = (await queryDB("SELECT user_id, employee_id, department, designation, job_base, job_base_effective_date FROM all_employees WHERE user_id IS NOT NULL").catch(() => [])) || [];
       const empOf = new Map<number, any>(emps.map((e: any) => [Number(e.user_id), e]));
+      const active = await activeByUser(queryDB);
+      const rowOf = new Map<number, any>(sorted.map((r: any) => [Number(r.id), r]));
       res.json(
         list.map((x: any) => {
           const e = empOf.get(x.user_id);
           return {
             ...x,
+            // Whether they still work here, and since when not (ExitLastDay.ts).
+            employee_active: active.get(x.user_id) ?? true,
+            separated_at: rowOf.get(x.id)?.separated_at || null,
+            needs_review: !!Number(rowOf.get(x.id)?.needs_review || 0),
             employee_code: e?.employee_id || null,
             department: e?.department || null,
             designation: e?.designation || null,
@@ -727,6 +740,13 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       await queryDB("UPDATE exit_requests SET status = ? WHERE id = ?", [status, id]);
       const rows: any = await queryDB("SELECT * FROM exit_requests WHERE id = ?", [id]);
       const exitRow = rows[0];
+      // Accepted after the last day has passed: they have left already.
+      const target: any = ((await queryDB("SELECT role FROM users WHERE id = ?", [Number(exitRow.user_id)])) || [])[0];
+      const lastDay = (await queryDB("SELECT DATE_FORMAT(last_working_day, '%Y-%m-%d') AS d FROM exit_requests WHERE id = ?", [id]))[0]?.d;
+      if (status === "clearance" && before[0].status === "pending" && lastDay && lastDay < dhakaToday() && target?.role !== "superadmin") await markLeft(queryDB, id, Number(req.user.id));
+      // Stopped: whatever the last day did to their record goes back.
+      if ((status === "cancelled" || status === "pending") && before[0].status !== "settled") await undoLeft(queryDB, id, Number(req.user.id), "exit cancelled");
+      if (status === "settled" && before[0].status !== "settled") await markLeft(queryDB, id, Number(req.user.id));
       // Settled = the person has left: their login is blocked (AccountBlock.ts).
       if (status === "settled" && before[0].status !== "settled") {
         await setAccountBlocked(queryDB, Number(exitRow.user_id), true, `${exitRow.exit_type === "termination" ? "Terminated" : "Resigned"} (exit settled)`, Number(req.user.id));
@@ -743,7 +763,7 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
         await notify([exitRow.user_id], "resignation", title, message, id, req.user.id);
         if (status === "clearance") await notifyClearanceApprovers(exitRow);
       }
-      res.json(await serializeExit(exitRow));
+      res.json({ ...(await serializeExit(exitRow)), ...(await accountOf(id)) });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -998,7 +1018,8 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
         exit_job_base: await hasModuleLayer(req.user, "exit_offboarding", "exit_job_base"),
         exit_pdf: await hasModuleLayer(req.user, "exit_offboarding", "exit_pdf"),
         exit_clearance_setup: await hasModuleLayer(req.user, "exit_offboarding", "exit_clearance_setup"),
-        exit_report: await hasModuleLayer(req.user, "exit_offboarding", "exit_report")
+        exit_report: await hasModuleLayer(req.user, "exit_offboarding", "exit_report"),
+        exit_last_day: await hasModuleLayer(req.user, "exit_offboarding", "exit_last_day")
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1340,6 +1361,8 @@ export function registerExitOffboardingRoutes(app: Express, deps: ExitOffboardin
       );
       if (status === "paid") {
         await queryDB("UPDATE exit_requests SET status = ? WHERE id = ?", ["settled", exitId]);
+        // Job Status and the leaving date too, if the last day hasn't set them yet.
+        await markLeft(queryDB, exitId, Number(req.user.id));
         // Settled = the person has left: their login is blocked (AccountBlock.ts).
         await setAccountBlocked(queryDB, Number(settlement.user_id), true, "Exit settled (final settlement paid)", Number(req.user.id));
       }

@@ -256,6 +256,7 @@ export const LINKED_TABLES = new Map<string, [string, string]>([
   ["claim_approval_signatures", ["approval_request_id", "approval_requests"]],
   ["employee_template_assignments", ["employee_user_id", "users"]],
   ["exit_clearance_items", ["exit_id", "exit_requests"]],
+  ["exit_events", ["exit_id", "exit_requests"]],
   ["hr_report_runs", ["report_id", "hr_saved_reports"]],
   ["leave_application_department_access", ["user_id", "users"]],
   ["leave_balance_workflow_items", ["workflow_id", "leave_balance_workflows"]],

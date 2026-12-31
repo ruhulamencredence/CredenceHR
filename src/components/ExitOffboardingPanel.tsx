@@ -17,9 +17,10 @@ import { activePeople } from '../lib/activePeople';
 import { apiUrl } from '../lib/api';
 import { personLabel } from '../lib/personLabel';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
-import { JOB_BASES, STAGES, daysLeft, fmtDay, leftText, nextStep, personLine, sameBase, stageOf, type BlockingDue, type ExitRequest, type Stage } from '../lib/exitSteps';
+import { JOB_BASES, STAGES, daysLeft, fmtDay, leftText, nextStep, personLine, sameBase, stageOf, toReview, type BlockingDue, type ExitRequest, type Stage } from '../lib/exitSteps';
 import { ClearanceDepartments } from './ClearanceDepartments';
 import { SearchSelect } from './Combobox';
+import { ReviewPastLastDay } from './ExitLastDay';
 import { ExitPersonView, btnLine, btnMain, btnSoft, type ExitAccess } from './ExitPersonView';
 import { ExitReport } from './ExitReport';
 import { LoadingBlock } from './LoadingBlock';
@@ -158,7 +159,7 @@ export const ExitOffboardingPanel: React.FC<{ token: string }> = ({ token }) => 
   const [jobBase, setJobBase] = useState('');
   const [department, setDepartment] = useState('');
   const [waitingOn, setWaitingOn] = useState(''); // a clearance department, under "To clear"
-  const [popup, setPopup] = useState<'new' | 'departments' | null>(null);
+  const [popup, setPopup] = useState<'new' | 'departments' | 'review' | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
   // A dashboard opens the Exit Report on a month through localStorage "exit_report_month", kept a minute
   // (a new tab shares localStorage, not sessionStorage).
@@ -231,6 +232,9 @@ export const ExitOffboardingPanel: React.FC<{ token: string }> = ({ token }) => 
   // The department picked may be done by now: then it filters nothing.
   const waiting = filter === 'clear' && waits.some(([d]) => d === waitingOn) ? waitingOn : '';
   const shown = pool.filter((x) => is(x, filter) && (!waiting || x.r.clearance_items.some((c) => !c.is_cleared && c.department === waiting)));
+
+  // Past the last day but still Active: HR says who has left (layer "exit_last_day").
+  const pastActive = access.exit_last_day ? rows.map((x) => x.r).filter(toReview) : [];
 
   const byBase = filter === 'accept' && !!access.exit_job_base;
   const urgency = (x: Row) => (x.stage === 'finished' ? 3 : x.stage === 'cancelled' ? 4 : x.left === null ? 2 : x.left < 0 ? 0 : x.left <= 7 ? 1 : 2);
@@ -369,6 +373,17 @@ export const ExitOffboardingPanel: React.FC<{ token: string }> = ({ token }) => 
             )}
           </div>
 
+          {pastActive.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3 rounded-2xl bg-amber-50 border border-amber-300 text-sm text-amber-900">
+              <p className="flex-[1_1_200px]">
+                <b>{pastActive.length === 1 ? '1 person' : `${pastActive.length} people`}</b> {pastActive.length === 1 ? 'is' : 'are'} past their last day but still Active.
+              </p>
+              <button type="button" className={btnMain} onClick={() => setPopup('review')}>
+                Review
+              </button>
+            </div>
+          )}
+
           {groups.map((g) => (
             <section key={g.title}>
               <h2 className={`px-1 mb-2 text-sm font-semibold ${g.red ? 'text-rose-700' : 'text-slate-800'}`}>{g.title}</h2>
@@ -384,6 +399,7 @@ export const ExitOffboardingPanel: React.FC<{ token: string }> = ({ token }) => 
                       <button type="button" onClick={() => setOpenId(r.id)} className="group flex-[1_1_150px] md:flex-[3_1_190px] min-w-0 text-left">
                         <span className="text-base font-semibold text-slate-800 group-hover:text-blue-700 break-words">{name}</span>
                         {r.job_base && <span className="ml-2 inline-block px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold align-[1px]">{r.job_base}</span>}
+                        {r.employee_active === false && at >= 0 && <span className="ml-2 inline-block px-2 py-0.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold align-[1px]">Inactive</span>}
                         <span className="block text-sm text-slate-500">{personLine(r)}</span>
                       </button>
                       <div className="w-24 md:w-28 shrink-0 text-right md:text-left">
@@ -428,6 +444,17 @@ export const ExitOffboardingPanel: React.FC<{ token: string }> = ({ token }) => 
             const d = r?.ok ? await r.json() : null;
             if (Array.isArray(d)) setRequests(d);
             void loadBlocking();
+          }}
+        />
+      )}
+      {popup === 'review' && (
+        <ReviewPastLastDay
+          token={token}
+          people={pastActive}
+          onClose={() => setPopup(null)}
+          onDone={(ids) => {
+            setPopup(null);
+            setRequests((p) => p.map((r) => (ids.includes(r.id) ? { ...r, employee_active: false, needs_review: false, separated_at: new Date().toISOString() } : r)));
           }}
         />
       )}

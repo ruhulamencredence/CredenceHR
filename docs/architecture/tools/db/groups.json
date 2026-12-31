@@ -333,6 +333,7 @@
   "disciplinary_actions",
   "exit_clearance_approvers",
   "exit_clearance_items",
+  "exit_events",
   "exit_requests",
   "grievances",
   "performance_cycles",

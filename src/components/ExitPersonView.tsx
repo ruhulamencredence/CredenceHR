@@ -16,7 +16,8 @@ import { confirmDialog } from '../lib/confirmDialog';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { EmailReportButton, useCanEmailReports } from '../lib/reportEmail';
 import { saveClearanceCertificatePdf, saveSettlementSheetPdf, clearanceCertificatePdfBytes, settlementSheetPdfBytes, type ExitDocuments } from '../lib/exitDocuments';
-import { daysBetween, fmtDay, joinWords, leftText, personLine, plural, stageOf, taka, todayDhaka, type ExitRequest, type Settlement } from '../lib/exitSteps';
+import { daysBetween, fmtDay, joinWords, leftText, nextDay, personLine, plural, stageOf, toReview, taka, todayDhaka, type ExitRequest, type Settlement } from '../lib/exitSteps';
+import { ChangeLastDay } from './ExitLastDay';
 import { ReceiveReturnModal } from './AssetHandover';
 import { DuesBlockedModal, type ExitDue } from './ExitDues';
 import { SendForSigningButton, useSignSources } from './SendForSigningButton';
@@ -30,6 +31,7 @@ export interface ExitAccess {
   exit_pdf?: boolean;
   exit_clearance_setup?: boolean;
   exit_report?: boolean;
+  exit_last_day?: boolean;
 }
 
 const MONEY: [string, string][] = [
@@ -73,6 +75,8 @@ export const ExitPersonView: React.FC<{
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const [receiving, setReceiving] = useState<ExitDue | null>(null);
   const [blocked, setBlocked] = useState<{ message: string; items: ExitDue[] } | null>(null);
+  const [changingDay, setChangingDay] = useState(false);
+  const [events, setEvents] = useState<{ id: number; detail: string; reason: string | null; at: string; by: string }[]>([]);
   const canEmail = useCanEmailReports();
   const signing = useSignSources(token, ['exit_clearance', 'exit_settlement']);
   useBackButtonClose(true, onBack);
@@ -146,18 +150,33 @@ export const ExitPersonView: React.FC<{
   // Why it can't be paid yet, in the order HR works.
   const hold = cancelled || paid ? '' : r.status === 'pending' ? 'Accept it first' : toReturn.length ? 'Take everything back first' : open.length ? `Waiting on ${joinWords(open)}` : loansOpen.length ? 'Deduct the loan first' : '';
 
+  // What the exit did to the person's record, and each change of the last day.
+  const accountKey = `${r.id}|${r.last_working_day}|${r.employee_active}|${r.status}`;
+  useEffect(() => {
+    ask(`/api/exit-requests/${r.id}/events`)
+      .then((d) => setEvents(Array.isArray(d) ? d : []))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountKey]);
+  const passed = !!r.last_working_day && String(r.last_working_day).slice(0, 10) < todayDhaka();
+  const account = (): { text: string; more: string; off: boolean } => {
+    if (r.employee_active === false) return { text: 'Inactive', more: r.separated_at && r.last_working_day ? `since ${fmtDay(nextDay(r.last_working_day))}` : '', off: true };
+    const more = locked || r.status !== 'clearance' ? '' : toReview(r) ? 'past the last day' : r.last_working_day ? `Inactive from ${fmtDay(nextDay(r.last_working_day))}` : 'set a last day to end it by itself';
+    return { text: 'Active', more, off: false };
+  };
+
   const accept = () =>
     run('accept', async () => {
       const d = await ask(`/api/exit-requests/${r.id}/status`, { method: 'PUT', body: { status: 'clearance' } });
       if (!d) return;
-      onChanged({ status: d.status });
+      onChanged({ status: d.status, employee_active: d.employee_active, separated_at: d.separated_at, needs_review: d.needs_review });
       setPicked(null);
     });
   const cancelExit = async () => {
-    if (!(await confirmDialog(`Cancel this exit? ${name} stays in the job, and is told so.`, { title: 'Cancel this exit', confirmLabel: 'Cancel this exit', cancelLabel: 'Keep it', tone: 'danger' }))) return;
+    if (!(await confirmDialog(`Cancel this exit? ${name} stays in the job, and is told so.${r.separated_at ? ' If this exit made them Inactive, they become Active again.' : ''}`, { title: 'Cancel this exit', confirmLabel: 'Cancel this exit', cancelLabel: 'Keep it', tone: 'danger' }))) return;
     await run('cancel', async () => {
       const d = await ask(`/api/exit-requests/${r.id}/status`, { method: 'PUT', body: { status: 'cancelled' } });
-      if (d) onChanged({ status: d.status });
+      if (d) onChanged({ status: d.status, employee_active: d.employee_active, separated_at: d.separated_at, needs_review: d.needs_review });
       onDues();
     });
   };
@@ -210,7 +229,7 @@ export const ExitPersonView: React.FC<{
       });
       if (!s) return void loadDues();
       setDraft(draftOf(s));
-      onChanged({ settlement: { ...r.settlement, ...s, ...(pay ? { paid_at: todayDhaka() } : {}) }, ...(pay ? { status: 'settled' as const } : {}) });
+      onChanged({ settlement: { ...r.settlement, ...s, ...(pay ? { paid_at: todayDhaka() } : {}) }, ...(pay ? { status: 'settled' as const, employee_active: false } : {}) });
       if (pay) setPicked('pay');
     });
   };
@@ -266,6 +285,7 @@ export const ExitPersonView: React.FC<{
               </div>
             ))}
           </dl>
+          {r.status === 'pending' && passed && <p className="pb-3 text-sm text-amber-700">The last day has passed: accepting makes them Inactive now.</p>}
           {r.status === 'pending' && (
             <button type="button" className={btnMain} onClick={accept} disabled={!!busy}>
               {busy === 'accept' && <Spinner size={14} className="text-white" />} Accept and start clearance
@@ -491,11 +511,44 @@ export const ExitPersonView: React.FC<{
               ).map(([k, v]) => (
                 <React.Fragment key={k}>
                   <dt className="text-slate-500">{k}</dt>
-                  <dd className="text-slate-800 break-words">{v}</dd>
+                  <dd className="text-slate-800 break-words">
+                    {v}
+                    {k === 'Last day' && access.exit_last_day && !locked && r.status !== 'settled' && (
+                      <button type="button" onClick={() => setChangingDay(true)} className="ml-2 -my-1 py-1 font-semibold text-blue-700 hover:underline">
+                        {r.last_working_day ? 'Change' : 'Set'}
+                      </button>
+                    )}
+                  </dd>
+                  {k === 'Last day' && r.employee_active !== undefined && (
+                    <>
+                      <dt className="text-slate-500">Account</dt>
+                      <dd>
+                        <span className={`font-semibold ${account().off ? 'text-rose-700' : 'text-emerald-700'}`}>{account().text}</span>
+                        {account().more && <span className="block text-slate-500">{account().more}</span>}
+                      </dd>
+                    </>
+                  )}
                 </React.Fragment>
               ))}
             </dl>
           </section>
+
+          {events.length > 0 && (
+            <section className={`${card} px-5 py-4`}>
+              <p className="text-base font-semibold text-slate-800">History</p>
+              <ul className="mt-2 space-y-2.5 text-sm">
+                {events.map((v) => (
+                  <li key={v.id}>
+                    <span className="block text-slate-800">{v.detail}</span>
+                    {v.reason && <span className="block text-slate-600 break-words">{v.reason}</span>}
+                    <span className="block text-slate-500">
+                      {v.by} · {new Date(v.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Dhaka' })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {access.exit_pdf && (
             <section className={`${card} px-5 pt-4 pb-2`}>
@@ -564,6 +617,17 @@ export const ExitPersonView: React.FC<{
             setReceiving(null);
             void loadDues(true);
             onDues();
+          }}
+        />
+      )}
+      {changingDay && (
+        <ChangeLastDay
+          token={token}
+          exit={r}
+          onClose={() => setChangingDay(false)}
+          onSaved={(patch) => {
+            setChangingDay(false);
+            onChanged(patch);
           }}
         />
       )}

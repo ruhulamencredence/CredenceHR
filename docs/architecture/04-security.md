@@ -736,3 +736,10 @@ CredenceHR / Credence Chat icon যেটা চাপা হয় সেটা
 - উত্তরে ছবি দিতে পারে শুধু টিম (server-ও দেখে)। সেই ছবি খুলতে পারে টিম আর যাঁর post-এর উত্তর, শুধু তিনি।
 - মোছা: যিনি post-টা দেখতে পান তিনিই পারেন, অন্যেরটা 404। প্রতিটা মোছা একই transaction-এ `site_photo_deletions`-এ লেখা হয় (কে, কখন, কী)। মোছা ছবির ফাইল server-এ থাকে, খুলতে পারেন শুধু manage যাঁর আছে; অন্য সবার 404। Log মোছার কোনো API নেই।
 - সব query `group_id` দিয়ে বাঁধা, এক workspace অন্যটার ছবি দেখে না।
+
+## Exit — শেষ দিনের পরে নিজে থেকে Inactive (৩১ ডিসেম্বর)
+
+- শেষ কর্মদিবসের পরের দিন login block হয়, খোলা session-ও বন্ধ হয়; আগে Settlement paid না হওয়া পর্যন্ত চলে যাওয়া কর্মীর login খোলা থাকত। Superadmin-এর login এতে কখনো বন্ধ হয় না।
+- `PUT /api/exit-requests/:id/last-day` আর `POST /api/exit-requests/mark-left`: Exit module + explicit layer `exit_last_day` (শুরুতে শুধু Superadmin)। তারিখ বদলাতে কারণ লাগে; settled / cancelled Exit-এ 409। `mark-left` শুধু accept করা আর শেষ দিন পার হওয়া Exit-এ চলে, server নিজে মিলিয়ে দেখে।
+- দিন সামনে সরলে বা Exit বাতিল হলে শুধু সেই login খোলে যেটা এই Exit-ই বন্ধ করেছিল; আগে থেকে block করা account block-ই থাকে।
+- প্রতিটা বদল `exit_events`-এ, login-এর বদল `user_access_log`-এও।
