@@ -15,7 +15,7 @@
 
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { X, Zap, ZapOff, RefreshCcw, Image as ImageIcon, Send, RotateCw, Crop, Pencil, Undo2, Check } from 'lucide-react';
+import { X, Zap, ZapOff, RefreshCcw, Image as ImageIcon, Send, RotateCw, Crop, Pencil, Undo2, Check, Loader2 } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
 import { RATIOS, savedRatio, saveRatio, shootPhoto, streamSize, wantsPhoneCamera, type Ratio } from '../../lib/chatCameraShot';
 
@@ -246,21 +246,35 @@ export const ChatCamera: React.FC<{
     if (recording && !locked) stopRecording();
   };
 
+  // Send was tapped: making the photo file takes a moment on a phone, and each
+  // further tap in that time used to send the photo once more. The ref stops a
+  // tap that comes before the screen has redrawn.
+  const [sending, setSending] = useState(false);
+  const sent = useRef(false);
+
   const retake = () => {
+    if (sent.current) return;
     if (shot?.kind === 'video') URL.revokeObjectURL(shot.url);
     setShot(null);
     setCaption('');
   };
 
   const send = () => {
-    if (!shot) return;
+    if (!shot || sent.current) return;
+    sent.current = true;
+    setSending(true);
     if (shot.kind === 'video') {
       const ext = shot.blob.type.includes('mp4') ? 'mp4' : 'webm';
       onSend(new File([shot.blob], `VID-${stamp()}.${ext}`, { type: shot.blob.type || `video/${ext}` }), caption.trim());
       return;
     }
     shot.canvas.toBlob(
-      (b) => b && onSend(new File([b], `IMG-${stamp()}.jpg`, { type: 'image/jpeg' }), caption.trim()),
+      (b) => {
+        if (b) return onSend(new File([b], `IMG-${stamp()}.jpg`, { type: 'image/jpeg' }), caption.trim());
+        // No file could be made (memory): Send can be tapped again.
+        sent.current = false;
+        setSending(false);
+      },
       'image/jpeg',
       0.92
     );
@@ -279,6 +293,7 @@ export const ChatCamera: React.FC<{
         setCaption={setCaption}
         onBack={retake}
         onSend={send}
+        sending={sending}
       />
     ) : (
       <div data-kb-self="" className="fixed inset-0 z-[220] bg-black flex flex-col" style={kb.gap ? { paddingBottom: kb.gap } : undefined} data-testid="chat-camera-preview">
@@ -291,7 +306,7 @@ export const ChatCamera: React.FC<{
             <X className="w-5 h-5" />
           </button>
         </div>
-        <SendBar roomName={roomName} caption={caption} setCaption={setCaption} onSend={send} />
+        <SendBar roomName={roomName} caption={caption} setCaption={setCaption} onSend={send} sending={sending} />
       </div>
     );
   }
@@ -396,7 +411,7 @@ export const ChatCamera: React.FC<{
   );
 };
 
-const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: string) => void; onSend: () => void }> = ({ roomName, caption, setCaption, onSend }) => {
+const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: string) => void; onSend: () => void; sending: boolean }> = ({ roomName, caption, setCaption, onSend, sending }) => {
   // The keyboard covers the bottom of the screen: the caption sits right above it. The screen
   // around it is marked data-kb-self, else index.css lifts it too and the caption ends up
   // twice as high, in the middle of the photo or off its top.
@@ -426,8 +441,8 @@ const SendBar: React.FC<{ roomName: string; caption: string; setCaption: (v: str
     {/* As in the attach preview: who it goes to, then Send. */}
     <div className="flex gap-3 items-center justify-between">
       <span className="min-w-0 truncate rounded-full bg-[#1f2024] text-[#ffffff] text-[13px] px-3.5 py-1.5">{roomName}</span>
-      <button type="button" aria-label="Send" onClick={onSend} data-testid="chat-camera-send" className="liquid-glass-button rounded-full w-11 h-11 flex items-center justify-center shrink-0">
-        <Send className="w-5 h-5" />
+      <button type="button" aria-label={sending ? 'Sending' : 'Send'} onClick={onSend} disabled={sending} data-testid="chat-camera-send" className="liquid-glass-button rounded-full w-11 h-11 flex items-center justify-center shrink-0">
+        {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
       </button>
     </div>
   </div>
@@ -444,7 +459,8 @@ const PhotoEditor: React.FC<{
   setCaption: (v: string) => void;
   onBack: () => void;
   onSend: () => void;
-}> = ({ note, canvas, onChange, roomName, caption, setCaption, onBack, onSend }) => {
+  sending: boolean;
+}> = ({ note, canvas, onChange, roomName, caption, setCaption, onBack, onSend, sending }) => {
   const [mode, setMode] = useState<'view' | 'crop' | 'draw'>('view');
   // While the caption is typed the photo is centred in the room above the keyboard.
   const kb = useKeyboardGap();
@@ -645,7 +661,7 @@ const PhotoEditor: React.FC<{
           {note}
         </p>
       )}
-      {mode === 'view' && <SendBar roomName={roomName} caption={caption} setCaption={setCaption} onSend={onSend} />}
+      {mode === 'view' && <SendBar roomName={roomName} caption={caption} setCaption={setCaption} onSend={onSend} sending={sending} />}
     </div>
   );
 };
