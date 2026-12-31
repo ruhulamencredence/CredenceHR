@@ -29,7 +29,7 @@ const clean = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
 const numbered = (name: string, n: number) => (n < 2 ? name : name.replace(/(\.[^.]*)?$/, (ext) => ` (${n})${ext}`));
 
 const isJpg = (name: string) => /\.(jpe?g|jfif)$/i.test(name);
-const toBeJpeg = (it: SaveItem) => !!it.photo && !/gif|svg/i.test(it.mime || '');
+const toBeJpeg = (it: SaveItem) => !!it.photo && !/gif|svg/i.test(it.mime || '') && !/\.(gif|svg)$/i.test(it.name);
 // "Save as type" in the window. Without it the window says "All files", and a name typed without its ending is saved
 // without one: such a file does not open.
 const typesOf = (it: SaveItem) => {
