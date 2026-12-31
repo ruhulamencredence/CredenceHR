@@ -121,7 +121,7 @@ export const PerformanceManagementPanel: React.FC<PerformanceManagementPanelProp
       setLoading(true);
       setError('');
       try {
-        const [, usersRes] = await Promise.all([fetchCycles(), fetch(apiUrl('/api/users'), { headers: authHeaders })]);
+        const [, usersRes] = await Promise.all([fetchCycles(), fetch(apiUrl('/api/users?slim=1'), { headers: authHeaders })]);
         const usersData = await usersRes.json();
         if (usersRes.ok) setUsers(Array.isArray(usersData) ? usersData.filter((u: any) => u.role !== 'superadmin' || !!u.employee_code) : []);
       } catch (err: any) {

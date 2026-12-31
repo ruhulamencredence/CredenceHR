@@ -24,6 +24,7 @@ import { activeCompanyId } from "./companyContext";
 import { appOn } from "./AppAccess";
 import { TEMPLATE_FEATURES, ensureAccessTemplateSchema, ensureDefaultAccessTemplate, ensureRoleAccessTemplates } from "./AccessTemplateDefaults";
 import { passwordProblem } from "./src/lib/passwordPolicy";
+import { packRows } from "./src/lib/compactRows";
 import { getTrackingScopeLists, TRACKING_RULES, trackingRulePeople } from "./TrackingScope";
 import { employeeIdConflict } from "./EmployeeLoginId";
 import { keptUserRecordsOf } from "./UserRecordsGuard";
@@ -618,7 +619,7 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
       const appRows: any[] = (await queryDB("SELECT id, can_use_app, group_id, role, is_platform_admin FROM users").catch(() => [])) || [];
       const appOnById = new Map<number, boolean>();
       for (const r of appRows) appOnById.set(Number(r.id), r.role === "superadmin" || Number(r.is_platform_admin || 0) === 1 ? true : await appOn(queryDB, r));
-      res.json(visibleUsers.map((u: any) => ({
+      const rows = visibleUsers.map((u: any) => ({
         ...u,
         app_on: appOnById.get(Number(u.id)) ?? true,
         dept_head_of: seesDeptRoles ? headOf.get(Number(u.id)) || [] : undefined,
@@ -731,7 +732,10 @@ export function registerUserManagementRoutes(app: Express, deps: UserManagementR
         can_grant_module_access: u.role === "admin" ? !!Number(u.can_grant_module_access) : false,
         module_permissions: (u.role === "admin" || u.role === "user") ? (modulesByUser.get(u.id) || []) : [],
         module_permission_layers: (u.role === "admin" || u.role === "user") ? (layersByUser.get(u.id) || {}) : {}
-      })));
+      }));
+      // ?compact=1 : the same rows with nothing left out, only sent small
+      // (src/lib/compactRows.ts) — the Users page.
+      res.json(String(req.query.compact || "") === "1" ? packRows(rows) : rows);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

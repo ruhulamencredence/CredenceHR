@@ -23,6 +23,7 @@ import { MdStatusChip, MdTimelinePopup, mdStatusLabel } from './MprDispatchShare
 import { ProgressOverlay, useLongTask, xhrJson } from './ProgressOverlay';
 import { AccessTemplate, applyTemplateToUser, canEditUserFeatures } from '../lib/accessTemplates';
 import { apiUrl } from '../lib/api';
+import { expandRows } from '../lib/compactRows';
 import { Capacitor } from '@capacitor/core';
 import { ModulePath } from './ModulePath';
 import { ADMIN_TAB_PATH } from '../lib/modulePaths';
@@ -2066,7 +2067,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     branches: '/api/branches?include_archived=1',
     mprNumbers: '/api/mpr-numbers',
     entries: '/api/entries?scope=all',
-    users: '/api/users',
+    users: '/api/users?compact=1',
     people: '/api/users?slim=1',
     budgets: '/api/budgets',
     permissions: '/api/permissions',
@@ -2077,7 +2078,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ token, user, claimsNavRe
     branches: setBranches,
     mprNumbers: setMprNumbers,
     entries: setEntries,
-    users: setUsers,
+    users: (v) => setUsers(expandRows<User>(v)),
     people: setPeople,
     budgets: setBudgets,
     permissions: setPermissions,
