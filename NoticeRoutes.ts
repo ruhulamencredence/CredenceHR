@@ -546,72 +546,108 @@ export function registerNoticeRoutes(app: Express, deps: RegisterNoticeRoutesDep
     }
   });
 
-  // Every notice, newest first, with its audience size, how many opened /
-  // acknowledged it, and its state (live, scheduled, expired, paused).
-  app.get("/api/notices", authenticateToken, requireAdmin, requireModule("notices"), async (_req, res) => {
+  // Notices as the Admin sees them: audience size, how many opened /
+  // acknowledged each one, and its state (live, scheduled, expired, paused).
+  // slim (the list on screen) leaves out what only the composer needs — the
+  // text, the animation and who was picked — and sends a short summary instead.
+  const adminNotices = async (notices: any[], slim: boolean) => {
+    const noticeIds = notices.map((n) => Number(n.id));
+    if (!noticeIds.length) return [];
+    const marks = noticeIds.map(() => "?").join(",");
+    const [ctx, dismissals, reads, files, users] = await Promise.all([
+      loadAudienceCtx(queryDB),
+      queryDB(`SELECT notice_id, user_id FROM notice_dismissals WHERE notice_id IN (${marks})`, noticeIds),
+      queryDB(`SELECT notice_id, user_id, opened_at, acknowledged_at FROM notice_reads WHERE notice_id IN (${marks})`, noticeIds),
+      filesByNotice(noticeIds),
+      queryDB("SELECT id, name FROM users")
+    ]);
+    const nameOf = new Map<number, string>((users || []).map((u: any) => [Number(u.id), u.name]));
+    const byNotice = (rows: any[] | null | undefined) => {
+      const map = new Map<number, any[]>();
+      for (const r of rows || []) {
+        const k = Number(r.notice_id);
+        if (!map.has(k)) map.set(k, []);
+        map.get(k)!.push(r);
+      }
+      return map;
+    };
+    const dismissedOf = byNotice(dismissals);
+    const readsOf = byNotice(reads);
+    const now = dhakaNow();
+    return notices.map((n: any) => {
+      const id = Number(n.id);
+      const audience = new Set(recipientsOf(n, ctx));
+      const opened = new Set<number>();
+      const acked = new Set<number>();
+      for (const d of dismissedOf.get(id) || []) if (audience.has(Number(d.user_id))) opened.add(Number(d.user_id));
+      for (const r of readsOf.get(id) || []) {
+        if (!audience.has(Number(r.user_id))) continue;
+        if (r.opened_at || r.acknowledged_at) opened.add(Number(r.user_id));
+        if (r.acknowledged_at) acked.add(Number(r.user_id));
+      }
+      const targetUserIds = [...(ctx.targetsByNotice.get(id) || [])];
+      const nf = files.get(id) || [];
+      const html = sanitizeNoticeHtml(n.content_html);
+      const row = {
+        id: n.id,
+        title: n.title,
+        lottie_url: safeLottieUrl(n.lottie_url),
+        target_type: n.target_type,
+        source: n.source || null,
+        is_active: !!Number(n.is_active),
+        status: statusOf(n, now),
+        keep_on_board: !!Number(n.keep_on_board),
+        on_board: onBoard(n, now),
+        priority: n.priority || "important",
+        publish_at: short(n.publish_at),
+        expire_at: short(n.expire_at),
+        pinned: !!Number(n.pinned),
+        require_ack: !!Number(n.require_ack),
+        send_push: !!Number(n.send_push),
+        send_email: !!Number(n.send_email),
+        remind_unread: !!Number(n.remind_unread),
+        new_joiners: !!Number(n.new_joiners),
+        cover: nf.filter((f) => f.role === "cover").map(fileOut)[0] || null,
+        files: nf.map(fileOut),
+        created_by: n.created_by,
+        created_by_name: nameOf.get(Number(n.created_by)) || null,
+        created_at: n.created_at,
+        updated_at: n.updated_at,
+        audience_count: audience.size,
+        seen_count: opened.size,
+        ack_count: acked.size,
+        target_count: targetUserIds.length,
+        has_animation: !!(n.lottie_json || n.lottie_url)
+      };
+      if (slim) return { ...row, summary: html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").trim().slice(0, 160) };
+      return {
+        ...row,
+        content_html: html,
+        lottie_json: n.lottie_json ? safeLottieJson(n.lottie_json) : null,
+        audience: parseAudience(n.audience_json),
+        link_previews: parseLinkPreviews(n.link_previews),
+        target_user_ids: targetUserIds,
+        target_users: targetUserIds.map((uid: number) => ({ id: uid, name: nameOf.get(uid) || "Unknown" }))
+      };
+    });
+  };
+
+  // Every notice, newest first. ?slim=1 = what the Notices page lists.
+  app.get("/api/notices", authenticateToken, requireAdmin, requireModule("notices"), async (req: any, res) => {
     try {
-      const notices: any[] = (await queryDB(NOTICE_SELECT)) || [];
-      const [ctx, dismissals, reads, files] = await Promise.all([
-        loadAudienceCtx(queryDB),
-        queryDB("SELECT notice_id, user_id FROM notice_dismissals"),
-        queryDB("SELECT notice_id, user_id, opened_at, acknowledged_at FROM notice_reads"),
-        filesByNotice(notices.map((n) => Number(n.id)))
-      ]);
-      const users: any[] = (await queryDB("SELECT id, name FROM users")) || [];
-      const nameOf = new Map<number, string>(users.map((u: any) => [Number(u.id), u.name]));
-      const now = dhakaNow();
-      const sorted = [...notices].sort((a: any, b: any) => Number(b.id) - Number(a.id));
-      res.json(
-        sorted.map((n: any) => {
-          const audience = new Set(recipientsOf(n, ctx));
-          const opened = new Set<number>();
-          const acked = new Set<number>();
-          for (const d of dismissals || []) if (Number(d.notice_id) === Number(n.id) && audience.has(Number(d.user_id))) opened.add(Number(d.user_id));
-          for (const r of reads || []) {
-            if (Number(r.notice_id) !== Number(n.id) || !audience.has(Number(r.user_id))) continue;
-            if (r.opened_at || r.acknowledged_at) opened.add(Number(r.user_id));
-            if (r.acknowledged_at) acked.add(Number(r.user_id));
-          }
-          const targetUserIds = [...(ctx.targetsByNotice.get(Number(n.id)) || [])];
-          const nf = files.get(Number(n.id)) || [];
-          return {
-            id: n.id,
-            title: n.title,
-            content_html: sanitizeNoticeHtml(n.content_html),
-            lottie_json: n.lottie_json ? safeLottieJson(n.lottie_json) : null,
-            lottie_url: safeLottieUrl(n.lottie_url),
-            target_type: n.target_type,
-            audience: parseAudience(n.audience_json),
-            source: n.source || null,
-            is_active: !!Number(n.is_active),
-            status: statusOf(n, now),
-            keep_on_board: !!Number(n.keep_on_board),
-            on_board: onBoard(n, now),
-            priority: n.priority || "important",
-            publish_at: short(n.publish_at),
-            expire_at: short(n.expire_at),
-            pinned: !!Number(n.pinned),
-            require_ack: !!Number(n.require_ack),
-            send_push: !!Number(n.send_push),
-            send_email: !!Number(n.send_email),
-            remind_unread: !!Number(n.remind_unread),
-            new_joiners: !!Number(n.new_joiners),
-            cover: nf.filter((f) => f.role === "cover").map(fileOut)[0] || null,
-            files: nf.map(fileOut),
-            link_previews: parseLinkPreviews(n.link_previews),
-            created_by: n.created_by,
-            created_by_name: nameOf.get(Number(n.created_by)) || null,
-            created_at: n.created_at,
-            updated_at: n.updated_at,
-            target_user_ids: targetUserIds,
-            target_users: targetUserIds.map((id: number) => ({ id, name: nameOf.get(id) || "Unknown" })),
-            audience_count: audience.size,
-            seen_count: opened.size,
-            ack_count: acked.size,
-            seen_by: Array.from(opened).map((id) => nameOf.get(id) || "Unknown").sort()
-          };
-        })
-      );
+      const notices: any[] = (await queryDB(NOTICE_SELECT + " ORDER BY id DESC")) || [];
+      res.json(await adminNotices(notices, req.query.slim === "1"));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // One notice in full, for Edit and Make a copy.
+  app.get("/api/notices/:id(\\d+)", authenticateToken, requireAdmin, requireModule("notices"), async (req: any, res) => {
+    try {
+      const rows: any[] = (await queryDB(NOTICE_SELECT + " WHERE id = ?", [Number(req.params.id)])) || [];
+      if (!rows.length) return res.status(404).json({ error: "Notice not found." });
+      res.json((await adminNotices(rows, false))[0]);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

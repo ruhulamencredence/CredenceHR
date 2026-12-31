@@ -20,6 +20,14 @@ import { NoticeComposer } from './notice/NoticeComposer';
 import { NoticeReportModal } from './notice/NoticeReportModal';
 import { NoticeBadges } from './notice/NoticeParts';
 
+// A row of the list (GET /api/notices?slim=1): no text, animation or picked
+// people — Edit and Make a copy fetch the whole notice first.
+type NoticeRow = Omit<Notice, 'content_html' | 'lottie_json' | 'audience' | 'link_previews' | 'target_user_ids' | 'target_users'> & {
+  summary: string;
+  has_animation: boolean;
+  target_count: number;
+};
+
 type Filter = 'all' | 'live' | 'scheduled' | 'board' | 'off';
 
 interface NoticeManagerProps {
@@ -35,10 +43,10 @@ const STATUS: Record<NonNullable<Notice['status']>, { label: string; cls: string
   draft: { label: 'Draft — review & publish', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
 };
 
-const onBoardOnly = (n: Notice) => !!n.on_board && n.status !== 'live';
+const onBoardOnly = (n: NoticeRow) => !!n.on_board && n.status !== 'live';
 const ON_BOARD = { label: 'On board only — no popup', cls: 'bg-violet-50 text-violet-700 border-violet-200' };
 // Went out before and is down now: it can go on the board again, quietly.
-const wasOut = (n: Notice) => (n.status === 'paused' || n.status === 'expired') && n.source !== 'tracking';
+const wasOut = (n: NoticeRow) => (n.status === 'paused' || n.status === 'expired') && n.source !== 'tracking';
 
 const when = (v?: string | null) => {
   if (!v) return '';
@@ -47,7 +55,7 @@ const when = (v?: string | null) => {
 };
 
 export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => {
-  const [notices, setNotices] = useState<Notice[]>([]);
+  const [notices, setNotices] = useState<NoticeRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [composer, setComposer] = useState<{ notice: Notice | null; copyOf?: Notice } | null>(null);
@@ -55,7 +63,9 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   // The live notice being taken down: keep it on the board, or not.
-  const [down, setDown] = useState<Notice | null>(null);
+  const [down, setDown] = useState<NoticeRow | null>(null);
+  // The notice whose full text is being fetched for the composer.
+  const [openingId, setOpeningId] = useState<number | null>(null);
 
   // Notices layers (Module Access): saved ones, else everything but the explicit ones.
   const layer = (key: PermissionLayerKey) => {
@@ -75,7 +85,7 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
   const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(apiUrl('/api/notices'), { headers: authHeaders });
+      const res = await fetch(apiUrl('/api/notices?slim=1'), { headers: authHeaders });
       if (res.ok) setNotices(await res.json());
     } catch {
       setMessage({ type: 'error', text: "Couldn't reach the server. Please try again." });
@@ -93,7 +103,7 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
     return () => clearTimeout(t);
   }, [message]);
 
-  const setBoard = async (n: Notice, keep: boolean) => {
+  const setBoard = async (n: NoticeRow, keep: boolean) => {
     setDown(null);
     try {
       const res = await fetch(apiUrl(`/api/notices/${n.id}/board`), { method: 'PUT', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ keep }) });
@@ -105,7 +115,7 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
     }
   };
 
-  const handleToggleActive = async (n: Notice) => {
+  const handleToggleActive = async (n: NoticeRow) => {
     try {
       const res = await fetch(apiUrl(`/api/notices/${n.id}/active`), {
         method: 'PUT',
@@ -134,18 +144,31 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
     }
   };
 
-  // A copy to start from: same text and settings, no files, not published.
-  const duplicate = (n: Notice) => setComposer({ notice: null, copyOf: n });
+  // Edit, or a copy to start from (same text and settings, no files, not published).
+  const openComposer = async (id: number, copy: boolean) => {
+    if (openingId != null) return;
+    setOpeningId(id);
+    try {
+      const res = await fetch(apiUrl(`/api/notices/${id}`), { headers: authHeaders });
+      const d = await res.json().catch(() => null);
+      if (!res.ok || !d) throw new Error(d?.error || "Couldn't open the notice. Please try again.");
+      setComposer(copy ? { notice: null, copyOf: d } : { notice: d });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err instanceof TypeError ? "Couldn't reach the server. Please try again." : err.message });
+    } finally {
+      setOpeningId(null);
+    }
+  };
 
-  const inFilter = (n: Notice, f: Filter) =>
+  const inFilter = (n: NoticeRow, f: Filter) =>
     f === 'all' ? true : f === 'live' || f === 'scheduled' ? n.status === f : f === 'board' ? onBoardOnly(n) : n.status !== 'live' && n.status !== 'scheduled' && !onBoardOnly(n);
   const shown = notices.filter((n) => inFilter(n, filter));
 
-  const audienceLabel = (n: Notice) =>
+  const audienceLabel = (n: NoticeRow) =>
     n.target_type === 'all'
       ? 'Everyone'
       : n.target_type === 'specific'
-        ? `${n.target_users?.length || 0} ${(n.target_users?.length || 0) === 1 ? 'person' : 'people'}`
+        ? `${n.target_count} ${n.target_count === 1 ? 'person' : 'people'}`
         : 'Groups';
 
   return (
@@ -195,7 +218,7 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
                     <div className={`shrink-0 w-9 h-9 rounded-xl flex items-center justify-center ${n.status === 'live' ? 'bg-violet-50 text-violet-600' : 'bg-slate-100 text-slate-400'}`}>
-                      {n.lottie_json || n.lottie_url ? <Sparkles className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
+                      {n.has_animation ? <Sparkles className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -214,7 +237,7 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
                         {n.source === 'budget_import' && <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">From Budget import</span>}
                         {n.source === 'tracking' && <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Employee Tracking</span>}
                       </div>
-                      <p className="text-xs text-slate-500 mt-1 line-clamp-2 break-words">{n.content_html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').trim().slice(0, 160) || '—'}</p>
+                      <p className="text-xs text-slate-500 mt-1 line-clamp-2 break-words">{n.summary || '—'}</p>
                       <div className="text-[11px] text-slate-400 mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5">
                         <span>{n.created_by_name ? `By ${n.created_by_name} · ` : ''}{n.created_at ? formatDate(n.created_at) : ''}</span>
                         {n.publish_at && <span className="inline-flex items-center gap-1"><CalendarClock className="w-3 h-3" /> {n.status === 'scheduled' ? 'Goes out' : 'Out'} {when(n.publish_at)}</span>}
@@ -240,10 +263,10 @@ export const NoticeManager: React.FC<NoticeManagerProps> = ({ token, user }) => 
                     {canPublish && n.status !== 'expired' && <button type="button" onClick={() => (n.status === 'live' && n.source !== 'tracking' ? setDown(n) : void handleToggleActive(n))} className="p-2 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg" title={n.is_active ? 'Take down' : 'Publish again (popup and notification)'} aria-label={n.is_active ? 'Take down' : 'Publish'}>
                       {n.is_active ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>}
-                    {canCreate && <button type="button" onClick={() => duplicate(n)} className="p-2 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg" title="Make a copy" aria-label="Make a copy">
+                    {canCreate && <button type="button" onClick={() => void openComposer(n.id, true)} disabled={openingId != null} className="p-2 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg disabled:opacity-50" title="Make a copy" aria-label="Make a copy">
                       <Copy className="w-4 h-4" />
                     </button>}
-                    {canEdit && <button type="button" onClick={() => setComposer({ notice: n })} className="p-2 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg" title="Edit" aria-label="Edit">
+                    {canEdit && <button type="button" onClick={() => void openComposer(n.id, false)} disabled={openingId != null} className="p-2 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg disabled:opacity-50" title="Edit" aria-label="Edit">
                       <Edit2 className="w-4 h-4" />
                     </button>}
                     {canDelete && <button type="button" onClick={() => handleDelete(n.id)} disabled={deletingId === n.id} className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg disabled:opacity-50" title="Delete" aria-label="Delete">
