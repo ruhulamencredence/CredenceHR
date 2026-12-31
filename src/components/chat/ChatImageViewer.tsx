@@ -48,6 +48,7 @@ import { asJpeg, jpgName } from '../../lib/imageCompress';
 import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { ChatPhotoMarkup } from './ChatPhotoMarkup';
+import { KeyboardAvoided } from '../../lib/useKeyboardInset';
 import { ForwardIcon } from './ForwardIcon';
 import { ViewerReactions } from './ViewerReactions';
 import { wordsOf } from '../../lib/chatFormat';
@@ -1100,23 +1101,26 @@ export const ChatImageViewer: React.FC<{
         )}
       </div>
       {marking && (
-        <ChatPhotoMarkup
-          src={marking}
-          rotation={rot}
-          name={cur.filename || `chat-photo-${cur.id}`}
-          onClose={() => setMarking(null)}
-          mentions={mentions}
-          token={token}
-          onSend={
-            onSendMarked
-              ? (blob, filename, caption, mentionIds) => {
-                  onSendMarked(blob, filename, cur.id, caption, mentionIds);
-                  setMarking(null);
-                  onClose();
-                }
-              : undefined
-          }
-        />
+        // It is drawn on document.body, not in the dashboard's chat window: it must clear the keyboard itself.
+        <KeyboardAvoided value={false}>
+          <ChatPhotoMarkup
+            src={marking}
+            rotation={rot}
+            name={cur.filename || `chat-photo-${cur.id}`}
+            onClose={() => setMarking(null)}
+            mentions={mentions}
+            token={token}
+            onSend={
+              onSendMarked
+                ? (blob, filename, caption, mentionIds) => {
+                    onSendMarked(blob, filename, cur.id, caption, mentionIds);
+                    setMarking(null);
+                    onClose();
+                  }
+                : undefined
+            }
+          />
+        </KeyboardAvoided>
       )}
     </div>,
     document.body

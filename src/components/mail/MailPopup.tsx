@@ -11,7 +11,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
-import { useKeyboardGap, scrollFocusedFieldIntoView } from '../../lib/useKeyboardInset';
+import { KeyboardAvoided, useKeyboardGap, scrollFocusedFieldIntoView } from '../../lib/useKeyboardInset';
 
 // Every Credence Mail popup on a phone: start below the status bar (the
 // Android app draws under it) and keep clear of the on-screen keyboard. The
@@ -26,7 +26,7 @@ export function useSheetKeyboardPad(extra = 8): React.CSSProperties | undefined 
 // A popup's search box stays at the top while its list scrolls under it.
 export const stickySearchCls = 'sticky top-0 z-10 -mx-1 px-1 pt-1 pb-2 bg-white/85 backdrop-blur-sm rounded-b-xl';
 
-export const MailPopup: React.FC<{
+interface MailPopupProps {
   title: React.ReactNode;
   icon?: React.ReactNode;
   onClose: () => void;
@@ -36,7 +36,19 @@ export const MailPopup: React.FC<{
   head?: React.ReactNode;
   footer?: React.ReactNode;
   children: React.ReactNode;
-}> = ({ title, icon, onClose, size = 'lg', head, footer, children }) => {
+}
+
+// Drawn at the top of the page (the portal below), never inside the dashboard's
+// chat window (ChatHead.tsx) — even when opened from it. That window ends above
+// the keyboard and tells what is in it not to lift itself; this popup must, or
+// the keyboard covers it (Share contact, Poll, Quick replies…).
+export const MailPopup: React.FC<MailPopupProps> = (props) => (
+  <KeyboardAvoided value={false}>
+    <MailPopupCard {...props} />
+  </KeyboardAvoided>
+);
+
+const MailPopupCard: React.FC<MailPopupProps> = ({ title, icon, onClose, size = 'lg', head, footer, children }) => {
   const keyboardPad = useSheetKeyboardPad(0);
   useBackButtonClose(true, onClose);
   const width = size === 'md' ? 'sm:max-w-md' : size === 'xl' ? 'sm:max-w-4xl' : size === 'full' ? 'sm:max-w-[110rem] h-full sm:h-[94vh] sm:!max-h-[94vh]' : 'sm:max-w-2xl';
