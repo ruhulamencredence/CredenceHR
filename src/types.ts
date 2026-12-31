@@ -2205,7 +2205,6 @@ export interface Notice {
   // Admin list only — how many of the notice's audience have seen (closed) it.
   audience_count?: number;
   seen_count?: number;
-  seen_by?: string[];
   ack_count?: number;
   // Notice v2 (NoticeRoutes.ts): audience groups, priority, schedule, files.
   audience?: NoticeAudience;
