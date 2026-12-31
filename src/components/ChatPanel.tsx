@@ -1291,6 +1291,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     const n = await saveItems(
       list.map((m) => ({
         name: m.attachment_filename || `${m.message_type}-${m.id}.${(m.attachment_mimetype?.split('/')[1]?.split(/[;+]/)[0] || 'jpg').replace('jpeg', 'jpg')}`,
+        mime: m.attachment_mimetype,
+        photo: m.message_type === 'image',
         load: async () => {
           const url = await chatAttachmentUrl(token, m.id);
           if (!url) throw new Error('not loaded');
