@@ -92,7 +92,7 @@ export function usePhotoRightClick(photo: RightClickPhoto | null): { open: (e: R
                   }}
                 />
                 <div className="fixed z-[1501] w-[200px]" style={{ left: at.x, top: at.y }}>
-                  <div role="menu" aria-label="Photo" data-testid="photo-right-click" className="liquid-glass liquid-glass-in rounded-2xl p-1.5">
+                  <div role="menu" aria-label="Photo" data-testid="photo-right-click" className="liquid-glass solid-pop liquid-glass-in rounded-2xl p-1.5">
                     <button type="button" role="menuitem" onClick={() => void save()} className={row}>
                       <Download className="w-4 h-4" /> {canAskWhere() ? 'Save photo as…' : 'Save photo'}
                     </button>
