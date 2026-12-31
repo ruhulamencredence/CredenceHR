@@ -71,6 +71,21 @@ function cut(from: CanvasImageSource, w: number, h: number, ratio: Ratio, mirror
   return c;
 }
 
+// What the camera can do is asked when it opens, not after the button is pressed.
+const known = new WeakMap<MediaStreamTrack, Promise<any>>();
+const abilities = (track: MediaStreamTrack): Promise<any> => {
+  let p = known.get(track);
+  if (!p) {
+    p = new (window as any).ImageCapture(track).getPhotoCapabilities();
+    known.set(track, p!);
+    p!.catch(() => known.delete(track));
+  }
+  return p!;
+};
+export function readyToShoot(track: MediaStreamTrack | undefined) {
+  if (track && canShoot()) void Promise.resolve().then(() => abilities(track)).catch(() => {});
+}
+
 /** Takes the photo; the preview stands still from the press on. `real` is false when it is only a frame of the preview. */
 export async function shootPhoto(video: HTMLVideoElement, track: MediaStreamTrack | undefined, ratio: Ratio, mirror: boolean): Promise<{ canvas: HTMLCanvasElement; real: boolean }> {
   const [w, h] = [video.videoWidth, video.videoHeight];
@@ -82,7 +97,7 @@ export async function shootPhoto(video: HTMLVideoElement, track: MediaStreamTrac
     const cam = new (window as any).ImageCapture(track);
     const photo: Blob = await within(
       (async () => {
-        const caps = await cam.getPhotoCapabilities();
+        const caps = await abilities(track);
         const [mw, mh] = [Number(caps?.imageWidth?.max) || 0, Number(caps?.imageHeight?.max) || 0];
         const k = Math.min(1, SHOT_MAX_SIDE / Math.max(mw, mh, 1));
         // Without a size Android gives one as small as the preview.

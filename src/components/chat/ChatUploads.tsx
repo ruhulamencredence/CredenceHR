@@ -8,7 +8,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Clock, Loader2, X } from 'lucide-react';
-import { chatThumbOf } from '../../lib/imageCompress';
+import { bubbleSize, smallPictureNow, smallPictureOf, type SmallPicture } from '../../lib/imageCompress';
 import { uploadSummary, useOutbox } from '../../lib/chatOutbox';
 import { PendingVideo } from './ChatMessageParts';
 import { FileRow, extOf, sizeText } from './ChatFileCard';
@@ -16,22 +16,16 @@ import type { ChatMessage } from '../../types';
 
 // undefined = still being made, null = this photo can't be drawn here (its file card is shown instead).
 function useSmallCopy(photo: Blob | undefined) {
-  const [url, setUrl] = useState<string | null | undefined>(undefined);
+  const [pic, setPic] = useState<SmallPicture | null | undefined>(() => smallPictureNow(photo));
   useEffect(() => {
     if (!photo) return;
-    let made: string | null = null;
     let gone = false;
-    void chatThumbOf(photo).then((t) => {
-      if (gone) return;
-      made = t && URL.createObjectURL(t);
-      setUrl(made);
-    });
+    void smallPictureOf(photo).then((p) => !gone && setPic(p));
     return () => {
       gone = true;
-      if (made) URL.revokeObjectURL(made);
     };
   }, [photo]);
-  return url;
+  return pic;
 }
 
 // WhatsApp's ring: ✕ in the middle stops the file, the arc around it turns and fills as it goes up. A file that
@@ -60,8 +54,9 @@ export const PendingFile: React.FC<{ msg: ChatMessage; onCancel: () => void }> =
   const ring = (px: number) => (sending ? <Ring progress={msg._progress} onCancel={onCancel} size={px} /> : undefined);
   if (msg._photo && photo !== null) {
     return (
-      <div className="relative w-[240px] h-[180px] max-w-full rounded-[13px] overflow-hidden bg-slate-300" data-testid="chat-pending-photo">
-        {photo && <img src={photo} alt={name} className="w-full h-full object-cover" />}
+      // The size it keeps once it is sent, so the chat does not move.
+      <div className={`relative rounded-[13px] overflow-hidden bg-slate-300 ${photo ? 'min-w-[88px] min-h-[64px]' : 'w-64 h-44 max-w-full'}`} style={photo && bubbleSize(photo)} data-testid="chat-pending-photo">
+        {photo && <img src={photo.url} alt={name} className="w-full h-full object-cover" />}
         {sending && (
           <>
             <span className="absolute inset-0 flex items-center justify-center">

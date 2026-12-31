@@ -31,6 +31,11 @@ const CANVAS_MAX_SIDE = 16384;
 /** The picture on a canvas of at most `pixels`, on white (JPEG has no transparency: clear parts would be black). */
 async function drawWithin(blob: Blob, pixels: number): Promise<{ canvas: HTMLCanvasElement; scale: number } | null> {
   const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  const drawn = drawPicture(bmp, pixels);
+  bmp.close?.();
+  return drawn;
+}
+function drawPicture(bmp: ImageBitmap | HTMLCanvasElement, pixels: number): { canvas: HTMLCanvasElement; scale: number } | null {
   const scale = Math.min(1, Math.sqrt(pixels / (bmp.width * bmp.height)), CANVAS_MAX_SIDE / Math.max(bmp.width, bmp.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(bmp.width * scale));
@@ -43,7 +48,6 @@ async function drawWithin(blob: Blob, pixels: number): Promise<{ canvas: HTMLCan
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  bmp.close?.();
   return { canvas, scale };
 }
 
@@ -73,6 +77,8 @@ async function hasMetadata(blob: Blob): Promise<boolean> {
 }
 
 export async function compressChatPhoto(blob: Blob, filename: string, size: PhotoSize = CHAT_PHOTO): Promise<{ blob: Blob; filename: string; mimetype: string } | null> {
+  // Chat's own camera made it in this very size a moment ago: opening and measuring it again only took time.
+  if (size === CHAT_PHOTO && fromCamera.has(blob)) return null;
   try {
     const type = (blob.type || '').toLowerCase();
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(type) || blob.size < CHAT_PHOTO_MIN_BYTES) return null;
@@ -116,15 +122,53 @@ export async function makeChatThumb(blob: Blob): Promise<Blob | null> {
     const type = (blob.type || '').toLowerCase();
     if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(type)) return null;
     if (typeof createImageBitmap !== 'function') return null;
-    const drawn = await drawWithin(blob, CHAT_THUMB_PIXELS);
-    if (!drawn) return null;
-    // A very detailed photo: a little less quality rather than no small copy.
-    for (const quality of [0.8, 0.7, 0.55, 0.4]) {
-      const out = await toJpeg(drawn.canvas, quality);
-      if (out && out.size <= CHAT_THUMB_MAX_BYTES) return out;
-    }
-    return null;
+    return await thumbFrom(await drawWithin(blob, CHAT_THUMB_PIXELS));
   } catch {
     return null;
   }
 }
+const thumbSizes = new WeakMap<Blob, { w: number; h: number }>();
+async function thumbFrom(drawn: { canvas: HTMLCanvasElement } | null): Promise<Blob | null> {
+  if (!drawn) return null;
+  // A very detailed photo: a little less quality rather than no small copy.
+  for (const quality of [0.8, 0.7, 0.55, 0.4]) {
+    const out = await toJpeg(drawn.canvas, quality);
+    if (out && out.size <= CHAT_THUMB_MAX_BYTES) {
+      thumbSizes.set(out, { w: drawn.canvas.width, h: drawn.canvas.height });
+      return out;
+    }
+  }
+  return null;
+}
+
+// Photos made by Chat's own camera (31 Dec 2026): already the size a chat photo is sent in, without hidden metadata.
+const fromCamera = new WeakSet<Blob>();
+/** The camera's picture as the file to send, with its small copy made beside it, so both are there when Send is tapped. */
+export async function cameraPhoto(canvas: HTMLCanvasElement, filename: string): Promise<File | null> {
+  const thumb = thumbFrom(drawPicture(canvas, CHAT_THUMB_PIXELS)).catch(() => null);
+  const b = await toJpeg(canvas, CHAT_PHOTO.quality);
+  if (!b) return null;
+  const file = new File([b], filename, { type: 'image/jpeg' });
+  fromCamera.add(file);
+  smallCopies.set(file, thumb);
+  return file;
+}
+
+/** The small copy ready for an <img>, with its size (so its place is right before it is drawn). Kept for the session:
+ *  the waiting bubble and then the sent one show the same picture. */
+export interface SmallPicture {
+  url: string;
+  w: number;
+  h: number;
+}
+const smallPictures = new WeakMap<Blob, SmallPicture>();
+export const smallPictureNow = (photo: Blob | undefined): SmallPicture | undefined => photo && smallPictures.get(photo);
+export async function smallPictureOf(photo: Blob): Promise<SmallPicture | null> {
+  const t = await chatThumbOf(photo);
+  if (!t) return null;
+  let pic = smallPictures.get(photo);
+  if (!pic) smallPictures.set(photo, (pic = { url: URL.createObjectURL(t), ...(thumbSizes.get(t) || { w: 4, h: 3 }) }));
+  return pic;
+}
+/** How large a photo stands in a bubble: at most 340 px (70% of the screen) wide and 380 px tall, in its own shape. */
+export const bubbleSize = (p: SmallPicture) => ({ width: `min(${Math.round(Math.min(340, (380 * p.w) / p.h, p.w))}px, 70vw)`, aspectRatio: `${p.w} / ${p.h}` });

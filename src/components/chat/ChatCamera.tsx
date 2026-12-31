@@ -16,8 +16,9 @@
 import { useKeyboardGap } from '../../lib/useKeyboardInset';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X, Zap, ZapOff, RefreshCcw, Image as ImageIcon, Send, RotateCw, Crop, Pencil, Undo2, Check, Loader2 } from 'lucide-react';
+import { cameraPhoto } from '../../lib/imageCompress';
 import { STATUS_LAYER, StatusIconsFor } from '../../lib/statusBarIcons';
-import { RATIOS, savedRatio, saveRatio, shootPhoto, streamSize, wantsPhoneCamera, type Ratio } from '../../lib/chatCameraShot';
+import { RATIOS, readyToShoot, savedRatio, saveRatio, shootPhoto, streamSize, wantsPhoneCamera, type Ratio } from '../../lib/chatCameraShot';
 
 const MAX_VIDEO_SECONDS = 60;
 const HOLD_MS = 280;
@@ -107,6 +108,7 @@ export const ChatCamera: React.FC<{
           await v.play().catch(() => {});
         }
         const track = s.getVideoTracks()[0];
+        readyToShoot(track);
         const caps: any = (track as any)?.getCapabilities?.() || {};
         setTorchOk(!!caps.torch);
         setTorch(false);
@@ -251,6 +253,20 @@ export const ChatCamera: React.FC<{
   // tap that comes before the screen has redrawn.
   const [sending, setSending] = useState(false);
   const sent = useRef(false);
+  // The photo's file is made while the person looks at it and writes the caption, so Send has nothing left to wait for.
+  const made = useRef<{ canvas: HTMLCanvasElement; file: Promise<File | null> } | null>(null);
+  const photoFile = (canvas: HTMLCanvasElement) => {
+    if (made.current?.canvas !== canvas) made.current = { canvas, file: cameraPhoto(canvas, `IMG-${stamp()}.jpg`).catch(() => null) };
+    return made.current.file;
+  };
+  const photo = shot?.kind === 'photo' ? shot.canvas : null;
+  useEffect(() => {
+    if (!photo) return void (made.current = null);
+    // After the preview is on the screen.
+    const t = setTimeout(() => void photoFile(photo), 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [photo]);
 
   const retake = () => {
     if (sent.current) return;
@@ -268,15 +284,14 @@ export const ChatCamera: React.FC<{
       onSend(new File([shot.blob], `VID-${stamp()}.${ext}`, { type: shot.blob.type || `video/${ext}` }), caption.trim());
       return;
     }
-    shot.canvas.toBlob(
+    void photoFile(shot.canvas).then(
       (b) => {
-        if (b) return onSend(new File([b], `IMG-${stamp()}.jpg`, { type: 'image/jpeg' }), caption.trim());
+        if (b) return onSend(b, caption.trim());
         // No file could be made (memory): Send can be tapped again.
+        made.current = null;
         sent.current = false;
         setSending(false);
-      },
-      'image/jpeg',
-      0.92
+      }
     );
   };
 

@@ -46,6 +46,7 @@ import { UserAvatar } from '../UserAvatar';
 import { apiUrl } from '../../lib/api';
 import { usePhotoRightClick } from '../PhotoRightClick';
 import { asJpeg, jpgName } from '../../lib/imageCompress';
+import { sentPhoto } from '../../lib/chatOutbox';
 import { canSaveToGallery, saveBlobCrossPlatform, shareBlobCrossPlatform } from '../../lib/saveFile';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
 import { ChatPhotoMarkup } from './ChatPhotoMarkup';
@@ -138,7 +139,8 @@ const thumbDone = () => {
 export function chatThumbUrl(token: string, messageId: number): Promise<string | null> {
   let p = thumbCache.get(messageId);
   if (!p) {
-    p = thumbSlot().then(() =>
+    const mine = sentPhoto(messageId);
+    const load = () => thumbSlot().then(() =>
       fetch(fileUrl(messageId, true), {
         headers: { Authorization: `Bearer ${token}` }
       })
@@ -146,6 +148,7 @@ export function chatThumbUrl(token: string, messageId: number): Promise<string |
         .catch(() => null)
         .finally(thumbDone)
     );
+    p = mine ? mine.later.then((pic) => pic?.url || load()) : load();
     p.then((u) => {
       if (!u) thumbCache.delete(messageId);
     });
@@ -155,10 +158,11 @@ export function chatThumbUrl(token: string, messageId: number): Promise<string |
 }
 // Loads only once `visible` is true (the bubble has come near the screen).
 export function useChatThumbUrl(token: string, messageId: number | null, visible = true): string | null {
-  const [url, setUrl] = useState<string | null>(null);
+  const now = () => (messageId != null && sentPhoto(messageId)?.now?.url) || null;
+  const [url, setUrl] = useState<string | null>(now);
   useEffect(() => {
     let alive = true;
-    setUrl(null);
+    setUrl(now());
     if (messageId == null || !visible) return;
     void chatThumbUrl(token, messageId).then((u) => alive && setUrl(u));
     return () => {

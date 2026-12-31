@@ -1346,7 +1346,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         next.unshift(room);
         return next;
       });
-      settleByClientId(msg.client_id);
+      settleByClientId(msg.client_id, msg.id);
       if (msg.room_id === activeRoomIdRef.current) {
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
         // Read only if someone can see it: a phone tab in the background, or

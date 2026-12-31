@@ -25,6 +25,7 @@ import { getChatSocket } from './chatSocket';
 import type { ChatMessage } from '../types';
 import { quoteOfMessage } from './chatQuote';
 import type { VideoThumb } from './videoThumb';
+import { smallPictureNow, smallPictureOf, type SmallPicture } from './imageCompress';
 
 export interface OutboxItem {
   clientId: string;
@@ -397,6 +398,17 @@ export async function sendVideoThumb(messageId: number, video: Blob) {
   }
 }
 
+// A photo just sent from here: its bubble shows the picture this phone has, and does not ask the server for it back
+// (it was a grey box for a moment after every photo, until 31 Dec 2026).
+const sentPhotos = new Map<number, { now?: SmallPicture; later: Promise<SmallPicture | null> }>();
+export const sentPhoto = (messageId: number) => sentPhotos.get(messageId);
+function keepPhoto(it: OutboxItem, messageId?: number) {
+  if (!messageId || it.kind !== 'file' || it.messageType !== 'image' || !it.blob || sentPhotos.has(messageId)) return;
+  const mine: { now?: SmallPicture; later: Promise<SmallPicture | null> } = { now: smallPictureNow(it.blob), later: smallPictureOf(it.blob).catch(() => null) };
+  sentPhotos.set(messageId, mine);
+  void mine.later.then((p) => (mine.now = p || undefined));
+}
+
 async function sendThumb(messageId: number, photo: Blob, asFile = false) {
   try {
     const { chatThumbOf } = await import('./imageCompress');
@@ -471,6 +483,7 @@ async function transmit(it: OutboxItem) {
   changed();
   try {
     const message = it.kind === 'text' ? await viaSocket(it) : await viaRest(it);
+    keepPhoto(it, message?.id);
     if (items.includes(it)) countDone(it);
     items = items.filter((x) => x.clientId !== it.clientId);
     it.abort = undefined;
@@ -580,9 +593,10 @@ export function onSent(fn: (m: ChatMessage) => void) {
   return () => void sentWatchers.delete(fn);
 }
 // The message came back over the socket before the answer did.
-export function settleByClientId(clientId?: string | null) {
+export function settleByClientId(clientId?: string | null, messageId?: number) {
   const it = clientId ? items.find((x) => x.clientId === clientId) : undefined;
   if (!clientId || !it) return;
+  keepPhoto(it, messageId);
   countDone(it);
   items = items.filter((x) => x.clientId !== clientId);
   void unpersist(clientId);
