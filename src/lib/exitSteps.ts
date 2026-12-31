@@ -48,6 +48,10 @@ export interface ExitRequest {
   notice_date: string | null;
   last_working_day: string | null;
   status: 'pending' | 'clearance' | 'settled' | 'cancelled';
+  // HR's list only: still working here, and when the exit made them Inactive (ExitLastDay.ts).
+  employee_active?: boolean;
+  separated_at?: string | null;
+  needs_review?: boolean;
   requested_by_name: string | null;
   created_at: string;
   clearance_items: ClearanceItem[];
@@ -114,6 +118,10 @@ export const daysBetween = (a: string | null | undefined, b: string | null | und
   const y = ymd(b);
   return x && y ? Math.round((Date.parse(`${y}T00:00:00Z`) - Date.parse(`${x}T00:00:00Z`)) / 86400000) : null;
 };
+export const nextDay = (v: string | null | undefined) => {
+  const s = ymd(v);
+  return s ? new Date(Date.parse(`${s}T00:00:00Z`) + 86400000).toISOString().slice(0, 10) : null;
+};
 export const daysLeft = (r: ExitRequest) => daysBetween(todayDhaka(), r.last_working_day);
 export const fmtDay = (v: string | null | undefined, year = true) => {
   const s = ymd(v);
@@ -126,4 +134,6 @@ export const leftText = (r: ExitRequest, stage: Stage) => {
   if (n === null) return 'No last day set';
   return n === 0 ? 'Last day today' : n > 0 ? `${plural(n, 'day')} left` : `${plural(-n, 'day')} past`;
 };
+/** Accepted, past the last day, and still Active because HR has to say so first. */
+export const toReview = (r: ExitRequest) => r.status === 'clearance' && r.employee_active === true && !r.separated_at && (daysLeft(r) ?? 0) < 0;
 export const personLine = (r: ExitRequest) => [r.employee_code, r.designation, r.department].filter(Boolean).join(' · ');

@@ -997,7 +997,7 @@ export async function startOnboardingChecklist(
   return added;
 }
 
-async function upsertService(queryDB: QueryDB, employeeId: number, patch: Record<string, any>, actorId: number | null) {
+export async function upsertService(queryDB: QueryDB, employeeId: number, patch: Record<string, any>, actorId: number | null) {
   const rows: any[] = await queryDB("SELECT * FROM hr_employee_service");
   const existing = rows.find((r: any) => Number(r.employee_id) === employeeId);
   const keys = Object.keys(patch);

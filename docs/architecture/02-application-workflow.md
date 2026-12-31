@@ -2098,6 +2098,15 @@ PC-তে সব notice-এর পড়ার পাতা আগের চে�
 - **অনুমতি:** Date Wise-এর মতোই — `attendance_reports` module আর Department সীমা; না থাকলে "অনুমতি নেই"।
 - পরীক্ষা: phase-3 script-এ Treasury department (login-সহ ২ জন, ৪ দিন উপস্থিত) — "Treasury department er <মাস> to today er attendance report dao" ও "treasury dept er <মাস> theke aj porjonto hajira" × ৩ account।
 
+## Exit — শেষ কর্মদিবসের পরে নিজে থেকে Inactive (৩১ ডিসেম্বর)
+
+- **কখন:** HR **Accept** করা Exit (`status = 'clearance'`)-এ শেষ কর্মদিবসের **পরের দিন** (Dhaka তারিখ) থেকে `ExitLastDay.ts`-এর timer (১০ মিনিট পরপর, সব company) কর্মীকে Resigned / Terminated (তারিখ = শেষ কর্মদিবস), `is_active = 0`, `service_status = separated` করে আর login block করে। Clearance ও Settlement আগের মতোই চলে। HR-এর কাছে alert যায়। শেষ দিন পার হওয়ার পর Accept করলে সাথে সাথে হয়।
+- **যা নিজে থেকে হয় না:** Accept না করা Exit; Superadmin; আর এই ব্যবস্থা চালুর দিন যাঁদের শেষ দিন আগেই পার হয়েছিল (`exit_requests.needs_review`)। এঁরা Exit পাতার উপরে **Review**-এ আসেন, HR টিক দিয়ে নিশ্চিত করেন (`POST /api/exit-requests/mark-left`)। HR আগে হাতে বদলে রাখলে কিছু পাল্টায় না।
+- **শেষ দিন বদলানো:** একজনের পাতায় Last day-এর পাশে **Change** (`PUT /api/exit-requests/:id/last-day`), কারণ লাগে, কর্মী খবর পান। দিন সামনে সরলে বা Exit বাতিল হলে কর্মী আগের অবস্থায় (Job Status, তারিখ, login) ফেরেন — `separated_prev`-এ আগের মান রাখা থাকে।
+- **Settlement paid** হলে এখন Job Status আর ছেড়ে যাওয়ার তারিখও বসে (আগে শুধু login block আর Inactive হতো)।
+- **অনুমতি:** Change ও Review — Exit / Offboarding-এর layer **"Exit — Change last day, make past ones Inactive"** (`exit_last_day`), টিক না দিলে কারও নেই; Superadmin সবসময়।
+- **হিসাব:** `exit_events` (কে, কখন, কেন), পাতায় **History**; login-এর বদল `user_access_log`-এও।
+
 ## Exit Report — Settle হওয়া Exit কোথায় পাবেন (৭ ডিসেম্বর)
 
 আগে Settle হওয়া (Full & Final paid) Exit শুধু Exit / Offboarding-এর লম্বা তালিকায় ছিল — ফিল্টার, তারিখ বা Excel ছাড়া; Pending তালিকা, Admin Dashboard, Management Dashboard বা Ready Reports-এ এর হিসাব ছিল না।
