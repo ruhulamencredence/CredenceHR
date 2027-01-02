@@ -2659,6 +2659,9 @@ export interface ChatMessage {
   has_thumb?: boolean | number;
   file_pages?: number | null;
   file_bytes?: number | null;
+  // A photo's (or a video frame's) size in pixels: its place is kept before the picture is there.
+  photo_w?: number;
+  photo_h?: number;
   // A video's length, in seconds.
   file_seconds?: number | null;
   // Disappearing messages: when this one goes.

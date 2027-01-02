@@ -230,8 +230,10 @@ function renderWords(content: string, members: ChatRoomMember[], mentionsAll: bo
 // or when the address has nothing to show.
 export interface LinkCard { url: string; title: string | null; description: string | null; siteName: string | null; image: string | null }
 export const linkCards = new Map<string, Promise<LinkCard | null>>();
+// Those already answered: drawn at once when the message is shown again.
+const linkCardsNow = new Map<string, LinkCard | null>();
 export const LinkPreviewCard: React.FC<{ token: string; url: string }> = ({ token, url }) => {
-  const [card, setCard] = useState<LinkCard | null>(null);
+  const [card, setCard] = useState<LinkCard | null>(() => linkCardsNow.get(url) || null);
   useEffect(() => {
     let off = false;
     try {
@@ -246,7 +248,10 @@ export const LinkPreviewCard: React.FC<{ token: string; url: string }> = ({ toke
         .catch(() => null);
       linkCards.set(url, p);
     }
-    void p.then((c) => !off && setCard(c));
+    void p.then((c) => {
+      linkCardsNow.set(url, c);
+      if (!off) setCard(c);
+    });
     return () => {
       off = true;
     };
@@ -273,11 +278,12 @@ export const LinkPreviewCard: React.FC<{ token: string; url: string }> = ({ toke
 
 // A frame of the video with a play sign, its length and size: in a bubble, and while the video is going up.
 const videoTime = (s: number) => `${s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}` : Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const VideoFrame: React.FC<{ src: string | null; seconds?: number | null; bytes?: number | null; children: React.ReactNode }> = ({ src, seconds, bytes, children }) => {
+const VideoFrame: React.FC<{ src: string | null; w?: number; h?: number; seconds?: number | null; bytes?: number | null; children: React.ReactNode }> = ({ src, w, h, seconds, bytes, children }) => {
+  const size = w && h ? bubbleSize({ w, h }) : undefined;
   const info = [seconds ? videoTime(seconds) : '', bytes ? (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} kB`) : ''].filter(Boolean).join(' · ');
   return (
     <span className="relative block w-fit max-w-full rounded-[13px] overflow-hidden bg-slate-800">
-      {src ? <img src={src} alt="" data-testid="chat-video-frame" className="block min-w-[150px] min-h-[96px] max-w-[min(340px,70vw)] max-h-[380px] object-cover" /> : <span className="block w-[340px] max-w-full h-[191px] animate-pulse bg-slate-300" />}
+      {src ? <img src={src} alt="" data-testid="chat-video-frame" style={size} className="block min-w-[150px] min-h-[96px] max-w-[min(340px,70vw)] max-h-[380px] object-cover" /> : <span style={size} className={`block ${size ? 'min-w-[150px] min-h-[96px]' : 'w-[340px] max-w-full h-[191px]'} animate-pulse bg-slate-300`} />}
       <span className="absolute inset-0 flex items-center justify-center">
         <span className="w-12 h-12 rounded-full bg-black/55 text-white flex items-center justify-center">{children}</span>
       </span>
@@ -298,7 +304,7 @@ export const PendingVideo: React.FC<{ file: Blob; center?: React.ReactNode; fall
 // A video in a bubble: its frame first, or a plain card when it has none (it can be up to 50 MB, so it is not
 // fetched until asked); tapping it downloads with a percentage and then plays
 // right there. Same auth'd-fetch-to-object-URL idea as the photo and voice bubbles.
-export const VideoAttachment: React.FC<{ token: string; messageId: number; filename: string | null; hasThumb?: boolean | number; seconds?: number | null; bytes?: number | null; mine?: boolean }> = ({ token, messageId, filename, hasThumb, seconds, bytes, mine }) => {
+export const VideoAttachment: React.FC<{ token: string; messageId: number; filename: string | null; hasThumb?: boolean | number; seconds?: number | null; bytes?: number | null; mine?: boolean; w?: number; h?: number }> = ({ token, messageId, filename, hasThumb, seconds, bytes, mine, w, h }) => {
   // The sender's own bubble has the frame at once; asked from the server only when it has one (it would answer with the whole video).
   const own = sentVideoThumb(messageId);
   const saved = useChatThumbUrl(token, !own && Number(hasThumb) ? messageId : null);
@@ -342,7 +348,7 @@ export const VideoAttachment: React.FC<{ token: string; messageId: number; filen
   if (framed)
     return (
       <button type="button" onClick={load} disabled={state.phase === 'loading'} data-testid="chat-video-card" title={filename || 'Video'} aria-label={`Play video ${filename || ''}`.trim()} className="block max-w-full text-left">
-        <VideoFrame src={frame} seconds={own?.seconds ?? seconds} bytes={bytes}>
+        <VideoFrame src={frame} w={w} h={h} seconds={own?.seconds ?? seconds} bytes={bytes}>
           {state.phase === 'loading' ? <span className="text-xs font-semibold">{state.pct}%</span> : <Play className="w-6 h-6 ml-0.5" />}
         </VideoFrame>
         {state.phase === 'failed' && <span className="block mt-1 text-[11px] text-red-600">Could not load — tap to try again</span>}
@@ -366,7 +372,7 @@ export const VideoAttachment: React.FC<{ token: string; messageId: number; filen
 // Up to 340 px wide / 380 px tall (15 Dec 2026, was 240 × 240 — a screenshot was too small to read).
 // Shown from its small copy, and only once the bubble comes near the screen (7 Dec 2026): opening a chat no
 // longer downloads every full photo in it.
-export const AttachmentImage: React.FC<{ token: string; messageId: number; onOpen?: () => void; tile?: boolean }> = ({ token, messageId, onOpen, tile }) => {
+export const AttachmentImage: React.FC<{ token: string; messageId: number; onOpen?: () => void; tile?: boolean; w?: number; h?: number }> = ({ token, messageId, onOpen, tile, w, h }) => {
   const holder = useRef<HTMLDivElement | null>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
@@ -379,14 +385,15 @@ export const AttachmentImage: React.FC<{ token: string; messageId: number; onOpe
   }, [near]);
   const url = useChatThumbUrl(token, messageId, near);
   // tile: one square of a photo album (the grid sets the size).
-  if (!url) return <div ref={holder} className={tile ? 'w-full h-full bg-slate-200 animate-pulse' : 'w-64 h-44 max-w-full bg-slate-200 rounded-[13px] animate-pulse'} />;
-  const mine = tile ? undefined : sentPhoto(messageId)?.now;
+  // The same size before and after the picture is there, so the messages around it do not move.
+  const size = tile ? undefined : sentPhoto(messageId)?.now || (w && h ? { w, h } : undefined);
+  if (!url) return <div ref={holder} data-testid="chat-photo-wait" style={size && bubbleSize(size)} className={tile ? 'w-full h-full bg-slate-200 animate-pulse' : `${size ? '' : 'w-64 h-44 max-w-full'} bg-slate-200 rounded-[13px] animate-pulse`} />;
   return (
     <img
       src={url}
       alt="attachment"
       data-testid="chat-photo"
-      style={mine && bubbleSize(mine)}
+      style={size && bubbleSize(size)}
       className={tile ? 'w-full h-full object-cover cursor-pointer' : 'max-w-[min(340px,70vw)] max-h-[380px] rounded-[13px] object-cover cursor-pointer'}
       onClick={onOpen}
     />

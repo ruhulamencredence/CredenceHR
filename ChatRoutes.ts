@@ -1044,6 +1044,28 @@ const isStatementTimeout = (err: any) =>
 // MariaDB would simply read as a comment.
 let statementLimitStyle: "mariadb" | "hint" = "mariadb";
 const unsupportedSyntax = (err: any) => err?.errno === 1064 || err?.errno === 1295 || err?.code === "ER_PARSE_ERROR" || err?.code === "ER_UNSUPPORTED_PS";
+// How large a photo (or a video's frame) is, so its bubble has the right size before the picture is there: the messages
+// moved by themselves when photos arrived while someone read older ones (2 Jan 2027). Read from the first bytes of the
+// file — the small copy when there is one — and remembered; a file never changes.
+const pictureSizes = new Map<string, [number, number] | null>();
+async function pictureSize(rel: string): Promise<[number, number] | null> {
+  const had = pictureSizes.get(rel);
+  if (had !== undefined) return had;
+  let size: [number, number] | null = null;
+  try {
+    const full = resolveChatPath(rel);
+    if (full) {
+      const m = await (await import("sharp")).default(full).metadata();
+      // A photo lying on its side (EXIF) is shown upright.
+      if (m.width && m.height) size = (m.orientation || 1) >= 5 ? [m.height, m.width] : [m.width, m.height];
+    }
+  } catch {
+    /* not a picture that can be read: the bubble keeps its usual size */
+  }
+  if (pictureSizes.size > 50_000) pictureSizes.clear();
+  pictureSizes.set(rel, size);
+  return size;
+}
 export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: string, params: any[], tail = "", viewerId?: number, maxSeconds?: number): Promise<any[]> {
   // A disappearing message is gone once its time is up (the clean-up job
   // then removes it for good).
@@ -1068,7 +1090,7 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
   // as a value, not joined (the two tables' text collation can differ). The path itself never leaves the server.
   {
     const paths = [...new Set(rows.flatMap((r) => [r._attachment_path, r._reply_path]).filter(Boolean))];
-    const th: any[] = paths.length ? (await queryDB(`SELECT attachment_path, pages, bytes, seconds FROM chat_attachment_thumbs WHERE attachment_path IN (${paths.map(() => "?").join(",")})`, paths).catch(() => [])) || [] : [];
+    const th: any[] = paths.length ? (await queryDB(`SELECT attachment_path, thumb_path, pages, bytes, seconds FROM chat_attachment_thumbs WHERE attachment_path IN (${paths.map(() => "?").join(",")})`, paths).catch(() => [])) || [] : [];
     const byPath = new Map<string, any>(th.map((t) => [String(t.attachment_path), t]));
     for (const r of rows) {
       const t = r._attachment_path ? byPath.get(String(r._attachment_path)) : undefined;
@@ -1079,6 +1101,14 @@ export async function loadMessages(queryDB: ChatRouteDeps["queryDB"], where: str
       // A quoted photo always has a picture (its own when there is no small copy); a PDF or a video only with its small copy.
       r.reply_to_thumb = r._reply_file && (r.reply_to_type === "image" || (["file", "video"].includes(r.reply_to_type) && byPath.has(String(r._reply_path)))) ? 1 : 0;
     }
+    await Promise.all(
+      rows.map(async (r) => {
+        if (!r._attachment_path || r.unsent_at || !["image", "video"].includes(r.message_type)) return;
+        const file = byPath.get(String(r._attachment_path))?.thumb_path || (r.message_type === "image" ? r._attachment_path : null);
+        const size = file ? await pictureSize(String(file)) : null;
+        if (size) [r.photo_w, r.photo_h] = size;
+      })
+    );
     // Any other file's size, for its card: read from the disk.
     await Promise.all(
       rows.map(async (r) => {

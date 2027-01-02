@@ -1073,6 +1073,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const olderRef = useRef<{ roomId: number; busy: boolean; done: boolean }>({ roomId: 0, busy: false, done: false });
   const [olderLoading, setOlderLoading] = useChatState(false);
   const keepPlace = useRef<{ id: string; top: number }[] | null>(null);
+  const holdPlace = () => {
+    const box = messagesContainerRef.current;
+    if (!box) return;
+    const edge = box.getBoundingClientRect().top;
+    keepPlace.current = Array.from(box.querySelectorAll<HTMLElement>('[data-msg-id]'))
+      .map((el) => ({ id: el.dataset.msgId || '', at: el.getBoundingClientRect() }))
+      .filter((x) => x.at.bottom > edge)
+      .slice(0, 12)
+      .map((x) => ({ id: x.id, top: x.at.top }));
+  };
   const loadOlder = async () => {
     const roomId = activeRoomId;
     const first = messages[0];
@@ -1086,16 +1096,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=50&beforeId=${first.id}`), { headers: { Authorization: `Bearer ${token}` } });
       if (!res.ok) return;
       const older: ChatMessage[] = await res.json();
+      // The chat was opened again meanwhile: what it shows now starts elsewhere.
+      if (olderRef.current !== state || activeRoomIdRef.current !== roomId) return;
       if (older.length < 50) state.done = true;
-      const box = messagesContainerRef.current;
-      if (!older.length || !box || activeRoomIdRef.current !== roomId) return;
-      const edge = box.getBoundingClientRect().top;
-      keepPlace.current = Array.from(box.querySelectorAll<HTMLElement>('[data-msg-id]'))
-        .map((el) => ({ id: el.dataset.msgId || '', at: el.getBoundingClientRect() }))
-        .filter((x) => x.at.bottom > edge)
-        .slice(0, 12)
-        .map((x) => ({ id: x.id, top: x.at.top }));
+      if (!older.length || !messagesContainerRef.current) return;
+      holdPlace();
       setMessages((prev) => {
+        if (prev[0]?.id !== first.id) return prev;
         const have = new Set(prev.map((m) => m.id));
         return [...older.filter((m) => !have.has(m.id)), ...prev];
       });
@@ -1553,6 +1560,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         if (!res.ok || roomId !== activeRoomIdRef.current) return;
         const fresh: ChatMessage[] = await res.json();
         if (!fresh.length) return;
+        // Reading older messages: more of what was missed, so that it joins on to them.
+        if (!followsEnd()) {
+          const more = await fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=300&beforeId=${fresh[0].id}`), { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+          if (more?.ok) fresh.unshift(...((await more.json()) as ChatMessage[]));
+          if (roomId !== activeRoomIdRef.current) return;
+          holdPlace();
+        }
         const cutoff = fresh[0].id;
         setMessages((prev) => {
           const lastKnown = prev.length ? prev[prev.length - 1].id : 0;
@@ -1804,6 +1818,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       setLoadingMessages(!cached);
       setUnreadMark(null);
       setScrolledUp(false);
+      // Asked for older messages again from here, also when its start had been reached before.
+      olderRef.current = { roomId, busy: false, done: false };
+      const openedAt = Date.now();
       try {
         const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/open`), { headers: { Authorization: `Bearer ${token}` } });
         if (res.ok && activeRoomIdRef.current === roomId) {
@@ -1820,7 +1837,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           // A message that arrived over the socket while this was loading stays.
           const lastFetched = data.length ? data[data.length - 1].id : 0;
           messagesRoomRef.current = roomId;
-          setMessages((prev) => [...data, ...prev.filter((m) => m.room_id === roomId && m.id > lastFetched)]);
+          // Someone already reading older messages of a remembered chat keeps them: taking them away put them in front of
+          // quite other messages (2 Jan 2027). Those are then asked for once more, for what was edited or deleted since.
+          const cut = data.length ? data[0].id : 0;
+          const reading = !!cached && handAt.current > openedAt && !followsEnd();
+          const shown = reading ? cachedMessages(user.id, roomId) || [] : [];
+          const keeps = reading && shown.some((m) => m.id >= cut);
+          const kept = keeps ? shown.filter((m) => m.id < cut).length : 0;
+          if (keeps) holdPlace();
+          setMessages((prev) => [...(keeps ? prev.filter((m) => m.room_id === roomId && m.id < cut) : []), ...data, ...prev.filter((m) => m.room_id === roomId && m.id > lastFetched)]);
+          if (kept)
+            void fetch(apiUrl(`/api/chat/rooms/${roomId}/messages?limit=${Math.min(300, kept)}&beforeId=${cut}`), { headers: { Authorization: `Bearer ${token}` } })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((again: ChatMessage[] | null) => {
+                if (!again?.length || activeRoomIdRef.current !== roomId) return;
+                holdPlace();
+                setMessages((prev) => [...prev.filter((m) => m.id < again[0].id), ...again, ...prev.filter((m) => m.id >= cut)]);
+              })
+              .catch(() => {});
           const lastId = data[data.length - 1]?.id;
           if (lastId) {
             getChatSocket()?.emit('mark_read', { roomId, messageId: lastId });
@@ -3316,14 +3350,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                               </div>
                             )}
                             {!album && msg.message_type === 'image' && msg.has_attachment && (
-                              <AttachmentImage token={token} messageId={msg.id} onOpen={() => setPhotoViewer({ images: conversationPhotos(), startId: msg.id })} />
+                              <AttachmentImage token={token} messageId={msg.id} w={msg.photo_w} h={msg.photo_h} onOpen={() => setPhotoViewer({ images: conversationPhotos(), startId: msg.id })} />
                             )}
                             {msg.message_type === 'poll' && (
                               <PollBubble msg={msg} token={token} meId={user.id} canClose={isMe || activeRoom.type !== 'direct' && members.some((m) => m.user_id === user.id && m.role === 'admin')} onChanged={(poll) => patchMessage(msg.id, { poll })} />
                             )}
                             {msg.message_type === 'location' && <LocationCard msg={msg} />}
                             {msg.message_type === 'contact' && <ContactCard msg={msg} token={token} meId={user.id} onMessage={(uid) => void openDirectWith(uid)} />}
-                            {msg.message_type === 'video' && msg.has_attachment && <VideoAttachment token={token} messageId={msg.id} filename={msg.attachment_filename} hasThumb={msg.has_thumb} seconds={msg.file_seconds} bytes={msg.file_bytes} mine={isMe} />}
+                            {msg.message_type === 'video' && msg.has_attachment && <VideoAttachment token={token} messageId={msg.id} w={msg.photo_w} h={msg.photo_h} filename={msg.attachment_filename} hasThumb={msg.has_thumb} seconds={msg.file_seconds} bytes={msg.file_bytes} mine={isMe} />}
                             {msg.message_type === 'audio' && msg.has_attachment && <VoiceNote token={token} messageId={msg.id} mine={isMe} />}
                             {/* An audio file from someone with the "Chat: audio files" switch (the server keeps its audio type only then). */}
                             {msg.message_type === 'file' && msg.has_attachment && msg.attachment_mimetype?.startsWith('audio/') && (
@@ -4620,6 +4654,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                 const far = left > 400;
                 atEndRef.current = left < 120;
                 if (atEndRef.current) seenEnd();
+                // Moved on while the older ones are being drawn: that is the place to keep.
+                if (keepPlace.current) holdPlace();
                 if (t.scrollTop < 800) void loadOlder();
                 setScrolledUp((v) => (v === far ? v : far));
                 showFloatDay(t);
