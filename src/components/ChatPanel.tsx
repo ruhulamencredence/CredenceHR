@@ -149,6 +149,16 @@ function roomPreview(room: ChatRoom, meId: number): [React.ComponentType<{ class
   if (call) return [/^Missed/.test(call[1]) ? PhoneMissed : Phone, call[1], /^Missed/.test(call[1]) && room.last_message_sender_id !== meId];
   return [null, text || 'No messages yet'];
 }
+// A reaction newer than the last message takes its place: 'You reacted ✅ to: "Photo"'. In a group, who it was.
+function reactionPreview(room: ChatRoom, meId: number): { lead: string; emoji: string; Icon: React.ComponentType<{ className?: string }> | null; text: string } | null {
+  const r = room.last_reaction;
+  if (!r) return null;
+  const [Icon, text] = roomPreview(
+    { ...room, last_message_content: r.content, last_message_type: r.message_type, last_message_filename: r.filename, last_message_seconds: null, last_message_unsent: false },
+    meId
+  );
+  return { lead: r.user_id === meId ? 'You reacted' : room.type === 'direct' ? 'Reacted' : `${r.name} reacted`, emoji: r.emoji, Icon, text };
+}
 // In search results: what came with the message — photo, video, voice, PDF / Word, Excel, zip… (like WhatsApp). Nothing for plain text.
 const HitIcon: React.FC<{ m: ChatMessage }> = ({ m }) => {
   const n = (m.attachment_filename || '').toLowerCase();
@@ -1339,6 +1349,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           last_message_filename: msg.attachment_filename,
           last_message_seconds: null,
           last_message_unsent: false,
+          last_reaction: null,
           last_message_state: msg.sender_id === user.id && !next[idx].is_self && msg.message_type !== 'system' ? 'sent' : null,
           unread_count: isActive || msg.sender_id === user.id || msg.message_type === 'system' ? next[idx].unread_count : next[idx].unread_count + 1
         };
@@ -1455,8 +1466,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     socket.on('gcall:room', onGroupCall);
 
-    const onReactions = ({ roomId, messageId, reactions }: { roomId: number; messageId: number; reactions: ChatReaction[] }) => {
+    let reactionTimer: ReturnType<typeof setTimeout> | null = null;
+    const onReactions = ({ roomId, messageId, reactions, by, senderId }: { roomId: number; messageId: number; reactions: ChatReaction[]; by?: number; senderId?: number }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { reactions });
+      // The list shows it too ("You reacted ✅ to: …"), or the last message again when it is taken off: asked for
+      // again, and only by someone it can show for.
+      if (by !== user.id && senderId !== user.id && roomsRef.current.find((r) => r.id === roomId)?.type !== 'direct') return;
+      if (reactionTimer) clearTimeout(reactionTimer);
+      reactionTimer = setTimeout(() => void fetchRooms(), 250);
     };
     const onPollUpdated = async ({ roomId, messageId }: { roomId: number; messageId: number }) => {
       if (roomId !== activeRoomIdRef.current) return;
@@ -1469,12 +1486,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     };
     const onUnsent = ({ roomId, messageId }: { roomId: number; messageId: number }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { unsent_at: new Date().toISOString(), content: null, has_attachment: false, attachment_filename: null, reactions: [] });
+      setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_reaction?.message_id === messageId ? { ...r, last_reaction: null } : r)));
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: 'This message was deleted', last_message_type: 'text', last_message_unsent: true, last_message_filename: null, last_message_state: null } : r)));
     };
     socket.on('receive_message', onReceive);
     const onEdited = ({ roomId, messageId, content, edited_at, payload }: { roomId: number; messageId: number; content: string; edited_at: string; payload?: string | null }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { content, edited_at, ...(payload !== undefined ? { payload } : {}) });
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: wordsOf({ content, payload }) } : r)));
+      setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_reaction?.message_id === messageId ? { ...r, last_reaction: { ...r.last_reaction, content: wordsOf({ content, payload }) } } : r)));
     };
     // A photo's small copy / a PDF's first page, drawn by the sender after the message went out.
     const onThumb = ({ roomId, messageId, pages, bytes, seconds }: { roomId: number; messageId: number; pages: number | null; bytes: number | null; seconds?: number | null }) => {
@@ -1541,6 +1560,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       socket.off('receive_message', onReceive);
       socket.off('pins_changed', onPins);
       socket.off('message_reactions', onReactions);
+      if (reactionTimer) clearTimeout(reactionTimer);
       socket.off('poll_updated', onPollUpdated);
       socket.off('message_edited', onEdited);
       socket.off('message_thumb', onThumb);
@@ -3926,6 +3946,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             const roomDraft = room.id === activeRoomId ? '' : getDraft(user.id, room.id);
             const roomFiles = room.id === activeRoomId ? 0 : attachDraftCount(user.id, room.id);
             const [PreviewIcon, previewText, missed] = roomPreview(room, user.id);
+            const reacted = reactionPreview(room, user.id);
             const tick = room.last_message_state;
             return (
               <button
@@ -4007,6 +4028,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                           {roomFiles ? `${roomFiles} ${roomFiles === 1 ? 'file' : 'files'}${roomDraft ? ' · ' : ''}` : ''}
                           {roomDraft.replace(/\s+/g, ' ')}
                         </>
+                      ) : reacted ? (
+                        <span data-testid="chat-row-reaction">
+                          {reacted.lead} <span className="text-base leading-none">{reacted.emoji}</span> to: “{reacted.Icon && <reacted.Icon className="inline w-4 h-4 mr-1 -mt-0.5" />}
+                          {reacted.text}”
+                        </span>
                       ) : (
                         <>
                           {tick && (

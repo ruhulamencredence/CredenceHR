@@ -653,6 +653,16 @@ export async function ensureChatSchema(dbPool: any): Promise<void> {
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       ) DEFAULT CHARSET=utf8mb4
     `);
+    // The chat list asks for the newest reaction of each room: the room beside it, filled in once for older ones.
+    try {
+      await dbPool.query("ALTER TABLE chat_message_reactions ADD COLUMN room_id INT NULL, ADD INDEX idx_cmr_room (room_id, created_at)");
+    } catch (err: any) {
+      if (err.code !== "ER_DUP_FIELDNAME") console.warn("⚠️ Could not add chat_message_reactions.room_id: " + err.message);
+    }
+    // created_at is set to itself, so it stays the time of the reaction.
+    await dbPool
+      .query("UPDATE chat_message_reactions r JOIN chat_messages cm ON cm.id = r.message_id SET r.room_id = cm.room_id, r.created_at = r.created_at WHERE r.room_id IS NULL")
+      .catch((err: any) => console.warn("⚠️ Could not fill chat_message_reactions.room_id: " + err.message));
     // Pinned messages: up to 3 per chat, each for 24 hours / 7 / 30 days.
     await dbPool.query(`
       CREATE TABLE IF NOT EXISTS chat_pinned_messages (
@@ -1579,6 +1589,40 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       const lengths: any[] = paths.length ? (await queryDB(`SELECT attachment_path, seconds FROM chat_attachment_thumbs WHERE attachment_path IN (${paths.map(() => "?").join(",")})`, paths).catch(() => [])) || [] : [];
       const lengthOf = new Map<string, number | null>(lengths.map((t) => [String(t.attachment_path), t.seconds ?? null]));
 
+      // A reaction put on after the last message is what the list shows, like WhatsApp: 'You reacted ✅ to: "Photo"'. Your
+      // own, one on your message, or any in a one-to-one chat; never on a message you no longer see. It doesn't move the
+      // chat up or count as unread.
+      const reactionOf = new Map<number, any>();
+      const lastIds = rooms.map((r: any) => Number(r.last_message_id)).filter(Boolean);
+      if (lastIds.length) {
+        const reacted: any[] =
+          (await queryDB(
+            `SELECT r.room_id, r.message_id, r.user_id, r.emoji, u.name, cm.content, cm.message_type, cm.attachment_filename, cm.payload
+             FROM chat_messages lm
+             STRAIGHT_JOIN chat_message_reactions r ON r.room_id = lm.room_id AND (r.created_at > lm.created_at OR (r.created_at = lm.created_at AND r.message_id = lm.id))
+             JOIN chat_rooms rm ON rm.id = r.room_id
+             JOIN chat_messages cm ON cm.id = r.message_id
+             JOIN users u ON u.id = r.user_id
+             WHERE lm.id IN (${lastIds.map(() => "?").join(",")})
+               AND (r.user_id = ? OR cm.sender_id = ? OR rm.type = 'direct')
+               AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+               AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = ?)
+             ORDER BY r.created_at, r.message_id`,
+            [...lastIds, userId, userId, userId]
+          ).catch(() => [])) || [];
+        for (const x of reacted) {
+          reactionOf.set(Number(x.room_id), {
+            message_id: Number(x.message_id),
+            user_id: Number(x.user_id),
+            name: x.name,
+            emoji: x.emoji,
+            content: wordsOf({ content: x.content, payload: x.payload }) || x.content,
+            message_type: x.message_type,
+            filename: x.attachment_filename || null
+          });
+        }
+      }
+
       // This account's conversation backgrounds (room 0 = its default).
       const wp: any[] = (await queryDB("SELECT room_id, wallpaper FROM chat_wallpapers WHERE user_id = ?", [userId]).catch(() => [])) || [];
       const wallpaperOf = new Map<number, string>(wp.map((w: any) => [Number(w.room_id), String(w.wallpaper)]));
@@ -1589,6 +1633,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           last_message_unsent: !!Number(r.last_message_unsent),
           last_message_seconds: _last_path ? lengthOf.get(String(_last_path)) ?? null : null,
           last_message_state: stateOf.get(Number(r.id)) || null,
+          last_reaction: reactionOf.get(Number(r.id)) || null,
           wallpaper: wallpaperOf.get(Number(r.id)) || wallpaperOf.get(0) || null,
           unread_count: unreadByRoom.get(r.id) || 0,
           archived: !!Number(r.archived),
@@ -2739,12 +2784,12 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
         await queryDB("DELETE FROM chat_message_reactions WHERE message_id = ? AND user_id = ?", [msg.id, req.user.id]);
       } else {
         await queryDB(
-          "INSERT INTO chat_message_reactions (message_id, user_id, emoji) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE emoji = VALUES(emoji), created_at = CURRENT_TIMESTAMP",
-          [msg.id, req.user.id, emoji]
+          "INSERT INTO chat_message_reactions (message_id, user_id, emoji, room_id) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE emoji = VALUES(emoji), room_id = VALUES(room_id), created_at = CURRENT_TIMESTAMP",
+          [msg.id, req.user.id, emoji, msg.room_id]
         );
       }
       const [updated] = await loadMessages(queryDB, "cm.id = ?", [msg.id]);
-      io.to(`room:${msg.room_id}`).emit("message_reactions", { roomId: msg.room_id, messageId: msg.id, reactions: updated?.reactions || [] });
+      io.to(`room:${msg.room_id}`).emit("message_reactions", { roomId: msg.room_id, messageId: msg.id, reactions: updated?.reactions || [], by: Number(req.user.id), senderId: Number(msg.sender_id) });
       res.json({ reactions: updated?.reactions || [] });
       // "Rahim reacted 👍 to your message" — only for a reaction put on (not taken off), only to the author, never for
       // your own message, and only when the author has Module Access -> Chat: notification options.
