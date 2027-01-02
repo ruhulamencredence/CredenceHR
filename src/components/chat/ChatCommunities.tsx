@@ -12,6 +12,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Shield, Plus, Link as LinkIcon, Loader2, ChevronRight } from 'lucide-react';
 import type { ChatRoom } from '../../types';
 import { apiUrl } from '../../lib/api';
+import { MentionMark } from './ChatListActions';
 import { GroupAvatar } from './GroupInfo';
 import { avatarColor, roomDisplayName } from './ChatMessageParts';
 
@@ -126,6 +127,7 @@ export const ChatCommunities: React.FC<{
                     Community{Array.isArray(list) ? ` · ${list.length} ${list.length === 1 ? 'group' : 'groups'}` : ''}
                   </span>
                 </span>
+                <MentionMark room={c} />
                 {c.unread_count > 0 && (
                   <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold flex items-center justify-center">{c.unread_count}</span>
                 )}
@@ -166,6 +168,7 @@ export const ChatCommunities: React.FC<{
                             {!!g.waiting && note?.id !== g.id && <span className="font-semibold text-amber-700"> · {g.waiting} asked to join</span>}
                           </span>
                         </span>
+                        {open && <MentionMark room={mine!} />}
                         {open && mine!.unread_count > 0 && (
                           <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold flex items-center justify-center">{mine!.unread_count}</span>
                         )}

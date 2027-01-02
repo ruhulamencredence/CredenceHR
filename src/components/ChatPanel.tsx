@@ -26,7 +26,7 @@ import { UserAvatar } from './UserAvatar';
 import { PersonPhoto } from './chat/PersonPhoto';
 import { MemberSheet } from './chat/MemberSheet';
 import { MentionChooser } from './chat/MentionChooser';
-import { keepMentions, mentionName, mentionTargets } from '../lib/chatMentions';
+import { keepMentions, mentionName, mentionsMe, mentionTargets } from '../lib/chatMentions';
 import { ForwardIcon } from './chat/ForwardIcon';
 import { MultiSelectFilter } from './MultiSelectFilter';
 import { wallpaperCss, useDefaultWallpaper, WallpaperPicker, MessageMenu, ForwardPopup, ReportPopup, PinPopup, PinnedBar, ChatPin, ReactionChips, ReactionsWho, useChatProfile, PersonDetails, SharedMedia, CommonGroups, MyAboutPopup } from './chat/ChatExtras';
@@ -39,7 +39,7 @@ import { Info, CalendarDays, Mail, ArrowLeft, Search, Plus, X, Send, Paperclip, 
 import { QuickRepliesPopup, SlashReplyList, useQuickReplies, useSlashReplies } from './chat/ChatQuickReplies';
 import { AutoReplyBar, AutoReplySheet, AutoReplyTag, isAutoReply, useAutoReply, useAway } from './chat/ChatAutoReply';
 import { SelectActions, SelectBar, SelectBox, selectAction } from './chat/ChatSelectChats';
-import { ChatListChips, ListTags, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
+import { ChatListChips, ListTags, MentionMark, ChatRoomMenu, chipMatches, isUnread, useChatLists, type ChatChip } from './chat/ChatListActions';
 import { MentionOverlay, boxMentions } from './chat/MentionOverlay';
 import { FormatBar, formatKey, formatBox, newLineBox, newLineTyped } from './chat/ChatFormatBar';
 import { dropEmptyItem, isFormatted, wordsOf, type FormatKind } from '../lib/chatFormat';
@@ -1342,6 +1342,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         }
         const next = [...prev];
         const isActive = msg.room_id === activeRoomIdRef.current;
+        const counts = !isActive && msg.sender_id !== user.id && msg.message_type !== 'system';
+        // Left from before the chat was read: not counted on.
+        const namedBefore = next[idx].unread_count ? next[idx].unread_mentions || 0 : 0;
         next[idx] = {
           ...next[idx],
           last_message_id: msg.id,
@@ -1354,7 +1357,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
           last_message_unsent: false,
           last_reaction: null,
           last_message_state: msg.sender_id === user.id && !next[idx].is_self && msg.message_type !== 'system' ? 'sent' : null,
-          unread_count: isActive || msg.sender_id === user.id || msg.message_type === 'system' ? next[idx].unread_count : next[idx].unread_count + 1
+          unread_count: counts ? next[idx].unread_count + 1 : next[idx].unread_count,
+          unread_mentions: namedBefore + (counts && next[idx].type !== 'direct' && mentionsMe(msg, user) ? 1 : 0)
         };
         const [room] = next.splice(idx, 1);
         next.unshift(room);
@@ -1487,15 +1491,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
         // offline — the next reload shows it
       }
     };
+    // An unread message that names you was changed or deleted: the "@" in the list is counted again.
+    const recountNamed = (roomId: number) =>
+      setRooms((prev) => {
+        if (prev.some((r) => r.id === roomId && r.type !== 'direct' && r.unread_count > 0 && roomId !== activeRoomIdRef.current)) fetchRooms();
+        return prev;
+      });
     const onUnsent = ({ roomId, messageId }: { roomId: number; messageId: number }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { unsent_at: new Date().toISOString(), content: null, has_attachment: false, attachment_filename: null, reactions: [] });
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_reaction?.message_id === messageId ? { ...r, last_reaction: null } : r)));
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: 'This message was deleted', last_message_type: 'text', last_message_unsent: true, last_message_filename: null, last_message_state: null } : r)));
+      recountNamed(roomId);
     };
     socket.on('receive_message', onReceive);
     const onEdited = ({ roomId, messageId, content, edited_at, payload }: { roomId: number; messageId: number; content: string; edited_at: string; payload?: string | null }) => {
       if (roomId === activeRoomIdRef.current) patchMessage(messageId, { content, edited_at, ...(payload !== undefined ? { payload } : {}) });
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_message_id === messageId ? { ...r, last_message_content: wordsOf({ content, payload }) } : r)));
+      recountNamed(roomId);
       setRooms((prev) => prev.map((r) => (r.id === roomId && r.last_reaction?.message_id === messageId ? { ...r, last_reaction: { ...r.last_reaction, content: wordsOf({ content, payload }) } } : r)));
     };
     // A photo's small copy / a PDF's first page, drawn by the sender after the message went out.
@@ -4055,6 +4067,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
                       {room.archived && !showArchived && <span className="text-[11px] text-slate-500 border border-slate-200 rounded px-1 leading-4" data-testid="chat-row-archived">Archived</span>}
                       {isMuted(room) && <BellOff className="w-3.5 h-3.5 text-slate-400" aria-label="Muted" />}
                       {room.pinned && !showArchived && <Pin className="w-3.5 h-3.5 text-slate-400 rotate-45" aria-label="Pinned" />}
+                      <MentionMark room={room} />
                       {room.unread_count > 0 && (
                         <span className={`${isMuted(room) ? 'bg-slate-400' : 'bg-emerald-500'} text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1`}>
                           {room.unread_count > 99 ? '99+' : room.unread_count}

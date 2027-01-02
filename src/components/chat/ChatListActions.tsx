@@ -13,7 +13,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArchiveRestore, Pin, PinOff, MailOpen, Mail, Heart, HeartOff, ListPlus, Eraser, Trash2, LogOut, ChevronRight, ChevronDown, Check, Plus, X, Info, Search, CheckSquare, Bell, BellOff, Timer, Palette, XCircle, Download } from 'lucide-react';
+import { Archive, ArchiveRestore, AtSign, Pin, PinOff, MailOpen, Mail, Heart, HeartOff, ListPlus, Eraser, Trash2, LogOut, ChevronRight, ChevronDown, Check, Plus, X, Info, Search, CheckSquare, Bell, BellOff, Timer, Palette, XCircle, Download } from 'lucide-react';
 import { apiUrl } from '../../lib/api';
 import { confirmDialog, promptDialog } from '../../lib/confirmDialog';
 import { useBackButtonClose } from '../../lib/useBackButtonClose';
@@ -86,6 +86,10 @@ export function useChatLists(token: string) {
 }
 
 // Unread here means real unread messages or "Mark as unread".
+// "@" beside the unread count: someone named you (or @all) in a message you have not read, like WhatsApp. Green in a
+// muted chat too, as its notification comes there as well.
+export const MentionMark: React.FC<{ room: ChatRoom }> = ({ room }) =>
+  room.unread_count > 0 && !!room.unread_mentions ? <AtSign className="w-[18px] h-[18px] shrink-0 text-emerald-600" strokeWidth={2.4} role="img" aria-label="You were mentioned" data-testid="chat-row-mention" /> : null;
 export const isUnread = (r: ChatRoom) => r.unread_count > 0 || !!r.marked_unread;
 
 export const chipMatches = (r: ChatRoom, chip: ChatChip) =>

@@ -88,6 +88,10 @@ interface ChatRouteDeps {
 export async function mentionedIdsFor(queryDB: ChatRouteDeps["queryDB"], message: any): Promise<number[]> {
   if (!message?.content || !String(message.content).includes("@")) return [];
   const members: any[] = (await queryDB("SELECT u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?", [message.room_id]).catch(() => [])) || [];
+  return namedAmong(message, members);
+}
+// The same, for members already read (the chat list asks for many messages of one chat).
+function namedAmong(message: any, members: { id: any; name: string }[]): number[] {
   let payload: any = null;
   try {
     payload = JSON.parse(message.payload || "null");
@@ -1547,6 +1551,34 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
       );
       const unreadByRoom = new Map<number, number>(unreadRows.map((r: any) => [r.room_id, Number(r.unread)]));
 
+      // How many of a group's unread messages name this account (@you / @all): the "@" beside the count (2 Jan 2027).
+      // Only messages with an "@" in chats that have something unread are looked at, the newest 500.
+      const namedByRoom = new Map<number, number>();
+      const groupIds = rooms.filter((r: any) => r.type !== "direct" && unreadByRoom.get(r.id)).map((r: any) => r.id);
+      if (groupIds.length) {
+        const marks = groupIds.map(() => "?").join(",");
+        const withAt: any[] =
+          (await queryDB(
+            `SELECT cm.room_id, cm.sender_id, cm.content, cm.payload
+             FROM chat_room_members rm
+             LEFT JOIN chat_room_reads rr ON rr.room_id = rm.room_id AND rr.user_id = rm.user_id
+             STRAIGHT_JOIN chat_messages cm ON cm.room_id = rm.room_id AND cm.id > COALESCE(rr.last_read_message_id, 0)
+             WHERE rm.user_id = ? AND rm.room_id IN (${marks}) AND cm.sender_id <> ? AND INSTR(cm.content, '@') > 0
+               AND cm.deleted_at IS NULL AND cm.unsent_at IS NULL AND cm.message_type <> 'system'
+               AND (cm.expires_at IS NULL OR cm.expires_at > NOW())
+               AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.message_id = cm.id AND h.user_id = rm.user_id)
+             ORDER BY cm.id DESC LIMIT 500`,
+            [userId, ...groupIds, userId]
+          ).catch(() => [])) || [];
+        const inRooms = [...new Set(withAt.map((m) => m.room_id))];
+        const people: any[] = inRooms.length
+          ? (await queryDB(`SELECT m.room_id, u.id, u.name FROM chat_room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id IN (${inRooms.map(() => "?").join(",")})`, inRooms).catch(() => [])) || []
+          : [];
+        const peopleOf = new Map<number, any[]>();
+        for (const p of people) peopleOf.has(p.room_id) ? peopleOf.get(p.room_id)!.push(p) : peopleOf.set(p.room_id, [p]);
+        for (const m of withAt) if (namedAmong(m, peopleOf.get(m.room_id) || []).includes(Number(userId))) namedByRoom.set(m.room_id, (namedByRoom.get(m.room_id) || 0) + 1);
+      }
+
       const directRoomIds = rooms.filter((r: any) => r.type === "direct").map((r: any) => r.id);
       const otherParticipantByRoom = new Map<number, any>();
       if (directRoomIds.length > 0) {
@@ -1636,6 +1668,7 @@ export function registerChatRoutes(app: Express, io: SocketIOServer, deps: ChatR
           last_reaction: reactionOf.get(Number(r.id)) || null,
           wallpaper: wallpaperOf.get(Number(r.id)) || wallpaperOf.get(0) || null,
           unread_count: unreadByRoom.get(r.id) || 0,
+          unread_mentions: namedByRoom.get(r.id) || 0,
           archived: !!Number(r.archived),
           pinned: !!r.pinned_at,
           marked_unread: !!Number(r.marked_unread),
