@@ -2594,6 +2594,8 @@ export interface ChatRoom {
   // A reaction put on after the last message: shown in its place in the list, like WhatsApp.
   last_reaction?: { message_id: number; user_id: number; name: string; emoji: string; content: string | null; message_type: ChatRoom['last_message_type']; filename: string | null } | null;
   unread_count: number;
+  // How many of those name this account (@you / @all) in a group: the "@" beside the count.
+  unread_mentions?: number;
   // Only set for type === 'direct' — the other participant, so the room list
   // can show their name/avatar instead of a room title (direct chats have none).
   other_participant: ChatDirectoryUser | null;
@@ -2657,6 +2659,9 @@ export interface ChatMessage {
   has_thumb?: boolean | number;
   file_pages?: number | null;
   file_bytes?: number | null;
+  // A photo's (or a video frame's) size in pixels: its place is kept before the picture is there.
+  photo_w?: number;
+  photo_h?: number;
   // A video's length, in seconds.
   file_seconds?: number | null;
   // Disappearing messages: when this one goes.

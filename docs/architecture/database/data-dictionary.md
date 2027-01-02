@@ -1,6 +1,6 @@
 # Data Dictionary — CredenceHR ডাটাবেস (সব টেবিল ও কলাম)
 
-> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩২৯টি টেবিল, ৩৫৫৮টি কলাম)।
+> স্বয়ংক্রিয়ভাবে তৈরি: চালু সার্ভারের `information_schema` থেকে (MariaDB, ৩৩০টি টেবিল, ৩৫৭১টি কলাম)।
 > `PK` = প্রাইমারি কী, `FK` = ঘোষিত foreign key (→ কোন টেবিল), `logical` = foreign key ঘোষণা নেই কিন্তু নাম দেখে যে টেবিলের সাথে সম্পর্ক বোঝা যায়।
 
 ## K. Communication: Notices, Chat, Mail, Assistant, Feedback
@@ -240,6 +240,7 @@ Unique: `uniq_chat_join_request`(room_id,user_id)
 | `user_id` | int(11) | না | PK  | FK → `users.id` |
 | `emoji` | varchar(16) | না |  | |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+| `room_id` | int(11) | হ্যাঁ |  | logical → `chat_rooms` |
 
 ### `chat_messages`
 
@@ -2679,6 +2680,7 @@ Unique: `uniq_session_key`(session_key)
 | `can_view_message_info` | tinyint(1) | না | default 0 | |
 | `can_use_chat_notes` | tinyint(1) | না | default 0 | |
 | `can_edit_chat_photos` | tinyint(1) | না | default 0 | |
+| `can_set_chat_camera_ratio` | tinyint(1) | না | default 1 | |
 | `can_message_group_members` | tinyint(1) | না | default 1 | |
 | `can_share_screen` | tinyint(1) | না | default 1 | |
 | `can_use_call_extras` | tinyint(1) | না | default 0 | |
@@ -5188,6 +5190,18 @@ Unique: `ucompany_department`(company_id,department)
 | `remarks` | varchar(500) | হ্যাঁ |  | |
 | `approver_user_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
 
+### `exit_events`
+
+| কলাম | ধরন | Null | মান/কী | সম্পর্ক |
+|---|---|---|---|---|
+| `id` | int(11) | না | PK auto_increment | |
+| `exit_id` | int(11) | না |  | FK → `exit_requests.id` |
+| `action` | varchar(30) | না |  | |
+| `detail` | varchar(500) | না |  | |
+| `reason` | varchar(255) | হ্যাঁ |  | |
+| `actor_id` | int(11) | হ্যাঁ |  | FK → `users.id` |
+| `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
+
 ### `exit_requests`
 
 | কলাম | ধরন | Null | মান/কী | সম্পর্ক |
@@ -5202,6 +5216,10 @@ Unique: `ucompany_department`(company_id,department)
 | `requested_by` | int(11) | হ্যাঁ |  | FK → `users.id` |
 | `created_at` | timestamp | হ্যাঁ | default current_timestamp() | |
 | `updated_at` | timestamp | হ্যাঁ | default current_timestamp() on update current_timestamp() | |
+| `separated_at` | datetime | হ্যাঁ |  | |
+| `separated_by` | int(11) | হ্যাঁ |  | |
+| `separated_prev` | text | হ্যাঁ |  | |
+| `needs_review` | tinyint(1) | না | default 0 | |
 
 ### `grievances`
 

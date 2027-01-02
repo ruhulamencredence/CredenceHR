@@ -171,4 +171,4 @@ export async function smallPictureOf(photo: Blob): Promise<SmallPicture | null> 
   return pic;
 }
 /** How large a photo stands in a bubble: at most 340 px (70% of the screen) wide and 380 px tall, in its own shape. */
-export const bubbleSize = (p: SmallPicture) => ({ width: `min(${Math.round(Math.min(340, (380 * p.w) / p.h, p.w))}px, 70vw)`, aspectRatio: `${p.w} / ${p.h}` });
+export const bubbleSize = (p: { w: number; h: number }) => ({ width: `min(${Math.round(Math.min(340, (380 * p.w) / p.h, p.w))}px, 70vw)`, maxWidth: '100%', aspectRatio: `${p.w} / ${p.h}` });
