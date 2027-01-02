@@ -174,7 +174,7 @@ const PictureButton: React.FC<{ token: string; id?: number | null }> = ({ token,
 };
 
 export const PaneHeader: React.FC<{ token: string; picture?: number | null; fixedPicture?: boolean; title: string; sub: string; onBack: () => void; backOnPc?: boolean; children?: React.ReactNode }> = ({ token, picture, fixedPicture, title, sub, onBack, backOnPc, children }) => (
-  <div className="shrink-0 bg-white border-b border-slate-200 px-3 md:px-5 py-2.5 flex items-center gap-2.5">
+  <div className="pane-head shrink-0 bg-white border-b border-slate-200 px-3 md:px-5 py-2.5 flex items-center gap-2.5">
     <button type="button" onClick={onBack} aria-label="Back" title="Back" className={`p-1.5 -ml-1 text-slate-500 hover:bg-slate-100 rounded-lg ${backOnPc ? '' : 'md:hidden'}`}>
       <ArrowLeft className="w-5 h-5" />
     </button>
