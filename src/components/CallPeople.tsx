@@ -49,7 +49,7 @@ export const CallAudio: React.FC<{ stream: MediaStream }> = ({ stream }) => {
   useEffect(() => {
     if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream;
   }, [stream]);
-  return <audio ref={ref} autoPlay playsInline />;
+  return <audio ref={ref} data-call-sound autoPlay playsInline />;
 };
 
 const pill = 'absolute left-2 bottom-2 max-w-[calc(100%-16px)] truncate rounded-full bg-[#17120f]/80 px-2.5 py-0.5 text-[13px]';

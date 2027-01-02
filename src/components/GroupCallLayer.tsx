@@ -20,8 +20,9 @@ import { createPortal } from 'react-dom';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Users, ScreenShare, ScreenShareOff } from 'lucide-react';
 import { STATUS_LAYER, StatusIconsFor } from '../lib/statusBarIcons';
 import { useMicWatch } from '../lib/useMicWatch';
+import { SOUND_BLOCKED, useCallSound } from '../lib/useCallSound';
 import { Capacitor } from '@capacitor/core';
-import { keepSharp, takeTrack } from '../lib/callMesh';
+import { keepSharp, takeTrack, voiceFirst } from '../lib/callMesh';
 import { canCaptureScreen, captureScreen } from '../lib/phoneScreen';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { callAudioAvailable, onCallHangup, setCallSpeaker, startCallAudio, stopCallAudio, leaveAppInCall, onPictureInPicture, phoneRingFirst, takePendingGroupCall, onGroupCallAction, cancelIncomingCallScreen, onRingHandover, type PendingGroupCall } from '../lib/callAudio';
@@ -129,7 +130,7 @@ const Tile: React.FC<{ token: string; name: string; userId: number; stream: Medi
   return (
     <div className={`relative rounded-2xl overflow-hidden bg-white/5 border border-white/10 flex items-center justify-center min-h-0 ${screen ? 'col-span-full bg-black' : ''}`} data-testid={screen ? 'gcall-screen-tile' : undefined}>
       {video && stream ? (
-        <video ref={ref} autoPlay playsInline muted={you} className={`absolute inset-0 w-full h-full ${screen ? 'object-contain' : 'object-cover'}`} style={mirror ? { transform: 'scaleX(-1)' } : undefined} />
+        <video ref={ref} data-call-sound={you ? undefined : ''} autoPlay playsInline muted={you} className={`absolute inset-0 w-full h-full ${screen ? 'object-contain' : 'object-cover'}`} style={mirror ? { transform: 'scaleX(-1)' } : undefined} />
       ) : (
         <UserAvatar userId={userId} name={name} token={token} className="w-16 h-16 sm:w-20 sm:h-20 text-xl border border-white/20" color="rgba(255,255,255,0.1)" />
       )}
@@ -251,6 +252,16 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
     if (text) flash(text);
   }, []);
 
+  const restartPeer = async (callId: string, id: string, pc: RTCPeerConnection) => {
+    if (pc.signalingState !== 'stable') return;
+    try {
+      await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }));
+      getChatSocket()?.emit('gcall:signal', { callId, to: id, data: { sdp: pc.localDescription } });
+    } catch {
+      // closed meanwhile
+    }
+  };
+
   // A connection to one participant. `offer`: we are the newcomer, we call them.
   const makePeer = useCallback(
     async (callId: string, other: { socketId: string; userId: number; name: string }, offer: boolean) => {
@@ -268,14 +279,33 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
         takeTrack(stream, e.track);
         if (e.track.kind === 'video') patchRemote(other.socketId, { hasVideo: true });
       };
+      // The line to them dropped: new network paths, again and again until it is back. The one who made the offer makes
+      // the new one, the other asks for it.
+      let retry: ReturnType<typeof setTimeout> | null = null;
+      const again = (ms: number) => {
+        if (retry) clearTimeout(retry);
+        retry = setTimeout(() => {
+          retry = null;
+          if (pcs.current.get(other.socketId) !== pc || pc.connectionState === 'connected') return;
+          if (offer) void restartPeer(callId, other.socketId, pc);
+          else getChatSocket()?.emit('gcall:signal', { callId, to: other.socketId, data: { restart: true } });
+          again(5000);
+        }, ms);
+      };
       pc.onconnectionstatechange = () => {
         const s = pc.connectionState;
         if (s === 'connected') {
+          if (retry) clearTimeout(retry);
+          retry = null;
+          void voiceFirst(pc);
           patchRemote(other.socketId, { state: 'connected' });
           // Someone joined while I am sharing: they get it too.
           if (screenTrackRef.current && !shareSaved.current.has(other.socketId)) void applyShareRef.current(other.socketId, pc);
         }
-        else if (s === 'failed' || s === 'disconnected') patchRemote(other.socketId, { state: 'lost' });
+        else if (s === 'failed' || s === 'disconnected') {
+          patchRemote(other.socketId, { state: 'lost' });
+          again(s === 'failed' ? 0 : 2500);
+        }
       };
       if (offer) {
         const o = await pc.createOffer();
@@ -478,6 +508,11 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
           patchRemote(d.from, d.data.screen ? { sharing: true } : { sharing: false, ...(c.kind === 'video' ? {} : { hasVideo: false }) });
           return;
         }
+        if (d.data?.restart) {
+          const pc = pcs.current.get(d.from);
+          if (pc) await restartPeer(c.callId, d.from, pc);
+          return;
+        }
         if (d.data?.sdp) {
           const desc = d.data.sdp as RTCSessionDescriptionInit;
           let pc = pcs.current.get(d.from);
@@ -502,6 +537,24 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
         // one participant's hiccup doesn't end the call for the rest
       }
     };
+    // Our own connection dropped for a moment: the server took us out and the others closed their lines to us, so the
+    // call went on here in silence. Back in as a newcomer, with the same microphone.
+    const onConnect = () => {
+      const c = callRef.current;
+      if (!c) return;
+      socket.emit('gcall:join', { callId: c.callId }, async (r: any) => {
+        if (callRef.current?.callId !== c.callId) {
+          if (r?.ok) socket.emit('gcall:leave', { callId: c.callId });
+          return;
+        }
+        if (!r?.ok) return cleanup(r?.error || 'This call has ended.');
+        if (sfuMode.current) return; // the media server brings its own line back
+        for (const id of Array.from(pcs.current.keys())) dropPeer(id);
+        setRemotes([]);
+        for (const p of r.participants || []) await makePeer(c.callId, p, true);
+      });
+    };
+    socket.on('connect', onConnect);
     socket.on('gcall:incoming', onIncoming);
     socket.on('gcall:stop-ring', onStopRing);
     socket.on('gcall:ended', onEnded);
@@ -509,6 +562,7 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
     socket.on('gcall:left', onLeft);
     socket.on('gcall:signal', onSignal);
     return () => {
+      socket.off('connect', onConnect);
       socket.off('gcall:incoming', onIncoming);
       socket.off('gcall:stop-ring', onStopRing);
       socket.off('gcall:ended', onEnded);
@@ -703,6 +757,8 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
   };
   const micProblem = useMicWatch(!!call, localRef, putMic);
 
+  const soundBlocked = useCallSound(!!call);
+
   // ---- controls -------------------------------------------------------------------
   const toggleMute = () => {
     const next = !muted;
@@ -835,6 +891,7 @@ export const GroupCallLayer: React.FC<{ token: string; userId: number; userName:
           <button type="button" onClick={() => void stopShare()} className="underline font-semibold">Stop</button>
         </div>
       )}
+      {!pip && soundBlocked && <div role="alert" data-testid="call-sound-blocked" className="mx-auto mt-2 text-xs text-amber-300 bg-black/60 rounded-full px-3 py-1 text-center">{SOUND_BLOCKED}</div>}
       {!pip && micProblem && !muted && <div role="alert" data-testid="call-mic-problem" className="mx-auto mt-2 max-w-[90vw] text-xs text-amber-300 bg-black/60 rounded-2xl px-3 py-1.5 text-center">{micProblem}</div>}
       {!pip && notice && <div className="mx-auto mt-2 text-xs text-white/85 bg-black/40 rounded-full px-3 py-1">{notice}</div>}
 
@@ -857,5 +914,5 @@ const RemoteAudio: React.FC<{ stream: MediaStream }> = ({ stream }) => {
   useEffect(() => {
     if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream;
   }, [stream]);
-  return <audio ref={ref} autoPlay playsInline />;
+  return <audio ref={ref} data-call-sound autoPlay playsInline />;
 };
