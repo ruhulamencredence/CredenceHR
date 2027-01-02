@@ -1339,7 +1339,7 @@ export const CredenceMail: React.FC<{
   );
 
   const wrap = (body: React.ReactNode) => (
-    <div className="w-full min-h-[calc(100vh-4rem)] text-slate-900">
+    <div className="w-full min-h-[calc(var(--mail-vh,100vh)-4rem)] text-slate-900">
       <div className="w-full px-3 sm:px-6 lg:px-8 pt-3 pb-28 md:pb-8">
         {/* Inside the Admin Panel, its own path line is already shown. */}
           {!isNativeApp && !ro && <div className="hidden md:block"><ModulePath path={modulePath} /></div>}
@@ -1351,7 +1351,7 @@ export const CredenceMail: React.FC<{
   );
 
   if (statusError) return wrap(<div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-sm text-rose-600">{statusError}</div>);
-  if (!status) return wrap(<div className="h-[calc(100vh-11rem)] rounded-3xl overflow-hidden bg-white/50 border border-slate-200/70"><PageSkeleton /></div>);
+  if (!status) return wrap(<div className="h-[calc(var(--mail-vh,100vh)-11rem)] rounded-3xl overflow-hidden bg-white/50 border border-slate-200/70"><PageSkeleton /></div>);
   if (!status.enabled) return wrap(<div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-sm text-slate-500">Credence Mail isn't turned on for your account.</div>);
   if (!accounts.length && ro) return wrap(<div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-sm text-slate-500">{viewAs!.name} has no mailbox connected now.</div>);
   if (!accounts.length) {
@@ -1653,7 +1653,7 @@ export const CredenceMail: React.FC<{
           <div className="hidden md:block">{header}</div>
           {roBanner}
         </div>
-        <div className="flex h-[calc(100dvh-4.5rem-var(--nav-room,0px))] md:h-[calc(100vh-10.5rem)] min-h-[28rem] md:rounded-3xl overflow-hidden md:border border-slate-200/70 bg-white/40">
+        <div className="flex h-[calc(100dvh-4.5rem-var(--nav-room,0px))] md:h-[calc(var(--mail-vh,100vh)-10.5rem)] min-h-[28rem] md:rounded-3xl overflow-hidden md:border border-slate-200/70 bg-white/40">
           {/* Folders (desktop) */}
           <aside className="hidden md:flex flex-col w-56 shrink-0 p-3 gap-3 overflow-y-auto">
             {!ro && composeButton}

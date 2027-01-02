@@ -303,7 +303,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const [mailPane, setMailPane] = useChatState(false);
   // Calendar (Module Access -> Chat: Calendar / set meetings; MeetingCalendar.ts checks the same two). Mail and the
   // Calendar take the place of the chats, one at a time.
-  const canCalendar = variant === 'fullscreen' && (user.role === 'superadmin' || !!user.can_view_chat_calendar || !!user.can_manage_chat_calendar);
+  const canCalendar = !inBubble && (user.role === 'superadmin' || !!user.can_view_chat_calendar || !!user.can_manage_chat_calendar);
   const [calendarOn, setCalendarOn] = useChatState(false);
   const calendarOpen = calendarOn && canCalendar;
   const [calendarTarget, setCalendarTarget] = useChatState<CalendarTarget | null>(null);
@@ -314,7 +314,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   }, []);
   // A tapped "New meeting" / "Meeting tomorrow" notification (App.tsx): straight to its day.
   useEffect(() => {
-    if (!canCalendar) return;
+    // In the popup they are left for the full Chat, which the tap opens.
+    if (!canCalendar || variant !== 'fullscreen') return;
     const open = () => {
       try {
         const t = sessionStorage.getItem('chat_calendar_open');
@@ -329,10 +330,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     open();
     window.addEventListener('credence:chat-calendar', open);
     return () => window.removeEventListener('credence:chat-calendar', open);
-  }, [canCalendar]);
+  }, [canCalendar, variant]);
   // Project Photos (Module Access -> Chat: Project Photos; SitePhotoRoutes.ts checks the same three): a row in the list and,
   // like a chat, the pane beside it.
-  const canSitePhotos = variant === 'fullscreen' && !inBubble && (user.role === 'superadmin' || !!user.can_send_site_photos || !!user.can_view_site_photos || !!user.can_manage_site_photos);
+  const canSitePhotos = !inBubble && (user.role === 'superadmin' || !!user.can_send_site_photos || !!user.can_view_site_photos || !!user.can_manage_site_photos);
   const siteMe = useSitePhotos(token, canSitePhotos);
   const [siteOn, setSiteOn] = useChatState(false);
   const siteOpen = siteOn && canSitePhotos && !calendarOpen;
@@ -349,7 +350,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   }, [activeRoomId]);
   // A tapped notification of it (App.tsx).
   useEffect(() => {
-    if (!canSitePhotos) return;
+    if (!canSitePhotos || variant !== 'fullscreen') return;
     const open = () => {
       try {
         const t = sessionStorage.getItem('chat_site_photos_open');
@@ -364,10 +365,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     open();
     window.addEventListener('credence:chat-site-photos', open);
     return () => window.removeEventListener('credence:chat-site-photos', open);
-  }, [canSitePhotos, openSitePhotos]);
+  }, [canSitePhotos, openSitePhotos, variant]);
   const [mailUnread, setMailUnread] = useChatState(0);
   useEffect(() => {
-    if (!canMail || variant !== 'fullscreen') return;
+    if (!canMail) return;
     let stop = false;
     const load = () =>
       fetch('/api/mail/counts', { headers: { Authorization: `Bearer ${token}` } })
@@ -377,7 +378,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
     load();
     const t = window.setInterval(load, 60_000);
     return () => { stop = true; window.clearInterval(t); };
-  }, [canMail, variant, token, mailOpen]);
+  }, [canMail, token, mailOpen]);
   const chatNotices = useChatNotices(token, canNotices);
   const [showNotices, setShowNotices] = useChatState(false);
   const [selectIds, setSelectIds] = useChatState<number[] | null>(null);
@@ -676,7 +677,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
   const roomsRef = useRef(rooms);
   roomsRef.current = rooms;
   const isPhone = useIsPhone();
-  const phoneList = isPhone && variant === 'fullscreen';
+  const phoneList = isPhone;
+  // Its bar floats above the phone's own bottom bar; the chat head's window already ends above that.
+  const navRoom = variant === 'fullscreen' ? 'pb-[calc(0.75rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]' : 'pb-3';
   const darkMode = useDarkMode();
   useStatusIcons(STATUS_LAYER.chat, variant === 'fullscreen' ? (darkMode ? 'white' : 'dark') : null);
   // Calls -> New call: the people who can be called, over the list.
@@ -3505,8 +3508,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
       {showCallSetup && <CallSetupSheet onClose={() => setShowCallSetup(false)} />}
       {/* Computer: a thin bar on the left — Chats / Calls (Calls access) / Communities (Module Access -> Chat: Communities) /
           Mail (Credence Mail switch), and below them the chat settings and one's own profile. */}
-      {variant === 'fullscreen' && (
-        <nav className="hidden md:flex w-16 shrink-0 flex-col items-center gap-2 py-3 border-r border-slate-200 bg-slate-50" aria-label="Chat sections" data-testid="chat-rail">
+      <nav className="hidden md:flex w-16 shrink-0 flex-col items-center gap-2 py-3 border-r border-slate-200 bg-slate-50" aria-label="Chat sections" data-testid="chat-rail">
           {([
             ['chats', 'Chats', MessageSquare],
             ...(canCall ? [['calls', 'Calls', Phone]] : []),
@@ -3574,9 +3576,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             <MyAvatar token={token} user={user} />
           </button>
         </nav>
-      )}
-      {mailOpen && canMail && variant === 'fullscreen' && (
-        <div className="hidden md:block flex-1 min-w-0 overflow-auto bg-white" data-testid="chat-mail-pane">
+      {mailOpen && canMail && (
+        <div
+          className="hidden md:block flex-1 min-w-0 overflow-auto bg-white"
+          // The popup is shorter than the window: Mail sizes itself by this (CredenceMail.tsx).
+          style={variant === 'modal' ? ({ '--mail-vh': 'min(92vh, 920px)' } as React.CSSProperties) : undefined}
+          data-testid="chat-mail-pane"
+        >
           <React.Suspense fallback={<div className="p-6 text-sm text-slate-400">Loading mail…</div>}>
             <CredenceMail token={token} user={user} onBack={() => setMailOpen(false)} />
           </React.Suspense>
@@ -3705,7 +3711,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             )}
           </div>
           {/* New chat: last and filled, where WhatsApp has it. */}
-          <div ref={headMenuRef} className={`relative group ${variant === 'fullscreen' ? 'max-md:hidden' : ''}`}>
+          <div ref={headMenuRef} className="relative group max-md:hidden">
             {/* Opens on hover / focus on a computer, and on a tap too: Safari on
                 iPhone doesn't focus a tapped button, so focus-within alone
                 never opened it there (the Dashboard chat head's window). */}
@@ -4244,12 +4250,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             You, each with its name, unread chats and missed calls counted — and the new-chat button above it on the right.
             Out of the way while the keyboard is up (.chat-nav-wrap, index.css). */}
         {phoneList && picking && (
-          <div className="chat-nav-wrap absolute z-20 left-0 right-0 bottom-0 px-3 pb-[calc(0.75rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] pointer-events-none">
+          <div className={`chat-nav-wrap absolute z-20 left-0 right-0 bottom-0 px-3 ${navRoom} pointer-events-none`}>
             {selectActions(true)}
           </div>
         )}
-        {variant === 'fullscreen' && !(phoneList && picking) && (
-          <div className="chat-nav-wrap md:hidden absolute z-20 left-0 right-0 bottom-0 px-3 pb-[calc(0.75rem+var(--native-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] flex flex-col-reverse items-end gap-3.5 pointer-events-none">
+        {!(phoneList && picking) && (
+          <div className={`chat-nav-wrap md:hidden absolute z-20 left-0 right-0 bottom-0 px-3 ${navRoom} flex flex-col-reverse items-end gap-3.5 pointer-events-none`}>
             <div className="chat-nav solid-pop pointer-events-auto w-full flex items-center px-1.5 h-16 rounded-full bg-white" data-testid="chat-nav">
               {([
                 ['chats', 'Chats', MessageSquare, unreadChats],
@@ -4361,7 +4367,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ token, user, onBack, initi
             onNewGroup={() => setShowNewChatModal('group')}
             onFiles={setFilesToSend}
             // The popup has no bar on the left to come back from Calls with.
-            onNewCall={canCall && variant === 'fullscreen' ? () => { setListTab('calls'); setNewCallOpen(true); } : undefined}
+            onNewCall={canCall ? () => { setListTab('calls'); setNewCallOpen(true); } : undefined}
           />
         ) : (
           <>

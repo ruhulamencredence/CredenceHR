@@ -2077,6 +2077,8 @@ html[data-dark] .chat-nav-on { color: #fff; }
 html[data-dark] .chat-nav-on .chat-nav-icon { background: color-mix(in srgb, var(--g-accent, #7f00ff) 45%, transparent); }
 .chat-list-fade { -webkit-mask-image: linear-gradient(to top, transparent 34px, #000 104px); mask-image: linear-gradient(to top, transparent 34px, #000 104px); }
 html.kb-open .chat-nav-wrap { display: none; }
+/* The Chat popup's own ✕ sits over its top-right corner: the Calendar's and Project Photos' buttons keep clear of it. */
+.chat-popup .pane-head { padding-right: 3.5rem; }
 html.kb-open .chat-list-fade { -webkit-mask-image: none; mask-image: none; }
 input.chat-list-search::placeholder { color: #64748b !important; opacity: 1; }
 html[data-dark] input.chat-list-search::placeholder { color: #a8b0bc !important; }

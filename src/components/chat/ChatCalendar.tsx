@@ -239,7 +239,7 @@ export const ChatCalendar: React.FC<{ token: string; onBack: () => void; target?
   const canCopy = manage && ready && data!.can_copy;
   return (
     <div className="flex-1 min-w-0 h-full flex flex-col bg-white text-slate-800 text-sm" data-testid="chat-calendar">
-      <div className="flex items-center gap-0 md:gap-1.5 px-2 md:px-5 pt-2.5 md:pt-3.5 pb-1.5 md:pb-3">
+      <div className="pane-head flex items-center gap-0 md:gap-1.5 px-2 md:px-5 pt-2.5 md:pt-3.5 pb-1.5 md:pb-3">
         <button type="button" onClick={onBack} aria-label="Back" className={`${round} md:hidden`}><ArrowLeft className="w-5 h-5" /></button>
         <button type="button" onClick={() => setMonth(addMonths(shown, -1))} disabled={!shown} aria-label="Previous month" className={round}><ChevronLeft className="w-5 h-5" /></button>
         <h2 aria-live="polite" className="flex-1 md:flex-none md:min-w-[190px] text-center md:text-left font-bold text-slate-900 text-lg md:text-[22px] md:leading-8 md:pl-1">{shown ? monthTitle(shown) : 'Calendar'}</h2>
