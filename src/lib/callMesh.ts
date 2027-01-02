@@ -175,6 +175,7 @@ export class CallMesh {
       c.state = 'up';
       if (c.retry) clearTimeout(c.retry);
       c.retry = null;
+      void voiceFirst(pc);
       // Someone came while I am sharing my screen: they get it too.
       if (this.screen && !c.share) void this.applyShare(c);
     } else return;
@@ -266,6 +267,22 @@ export async function keepSharp(sender: RTCRtpSender | undefined, on: boolean) {
     await sender.setParameters(p);
   } catch {
     // an older browser decides by itself
+  }
+}
+
+// On a slow line the voice goes first, the picture after it.
+export async function voiceFirst(pc: RTCPeerConnection) {
+  for (const s of pc.getSenders()) {
+    if (s.track?.kind !== 'audio') continue;
+    try {
+      const p = s.getParameters();
+      if (!p.encodings?.length) continue;
+      p.encodings[0].priority = 'high';
+      p.encodings[0].networkPriority = 'high';
+      await s.setParameters(p);
+    } catch {
+      // an older browser: as it is
+    }
   }
 }
 

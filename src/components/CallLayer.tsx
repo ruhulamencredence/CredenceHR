@@ -45,6 +45,7 @@ import { createPortal } from 'react-dom';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, Ear, SwitchCamera, Minimize2, ScreenShare, ScreenShareOff, Ellipsis, MessageSquareText, AudioLines, UserPlus } from 'lucide-react';
 import { canCaptureScreen, captureScreen } from '../lib/phoneScreen';
 import { useMicWatch } from '../lib/useMicWatch';
+import { SOUND_BLOCKED, useCallSound } from '../lib/useCallSound';
 import { useBackButtonClose } from '../lib/useBackButtonClose';
 import { callAudioAvailable, callOverLockScreen, setCallSpeaker, startCallAudio, stopCallAudio, takePendingCall, onCallAction, onCallHangup, onPictureInPicture, cancelIncomingCallScreen, phoneRingFirst, onRingHandover } from '../lib/callAudio';
 import { Capacitor } from '@capacitor/core';
@@ -54,7 +55,7 @@ import { connectChatSocket, getChatSocket } from '../lib/chatSocket';
 import { setAppBusy } from '../lib/appShell';
 import { CALL_REACTIONS, CallBackdrop, CallMessageBox, FlyingReactions, NetworkBars, SelfView, useCallNetwork, type FlyingReaction } from './CallScreenParts';
 import { AddPeopleSheet, CallAudio, CallTiles, firstName, type CallTile, type Party } from './CallPeople';
-import { CallMesh, fitVideo, keepSharp, takeTrack } from '../lib/callMesh';
+import { CallMesh, fitVideo, keepSharp, takeTrack, voiceFirst } from '../lib/callMesh';
 
 type Kind = 'audio' | 'video';
 type Phase = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'active';
@@ -416,6 +417,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
       reconnectTimer.current = null;
       setReconnecting(false);
+      void voiceFirst(pc);
       if (phaseRef.current === 'active') return;
       if (connectTimer.current) clearTimeout(connectTimer.current);
       connectTimer.current = null;
@@ -956,6 +958,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
     old.stop();
   };
   const micProblem = useMicWatch(phase === 'outgoing' || phase === 'connecting' || phase === 'active', localRef, putMic);
+  const soundBlocked = useCallSound(phase === 'active');
   // Noise cancellation on / off: browsers can't change it on an open
   // microphone, so a second one is opened and takes the first one's place in
   // the call (replaceTrack). "exact": without it the new one just shares the
@@ -1281,7 +1284,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
       {...miniHandlers}>
       {!pip && !videoShown && !many && <CallBackdrop userId={shownPeer?.id} token={token} />}
       {!compact && <StatusIconsFor layer={STATUS_LAYER.overlay} icons="white" />}
-      <audio ref={remoteAudio} autoPlay playsInline />
+      <audio ref={remoteAudio} data-call-sound autoPlay playsInline />
       {party && mesh.current.peers().map((p) => <CallAudio key={p.id} stream={p.stream} />)}
       {showVideo && (!many || compact) && (
         <>
@@ -1289,7 +1292,8 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
             ref={remoteVideo}
             autoPlay
             playsInline
-            muted={!!party}
+            // The voice comes from <audio> above, always: with both on, it was heard twice in a video call.
+            muted
             className={`absolute inset-0 w-full h-full pointer-events-none ${leadSharing ? 'object-contain bg-black' : 'object-cover'} ${videoShown ? 'opacity-100' : 'opacity-0'}`}
           />
         </>
@@ -1464,6 +1468,7 @@ export const CallLayer: React.FC<{ token: string; canShare?: boolean; canExtras?
               </div>
             )}
             {phase === 'active' && net === 1 && !trouble && <div className="text-[13px] text-amber-300 bg-[#17120f]/85 rounded-full px-3.5 py-1">Weak network</div>}
+            {soundBlocked && <div role="alert" data-testid="call-sound-blocked" className="text-[13px] text-amber-300 bg-[#17120f]/85 rounded-full px-3.5 py-1 text-center">{SOUND_BLOCKED}</div>}
             {micProblem && !muted && phase !== 'incoming' && <div role="alert" data-testid="call-mic-problem" className="max-w-md text-[13px] text-amber-300 bg-[#17120f]/85 rounded-2xl px-3.5 py-1.5 text-center">{micProblem}</div>}
             {notice && <div role="status" className="text-[13px] text-white bg-[#17120f]/85 rounded-full px-3.5 py-1 text-center">{notice}</div>}
           </div>
